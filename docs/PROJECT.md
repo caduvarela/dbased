@@ -4055,7 +4055,14 @@ event per request (11.1), the dispatcher that never awaits database I/O
   their base type). SQLite needs no cast: storage classes decode as in
   12.7. The rule this must satisfy, tested on the 2.5 type matrix: **a cell
   shows the same `Value` in a browse as in `SELECT * FROM t`.** The cast
-  form is pinned by that test, not by this text.
+  form is pinned by that test, not by this text. *(Settled 2026-12.)*
+  Postgres reads `text`, `varchar`, `bpchar`, `name` and `bytea` raw
+  (a cast would change nothing, and `bpchar` padding must survive) and
+  casts the rest with `CAST(c AS text)`; `CAST(bool AS text)` renders
+  `true` / `false`, so the browse decoder reads that form (the extended
+  protocol's own `t` / `f` never reaches it). The keyset and `ORDER BY`
+  name key columns as `"table"."column"`: an unqualified name would
+  match a cast select item of the same name and sort `n` as text.
 - **One request at a time per browse.** `BrowseMore`, `PreviewChanges` and
   `ApplyChanges` on a browse with a request in flight fail with
   `BrowseBusy`; the UI disables those actions meanwhile. This keeps a
@@ -4103,6 +4110,14 @@ Rules:
   row, it fails as a conflict instead. If OPEN-13 is decided against the
   recommendation, such tables fall to tier 2 and the table above loses
   row 3.
+- **SQLite primary keys that may hold `NULL`** (a `PRIMARY KEY` of a rowid
+  table that is not `INTEGER PRIMARY KEY` and has no `NOT NULL`) are not an
+  exact identity, so they fall through to tier 2 and then to the `rowid`,
+  like a nullable unique index. *(Deviation from the table above, which
+  lists the primary key as always tier 1.)*
+- **Tier 2 is read-only for inserts too.** Every change set needs a key
+  mode, and `Identity` is refused on a table without an identity, so even
+  an insert into a keyless table waits for the all-columns opt-in.
 - **Postgres `ctid`** orders keyless pages (13.1) but is never an identity:
   it changes on every update.
 - **Read-only browses**, whatever the identity: views (MVP), virtual and
@@ -4153,7 +4168,7 @@ never parses dates, numbers or JSON.
 |---|---|---|---|
 | assigned value (`SET`, `VALUES`) | text, `CAST($n AS t)` | text, no cast: the column's own assignment conversion applies | typed text that is a canonical integer or real binds as `INTEGER` / `REAL`, anything else as `TEXT`; column affinity then applies as for a literal |
 | key match | `k = CAST($n AS t)` | `k = CAST(? AS ct)`; binary keys bind bytes | `k IS ?` with the loaded storage class |
-| value match (13.5) | `CAST(c AS text) IS NOT DISTINCT FROM CAST(CAST($n AS t) AS text)` | `CAST(c AS CHAR) COLLATE utf8mb4_bin <=> CAST(CAST(? AS ct) AS CHAR)`; binary columns `c <=> ?` with bytes | `c IS ?` with the loaded storage class |
+| value match (13.5) | `CAST(c AS text) IS NOT DISTINCT FROM CAST(CAST($n AS t) AS text)` | `CAST(c AS CHAR) COLLATE utf8mb4_0900_bin <=> CAST(CAST(? AS ct) AS CHAR)`; binary columns `c <=> ?` with bytes | `c IS ?` with the loaded storage class |
 
   `t` is the Postgres type **without its modifier**
   (`format_type(atttypid, NULL)`), so the column's own assignment rules
@@ -4169,6 +4184,24 @@ never parses dates, numbers or JSON.
   `json`, `point`) and for floats rendered differently by Rust and the
   server. The connection charset is utf8mb4 (sqlx's default). Each form
   is pinned by the type-matrix integration tests of 13.11.
+
+  *(Settled 2026-12, by those tests.)* Postgres: `format_type(…, NULL)`
+  gives `character` and `bit`, which `CAST` reads as `char(1)` and
+  `bit(1)` and silently truncates, so the cast target maps them to
+  `bpchar` and `bit varying` (and their array forms); domains resolve to
+  their base type. MySQL: the value match compares under `utf8mb4_0900_bin`,
+  a `NO PAD` collation, because `utf8mb4_bin` is `PAD SPACE` and would call
+  `'abc '` equal to `'abc'`; an unsigned `BIGINT` key casts to
+  `DECIMAL(20,0)`, since `CAST(? AS UNSIGNED)` saturates a bound string above
+  2^63 - 1 in a prepared statement; `TINYINT(1)` decodes as boolean like the
+  result set names it; `STRICT_ALL_TABLES` makes an out-of-range value fail
+  (`1264`) instead of clipping. SQLite: typed text binds as `INTEGER` or
+  `REAL` only in its canonical spelling (the text Rust prints for that
+  number: `7`, `1.5`, never `007`, `1e3` or `-0`), so a cell edited to its
+  own text keeps its value; a `STRICT` table coerces by its column type;
+  an `ANY` column that holds the text `'7'` becomes the integer `7` when
+  its cell is set to `7`, a known limit of binding text without the
+  column's stored class.
 
 **Why.** The text the server renders is the text it parses back, so typing
 over it is lossless without DBased knowing every type, and errors come from
@@ -4475,7 +4508,20 @@ terminal event per request keeps spinners honest. Reusing `ResultId` and
   without timers; and the reload after an apply loads the larger of the
   previously loaded row count and one portion (200).
 - **Contract test** (11.4) gains browse scenarios: open, more, preview,
-  apply success, apply conflict, busy, invalid change set.
+  apply success, apply conflict, busy, invalid change set. *(2026-12.)*
+  Done for Postgres in `crates/core/tests/contract.rs` (feature
+  `integration`): the same script of open, more to the end, reopen,
+  preview, apply, insert, every invalid change set, opening a keyless table
+  and a view, a missing table and a closed browse runs against FakeCore and
+  the real Core and the event shapes must agree. Conflicts and `BrowseBusy`
+  need a second writer or a held lock, which the fake scripts differently,
+  so the per-driver integration tests cover them instead. FakeCore and the
+  Core agree that an update with no cells, or a column named twice in one
+  change, is `InvalidChange`.
+- **Snapshots are plain assertions.** The workspace has no `insta`, so the
+  builder tests (`crates/core/src/browse/tests.rs`) compare literal SQL
+  strings; the per-driver integration tests also run the preview text
+  against a real server.
 
 ### 13.11 Implementation plan
 
@@ -4488,7 +4534,8 @@ Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
    sequences (one terminal event each; `BrowseBusy` while a `BrowseMore`
    is in flight; invalid change sets rejected; conflict and duplicate
    scripts; reload reflects applied edits); `Debug` and derives compile.
-2. **Describe and browse (Postgres, MySQL).** `describe_table`,
+2. **Describe and browse (Postgres, MySQL).** *Done (2026-12), SQLite
+   included.* `describe_table`,
    `fetch_browse_page`, the dispatcher's browse entries, `OpenBrowse`,
    `BrowseMore`, `CloseBrowse`, caps. *Tests (integration):* identity choice
    for primary key, composite key, unique index with and without nullable
@@ -4497,13 +4544,13 @@ Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
    with `OFFSET`; view is read-only; generated and identity-always columns
    flagged; **browse values equal ad-hoc values over the 2.5 type matrix**;
    `BIGINT` keys above 2^53 page correctly on MySQL.
-3. **Builder and preview.** Validation, ordering, the generic builder, the
+3. **Builder and preview.** *Done (2026-12), all three dialects.* Validation, ordering, the generic builder, the
    Postgres and MySQL `EditDialect`s, `PreviewChanges`. *Tests (unit,
    `insta` snapshots):* update, insert, default-values insert and delete
    per dialect, quoting of odd identifiers, literal escaping (quotes,
    backslashes, line breaks), the all-columns form, execution order, every
    `InvalidChange` case.
-4. **Apply (Postgres, MySQL).** `apply_edits`, `ApplyChanges`, reload.
+4. **Apply (Postgres, MySQL).** *Done (2026-12), SQLite included.* `apply_edits`, `ApplyChanges`, reload.
    *Tests (integration):* update, insert and delete round trip; a row
    deleted by another connection gives `Conflict { matched: 0 }` and leaves
    the other changes unapplied; an edited column changed by another
@@ -4527,7 +4574,8 @@ Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
    set; `#[gpui::test]`: typing in a cell and pressing `Enter` stages it,
    `Escape` does not; `Ctrl+S` sends `ApplyChanges`; a `conflict` result
    marks the row and keeps the staging; closing with pending changes asks.
-7. **SQLite** (after 12.13 step 3). `describe_table` with the `rowid` rule,
+7. **SQLite** (after 12.13 step 3). *Done (2026-12) with steps 2 to 4.*
+   `describe_table` with the `rowid` rule,
    paging, its `EditDialect` and `apply_edits` with `BEGIN IMMEDIATE`.
    *Tests (no Docker):* `rowid` identity on a table without a key, shadowed
    `rowid` names fall to tier 2; `WITHOUT ROWID` uses its key; a row whose
