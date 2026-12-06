@@ -18,7 +18,7 @@ Stacked PRs open on GitHub (HANDOFF-free copies of old history): #1 scaffold + d
 7. Next round of PRs (only when asked). PR branches must exclude `HANDOFF.md`.
 
 ## Open questions (user)
-- OPEN-11..16 approved as recommended (2026-12). OPEN-10 (`:memory:`) still under discussion.
+- OPEN-11..16 approved as recommended (2026-12). OPEN-10 (`:memory:`) decided: out of the MVP.
 - Confirm default shortcuts recorded in 9.4.
 - Formatting preset names and contents (9.6). Keep sqlx `mysql-rsa` off (recommended).
 

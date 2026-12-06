@@ -4738,11 +4738,12 @@ fallback paths (a wrapped or custom editor element) remain available.
   - "Save password" is checked by default (OS keychain, 5.1).
 - **SQLite driver (Part 12), product calls** *(new 2026-12)*:
   *Decided 2026-12 by the product owner: OPEN-11 to OPEN-13 follow their
-  recommendations. OPEN-10 is still open.*
+  recommendations. OPEN-10 was decided later (2026-12): out of the MVP.*
   - **OPEN-10, in-memory databases.** `:memory:` is private to one
     connection, so every tab and the explorer would each see a different,
     empty database that vanishes on disconnect. *Recommendation:* out of the
     MVP; a scratch database is a temporary file the user creates.
+    *Decided (2026-12):* out of the MVP, as recommended; revisit after the MVP.
   - **OPEN-11, creating database files.** Connect never creates a file
     (12.2). Should the dialog offer an explicit "Create new file…" (save
     prompt, then the Core creates an empty database through a new
