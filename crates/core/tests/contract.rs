@@ -96,6 +96,9 @@ impl Driver for ScriptedDriver {
     async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
         Ok(Box::new(ScriptedSession))
     }
+    async fn open_export_session(&self) -> Result<Box<dyn Session>, CoreError> {
+        self.open_session().await
+    }
     async fn list_schemas(&self) -> Result<Vec<Schema>, CoreError> {
         Ok(Vec::new())
     }

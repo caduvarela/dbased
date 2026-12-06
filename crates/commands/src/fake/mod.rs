@@ -3,6 +3,7 @@
 
 mod catalog;
 pub mod contract;
+mod export;
 mod rows;
 mod script;
 
@@ -41,6 +42,8 @@ pub struct FakeCore {
     connections: Vec<ConnectionSummary>,
     tabs: HashMap<TabId, TabState>,
     results: HashMap<ResultId, ResultState>,
+    // @NOTE: exports that stay running until cancelled, with the connection they belong to.
+    exports: HashMap<RequestId, ConnectionId>,
 }
 
 impl Default for FakeCore {
@@ -55,6 +58,7 @@ impl FakeCore {
             connections: catalog::initial_connections(),
             tabs: HashMap::new(),
             results: HashMap::new(),
+            exports: HashMap::new(),
         }
     }
 
@@ -118,6 +122,14 @@ impl FakeCore {
                 self.results.remove(&result);
                 Vec::new()
             }
+            Command::ExportCsv {
+                request,
+                connection,
+                sql,
+                options,
+                ..
+            } => self.export_csv(request, connection, &sql, options),
+            Command::CancelExport { request } => self.cancel_export(request),
             Command::LoadChildren {
                 request,
                 connection,
@@ -192,10 +204,10 @@ impl FakeCore {
         if self.connections.len() == before {
             return vec![unknown_connection(request)];
         }
-        vec![
-            self.connections_changed(),
-            Event::RequestCompleted { request },
-        ]
+        let mut events = self.cancel_exports_of(id);
+        events.push(self.connections_changed());
+        events.push(Event::RequestCompleted { request });
+        events
     }
 
     fn test_connection(
@@ -247,6 +259,7 @@ impl FakeCore {
             return vec![unknown_connection(request)];
         }
         let mut events = self.set_state(id, ConnectionState::Disconnected);
+        events.extend(self.cancel_exports_of(id));
         events.push(Event::RequestCompleted { request });
         events
     }

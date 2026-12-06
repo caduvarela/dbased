@@ -5,6 +5,7 @@
 mod connector;
 mod dispatcher;
 mod error_info;
+mod export;
 mod keychain;
 mod results;
 mod secrets;
@@ -13,6 +14,8 @@ mod tab;
 
 #[cfg(test)]
 mod execution_tests;
+#[cfg(test)]
+mod export_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
