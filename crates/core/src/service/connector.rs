@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dbased_commands::{ConnectionSettings, Endpoint, ServerEndpoint, ServerKind, TlsMode};
+use dbased_commands::{
+    ConnectionSettings, Endpoint, FileEndpoint, ServerEndpoint, ServerKind, TlsMode,
+};
 use secrecy::SecretString;
 
 use crate::drivers::mysql::{MysqlConfig, MysqlDriver, TlsMode as MysqlTlsMode};
 use crate::drivers::postgres::{PostgresConfig, PostgresDriver, TlsMode as PostgresTlsMode};
+use crate::drivers::sqlite::{SqliteConfig, SqliteDriver};
 use crate::{CoreError, Driver, DriverFactory};
 
 /// Builds a driver from stored settings. Injected so tests can script the database side.
@@ -29,21 +32,30 @@ impl DriverConnector for DefaultConnector {
         settings: &ConnectionSettings,
         password: Option<SecretString>,
     ) -> Result<Arc<dyn Driver>, CoreError> {
-        let server = match &settings.endpoint {
-            Endpoint::Server(server) => server,
-            // @TODO: the SQLite driver is step 3 of docs/PROJECT.md 12.13.
-            Endpoint::File(_) => return Err(CoreError::NotImplemented("the SQLite driver")),
-        };
-        // @NOTE: a server may accept an empty password (trust authentication).
-        let password = password.unwrap_or_else(|| SecretString::from(String::new()));
-        let driver = match server.kind {
-            ServerKind::Postgres => {
-                PostgresDriver::connect(postgres_config(server, password)).await?
-            }
-            ServerKind::MySql => MysqlDriver::connect(mysql_config(server, password)).await?,
+        let driver = match &settings.endpoint {
+            Endpoint::Server(server) => connect_server(server, password).await?,
+            Endpoint::File(file) => SqliteDriver::connect(sqlite_config(file)).await?,
         };
         Ok(Arc::from(driver))
     }
+}
+
+async fn connect_server(
+    server: &ServerEndpoint,
+    password: Option<SecretString>,
+) -> Result<Box<dyn Driver>, CoreError> {
+    // @NOTE: a server may accept an empty password (trust authentication).
+    let password = password.unwrap_or_else(|| SecretString::from(String::new()));
+    match server.kind {
+        ServerKind::Postgres => PostgresDriver::connect(postgres_config(server, password)).await,
+        ServerKind::MySql => MysqlDriver::connect(mysql_config(server, password)).await,
+    }
+}
+
+fn sqlite_config(file: &FileEndpoint) -> SqliteConfig {
+    let mut config = SqliteConfig::new(file.path.clone());
+    config.read_only = file.read_only;
+    config
 }
 
 fn postgres_config(server: &ServerEndpoint, password: SecretString) -> PostgresConfig {

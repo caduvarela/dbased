@@ -10,13 +10,14 @@ mod script;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use crate::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
     DatabaseError, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus,
-    MetadataNode, PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome,
-    ResultStatus, SessionState, StatementSpan, TabId, Value,
+    FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId,
+    ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, Value,
 };
 pub use rows::MAX_ROWS;
 use rows::{select_columns, select_row};
@@ -45,6 +46,8 @@ pub struct FakeCore {
     results: HashMap<ResultId, ResultState>,
     // @NOTE: exports that stay running until cancelled, with the connection they belong to.
     exports: HashMap<RequestId, ConnectionId>,
+    // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
+    created_files: HashSet<PathBuf>,
 }
 
 impl Default for FakeCore {
@@ -60,6 +63,7 @@ impl FakeCore {
             tabs: HashMap::new(),
             results: HashMap::new(),
             exports: HashMap::new(),
+            created_files: HashSet::new(),
         }
     }
 
@@ -136,7 +140,30 @@ impl FakeCore {
                 connection,
                 node,
             } => self.load_children(request, connection, node),
+            Command::CreateDatabaseFile { request, path } => {
+                self.create_database_file(request, path)
+            }
         }
+    }
+
+    fn create_database_file(&mut self, request: RequestId, path: PathBuf) -> Vec<Event> {
+        let file = FileEndpoint {
+            path,
+            read_only: false,
+        };
+        if let Err(problem) = file.check_path() {
+            return vec![failed(request, ErrorKind::Configuration, problem.message())];
+        }
+        let exists = self.created_files.contains(&file.path)
+            || self.connections.iter().any(|connection| {
+                matches!(&connection.settings.endpoint, Endpoint::File(known) if known.path == file.path)
+            });
+        if exists {
+            let message = "a file already exists at that path; it was left untouched";
+            return vec![failed(request, ErrorKind::Storage, message)];
+        }
+        self.created_files.insert(file.path);
+        vec![Event::RequestCompleted { request }]
     }
 
     fn connections_changed(&self) -> Event {

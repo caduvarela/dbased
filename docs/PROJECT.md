@@ -4544,6 +4544,8 @@ fallback paths (a wrapped or custom editor element) remain available.
   - Deleting a connection with open tabs asks, then closes those tabs.
   - "Save password" is checked by default (OS keychain, 5.1).
 - **SQLite driver (Part 12), product calls** *(new 2026-12)*:
+  *Decided 2026-12 by the product owner: OPEN-11 to OPEN-13 follow their
+  recommendations. OPEN-10 is still open.*
   - **OPEN-10, in-memory databases.** `:memory:` is private to one
     connection, so every tab and the explorer would each see a different,
     empty database that vanishes on disconnect. *Recommendation:* out of the
@@ -4570,6 +4572,8 @@ fallback paths (a wrapped or custom editor element) remain available.
     *(2026-12.)* Part 13 is written with this recommendation (13.2); the
     alternative only removes the `rowid` row of its identity table.
 - **Simple row editing (Part 13), product calls** *(new 2026-12)*:
+  *Decided 2026-12 by the product owner: OPEN-14 to OPEN-16 follow their
+  recommendations.*
   - **OPEN-14, confirming an apply.** Should Apply (`Ctrl+S`) write at
     once, or always show the preview and ask first? *Recommendation:*
     write at once, like DBeaver's Save; the preview is one action away,

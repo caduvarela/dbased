@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 use dbased_commands::{ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId};
 
@@ -19,6 +19,20 @@ pub enum SaveStatus {
     Idle,
     Saving,
     Saved(ConnectionId),
+    Failed(String),
+}
+
+/// Where the dialog's "Create new file" stands (docs/PROJECT.md 12.2).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum CreateFileStatus {
+    #[default]
+    Idle,
+    Creating {
+        request: RequestId,
+        path: PathBuf,
+    },
+    /// The dialog has not taken the new file's path yet.
+    Created(PathBuf),
     Failed(String),
 }
 
@@ -66,6 +80,7 @@ pub enum Pending {
     SilentSave,
     Delete,
     Disconnect,
+    CreateFile,
     Connect {
         connection: ConnectionId,
         resume: Option<PendingExecute>,
@@ -87,6 +102,7 @@ pub enum Outcome {
 pub struct ConnectionFlow {
     pub test: TestStatus,
     pub save: SaveStatus,
+    pub create_file: CreateFileStatus,
     pub password_prompt: Option<PasswordPrompt>,
     pending: HashMap<RequestId, Pending>,
     executes: HashMap<RequestId, PendingExecute>,
@@ -97,12 +113,41 @@ impl ConnectionFlow {
     pub fn reset_dialog(&mut self) {
         self.test = TestStatus::Idle;
         self.save = SaveStatus::Idle;
+        self.create_file = CreateFileStatus::Idle;
     }
 
     /// An edit makes the last test result stale; a test in flight is left alone.
     pub fn clear_test_result(&mut self) {
         if matches!(self.test, TestStatus::Success | TestStatus::Failed(_)) {
             self.test = TestStatus::Idle;
+        }
+    }
+
+    /// The new file's path, handed out once.
+    pub fn take_created_file(&mut self) -> Option<PathBuf> {
+        let CreateFileStatus::Created(path) = &self.create_file else {
+            return None;
+        };
+        let path = path.clone();
+        self.create_file = CreateFileStatus::Idle;
+        Some(path)
+    }
+
+    /// An edit makes an earlier failure stale.
+    pub fn clear_create_failure(&mut self) {
+        if matches!(self.create_file, CreateFileStatus::Failed(_)) {
+            self.create_file = CreateFileStatus::Idle;
+        }
+    }
+
+    /// The path being created, if `request` is the one the open dialog waits for.
+    fn creating(&self, request: RequestId) -> Option<PathBuf> {
+        match &self.create_file {
+            CreateFileStatus::Creating {
+                request: waiting,
+                path,
+            } if *waiting == request => Some(path.clone()),
+            _ => None,
         }
     }
 
@@ -135,6 +180,12 @@ impl ConnectionFlow {
                 self.test = TestStatus::Success;
                 Outcome::None
             }
+            Some(Pending::CreateFile) => {
+                if let Some(path) = self.creating(request) {
+                    self.create_file = CreateFileStatus::Created(path);
+                }
+                Outcome::None
+            }
             Some(Pending::Connect {
                 resume: Some(execute),
                 ..
@@ -153,6 +204,14 @@ impl ConnectionFlow {
             }
             Pending::Save => {
                 self.save = SaveStatus::Failed(error.message.clone());
+                Outcome::None
+            }
+            Pending::CreateFile => {
+                // @NOTE: with its dialog gone, the failure still has to reach the user.
+                if self.creating(request).is_none() {
+                    return Some(Outcome::Notice(error.message.clone()));
+                }
+                self.create_file = CreateFileStatus::Failed(error.message.clone());
                 Outcome::None
             }
             Pending::Connect { connection, resume } => {

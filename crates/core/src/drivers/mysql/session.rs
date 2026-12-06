@@ -16,7 +16,7 @@ use super::MysqlConfig;
 use super::errors::{
     database_error_info, error_means_session_lost, error_number, is_interruption, map_sqlx_error,
 };
-use super::sql::{assert_user_sql, looks_row_returning};
+use super::sql::{assert_user_sql, looks_row_returning, may_return_several_results};
 use super::transaction::{TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::{
@@ -456,6 +456,8 @@ async fn run_statement(
     let mut pending_columns: Option<Vec<ColumnMeta>> = None;
     let mut bytes_buffered = 0usize;
     let mut results_seen = 0u32;
+    // @NOTE: only the first result is streamed either way.
+    let several_results_expected = may_return_several_results(sql.as_str());
 
     {
         let mut stream = sqlx::raw_sql(assert_user_sql(sql)).fetch_many(&mut *connection);
@@ -499,12 +501,12 @@ async fn run_statement(
                     if results_seen == 1 {
                         report.first_result_rows_affected = Some(result.rows_affected());
                     } else {
-                        report.extra_statements = true;
+                        report.extra_statements = !several_results_expected;
                     }
                 }
                 Ok(Either::Right(row)) => {
                     if results_seen > 0 {
-                        report.extra_statements = true;
+                        report.extra_statements = !several_results_expected;
                         continue;
                     }
                     if cancel.reason.is_some() {

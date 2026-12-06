@@ -52,6 +52,9 @@ async fn request(link: &UiLink, command: Command, request: u64) -> Vec<Event> {
 async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
     let database = TestDatabase::create().await;
     database.create_numbers(100).await;
+    database
+        .setup(&["CREATE PROCEDURE list_numbers() SELECT n FROM nums ORDER BY n"])
+        .await;
     let directory = tempfile::tempdir().unwrap();
     let (link, core_link) = bridge(256, 1024);
     let core = Core::new(CoreDependencies {
@@ -193,6 +196,58 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
         })
     ));
     assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 101);
+
+    // A procedure that returns rows answers with more than one result.
+    let path = directory.path().join("procedure.csv");
+    let exported = request(
+        &link,
+        Command::ExportCsv {
+            request: RequestId(7),
+            connection,
+            sql: "CALL list_numbers()".into(),
+            path: path.clone(),
+            options: CsvOptions::default(),
+        },
+        7,
+    )
+    .await;
+    assert!(
+        matches!(
+            exported.last(),
+            Some(Event::ExportFinished {
+                status: ExportStatus::Completed,
+                rows_written: 100,
+                ..
+            })
+        ),
+        "{exported:?}"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 101);
+
+    let called = request(
+        &link,
+        Command::Execute {
+            request: RequestId(8),
+            tab: TAB,
+            script: "CALL list_numbers()".into(),
+            target: ExecuteTarget::All,
+        },
+        8,
+    )
+    .await;
+    assert!(
+        !called
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. })),
+        "{called:?}"
+    );
+    assert_eq!(
+        called.last(),
+        Some(&Event::ExecutionFinished {
+            request: RequestId(8),
+            status: ExecutionStatus::Completed,
+        })
+    );
 
     let disconnected = request(
         &link,

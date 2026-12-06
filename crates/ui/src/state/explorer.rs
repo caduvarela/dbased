@@ -7,6 +7,8 @@ use dbased_commands::{
 
 use super::{connections::ConnectionsModel, ids::IdAllocator};
 
+const SQLITE_MAIN_SCHEMA: &str = "main";
+
 /// Identifies one expandable node of the explorer tree.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NodeKey {
@@ -94,6 +96,8 @@ pub enum NodeKind {
     Connection {
         database: DatabaseKind,
         state: ConnectionState,
+        /// A database file opened without write access (docs/PROJECT.md 12.2).
+        read_only: bool,
     },
     Schema,
     Table,
@@ -134,6 +138,8 @@ enum LoadState {
 pub struct ExplorerModel {
     expanded: HashSet<NodeKey>,
     loads: HashMap<NodeKey, LoadState>,
+    // @NOTE: expanded on its own only once, so a schema the user collapsed stays collapsed.
+    default_schema_opened: HashSet<ConnectionId>,
 }
 
 impl ExplorerModel {
@@ -183,6 +189,41 @@ impl ExplorerModel {
             node: key.metadata_node(),
         });
         commands
+    }
+
+    /// A SQLite database has one schema worth showing, `main`, so it opens along with its
+    /// connection (docs/PROJECT.md 12.10). Called after the children of `node` arrived.
+    pub fn open_default_schema(
+        &mut self,
+        connection: ConnectionId,
+        node: &MetadataNode,
+        connections: &ConnectionsModel,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        let is_sqlite = connections
+            .get(connection)
+            .is_some_and(|summary| summary.settings.kind() == DatabaseKind::Sqlite);
+        if !is_sqlite || *node != MetadataNode::Connection {
+            return Vec::new();
+        }
+        let root = NodeKey::Connection(connection);
+        let has_main = matches!(
+            self.loads.get(&root),
+            Some(LoadState::Loaded(items)) if items.iter().any(|item| {
+                item.kind == MetadataItemKind::Schema && item.name == SQLITE_MAIN_SCHEMA
+            })
+        );
+        if !has_main || !self.default_schema_opened.insert(connection) {
+            return Vec::new();
+        }
+        let main = NodeKey::Schema {
+            connection,
+            schema: SQLITE_MAIN_SCHEMA.to_string(),
+        };
+        if self.is_expanded(&main) {
+            return Vec::new();
+        }
+        self.toggle(&main, connections, ids)
     }
 
     /// Reloads what is on screen under `connection` and drops the rest, which loads again
@@ -246,6 +287,7 @@ impl ExplorerModel {
     pub fn forget_connection(&mut self, connection: ConnectionId) {
         self.expanded.retain(|key| key.connection() != connection);
         self.loads.retain(|key, _| key.connection() != connection);
+        self.default_schema_opened.remove(&connection);
     }
 
     pub fn retain_connections(&mut self, connections: &ConnectionsModel) {
@@ -253,6 +295,8 @@ impl ExplorerModel {
             .retain(|key| connections.get(key.connection()).is_some());
         self.loads
             .retain(|key, _| connections.get(key.connection()).is_some());
+        self.default_schema_opened
+            .retain(|connection| connections.get(*connection).is_some());
     }
 
     /// The whole tree, ready to draw.
@@ -268,6 +312,7 @@ impl ExplorerModel {
                     NodeKind::Connection {
                         database: connection.settings.kind(),
                         state: connection.state,
+                        read_only: is_read_only(&connection.settings.endpoint),
                     },
                 );
                 node.detail = Some(endpoint_detail(&connection.settings.endpoint));
@@ -418,6 +463,10 @@ fn routine_node(
         expanded: false,
         children: Vec::new(),
     }
+}
+
+fn is_read_only(endpoint: &Endpoint) -> bool {
+    matches!(endpoint, Endpoint::File(file) if file.read_only)
 }
 
 /// The server address, or the file name of a SQLite database.
@@ -670,5 +719,92 @@ mod tests {
         explorer.toggle(&key, &connections(), &mut ids);
         explorer.forget_connection(ConnectionId(1));
         assert!(!explorer.is_expanded(&key));
+    }
+
+    fn sqlite_connections() -> ConnectionsModel {
+        let mut model = ConnectionsModel::default();
+        model.replace(vec![ConnectionSummary {
+            id: ConnectionId(1),
+            settings: ConnectionSettings {
+                name: "Shop".to_string(),
+                endpoint: Endpoint::File(dbased_commands::FileEndpoint {
+                    path: "/data/shop.sqlite".into(),
+                    read_only: true,
+                }),
+            },
+            password_saved: false,
+            state: ConnectionState::Connected,
+        }]);
+        model
+    }
+
+    fn load_root(
+        explorer: &mut ExplorerModel,
+        connections: &ConnectionsModel,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        let root = NodeKey::Connection(ConnectionId(1));
+        let sent = explorer.toggle(&root, connections, ids);
+        let Some(Command::LoadChildren { request, .. }) = sent.last() else {
+            panic!("expected a load: {sent:?}");
+        };
+        explorer.apply_children(
+            *request,
+            ConnectionId(1),
+            &MetadataNode::Connection,
+            vec![schema_item("main")],
+        );
+        explorer.open_default_schema(ConnectionId(1), &MetadataNode::Connection, connections, ids)
+    }
+
+    #[test]
+    fn a_sqlite_connection_opens_main_once() {
+        let mut explorer = ExplorerModel::default();
+        let mut ids = IdAllocator::default();
+        let connections = sqlite_connections();
+        let commands = load_root(&mut explorer, &connections, &mut ids);
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::LoadChildren {
+                node: MetadataNode::Schema { .. },
+                ..
+            }]
+        ));
+        let main = NodeKey::Schema {
+            connection: ConnectionId(1),
+            schema: "main".to_string(),
+        };
+        assert!(explorer.is_expanded(&main));
+
+        explorer.toggle(&main, &connections, &mut ids);
+        let again = explorer.open_default_schema(
+            ConnectionId(1),
+            &MetadataNode::Connection,
+            &connections,
+            &mut ids,
+        );
+        assert!(again.is_empty(), "a collapsed schema stays collapsed");
+        assert!(!explorer.is_expanded(&main));
+    }
+
+    #[test]
+    fn a_server_schema_called_main_stays_closed() {
+        let mut explorer = ExplorerModel::default();
+        let mut ids = IdAllocator::default();
+        assert!(load_root(&mut explorer, &connections(), &mut ids).is_empty());
+    }
+
+    #[test]
+    fn a_sqlite_connection_shows_its_file_name_and_read_only_flag() {
+        let explorer = ExplorerModel::default();
+        let nodes = explorer.nodes(&sqlite_connections());
+        assert_eq!(nodes[0].detail.as_deref(), Some("shop.sqlite"));
+        assert!(matches!(
+            nodes[0].kind,
+            NodeKind::Connection {
+                read_only: true,
+                ..
+            }
+        ));
     }
 }

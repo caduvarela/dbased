@@ -185,3 +185,52 @@ fn editing_a_sqlite_connection_keeps_its_file_and_sends_no_password() {
     assert!(matches!(form.password_update(), PasswordUpdate::Keep));
     assert!(matches!(form.password_source(), PasswordSource::None));
 }
+
+fn sqlite(path: &str) -> ConnectionForm {
+    let mut form = ConnectionForm::new();
+    form.name = "Shop".to_string();
+    form.set_kind(DatabaseKind::Sqlite);
+    form.path = path.to_string();
+    form
+}
+
+#[test]
+fn a_sqlite_form_needs_only_a_name_and_a_path() {
+    let mut form = sqlite("/data/shop.sqlite");
+    form.read_only = true;
+    let settings = form.settings().expect("valid");
+    assert_eq!(
+        settings.endpoint,
+        Endpoint::File(FileEndpoint {
+            path: "/data/shop.sqlite".into(),
+            read_only: true,
+        })
+    );
+}
+
+#[test]
+fn each_invalid_path_has_its_own_message() {
+    for (path, message) in [
+        ("", "Path is required"),
+        (":memory:", "In-memory databases are not supported"),
+        ("file:/data/a.db", "Enter a file path, not a file: URI"),
+        ("data/a.db", "Path must be absolute"),
+    ] {
+        let errors = sqlite(path).errors();
+        assert_eq!(errors.path, Some(message), "{path}");
+        assert_eq!(errors.host, None);
+        assert_eq!(errors.user, None);
+    }
+}
+
+#[test]
+fn the_port_keeps_following_the_driver_across_sqlite() {
+    let mut form = filled();
+    form.set_kind(DatabaseKind::Sqlite);
+    form.set_kind(DatabaseKind::MySql);
+    assert_eq!(form.port, "3306");
+    form.port = "6000".to_string();
+    form.set_kind(DatabaseKind::Sqlite);
+    form.set_kind(DatabaseKind::Postgres);
+    assert_eq!(form.port, "6000");
+}
