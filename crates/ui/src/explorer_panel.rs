@@ -17,7 +17,7 @@ use gpui_component::{
 
 use crate::{
     client::CommandSink,
-    state::{ExplorerNode, NodeKey, NodeKind, UiState, kind_label},
+    state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label},
 };
 
 /// What the row renderer needs to know about a tree item, by item id.
@@ -28,6 +28,7 @@ struct RowInfo {
     badge: Option<&'static str>,
     muted: bool,
     online: bool,
+    activity: NodeActivity,
 }
 
 /// What the user asked of a connection; the workspace carries it out.
@@ -297,6 +298,7 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
         badge,
         muted,
         online,
+        activity: node.activity,
     }
 }
 
@@ -365,6 +367,7 @@ impl Render for ExplorerPanel {
                     badge: None,
                     muted: true,
                     online: false,
+                    activity: NodeActivity::Idle,
                 });
                 let glyph_color = if info.online {
                     success
@@ -392,6 +395,21 @@ impl Render for ExplorerPanel {
                             .text_color(muted_foreground)
                             .child(SharedString::from(detail)),
                     );
+                }
+                match info.activity {
+                    NodeActivity::Idle => {}
+                    NodeActivity::Refreshing => {
+                        line = line.child(
+                            div()
+                                .text_xs()
+                                .text_color(muted_foreground)
+                                .child("refreshing..."),
+                        );
+                    }
+                    NodeActivity::RefreshFailed => {
+                        line = line
+                            .child(div().text_xs().text_color(warning).child("may be outdated"));
+                    }
                 }
                 if let Some(badge) = info.badge {
                     line = line.child(

@@ -3,10 +3,10 @@ use std::collections::HashMap;
 use dbased_commands::{Command, ConnectionId, Event, ExecuteTarget, RequestId, ResultId, TabId};
 
 use super::{
-    connection_flow::{ConnectionFlow, Outcome, PendingExecute},
+    connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
     connections::{ConnectionsModel, kind_label},
     error_marker::ErrorMarkers,
-    explorer::{ExplorerModel, NodeKey},
+    explorer::{ExplorerModel, LoadFailure, NodeKey},
     export::{ExportsModel, ResultOrigin},
     ids::IdAllocator,
     results::ResultModel,
@@ -222,16 +222,30 @@ impl UiState {
     }
 
     pub fn toggle_node(&mut self, key: &NodeKey) -> Vec<Command> {
-        self.explorer.toggle(key, &self.connections, &mut self.ids)
+        let commands = self.explorer.toggle(key, &self.connections, &mut self.ids);
+        // @NOTE: tracked, so a missing password opens the prompt like a Connect from the toolbar.
+        for command in &commands {
+            if let Command::Connect { request, id, .. } = command {
+                self.flow.track(
+                    *request,
+                    Pending::Connect {
+                        connection: *id,
+                        resume: Some(Resume::Expand),
+                    },
+                );
+            }
+        }
+        commands
     }
 
-    /// Reloads the explorer's metadata of a connected connection.
+    /// Reloads what the explorer shows of a connected connection, in place (docs/PROJECT.md
+    /// 4.2). Also what an invalidation from the Core does.
     pub fn refresh_metadata(&mut self, connection: ConnectionId) -> Vec<Command> {
         let state = self.connections.state_of(Some(connection));
         if state != Some(dbased_commands::ConnectionState::Connected) {
             return Vec::new();
         }
-        self.explorer.refresh(connection, &mut self.ids)
+        self.explorer.invalidate(connection, &mut self.ids)
     }
 
     // Core events.
@@ -350,6 +364,7 @@ impl UiState {
                     .finished(request, status, rows_written, bytes_written);
                 Vec::new()
             }
+            Event::MetadataInvalidated { connection } => self.refresh_metadata(connection),
             Event::Error { error } => {
                 self.notice = Some(error.message);
                 Vec::new()
@@ -379,6 +394,11 @@ impl UiState {
         if self.exports.failed(request, &error.message) {
             return;
         }
+        // @NOTE: an expansion that could not connect leaves its node closed, as the Core's
+        // `Disconnected` does, so the next expand starts over.
+        if let Some(connection) = self.flow.expanding(request) {
+            self.explorer.forget_connection(connection);
+        }
         match self.flow.failed(request, &error) {
             Some(Outcome::Notice(message)) => self.notice = Some(message),
             Some(_) => {}
@@ -395,7 +415,8 @@ impl UiState {
             {
                 model.activity = Activity::Idle;
                 let connection = model.connection;
-                self.flow.ask_password(connection, Some(execute));
+                self.flow
+                    .ask_password(connection, Some(Resume::Execute(execute)));
                 return;
             }
             model.activity = Activity::Idle;
@@ -404,10 +425,13 @@ impl UiState {
             });
             return;
         }
-        if self.explorer.apply_failure(request, &error) {
-            return;
+        match self.explorer.apply_failure(request, &error) {
+            Some(LoadFailure::RefreshFailed) => {
+                self.notice = Some(format!("Could not refresh the explorer: {}", error.message));
+            }
+            Some(_) => {}
+            None => self.notice = Some(error.message),
         }
-        self.notice = Some(error.message);
     }
 
     fn execution_started(
