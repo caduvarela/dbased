@@ -357,8 +357,22 @@ impl UiState {
                 self.browses.close(browse);
                 Vec::new()
             }
-            // @TODO: the editing UI consumes these (docs/PROJECT.md 13.9).
-            Event::ChangesPreview { .. } | Event::ChangesApplied { .. } => Vec::new(),
+            Event::ChangesPreview {
+                request,
+                browse,
+                sql,
+            } => {
+                self.changes_previewed(request, browse, sql);
+                Vec::new()
+            }
+            Event::ChangesApplied {
+                request,
+                browse,
+                outcome,
+            } => {
+                self.changes_applied(request, browse, outcome);
+                Vec::new()
+            }
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => Vec::new(),
             Event::ChildrenLoaded {
@@ -535,10 +549,13 @@ fn result_origin(tab: &TabModel, flow: &ConnectionFlow, result: ResultId) -> Opt
     })
 }
 
+mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
 mod export_intents;
 
+#[cfg(test)]
+mod browse_edit_tests;
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]

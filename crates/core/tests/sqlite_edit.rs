@@ -865,3 +865,110 @@ async fn a_view_is_read_only_and_a_missing_table_fails_the_request() {
     assert_eq!(failure_kind(&refused), ErrorKind::InvalidChange);
     rig.close().await;
 }
+
+/// The commands the browse tab's editing UI sends, in the order it sends them
+/// (docs/PROJECT.md 13.9, 13.11 step 6): a one-row `FetchRows` for the full text, a change
+/// set in the canonical order of deletes, updates and inserts, then a conflict whose change
+/// index maps back to a row.
+#[tokio::test]
+async fn the_editing_ui_flow_runs_end_to_end_on_sqlite() {
+    let database = Database::create().await;
+    let long_text = "x".repeat(1_000);
+    setup(
+        &database,
+        &[
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, tag TEXT DEFAULT 'none')",
+            &format!(
+                "INSERT INTO notes VALUES (1, 'one', 'a'), (2, '{long_text}', NULL), (3, 'three', 'c'), (4, 'four', 'd')"
+            ),
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    let opened = rig.open_ok(1, connection, "main", "notes").await;
+
+    let fetched = rig.rows(opened.info.result, 1, 1).await;
+    assert_eq!(
+        fetched,
+        vec![vec![
+            Value::Int(2),
+            Value::Text(long_text.clone()),
+            Value::Null
+        ]],
+        "a one-row fetch returns the full text, not the shortened grid text"
+    );
+
+    let set_null = RowChange::Update {
+        row: 0,
+        cells: vec![CellEdit {
+            column: 2,
+            value: EditValue::Null,
+        }],
+    };
+    let set_empty = RowChange::Update {
+        row: 2,
+        cells: vec![CellEdit {
+            column: 1,
+            value: EditValue::Text(String::new()),
+        }],
+    };
+    let new_row = RowChange::Insert {
+        cells: vec![CellEdit {
+            column: 1,
+            value: EditValue::Text("fresh".into()),
+        }],
+    };
+    let changes = identity(vec![delete(3), set_null, set_empty, new_row]);
+    let sql = rig.preview_sql(1, changes.clone()).await;
+    assert!(sql.starts_with("BEGIN;"), "{sql}");
+
+    let outcome = rig.apply_outcome(1, changes).await;
+    let ApplyOutcome::Applied { counts, rows, .. } = outcome else {
+        panic!("expected Applied, got {outcome:?}");
+    };
+    assert_eq!((counts.updated, counts.inserted, counts.deleted), (2, 1, 1));
+    let loaded = rig
+        .all_rows(opened.info.result, rows.expect("reloaded"))
+        .await;
+    assert_eq!(loaded.len(), 4);
+    assert_eq!(
+        scalar(&database, "SELECT typeof(tag) FROM notes WHERE id = 1").await,
+        "null"
+    );
+    assert_eq!(
+        scalar(&database, "SELECT length(body) FROM notes WHERE id = 3").await,
+        "0",
+        "an empty string is not NULL"
+    );
+    assert_eq!(
+        scalar(&database, "SELECT tag FROM notes WHERE body = 'fresh'").await,
+        "none",
+        "a cell left out of the insert takes its default"
+    );
+
+    setup(&database, &["DELETE FROM notes WHERE id = 3"]).await;
+    let stale = rig
+        .apply_outcome(
+            1,
+            identity(vec![
+                delete(0),
+                update(1, &[(1, "late")]),
+                update(2, &[(1, "gone")]),
+            ]),
+        )
+        .await;
+    assert_eq!(
+        stale,
+        ApplyOutcome::RolledBack {
+            change: Some(2),
+            reason: ChangeRejection::Conflict { matched: 0 }
+        },
+        "the conflict names the change, so the UI can mark its row"
+    );
+    assert_eq!(
+        scalar(&database, "SELECT count(*) FROM notes WHERE id = 1").await,
+        "1",
+        "nothing of the rolled back set was written"
+    );
+    rig.close().await;
+}

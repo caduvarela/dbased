@@ -2,19 +2,20 @@ use std::ops::Range;
 
 use dbased_commands::{BrowseId, ColumnMeta, Command, ResultId, Value};
 use gpui::{
-    App, Context, Entity, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
-    TextRun, Window, div, px,
+    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    SharedString, Styled as _, TextRun, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, h_flex,
+    input::{Textarea, TextareaState},
     table::{Column, TableDelegate, TableState},
 };
 
 use crate::{
     client::{self, CommandSink},
     state::{
-        CellLookup, FetchRequest, MEASURED_CELLS, UiState, WindowCache, fit_content_width,
-        is_numeric_type, longest_texts,
+        CellLookup, FetchRequest, MEASURED_CELLS, RowRef, UiState, WindowCache, display_edit_value,
+        fit_content_width, is_numeric_type, longest_texts,
     },
 };
 
@@ -28,6 +29,8 @@ pub struct GridDelegate {
     state: Entity<UiState>,
     /// Set for a table browse: scrolling near the end loads the next portion.
     browse: Option<BrowseId>,
+    /// The cell being edited: the grid row, the column and its text field.
+    editor: Option<(usize, usize, Entity<TextareaState>)>,
 }
 
 /// Marks a column that identifies a row in a table browse.
@@ -47,6 +50,7 @@ impl GridDelegate {
             sink,
             state,
             browse: None,
+            editor: None,
         }
     }
 
@@ -63,8 +67,48 @@ impl GridDelegate {
         self
     }
 
+    /// Loaded rows only; the new rows pinned above them are counted by the grid.
     pub fn total_rows(&self) -> u64 {
         self.cache.total_rows()
+    }
+
+    /// Shows a text field in place of one cell, or none.
+    pub fn set_editor(&mut self, editor: Option<(usize, usize, Entity<TextareaState>)>) {
+        self.editor = editor;
+    }
+
+    /// New rows pinned above the loaded ones (docs/PROJECT.md 13.4).
+    fn new_row_count(&self, cx: &App) -> usize {
+        let Some(browse) = self.browse else {
+            return 0;
+        };
+        self.state
+            .read(cx)
+            .browse(browse)
+            .map_or(0, |model| model.staging.new_row_count())
+    }
+
+    /// What a grid row is: one of the new rows, or a loaded row.
+    pub fn row_ref(&self, row_index: usize, cx: &App) -> RowRef {
+        let new_rows = self.new_row_count(cx);
+        if row_index < new_rows {
+            return RowRef::New(row_index);
+        }
+        RowRef::Loaded((row_index - new_rows) as u64)
+    }
+
+    /// The grid row that shows `row`.
+    pub fn grid_row(&self, row: RowRef, cx: &App) -> usize {
+        match row {
+            RowRef::New(index) => index,
+            RowRef::Loaded(index) => index as usize + self.new_row_count(cx),
+        }
+    }
+
+    /// Forgets the cached rows after the buffer was reloaded and asks for the visible ones.
+    pub fn reload(&mut self, total_rows: u64, cx: &mut App) {
+        let requests = self.cache.reset(total_rows);
+        self.fetch(requests, cx);
     }
 
     #[cfg(test)]
@@ -147,8 +191,9 @@ impl TableDelegate for GridDelegate {
         self.columns.len()
     }
 
-    fn rows_count(&self, _cx: &App) -> usize {
-        usize::try_from(self.cache.total_rows()).unwrap_or(usize::MAX)
+    fn rows_count(&self, cx: &App) -> usize {
+        let loaded = usize::try_from(self.cache.total_rows()).unwrap_or(usize::MAX);
+        loaded.saturating_add(self.new_row_count(cx))
     }
 
     fn column(&self, column_index: usize, _cx: &App) -> Column {
@@ -197,7 +242,10 @@ impl TableDelegate for GridDelegate {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        let range = visible_range.start as u64..visible_range.end as u64;
+        let new_rows = self.new_row_count(cx);
+        let start = visible_range.start.saturating_sub(new_rows) as u64;
+        let end = visible_range.end.saturating_sub(new_rows) as u64;
+        let range = start..end.max(start);
         let requests = self.cache.visible_changed(range);
         self.fetch(requests, cx);
     }
@@ -209,28 +257,87 @@ impl TableDelegate for GridDelegate {
         _window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        match self.cache.cell(row_index as u64, column_index) {
-            CellLookup::Ready(cell) if cell.is_null => div()
-                .italic()
-                .text_color(cx.theme().muted_foreground)
-                .child(SharedString::from(cell.text.clone())),
-            CellLookup::Ready(cell) => div().child(SharedString::from(cell.text.clone())),
-            CellLookup::Loading => div().child(
-                h_flex().h_full().items_center().child(
-                    div()
-                        .h(px(8.0))
-                        .w(px(48.0))
-                        .rounded_sm()
-                        .bg(cx.theme().skeleton),
-                ),
-            ),
+        if let Some((row, column, input)) = &self.editor
+            && *row == row_index
+            && *column == column_index
+        {
+            return div()
+                .debug_selector(|| "cell-editor".to_string())
+                .size_full()
+                .child(Textarea::new(input).appearance(false).bordered(false))
+                .into_any_element();
         }
+        let row = self.row_ref(row_index, cx);
+        let (staged, deleted, mark) =
+            match self.browse.and_then(|id| self.state.read(cx).browse(id)) {
+                Some(model) => (
+                    model
+                        .staging
+                        .value(row, column_index as u32)
+                        .map(display_edit_value),
+                    matches!(row, RowRef::Loaded(index) if model.staging.is_deleted(index)),
+                    model.staging.mark_of(row).is_some(),
+                ),
+                None => (None, false, false),
+            };
+        let theme = cx.theme();
+        let (staged_color, new_color, danger) = (theme.warning, theme.success, theme.danger);
+        let cell = match (&staged, row) {
+            (Some(shown), _) => Some((shown.text.clone(), shown.is_null)),
+            // @NOTE: a new row's cell that was never typed in is at its default.
+            (None, RowRef::New(_)) => Some(("DEFAULT".to_string(), true)),
+            (None, RowRef::Loaded(index)) => match self.cache.cell(index, column_index) {
+                CellLookup::Ready(cell) => Some((cell.text.clone(), cell.is_null)),
+                CellLookup::Loading => None,
+            },
+        };
+        let Some((text, muted)) = cell else {
+            return div()
+                .child(
+                    h_flex().h_full().items_center().child(
+                        div()
+                            .h(px(8.0))
+                            .w(px(48.0))
+                            .rounded_sm()
+                            .bg(cx.theme().skeleton),
+                    ),
+                )
+                .into_any_element();
+        };
+        let mut element = div().size_full().child(SharedString::from(text));
+        if muted {
+            element = element.italic().text_color(cx.theme().muted_foreground);
+        }
+        if deleted {
+            element = element.line_through().text_color(danger);
+        }
+        if staged.is_some() {
+            element = element.bg(staged_color.opacity(0.25));
+        } else if matches!(row, RowRef::New(_)) {
+            element = element.bg(new_color.opacity(0.15));
+        }
+        if mark {
+            element = element.border_1().border_color(danger);
+        }
+        element.into_any_element()
     }
 
-    fn cell_text(&self, row_index: usize, column_index: usize, _cx: &App) -> String {
-        match self.cache.cell(row_index as u64, column_index) {
-            CellLookup::Ready(cell) => cell.text.clone(),
-            CellLookup::Loading => String::new(),
+    fn cell_text(&self, row_index: usize, column_index: usize, cx: &App) -> String {
+        let row = self.row_ref(row_index, cx);
+        let staged = self
+            .browse
+            .and_then(|id| self.state.read(cx).browse(id))
+            .and_then(|model| model.staging.value(row, column_index as u32))
+            .map(display_edit_value);
+        if let Some(shown) = staged {
+            return shown.text;
+        }
+        match row {
+            RowRef::New(_) => "DEFAULT".to_string(),
+            RowRef::Loaded(index) => match self.cache.cell(index, column_index) {
+                CellLookup::Ready(cell) => cell.text.clone(),
+                CellLookup::Loading => String::new(),
+            },
         }
     }
 

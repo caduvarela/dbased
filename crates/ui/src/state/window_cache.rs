@@ -65,6 +65,20 @@ impl WindowCache {
         self.requests_around(visible)
     }
 
+    /// Forgets every row and sets the new count, after the buffer was reloaded: the
+    /// windows around the visible range are asked for again.
+    pub fn reset(&mut self, total_rows: u64) -> Vec<FetchRequest> {
+        self.windows.clear();
+        self.order.clear();
+        self.in_flight.clear();
+        self.total_rows = total_rows;
+        if self.visible.is_empty() {
+            return Vec::new();
+        }
+        let visible = self.visible.clone();
+        self.requests_around(visible)
+    }
+
     /// The grid scrolled: returns the windows around `range` that are missing.
     pub fn visible_changed(&mut self, range: Range<u64>) -> Vec<FetchRequest> {
         self.visible = range.clone();
@@ -309,6 +323,20 @@ mod tests {
                 .iter()
                 .all(|request| request.start >= 400)
         );
+    }
+
+    #[test]
+    fn a_reset_drops_the_rows_and_asks_for_the_visible_ones_again() {
+        let mut cache = WindowCache::default();
+        cache.set_total_rows(400);
+        cache.visible_changed(0..30);
+        cache.apply_window(0, rows(0, 200));
+        cache.apply_window(200, rows(200, 200));
+        let requests = cache.reset(250);
+        assert_eq!(cache.cell(3, 0), CellLookup::Loading);
+        assert_eq!(cache.total_rows(), 250);
+        let starts: Vec<u64> = requests.iter().map(|request| request.start).collect();
+        assert_eq!(starts, vec![0, 200]);
     }
 
     #[test]

@@ -4594,7 +4594,7 @@ Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
    *Tests (`#[gpui::test]`):* double-click on a table opens one browse tab,
    a second double-click focuses it; scrolling to the end sends one
    `BrowseMore`; the view shows its read-only reason.
-6. **UI, editing.** Cell editor, Set NULL, Default, add and delete rows,
+6. **UI, editing.** *Done (2026-12); choices in the note after 13.11.* Cell editor, Set NULL, Default, add and delete rows,
    staging and collapsing, preview dialog, apply, conflict and error
    markers, the all-columns opt-in, the close guard. *Tests:* pure
    `BrowseState` tests for every collapsing rule and the canonical change
@@ -4611,6 +4611,46 @@ Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
    table; a `BLOB` cell is read-only; a read-only connection gives a
    read-only browse; `SQLITE_BUSY` from `BEGIN IMMEDIATE` while another
    connection writes.
+
+*(2026-12, step 6.)* Choices made while building the editing UI, where 13.4 and
+13.9 left room:
+
+- **Starting an edit** (Enter, F2, double click, or typing on a selected cell)
+  fetches the row with a one-row `FetchRows`, unless the row already has staged
+  edits (their loaded values are kept). Typing starts the edit seeded with what was
+  typed; the fetched answer opens the field. A new row's cells need no fetch.
+- **The field** is a multi-line text field; `Enter` commits, `Shift+Enter` inserts a
+  line break, `Escape` cancels, and leaving the field (click elsewhere, Apply)
+  commits. `Tab` is not bound to commit: it keeps its meaning inside the field. A
+  field that was opened and left untouched changes nothing, so opening a `NULL`
+  cell and pressing `Enter` does not turn it into an empty string.
+- **Collapsing** compares the new text with the loaded value as text (booleans as
+  `true` / `false`), so a staged cell put back to its loaded text is unstaged.
+- **Binary cells** (SQLite `BLOB`) refuse an edit with a notice; binary and generated
+  columns refuse it from the column flags. `Set NULL` on a `NOT NULL` column is
+  refused in the UI with a notice; `Default` outside a new row likewise.
+- **Marks:** a rejected change marks its row (cell borders) and its message is the
+  status line; the contract carries no column for a database error, so the whole
+  row is marked, not a cell. Editing or reverting the row clears its mark; a new
+  apply clears all marks first.
+- **Row selection** for Delete, Revert and Set NULL is the grid's selected cell
+  (cell selection is on, the row header is off). Deleting a deleted row does nothing;
+  Revert row undoes it.
+- **New rows** are numbered by creation order and pinned on top; a new row's
+  grid index shifts every loaded row's, which the grid maps with the new-row count.
+- **Close guard:** Ctrl+W and the palette ask "Discard and close"; the tab's own
+  close button is hidden while changes are staged, because the dock offers no hook to
+  intercept it. Refresh asks "Discard and reload". The Apply / Discard / Cancel
+  choice of 13.4 is reduced to a discard confirmation; Apply stays one keystroke
+  away. Quitting the app is not guarded yet.
+- **Apply** (Ctrl+S, the Apply button, or the preview dialog's Apply) commits an open
+  field first, asks for no confirmation, and every edit, add, delete and discard is
+  refused while any request of the browse is in flight.
+- **Discard all** asks nothing.
+- **Preview** opens a dialog with the SQL, a Copy button, Apply and Close.
+- **After a commit** the grid drops its window cache and refetches the visible
+  range; the status line reports the counts. A reload that failed is shown in the
+  status line and the tab offers Refresh.
 
 ---
 
@@ -4698,11 +4738,12 @@ fallback paths (a wrapped or custom editor element) remain available.
   - "Save password" is checked by default (OS keychain, 5.1).
 - **SQLite driver (Part 12), product calls** *(new 2026-12)*:
   *Decided 2026-12 by the product owner: OPEN-11 to OPEN-13 follow their
-  recommendations. OPEN-10 is still open.*
+  recommendations. OPEN-10 was decided later (2026-12): out of the MVP.*
   - **OPEN-10, in-memory databases.** `:memory:` is private to one
     connection, so every tab and the explorer would each see a different,
     empty database that vanishes on disconnect. *Recommendation:* out of the
     MVP; a scratch database is a temporary file the user creates.
+    *Decided (2026-12):* out of the MVP, as recommended; revisit after the MVP.
   - **OPEN-11, creating database files.** Connect never creates a file
     (12.2). Should the dialog offer an explicit "Create new file…" (save
     prompt, then the Core creates an empty database through a new

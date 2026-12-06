@@ -22,6 +22,7 @@ use crate::{
     client::{self, CommandSink},
     command_palette::CommandPalette,
     connection_dialog::{self, ConnectionDialog},
+    discard_alert,
     editor_panel::{EditorPanel, EditorPanelEvent, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     password_dialog::{self, PasswordDialog},
@@ -241,7 +242,7 @@ impl Workspace {
                 rows,
             } = event
             {
-                self.route_rows(result, start, rows, cx);
+                self.route_rows(result, start, rows, window, cx);
                 continue;
             }
             let produced = self.state.update(cx, |state, cx| {
@@ -260,6 +261,7 @@ impl Workspace {
         result: ResultId,
         start: u64,
         rows: Vec<Vec<dbased_commands::Value>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(panel) = self.result_panel(result, cx) {
@@ -267,7 +269,7 @@ impl Workspace {
             return;
         }
         if let Some(panel) = self.browse_panel_of_result(result, cx) {
-            panel.update(cx, |panel, cx| panel.apply_window(start, rows, cx));
+            panel.update(cx, |panel, cx| panel.apply_window(start, rows, window, cx));
         }
     }
 
@@ -661,12 +663,7 @@ impl Workspace {
 
     pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(browse) = self.state.read(cx).browses.active() {
-            let commands = self.state.update(cx, |state, cx| {
-                cx.notify();
-                state.close_browse(browse)
-            });
-            self.sync_panels(window, cx);
-            self.dispatch(commands, cx);
+            self.close_browse_asking(browse, window, cx);
             return;
         }
         let Some(tab) = self.state.read(cx).tabs.active_id() else {
@@ -675,6 +672,42 @@ impl Workspace {
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
             state.close_tab(tab)
+        });
+        self.sync_panels(window, cx);
+        self.dispatch(commands, cx);
+    }
+
+    /// Closes a browse tab; with staged changes it asks before throwing them away.
+    fn close_browse_asking(
+        &mut self,
+        browse: BrowseId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = self.state.read(cx).staged_change_count(browse);
+        if pending == 0 {
+            self.close_browse_now(browse, window, cx);
+            return;
+        }
+        let workspace = cx.entity();
+        discard_alert::open(
+            "Close the table and discard the changes?",
+            pending,
+            "Discard and close",
+            move |window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.close_browse_now(browse, window, cx);
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn close_browse_now(&mut self, browse: BrowseId, window: &mut Window, cx: &mut Context<Self>) {
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.close_browse(browse)
         });
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);

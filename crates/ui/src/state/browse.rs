@@ -1,23 +1,31 @@
 use std::collections::HashSet;
 
 use dbased_commands::{
-    BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, ConnectionId, LoadedRows, RequestId, ResultId,
-    RowIdentity, TableName,
+    ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, ChangeCounts, ChangeRejection,
+    ColumnReadOnly, ConnectionId, KeyMode, LoadedRows, RequestId, ResultId, RowIdentity, TableName,
 };
 
-use super::format::format_count;
+use super::{
+    format::format_count,
+    staging::{RowRef, StagedChanges},
+};
 
 /// The one request a browse may have in flight (docs/PROJECT.md 13.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowseRequest {
     Opening(RequestId),
     LoadingMore(RequestId),
+    Previewing(RequestId),
+    Applying(RequestId),
 }
 
 impl BrowseRequest {
     pub fn id(&self) -> RequestId {
         match self {
-            BrowseRequest::Opening(request) | BrowseRequest::LoadingMore(request) => *request,
+            BrowseRequest::Opening(request)
+            | BrowseRequest::LoadingMore(request)
+            | BrowseRequest::Previewing(request)
+            | BrowseRequest::Applying(request) => *request,
         }
     }
 }
@@ -35,6 +43,18 @@ pub struct BrowseModel {
     pub request: Option<BrowseRequest>,
     /// What the last failed request said, shown in the status line.
     pub failure: Option<String>,
+    /// The edits waiting for Apply (docs/PROJECT.md 13.4).
+    pub staging: StagedChanges,
+    /// The user's opt-in to match rows by every column on a table without a key.
+    pub all_columns_key: bool,
+    /// The SQL text of the last preview, until its dialog is closed.
+    pub preview: Option<String>,
+    /// What each position of the change set in flight stands for.
+    sent: Vec<RowRef>,
+    /// What the last apply did, for the status line.
+    pub applied: Option<String>,
+    /// Counts the reloads, so the grid knows when its cached rows are stale.
+    pub reloads: u64,
 }
 
 impl BrowseModel {
@@ -52,6 +72,12 @@ impl BrowseModel {
             loaded: None,
             request: Some(BrowseRequest::Opening(request)),
             failure: None,
+            staging: StagedChanges::default(),
+            all_columns_key: false,
+            preview: None,
+            sent: Vec::new(),
+            applied: None,
+            reloads: 0,
         }
     }
 
@@ -83,22 +109,29 @@ impl BrowseModel {
         self.loaded = Some(rows);
         self.request = None;
         self.failure = None;
+        self.applied = None;
+        // @NOTE: a reload moves rows, so staged row indexes would point at other rows.
+        self.staging.discard_all();
+        self.preview = None;
+        self.sent.clear();
     }
 
     pub fn rows_loaded(&mut self, rows: LoadedRows) {
+        self.applied = None;
         self.loaded = Some(rows);
         self.request = None;
         self.failure = None;
     }
 
     pub fn failed(&mut self, message: &str) {
-        let opening = matches!(self.request, Some(BrowseRequest::Opening(_)));
+        let what = match self.request {
+            Some(BrowseRequest::Opening(_)) => "open the table",
+            Some(BrowseRequest::Previewing(_)) => "preview the changes",
+            Some(BrowseRequest::Applying(_)) => "apply the changes",
+            _ => "load more rows",
+        };
         self.request = None;
-        self.failure = Some(if opening {
-            format!("Could not open the table: {message}")
-        } else {
-            format!("Could not load more rows: {message}")
-        });
+        self.failure = Some(format!("Could not {what}: {message}"));
     }
 
     /// The Core refused because it was still serving another request of this browse. The
@@ -113,6 +146,118 @@ impl BrowseModel {
             .loaded
             .is_some_and(|loaded| loaded.end == BrowseEnd::MoreAvailable);
         more && connected && self.request.is_none()
+    }
+
+    /// Whether edits can be staged right now, whatever the connection says: the table
+    /// is not read-only and rows can be told apart (docs/PROJECT.md 13.2).
+    pub fn can_edit(&self) -> bool {
+        let Some(info) = &self.info else {
+            return false;
+        };
+        if info.read_only.is_some() {
+            return false;
+        }
+        info.identity != RowIdentity::None || self.all_columns_key
+    }
+
+    /// A table without a row key that the user may still opt in to edit.
+    pub fn offers_all_columns_key(&self) -> bool {
+        let Some(info) = &self.info else {
+            return false;
+        };
+        info.read_only.is_none() && info.identity == RowIdentity::None && !self.all_columns_key
+    }
+
+    pub fn key_mode(&self) -> KeyMode {
+        if self.all_columns_key {
+            KeyMode::AllColumns
+        } else {
+            KeyMode::Identity
+        }
+    }
+
+    /// Why one column cannot be edited, when it cannot (docs/PROJECT.md 13.3).
+    pub fn column_read_only_reason(&self, column: u32) -> Option<&'static str> {
+        let column = self.info.as_ref()?.columns.get(column as usize)?;
+        Some(match column.read_only? {
+            ColumnReadOnly::Generated => "This column is generated and cannot be edited.",
+            ColumnReadOnly::IdentityAlways => {
+                "This column is always generated by the database and cannot be edited."
+            }
+            ColumnReadOnly::Binary => "Binary columns cannot be edited yet.",
+            ColumnReadOnly::Unsupported => "This column type cannot be edited.",
+        })
+    }
+
+    pub fn column_nullable(&self, column: u32) -> Option<bool> {
+        self.info
+            .as_ref()?
+            .columns
+            .get(column as usize)?
+            .meta
+            .nullable
+    }
+
+    /// The change set of the staged edits, remembering what each position stands for so a
+    /// rejection can be put on its row.
+    pub fn take_change_set(
+        &mut self,
+        request: RequestId,
+        apply: bool,
+    ) -> dbased_commands::ChangeSet {
+        let (changes, sent) = self.staging.change_set(self.key_mode());
+        self.sent = sent;
+        self.preview = None;
+        self.request = Some(if apply {
+            BrowseRequest::Applying(request)
+        } else {
+            BrowseRequest::Previewing(request)
+        });
+        changes
+    }
+
+    pub fn previewed(&mut self, sql: String) {
+        self.request = None;
+        self.failure = None;
+        self.preview = Some(sql);
+    }
+
+    /// The outcome of an apply (docs/PROJECT.md 13.6). A commit empties the staging; a
+    /// rollback keeps it and marks the row that stopped it.
+    pub fn applied(&mut self, outcome: ApplyOutcome) {
+        self.request = None;
+        match outcome {
+            ApplyOutcome::Applied {
+                counts,
+                rows,
+                reload_error,
+            } => {
+                self.staging.discard_all();
+                self.sent.clear();
+                self.failure = reload_error.map(|error| {
+                    format!(
+                        "The changes were applied, but reloading the table failed: {}. Refresh to see them.",
+                        error.message
+                    )
+                });
+                if let Some(rows) = rows {
+                    self.loaded = Some(rows);
+                    self.reloads += 1;
+                }
+                self.applied = Some(applied_summary(counts));
+            }
+            ApplyOutcome::RolledBack { change, reason } => {
+                let message = rejection_message(&reason);
+                self.failure = Some(match change {
+                    Some(_) => format!("Nothing was applied. {message}"),
+                    None => format!("Nothing was applied: the commit failed. {message}"),
+                });
+                let row = change.and_then(|position| self.sent.get(position as usize).copied());
+                if let Some(row) = row {
+                    self.staging.mark(row, message);
+                }
+            }
+        }
     }
 
     /// Indexes of the columns that identify a row, for the header marks.
@@ -161,12 +306,20 @@ impl BrowseModel {
         if let Some(failure) = &self.failure {
             return failure.clone();
         }
+        if let Some(applied) = &self.applied {
+            return applied.clone();
+        }
         let Some(loaded) = self.loaded else {
             return "Opening...".to_string();
         };
         let rows = format_count(loaded.count);
-        if matches!(self.request, Some(BrowseRequest::LoadingMore(_))) {
-            return format!("{rows} rows loaded, loading more...");
+        match self.request {
+            Some(BrowseRequest::LoadingMore(_)) => {
+                return format!("{rows} rows loaded, loading more...");
+            }
+            Some(BrowseRequest::Applying(_)) => return "Applying the changes...".to_string(),
+            Some(BrowseRequest::Previewing(_)) => return "Preparing the preview...".to_string(),
+            _ => {}
         }
         match loaded.end {
             BrowseEnd::MoreAvailable => format!("{rows} rows loaded, scroll for more"),
@@ -175,6 +328,28 @@ impl BrowseModel {
                 format!("{rows} rows (limit reached: refine the query or export instead)")
             }
         }
+    }
+}
+
+fn applied_summary(counts: ChangeCounts) -> String {
+    format!(
+        "Applied: {} updated, {} inserted, {} deleted.",
+        counts.updated, counts.inserted, counts.deleted
+    )
+}
+
+fn rejection_message(reason: &ChangeRejection) -> String {
+    match reason {
+        ChangeRejection::Conflict { matched: 0 } => {
+            "The row was deleted or changed since it was loaded.".to_string()
+        }
+        ChangeRejection::Conflict { matched } => {
+            format!("{matched} rows match; this row cannot be told apart from others.")
+        }
+        ChangeRejection::Database(error) => match &error.hint {
+            Some(hint) => format!("{} Hint: {hint}", error.message),
+            None => error.message.clone(),
+        },
     }
 }
 

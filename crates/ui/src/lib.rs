@@ -5,6 +5,7 @@ mod browse_panel;
 mod client;
 mod command_palette;
 mod connection_dialog;
+mod discard_alert;
 mod editor_panel;
 mod explorer_panel;
 mod export_dialog;
@@ -16,6 +17,8 @@ mod state;
 mod unencrypted_alert;
 mod workspace;
 
+#[cfg(test)]
+mod browse_edit_tests;
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
