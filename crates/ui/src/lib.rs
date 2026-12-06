@@ -14,6 +14,8 @@ mod workspace;
 #[cfg(test)]
 mod connection_tests;
 #[cfg(test)]
+mod error_underline_tests;
+#[cfg(test)]
 mod tests;
 
 use dbased_commands::UiLink;

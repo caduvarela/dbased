@@ -3,6 +3,7 @@
 mod connection_flow;
 mod connection_form;
 mod connections;
+mod error_marker;
 mod explorer;
 mod format;
 mod ids;

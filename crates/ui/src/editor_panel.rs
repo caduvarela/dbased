@@ -1,7 +1,8 @@
 use dbased_commands::{ConnectionId, ExecuteTarget, TabId};
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -17,6 +18,8 @@ use crate::{
     client::CommandSink,
     state::{TabStatus, UiState},
 };
+
+mod error_underline;
 
 /// What the user asked of a tab's editor that the workspace must act on.
 pub enum EditorPanelEvent {
@@ -38,6 +41,9 @@ pub struct EditorPanel {
     state: Entity<UiState>,
     sink: CommandSink,
     editor: Entity<EditorState>,
+    /// Serial of the error marker last applied to the editor.
+    shown_error: Option<u64>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EditorPanel {
@@ -53,11 +59,17 @@ impl EditorPanel {
                 .language("sql")
                 .line_number(true)
         });
+        let observe_state = cx.observe(&state, |panel, _, cx| panel.sync_error_underline(cx));
+        let observe_edits = cx.subscribe(&editor, |panel, _, event, cx| {
+            panel.on_editor_event(event, cx);
+        });
         Self {
             tab,
             state,
             sink,
             editor,
+            shown_error: None,
+            _subscriptions: [observe_state, observe_edits],
         }
     }
 
