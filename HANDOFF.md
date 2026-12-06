@@ -6,15 +6,15 @@ Updated 2026-12-05. Read `docs/PROJECT.md` first (Part A constitution, Part B de
 
 Stacked PRs open on GitHub (HANDOFF-free copies of old history): #1 scaffold + docs, #2 Postgres driver, #3 `dbased-sql`.
 
-`feat/app-wiring` is the integration branch and holds everything up to SQLite 12.13 steps 1-4, the CSV export (Core and UI), MySQL, routines, command palette and the row-editing design (Part 13). Result caps and gone consumers no longer cancel statements that may write (3.2.4). Verified clean at `8b5167d`: fmt, clippy, 465 workspace tests, 310 integration tests twice.
+`feat/app-wiring` is the integration branch and holds everything: SQLite as a target (12.13 steps 1-6, manual run pending), MySQL, Postgres, CSV export (Core and UI), routines, command palette, row-editing design (Part 13) and its step 1 (contract and FakeCore), metadata requests waiting while a connection opens. Verified clean at `d4c5e07`: fmt, clippy, 512 workspace tests, 328 integration tests twice.
 
 ## Next steps
-1. SQLite 12.13 steps 5 (wiring, export) and 6 (UI), including the explicit "create database file" action (OPEN-11).
-2. Row editing per Part 13, seven steps, starting with contract and FakeCore.
-3. MySQL `CALL` returning rows sets `extra_statements_discarded` (false splitter error; export of a `CALL` fails).
-4. Unify the UI read-only heuristic with `dbased_sql::is_clearly_read_only` (they differ on `EXECUTE`).
-5. Global search, layout and theme persistence.
-6. Manual end-to-end run by a human; nothing has been checked on screen.
+1. Manual end-to-end run by a human (nothing has been checked on screen), including SQLite on a real file.
+2. Row editing, Part 13 step 2 onward (the real Core still answers browse and edit commands as not implemented). Settle before step 3: an `Update` with no cells or a repeated column is currently accepted.
+3. The `Connect` sent by expanding an explorer node is not tracked by `ConnectionFlow`: `PasswordRequired` only shows a notice, no password prompt.
+4. Unify the UI read-only heuristic with `dbased_sql::is_clearly_read_only`.
+5. Warn when a MySQL `CALL` returns more result sets than shown.
+6. Global search, layout and theme persistence.
 7. Next round of PRs (only when asked). PR branches must exclude `HANDOFF.md`.
 
 ## Open questions (user)
