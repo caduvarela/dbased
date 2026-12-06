@@ -198,6 +198,7 @@ impl BasePanel for EditorPanel {
         let tab = self.tab;
         self.state.update(cx, |state, cx| {
             state.tabs.set_active(tab);
+            state.browses.clear_active();
             cx.notify();
         });
         self.focus(window, cx);

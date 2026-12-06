@@ -1,9 +1,10 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind};
+use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, TableName};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    Action as _, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -16,6 +17,7 @@ use gpui_component::{
 };
 
 use crate::{
+    actions::{EXPLORER_CONTEXT, OpenSelectedTable},
     client::CommandSink,
     state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label},
 };
@@ -119,6 +121,24 @@ impl ExplorerPanel {
     pub fn selected_connection(&self, cx: &App) -> Option<ConnectionId> {
         let item = self.tree.read(cx).selected_item()?;
         self.owners.get(&item.id).copied()
+    }
+
+    /// The table or view the selected row stands for.
+    pub fn selected_table(&self, cx: &App) -> Option<(ConnectionId, TableName)> {
+        let item = self.tree.read(cx).selected_item()?;
+        let NodeKey::Table {
+            connection,
+            schema,
+            name,
+        } = self.keys.get(&item.id)?
+        else {
+            return None;
+        };
+        let table = TableName {
+            schema: schema.clone(),
+            name: name.clone(),
+        };
+        Some((*connection, table))
     }
 
     fn emit_for_selection(
@@ -423,8 +443,20 @@ impl Render for ExplorerPanel {
                             .child(badge),
                     );
                 }
+                let line = div()
+                    .debug_selector(move || format!("explorer-row-{index}"))
+                    .child(line);
                 ListItem::new(index)
                     .selected(selected)
+                    .on_click(|event, window, cx| {
+                        if event.click_count() != 2 {
+                            return;
+                        }
+                        // @NOTE: deferred so the tree selects the row first.
+                        window.defer(cx, |window, cx| {
+                            window.dispatch_action(OpenSelectedTable.boxed_clone(), cx);
+                        });
+                    })
                     .pl(px(8.0 + 14.0 * entry.depth() as f32))
                     .py_0p5()
                     .child(line)
@@ -434,6 +466,7 @@ impl Render for ExplorerPanel {
         let toolbar = self.render_toolbar(cx);
         v_flex()
             .size_full()
+            .key_context(EXPLORER_CONTEXT)
             .bg(cx.theme().sidebar)
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(body))

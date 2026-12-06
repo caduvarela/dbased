@@ -4515,7 +4515,7 @@ Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
    the pool; setting a value to itself counts 1 on MySQL; a too-long
    `varchar(10)` value fails on Postgres; type matrix: editing each
    editable type to its own text leaves the stored value unchanged.
-5. **UI, read-only browse.** Explorer entry, browse panel, grid, load more,
+5. **UI, read-only browse.** *Done (2026-12).* Explorer entry, browse panel, grid, load more,
    read-only banners, Refresh, against FakeCore. Can start after step 1.
    *Tests (`#[gpui::test]`):* double-click on a table opens one browse tab,
    a second double-click focuses it; scrolling to the end sends one

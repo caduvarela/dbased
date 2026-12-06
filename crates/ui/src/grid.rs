@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use dbased_commands::{ColumnMeta, Command, ResultId, Value};
+use dbased_commands::{BrowseId, ColumnMeta, Command, ResultId, Value};
 use gpui::{
     App, Context, Entity, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
     TextRun, Window, div, px,
@@ -11,7 +11,7 @@ use gpui_component::{
 };
 
 use crate::{
-    client::CommandSink,
+    client::{self, CommandSink},
     state::{
         CellLookup, FetchRequest, MEASURED_CELLS, UiState, WindowCache, fit_content_width,
         is_numeric_type, longest_texts,
@@ -26,7 +26,12 @@ pub struct GridDelegate {
     cache: WindowCache,
     sink: CommandSink,
     state: Entity<UiState>,
+    /// Set for a table browse: scrolling near the end loads the next portion.
+    browse: Option<BrowseId>,
 }
+
+/// Marks a column that identifies a row in a table browse.
+const KEY_MARK: &str = "◆ ";
 
 impl GridDelegate {
     pub fn new(
@@ -41,7 +46,21 @@ impl GridDelegate {
             cache: WindowCache::default(),
             sink,
             state,
+            browse: None,
         }
+    }
+
+    /// Turns the grid into the one of a browse (docs/PROJECT.md 13.1): `key_columns` get a
+    /// mark in their header and the end of the loaded rows asks for more.
+    pub fn with_browse(mut self, browse: BrowseId, key_columns: &[u32]) -> Self {
+        self.browse = Some(browse);
+        for index in key_columns {
+            let Some(column) = self.columns.get_mut(*index as usize) else {
+                continue;
+            };
+            column.name = format!("{KEY_MARK}{}", column.name).into();
+        }
+        self
     }
 
     pub fn total_rows(&self) -> u64 {
@@ -152,6 +171,24 @@ impl TableDelegate for GridDelegate {
             .into_iter()
             .map(|text| self.text_width(text, window, cx));
         Some(px(fit_content_width(header_width, cell_widths)))
+    }
+
+    fn has_more(&self, cx: &App) -> bool {
+        let Some(browse) = self.browse else {
+            return false;
+        };
+        self.state.read(cx).browse_wants_more(browse)
+    }
+
+    fn load_more(&mut self, _window: &mut Window, cx: &mut Context<TableState<Self>>) {
+        let Some(browse) = self.browse else {
+            return;
+        };
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.load_more_browse(browse)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 
     fn visible_rows_changed(

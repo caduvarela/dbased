@@ -17,7 +17,6 @@ mod tabs;
 mod ui_state;
 mod window_cache;
 
-pub use browse::BrowseModel;
 pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
 pub use connection_flow::{CreateFileStatus, SaveStatus, TestStatus};
 pub use connection_form::{ConnectionForm, FormErrors, tls_label, tls_warning};

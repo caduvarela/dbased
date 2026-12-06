@@ -1,6 +1,7 @@
 //! The only crate allowed to use GPUI. Talks to the core exclusively via `dbased-commands`.
 
 mod actions;
+mod browse_panel;
 mod client;
 mod command_palette;
 mod connection_dialog;
@@ -14,6 +15,8 @@ mod results_panel;
 mod state;
 mod workspace;
 
+#[cfg(test)]
+mod browse_tests;
 #[cfg(test)]
 mod connection_tests;
 #[cfg(test)]

@@ -19,6 +19,7 @@ actions!(
         ConnectSelected,
         DisconnectSelected,
         RefreshMetadata,
+        OpenSelectedTable,
         ToggleTheme,
         FocusExplorer,
         FocusEditor,
@@ -26,6 +27,8 @@ actions!(
     ]
 );
 
+/// Key context of the explorer panel.
+pub const EXPLORER_CONTEXT: &str = "Explorer";
 /// Key context of the workspace root.
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Added to the workspace context while the active tab runs, so Esc cancels only then.
