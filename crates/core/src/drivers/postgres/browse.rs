@@ -1,0 +1,377 @@
+//! Describing, paging and editing a table on the pool (docs/PROJECT.md Part 13).
+
+use dbased_commands::{BrowseReadOnly, ChangeCounts, ChangeRejection, ColumnReadOnly, Value};
+use sqlx::postgres::{PgPool, PgRow};
+use sqlx::{Connection as _, Postgres, Row as _};
+
+use super::dialect::DIALECT;
+use super::errors::{database_error_info, map_sqlx_error};
+use super::values::value_from_browse_text;
+use crate::browse::{
+    ApplyReport, BrowsePage, BrowseRow, ChangeKind, EditPlan, LOCK_TIMEOUT_HINT, PageCursor,
+    ShapeColumn, TableKind, TableShape, choose_identity, finish_page, page_template,
+};
+use crate::drivers::binding::query_builder;
+use crate::service::database_error;
+use crate::{CoreError, DatabaseErrorInfo, TableRef};
+
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+const UNDEFINED_TABLE: &str = "42P01";
+/// Longest chain of domains over domains that is followed.
+const DOMAIN_DEPTH: usize = 16;
+
+type ColumnRecord = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    bool,
+    bool,
+    String,
+    String,
+);
+
+pub(super) async fn describe_table(
+    pool: &PgPool,
+    table: &TableRef,
+) -> Result<TableShape, CoreError> {
+    let relation = sqlx::query_as::<_, (i64, String)>(
+        "SELECT c.oid::int8, c.relkind::text FROM pg_class c \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p', 'v', 'm', 'f')",
+    )
+    .bind(&table.schema)
+    .bind(&table.name)
+    .fetch_optional(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    let Some((oid, relkind)) = relation else {
+        return Err(missing_table(table));
+    };
+    let kind = match relkind.as_str() {
+        "v" | "m" => TableKind::View,
+        "f" => TableKind::ForeignTable,
+        _ => TableKind::Table,
+    };
+    let records = sqlx::query_as::<_, ColumnRecord>(
+        "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), format_type(a.atttypid, NULL), \
+                t.typname::text, t.typtype::text, t.typbasetype::int8, \
+                NOT a.attnotnull, a.atthasdef OR a.attidentity <> '', \
+                a.attgenerated::text, a.attidentity::text \
+         FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid \
+         WHERE a.attrelid = ($1::int8)::oid AND a.attnum > 0 AND NOT a.attisdropped \
+         ORDER BY a.attnum",
+    )
+    .bind(oid)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    let mut columns = Vec::with_capacity(records.len());
+    for record in records {
+        columns.push(shape_column(pool, record).await?);
+    }
+    let identity = match kind {
+        TableKind::Table => {
+            let (primary, unique) = identity_candidates(pool, oid, &columns).await?;
+            choose_identity(primary, unique, &columns)
+        }
+        _ => crate::browse::ShapeIdentity::None,
+    };
+    let read_only = match kind {
+        TableKind::Table => None,
+        TableKind::View | TableKind::VirtualTable => Some(BrowseReadOnly::View),
+        TableKind::ForeignTable => Some(BrowseReadOnly::ForeignTable),
+    };
+    Ok(TableShape {
+        table: table.clone(),
+        kind,
+        columns,
+        identity,
+        read_only,
+    })
+}
+
+fn missing_table(table: &TableRef) -> CoreError {
+    CoreError::Database(DatabaseErrorInfo {
+        sqlstate: UNDEFINED_TABLE.to_owned(),
+        message: format!(
+            "the table \"{}\".\"{}\" does not exist",
+            table.schema, table.name
+        ),
+        detail: None,
+        hint: None,
+        position: None,
+    })
+}
+
+async fn shape_column(pool: &PgPool, record: ColumnRecord) -> Result<ShapeColumn, CoreError> {
+    let (
+        name,
+        declared_type,
+        assign_type,
+        type_name,
+        type_kind,
+        base,
+        nullable,
+        has_default,
+        generated,
+        identity,
+    ) = record;
+    let decode_type = if type_kind == "d" {
+        base_type_name(pool, base).await?
+    } else {
+        type_name
+    };
+    let read_only = if generated == "s" {
+        Some(ColumnReadOnly::Generated)
+    } else if identity == "a" {
+        Some(ColumnReadOnly::IdentityAlways)
+    } else if decode_type == "bytea" {
+        Some(ColumnReadOnly::Binary)
+    } else {
+        None
+    };
+    Ok(ShapeColumn {
+        name,
+        declared_type,
+        nullable,
+        has_default,
+        read_only,
+        decode_type,
+        assign_type: Some(cast_target(assign_type)),
+    })
+}
+
+/// `format_type` without a modifier names `character` and `bit`, which a `CAST` reads as
+/// `character(1)` and `bit(1)` and silently truncates to one character. The bare forms below
+/// keep the whole text, and the column's own length still applies on assignment (13.3).
+fn cast_target(formatted: String) -> String {
+    match formatted.as_str() {
+        "character" => "bpchar".to_owned(),
+        "character[]" => "bpchar[]".to_owned(),
+        "bit" => "bit varying".to_owned(),
+        "bit[]" => "bit varying[]".to_owned(),
+        _ => formatted,
+    }
+}
+
+/// Follows a domain to the type it is built on.
+async fn base_type_name(pool: &PgPool, mut oid: i64) -> Result<String, CoreError> {
+    let mut name = String::new();
+    for _ in 0..DOMAIN_DEPTH {
+        let (found, kind, base) = sqlx::query_as::<_, (String, String, i64)>(
+            "SELECT typname::text, typtype::text, typbasetype::int8 FROM pg_type \
+             WHERE oid = ($1::int8)::oid",
+        )
+        .bind(oid)
+        .fetch_one(pool)
+        .await
+        .map_err(map_sqlx_error)?;
+        name = found;
+        if kind != "d" {
+            break;
+        }
+        oid = base;
+    }
+    Ok(name)
+}
+
+/// The primary key and the usable unique indexes, as indexes into `columns` (13.2). Partial and
+/// expression indexes and indexes not yet valid are left out by the query.
+async fn identity_candidates(
+    pool: &PgPool,
+    oid: i64,
+    columns: &[ShapeColumn],
+) -> Result<(Option<Vec<u32>>, Vec<(String, Vec<u32>)>), CoreError> {
+    let attnums = sqlx::query_scalar::<_, i32>(
+        "SELECT a.attnum::int4 FROM pg_attribute a \
+         WHERE a.attrelid = ($1::int8)::oid AND a.attnum > 0 AND NOT a.attisdropped \
+         ORDER BY a.attnum",
+    )
+    .bind(oid)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    let indexes = sqlx::query_as::<_, (String, bool, Vec<i32>)>(
+        "SELECT ic.relname::text, i.indisprimary, \
+                ARRAY(SELECT k::int4 FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS u(k, position) \
+                      WHERE u.position <= i.indnkeyatts ORDER BY u.position) \
+         FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid \
+         WHERE i.indrelid = ($1::int8)::oid AND i.indisunique \
+           AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indisvalid AND i.indisready",
+    )
+    .bind(oid)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    let position_of = |attnum: i32| {
+        attnums
+            .iter()
+            .position(|found| *found == attnum)
+            .and_then(|position| u32::try_from(position).ok())
+    };
+    let mut primary = None;
+    let mut unique = Vec::new();
+    for (name, is_primary, keys) in indexes {
+        let positions: Option<Vec<u32>> = keys.into_iter().map(position_of).collect();
+        let Some(positions) = positions else {
+            continue;
+        };
+        if positions
+            .iter()
+            .any(|position| columns.get(*position as usize).is_none())
+        {
+            continue;
+        }
+        if is_primary {
+            primary = Some(positions);
+        } else {
+            unique.push((name, positions));
+        }
+    }
+    Ok((primary, unique))
+}
+
+pub(super) async fn fetch_page(
+    pool: &PgPool,
+    shape: &TableShape,
+    cursor: &PageCursor,
+    limit: u64,
+) -> Result<BrowsePage, CoreError> {
+    let template = page_template(&DIALECT, shape, cursor, limit);
+    let mut builder = query_builder::<Postgres>(&template);
+    let rows = builder
+        .build()
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_error)?;
+    let mut decoded = Vec::with_capacity(rows.len());
+    for row in &rows {
+        decoded.push(BrowseRow {
+            values: decode_row(shape, row)?,
+            rowid: None,
+        });
+    }
+    Ok(finish_page(shape, cursor, decoded, limit))
+}
+
+/// Every cell has the `Value` an ad-hoc `SELECT *` gives it: casts to text decode with the same
+/// text decoder, keyed by the catalog type (docs/PROJECT.md 13.1).
+fn decode_row(shape: &TableShape, row: &PgRow) -> Result<Vec<Value>, CoreError> {
+    let mut values = Vec::with_capacity(shape.columns.len());
+    for (index, column) in shape.columns.iter().enumerate() {
+        values.push(decode_cell(row, index, column)?);
+    }
+    Ok(values)
+}
+
+fn decode_cell(row: &PgRow, index: usize, column: &ShapeColumn) -> Result<Value, CoreError> {
+    let unreadable =
+        |error: sqlx::Error| CoreError::Protocol(format!("cannot read column {index}: {error}"));
+    if column.decode_type == "bytea" {
+        let bytes = row
+            .try_get_unchecked::<Option<Vec<u8>>, _>(index)
+            .map_err(unreadable)?;
+        return Ok(bytes.map_or(Value::Null, Value::Bytes));
+    }
+    let text = match row.try_get_unchecked::<Option<String>, _>(index) {
+        Ok(text) => text,
+        Err(_) => {
+            // @NOTE: server text that is not valid UTF-8 must still render.
+            let bytes = row
+                .try_get_unchecked::<Option<&[u8]>, _>(index)
+                .map_err(unreadable)?;
+            bytes.map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        }
+    };
+    Ok(match text {
+        None => Value::Null,
+        Some(text) => value_from_browse_text(&column.decode_type, text),
+    })
+}
+
+/// Runs the plan in one transaction on one pool connection (13.6).
+pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyReport, CoreError> {
+    let mut connection = pool.acquire().await.map_err(map_sqlx_error)?;
+    sqlx::raw_sql("BEGIN")
+        .execute(&mut *connection)
+        .await
+        .map_err(map_sqlx_error)?;
+    let lock_limit = sqlx::raw_sql("SET LOCAL lock_timeout = '5s'")
+        .execute(&mut *connection)
+        .await;
+    if let Err(error) = lock_limit {
+        rollback(connection).await;
+        return Err(map_sqlx_error(error));
+    }
+    let mut counts = ChangeCounts::default();
+    for statement in &plan.statements {
+        let mut builder = query_builder::<Postgres>(&statement.template);
+        let executed = builder.build().execute(&mut *connection).await;
+        let affected = match executed {
+            Ok(done) => done.rows_affected(),
+            Err(sqlx::Error::Database(error)) => {
+                let reason = ChangeRejection::Database(database_error(&with_hint(
+                    database_error_info(error.as_ref()),
+                )));
+                rollback(connection).await;
+                return Ok(ApplyReport::RolledBack {
+                    change: Some(statement.change),
+                    reason,
+                });
+            }
+            Err(error) => {
+                connection.detach().close_hard().await.ok();
+                return Err(map_sqlx_error(error));
+            }
+        };
+        if affected != 1 {
+            rollback(connection).await;
+            return Ok(ApplyReport::RolledBack {
+                change: Some(statement.change),
+                reason: ChangeRejection::Conflict { matched: affected },
+            });
+        }
+        match statement.kind {
+            ChangeKind::Delete => counts.deleted += 1,
+            ChangeKind::Update => counts.updated += 1,
+            ChangeKind::Insert => counts.inserted += 1,
+        }
+    }
+    match sqlx::raw_sql("COMMIT").execute(&mut *connection).await {
+        Ok(_) => Ok(ApplyReport::Committed(counts)),
+        Err(sqlx::Error::Database(error)) => {
+            let reason =
+                ChangeRejection::Database(database_error(&database_error_info(error.as_ref())));
+            rollback(connection).await;
+            Ok(ApplyReport::RolledBack {
+                change: None,
+                reason,
+            })
+        }
+        Err(error) => {
+            connection.detach().close_hard().await.ok();
+            Err(map_sqlx_error(error))
+        }
+    }
+}
+
+fn with_hint(mut info: DatabaseErrorInfo) -> DatabaseErrorInfo {
+    if info.sqlstate == LOCK_NOT_AVAILABLE && info.hint.is_none() {
+        info.hint = Some(LOCK_TIMEOUT_HINT.to_owned());
+    }
+    info
+}
+
+/// A connection that cannot roll back is closed instead of returned to the pool.
+async fn rollback(mut connection: sqlx::pool::PoolConnection<Postgres>) {
+    if sqlx::raw_sql("ROLLBACK")
+        .execute(&mut *connection)
+        .await
+        .is_err()
+    {
+        connection.detach().close_hard().await.ok();
+    }
+}

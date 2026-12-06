@@ -1,8 +1,11 @@
+mod browse;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_channel::{Receiver, Sender};
+use dbased_commands::BrowseId;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
     Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, MetadataItem, MetadataItemKind,
@@ -13,6 +16,7 @@ use tokio::sync::oneshot;
 use tokio::task::{Id as TaskId, JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
 
+use self::browse::{BrowseCompletion, BrowseEntry, PendingOpen};
 use super::error_info::error_info;
 use super::export::{ExportJob, run_export};
 use super::results::ResultStore;
@@ -63,6 +67,12 @@ enum TaskRole {
         generation: u64,
         running: RunningSlot,
     },
+    /// Emits no event itself: the dispatcher answers from the completion.
+    Browse {
+        request: RequestId,
+        browse: BrowseId,
+        generation: u64,
+    },
 }
 
 /// What a spawned task hands back to the dispatcher. Tasks that only emit their own terminal
@@ -80,6 +90,7 @@ enum Completion {
     ExportEnded {
         request: RequestId,
     },
+    Browse(BrowseCompletion),
     Done,
 }
 
@@ -102,6 +113,8 @@ pub(super) struct Dispatcher {
     tabs: HashMap<TabId, TabHandle>,
     exports: HashMap<RequestId, ExportEntry>,
     results: ResultStore,
+    browses: HashMap<BrowseId, BrowseEntry>,
+    opening: HashMap<BrowseId, PendingOpen>,
     // @NOTE: set when the config file could not be read, so a save never overwrites it blindly.
     storage_blocked: Option<String>,
     tasks: JoinSet<Completion>,
@@ -121,6 +134,8 @@ impl Dispatcher {
             tabs: HashMap::new(),
             exports: HashMap::new(),
             results: ResultStore::default(),
+            browses: HashMap::new(),
+            opening: HashMap::new(),
             storage_blocked: None,
             tasks: JoinSet::new(),
             roles: HashMap::new(),
@@ -233,16 +248,24 @@ impl Dispatcher {
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database(request, path);
             }
-            // @TODO: table browse and row editing (docs/PROJECT.md 13.11, steps 2 to 4).
-            Command::OpenBrowse { request, .. }
-            | Command::BrowseMore { request, .. }
-            | Command::PreviewChanges { request, .. }
-            | Command::ApplyChanges { request, .. } => {
-                let error = CoreError::NotImplemented("table browse and row editing");
-                self.fail(request, &error).await;
-            }
-            // @NOTE: no browse can exist yet, and closing an unknown one is a no-op.
-            Command::CloseBrowse { .. } => {}
+            Command::OpenBrowse {
+                request,
+                browse,
+                connection,
+                table,
+            } => self.open_browse(request, browse, connection, table).await,
+            Command::BrowseMore { request, browse } => self.browse_more(request, browse).await,
+            Command::CloseBrowse { browse } => self.close_browse(browse),
+            Command::PreviewChanges {
+                request,
+                browse,
+                changes,
+            } => self.preview_changes(request, browse, changes).await,
+            Command::ApplyChanges {
+                request,
+                browse,
+                changes,
+            } => self.apply_changes(request, browse, changes).await,
         }
     }
 
@@ -455,6 +478,8 @@ impl Dispatcher {
             .await;
         let mut closing_tabs = self.cancel_exports_of(id);
         closing_tabs.extend(self.close_tabs_of(id));
+        closing_tabs.extend(self.apply_waiters_of(id));
+        self.close_browses_of(id).await;
         let secret_result = if has_secret_slot {
             self.delete_secret(id).await
         } else {
@@ -816,7 +841,8 @@ impl Dispatcher {
             return;
         };
         entry.state = ConnectionState::Disconnected;
-        let released = self.release_sessions(id);
+        let mut released = self.release_sessions(id);
+        released.extend(self.apply_waiters_of(id));
         self.emit(Event::ConnectionStateChanged {
             id,
             state: ConnectionState::Disconnected,
@@ -967,6 +993,7 @@ impl Dispatcher {
                 self.exports.remove(&request);
             }
             Completion::Closed { request } => self.complete_closed(request).await,
+            Completion::Browse(done) => self.complete_browse(done).await,
             Completion::Connected {
                 request,
                 id,
@@ -1001,6 +1028,11 @@ impl Dispatcher {
                 generation,
                 running,
             }) => self.tab_died(tab, generation, &running, &error).await,
+            Some(TaskRole::Browse {
+                request,
+                browse,
+                generation,
+            }) => self.browse_task_failed(request, browse, generation).await,
         }
     }
 

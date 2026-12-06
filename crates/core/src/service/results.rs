@@ -14,10 +14,18 @@ pub(super) type ResultRows = Arc<RwLock<Vec<Vec<Value>>>>;
 /// How many releases of not-yet-created results are remembered.
 const RELEASED_MEMORY: usize = 256;
 
+enum Owner {
+    Tab {
+        tab: TabId,
+        // @NOTE: tells apart two actors that served the same `TabId` one after the other.
+        generation: u64,
+    },
+    /// A table browse (docs/PROJECT.md 13.1); the dispatcher frees it with its browse.
+    Browse,
+}
+
 struct StoredResult {
-    tab: TabId,
-    // @NOTE: tells apart two actors that served the same `TabId` one after the other.
-    generation: u64,
+    owner: Owner,
     rows: ResultRows,
 }
 
@@ -51,12 +59,23 @@ impl ResultStore {
         }
         let rows = ResultRows::default();
         let stored = StoredResult {
-            tab,
-            generation,
+            owner: Owner::Tab { tab, generation },
             rows: rows.clone(),
         };
         state.results.insert(result, stored);
         Ok(Some(rows))
+    }
+
+    /// Registers the buffer of a browse, which no tab owns.
+    pub(super) fn create_browse(&self, result: ResultId) -> Result<ResultRows, CoreError> {
+        let mut state = self.state.lock().map_err(|_| poisoned())?;
+        let rows = ResultRows::default();
+        let stored = StoredResult {
+            owner: Owner::Browse,
+            rows: rows.clone(),
+        };
+        state.results.insert(result, stored);
+        Ok(rows)
     }
 
     /// `None` when the result is unknown (released, or never started).
@@ -94,9 +113,12 @@ impl ResultStore {
     /// Only the actor generation that created the results may release them, so a closing
     /// actor never frees the results of a tab that reused its id.
     pub(super) fn release_tab(&self, tab: TabId, generation: u64) {
-        self.lock()
-            .results
-            .retain(|_, stored| stored.tab != tab || stored.generation != generation);
+        self.lock().results.retain(|_, stored| {
+            !matches!(
+                stored.owner,
+                Owner::Tab { tab: owner, generation: created } if owner == tab && created == generation
+            )
+        });
     }
 
     // @NOTE: releasing only removes entries, so a poisoned state is still safe to clean.

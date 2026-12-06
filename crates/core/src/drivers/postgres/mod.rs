@@ -1,7 +1,9 @@
 //! PostgreSQL driver (docs/PROJECT.md 2.1, 2.2, 3.2).
 
+mod browse;
 mod canceller;
 mod config;
+mod dialect;
 mod errors;
 mod metadata;
 mod session;
@@ -21,9 +23,10 @@ use sqlx::{Connection, postgres::PgConnectOptions};
 use self::canceller::PostgresCanceller;
 use self::errors::map_sqlx_error;
 use self::session::{PostgresSession, SessionSettings};
+use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, PageRequest, Routine, Schema, Session,
-    SessionId, TableRef, ViewRef,
+    SessionId, SessionLimits, TableRef, ViewRef,
 };
 
 pub use self::config::{PostgresConfig, TlsMode};
@@ -141,6 +144,31 @@ impl Driver for PostgresDriver {
 
     async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError> {
         metadata::list_routines(&self.pool, schema).await
+    }
+
+    async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
+        browse::describe_table(&self.pool, table).await
+    }
+
+    async fn fetch_browse_page(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        limit: u64,
+    ) -> Result<BrowsePage, CoreError> {
+        browse::fetch_page(&self.pool, shape, cursor, limit).await
+    }
+
+    async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {
+        browse::apply_edits(&self.pool, plan).await
+    }
+
+    fn edit_dialect(&self) -> Option<&'static dyn EditDialect> {
+        Some(&dialect::DIALECT)
+    }
+
+    fn session_limits(&self) -> SessionLimits {
+        self.settings.limits()
     }
 
     async fn close(&self) {

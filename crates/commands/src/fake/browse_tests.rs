@@ -352,6 +352,29 @@ fn invalid_change_sets_are_rejected() {
             "users",
             by_identity(vec![update(1, 1, "x"), delete(1)]),
         ),
+        (
+            "public",
+            "users",
+            by_identity(vec![RowChange::Update {
+                row: 0,
+                cells: Vec::new(),
+            }]),
+        ),
+        (
+            "public",
+            "users",
+            by_identity(vec![RowChange::Update {
+                row: 0,
+                cells: vec![cell(1, "a"), cell(1, "b")],
+            }]),
+        ),
+        (
+            "public",
+            "users",
+            by_identity(vec![RowChange::Insert {
+                cells: vec![cell(1, "a"), cell(1, "b")],
+            }]),
+        ),
     ];
     for (schema, name, changes) in cases {
         let mut core = opened(schema, name);

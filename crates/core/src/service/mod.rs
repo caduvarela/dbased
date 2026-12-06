@@ -32,6 +32,7 @@ use std::sync::Arc;
 use dbased_commands::CoreLink;
 
 pub use self::connector::{DefaultConnector, DriverConnector};
+pub(crate) use self::error_info::database_error;
 pub use self::error_info::error_info;
 pub use self::keychain::KeychainSecretStore;
 pub use self::secrets::{InMemorySecretStore, SecretStore};

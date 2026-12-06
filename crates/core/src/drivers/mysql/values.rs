@@ -5,7 +5,7 @@ use sqlx::{Column as _, Row as _, TypeInfo as _};
 use crate::CoreError;
 
 /// Types whose text-protocol cell is raw bytes rather than text (docs/PROJECT.md 2.5).
-fn is_binary_type(type_name: &str) -> bool {
+pub(super) fn is_binary_type(type_name: &str) -> bool {
     matches!(
         type_name,
         "BIT"

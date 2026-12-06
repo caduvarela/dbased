@@ -59,6 +59,20 @@ pub(super) fn value_from_text(type_name: &str, text: String) -> Value {
     }
 }
 
+/// A cell the browse read through `CAST(c AS text)`. The cast renders `bool` as `true` / `false`
+/// where the output function says `t` / `f`; every other type renders the same (docs/PROJECT.md
+/// 13.1).
+pub(super) fn value_from_browse_text(type_name: &str, text: String) -> Value {
+    if type_name.eq_ignore_ascii_case("bool") {
+        return match text.as_str() {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            _ => Value::Unknown(text),
+        };
+    }
+    value_from_text(type_name, text)
+}
+
 /// Approximate in-memory size of a row, for the memory cap (2.3).
 pub(super) fn estimated_size(row: &[Value]) -> usize {
     row.iter()
