@@ -129,6 +129,10 @@ reasoning kept, rather than deleted.
   an exactly-one-row check per statement, a reload after commit, the
   contract additions and a seven-step plan. Three product calls are listed
   as OPEN-14 to OPEN-16.
+- **2026-12 — App wiring of SQLite and the browse contract.** 12.13 steps
+  2 to 6 and Part 13 step 1 are done (the manual SQLite run is pending),
+  OPEN-11 is implemented, metadata asked for while a connection is opening
+  now waits for it (11.2, 11.4), and a MySQL `CALL` limit is recorded (9.2).
 
 ---
 
@@ -2502,6 +2506,11 @@ call keeps each result, error, cap and DDL-invalidation signal (4.2) attached
 to its statement, matching psql and DBeaver semantics (each statement
 autocommits on its own).
 
+**Known limit (2026-12).** A MySQL `CALL` (or an `EXECUTE` of a prepared
+`CALL`) whose procedure returns several result sets is accepted as one
+statement, but only the first result set is shown, and only the first is
+exported (3.3). The others are read and dropped with no warning.
+
 **Why.** DBeaver-parity for the core editing loop, without taking on parallel
 execution complexity in v1. Serves UX and Simplicity.
 
@@ -3142,7 +3151,7 @@ locks, with two narrow exceptions named below.
   actor exited). It never awaits database I/O itself: anything slower than a
   map lookup is spawned, and the result comes back as an internal message.
   `ConnectionEntry { settings, state, driver: Option<Arc<dyn Driver>>,
-  waiting_executes: Vec<Execute> }`.
+  waiting_executes: Vec<Execute>, waiting_children: Vec<LoadChildren> }`.
 - **Connect / test / metadata tasks.** Spawned per request, holding an
   `Arc<dyn Driver>` (metadata runs on the pool, 2.2). Short metadata queries
   are never cancelled; a reply that arrives after a disconnect is still sent
@@ -3226,7 +3235,22 @@ ends the request with `PasswordRequired` so the UI can prompt and resend with
 first** with the saved password: the execute waits in `waiting_executes`, the
 UI sees `ConnectionStateChanged { Connecting }`, and a connect failure ends
 the execute with that error (the state change is visible, so this is not
-hidden magic). `Disconnect` sends `ReleaseSession` to every tab of the
+hidden magic).
+
+**Metadata while connecting** *(2026-12)*. A `LoadChildren` that arrives
+while its connection is `Connecting` (the explorer sends it right after
+`Connect` when a disconnected connection is expanded; an auto-connect or an
+explicit `Connect` already running counts too) waits in `waiting_children`.
+On success it loads, after the state change and the connect's own terminal
+event. If the attempt fails, panics or meets a shutdown, it ends once with
+`RequestFailed` carrying the attempt's error; deleting the connection ends
+it with `UnknownConnection`. On a `Disconnected` connection with no attempt
+running it still fails at once with `Connection` ("the connection is not
+open"): metadata never starts a connect. The rule lives in the dispatcher,
+so it holds for every driver and the UI needs no retry. `ExportCsv` does not
+wait.
+
+`Disconnect` sends `ReleaseSession` to every tab of the
 connection, waits for all acks (cancel uses the pool, so the pool must
 outlive the sessions), then calls `Driver::close()`, emits `Disconnected` and
 `RequestCompleted`; tabs stay open with `SessionState::NotOpen`.
@@ -3371,6 +3395,10 @@ Scripts drive behavior by plain text, so UI tests read naturally:
 - several statements → split with `dbased-sql` (an optional dependency
   enabled by `fake`), one result each, stopping at `fail`.
 
+`LoadChildren` on a disconnected connection fails with `Connection`, as in
+the real Core. The fake connects within the `Connect` command, so a load
+sent right after it finds the connection open and never has to wait (11.2).
+
 No timers: time never passes inside the fake, so `#[gpui::test]` runs stay
 deterministic (7.1). UI tests construct the bridge, run `serve` on the test
 executor, and drive the real UI. For manual UI work, `app` has a `fake-core`
@@ -3508,7 +3536,7 @@ pub transaction_rolled_back: bool,
 The endpoint enum makes "a SQLite connection with a TLS mode" or "a
 Postgres connection without a host" unrepresentable; the only `match` on it
 is in the connector. `Command` and `Event` are unchanged, except
-`CreateDatabaseFile` if OPEN-11 is approved.
+`CreateDatabaseFile` (OPEN-11).
 
 Rules:
 
@@ -3542,7 +3570,7 @@ Rules:
 
 Connection dialog (`ui`): the driver selector gains SQLite. For SQLite it
 shows a path field with **Browse…** (`App::prompt_for_paths`), a
-**Read-only** checkbox and, if OPEN-11 is approved, **Create new file…**
+**Read-only** checkbox and **Create new file…** (OPEN-11)
 (`App::prompt_for_new_path`), and hides host, port, user, database, TLS
 and password. On Linux the file prompt goes through the XDG desktop portal
 and may fail where none runs; the typed path field is the fallback. The
@@ -3881,7 +3909,7 @@ acceptance tests:
    as parameters, trigger bodies with `CASE ... END` and columns named
    `begin` / `end`, `CREATE TEMP TRIGGER IF NOT EXISTS`, bare `BEGIN;` and
    `END TRANSACTION;`); `statement_at` on a trigger body.
-2. **Contract, store and connector.** `Endpoint`, `DatabaseKind::Sqlite`,
+2. **Contract, store and connector.** *Done (2026-12).* `Endpoint`, `DatabaseKind::Sqlite`,
    `ResultOutcome.transaction_rolled_back` (always false for now),
    `DriverConnector` with `Option<SecretString>`, the no-password paths in
    the dispatcher, path validation, the TOML record, FakeCore's SQLite
@@ -3892,7 +3920,7 @@ acceptance tests:
    endpoint fails with `Configuration`; each invalid path fails with
    `Configuration`; FakeCore splits with the SQLite dialect.
 3. **Driver: connect, metadata, execute, values, errors**, and the
-   `sqlite-bundled` feature. *Tests (no Docker):* missing file fails and
+   `sqlite-bundled` feature. *Done (2026-12).* *Tests (no Docker):* missing file fails and
    creates nothing; a text file fails with not-a-database at connect;
    read-only rejects an `INSERT`; metadata lists tables, views, virtual
    tables and exact declared types, and hides `sqlite_%`; value matrix
@@ -3900,7 +3928,7 @@ acceptance tests:
    float round trip); headers for an empty result; `rows_affected` after
    DDL is `None`; a two-statement string is rejected by the split guard;
    `cargo tree -e features` shows no `sqlite-load-extension`.
-4. **Cancel, caps, transaction state, locking.** *Tests:* cancel of the
+4. **Cancel, caps, transaction state, locking.** *Done (2026-12).* *Tests:* cancel of the
    endless query returns `Cancelled` within 100 ms and the session passes
    its health check; cancel before start; a row cap outside a transaction
    interrupts, inside one drains and keeps the transaction; a user cancel of
@@ -3909,11 +3937,11 @@ acceptance tests:
    `RELEASE`, `COMMIT`, `END` and a failed statement; `last_insert_rowid()`
    and `changes()` are unchanged by the probe; `SQLITE_BUSY` with the hint
    after the busy timeout when another connection holds `BEGIN IMMEDIATE`.
-5. **Wiring and export.** `DefaultConnector`, `open_export_session`, the
+5. **Wiring and export.** *Done (2026-12).* `DefaultConnector`, `open_export_session`, the
    contract test over the real SQLite Core. *Tests:* contract scenarios
    pass; export of 200,000 rows and a cancelled export (partial file
    removed); closing a tab mid-statement interrupts and closes.
-6. **UI.** Dialog fields, file prompts, read-only badge, file name in the
+6. **UI.** *Done (2026-12); the manual run on a real file is pending.* Dialog fields, file prompts, read-only badge, file name in the
    explorer, the rolled-back notice in the result tab, `main` expanded
    automatically. *Tests:* `#[gpui::test]` for switching the driver to
    SQLite (server fields hidden, path validation inline), saving sends a
@@ -4397,6 +4425,11 @@ terminal event per request keeps spinners honest. Reusing `ResultId` and
   persist. Scripted text values drive outcomes: a cell set to `conflict`
   rejects with `Conflict { matched: 0 }`, `duplicate` with `matched: 2`,
   `fail` with a `DatabaseError`. Preview returns a deterministic text.
+  *(2026-12.)* Two choices made while building it: `public.sleep`, a table
+  the explorer does not list, keeps its `BrowseMore` in flight until the
+  browse or the connection is closed, so `BrowseBusy` can be exercised
+  without timers; and the reload after an apply loads the larger of the
+  previously loaded row count and one portion (200).
 - **Contract test** (11.4) gains browse scenarios: open, more, preview,
   apply success, apply conflict, busy, invalid change set.
 
@@ -4405,7 +4438,8 @@ terminal event per request keeps spinners honest. Reusing `ResultId` and
 Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
 (its driver); each step below says which. One pull request per step.
 
-1. **Contract and FakeCore.** The 13.7 types, commands, events and error
+1. **Contract and FakeCore.** *Done (2026-12); the real Core answers the
+   browse commands as not implemented until step 2.* The 13.7 types, commands, events and error
    kinds; FakeCore browse and apply. *Tests:* table-driven FakeCore
    sequences (one terminal event each; `BrowseBusy` while a `BrowseMore`
    is in flight; invalid change sets rejected; conflict and duplicate
@@ -4556,6 +4590,8 @@ fallback paths (a wrapped or custom editor element) remain available.
     `CreateDatabaseFile { request, path }` command answered by
     `RequestCompleted`)? *Recommendation:* yes; it is small, explicit, and
     saves a trip to the sqlite3 shell.
+    *Implemented (2026-12)* as recommended, through `CreateDatabaseFile`; an
+    existing file is never opened or overwritten.
   - **OPEN-12, foreign keys.** sqlx turns `PRAGMA foreign_keys` on for every
     connection (and the bundled build defaults it on), while the sqlite3
     shell and many tools leave it off, so a `DELETE` the shell allows can
