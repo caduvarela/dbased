@@ -5,6 +5,7 @@ use sqlx::error::DatabaseError;
 use crate::{CoreError, DatabaseErrorInfo};
 
 // @NOTE: primary result codes; an extended code carries its primary code in the low byte.
+const GENERIC: i32 = 1;
 const BUSY: i32 = 5;
 const READ_ONLY: i32 = 8;
 const INTERRUPT: i32 = 9;
@@ -22,6 +23,14 @@ const READ_ONLY_HINT: &str =
 pub(super) fn primary_code(error: &DatabaseErrorInfo) -> Option<i32> {
     let extended = error.sqlstate.parse::<i32>().ok()?;
     Some(extended & 0xff)
+}
+
+pub(super) fn is_generic_error(error: &DatabaseErrorInfo) -> bool {
+    primary_code(error) == Some(GENERIC)
+}
+
+pub(super) fn is_io_error(error: &DatabaseErrorInfo) -> bool {
+    primary_code(error) == Some(IO_ERROR)
 }
 
 pub(super) fn is_interruption(error: &sqlx::Error) -> bool {

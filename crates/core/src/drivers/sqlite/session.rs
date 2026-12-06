@@ -14,7 +14,12 @@ use tokio_util::sync::CancellationToken;
 use super::SqliteConfig;
 use super::errors::{database_error_info, is_interruption, map_sqlx_error, needs_health_check};
 use super::interrupt::Interrupt;
-use super::sql::{Refusal, assert_user_sql, changes_data, refusal, reports_rows_affected};
+use super::sql::{
+    Refusal, assert_user_sql, changes_data, leading_keyword, refusal, reports_rows_affected,
+};
+use super::transaction::{
+    TransactionState, can_change_state, probe_transaction_state, rolled_back_implicitly,
+};
 use super::values::{column_metadata, convert_row, estimated_size};
 use crate::{
     CancelHandle, CancelOutcome, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink,
@@ -68,6 +73,7 @@ pub(super) struct SqliteSession {
     lifecycle: Lifecycle,
     interrupt: Interrupt,
     cancel_handle: CancelHandle,
+    transaction: TransactionState,
     settings: SessionSettings,
 }
 
@@ -88,6 +94,7 @@ impl SqliteSession {
             lifecycle: Lifecycle::Open,
             cancel_handle: CancelHandle::new(id, Arc::new(interrupt.clone())),
             interrupt,
+            transaction: TransactionState::Idle,
             settings,
         })
     }
@@ -133,6 +140,24 @@ impl SqliteSession {
     fn finish_operation(&mut self) {
         if self.lifecycle == Lifecycle::Busy {
             self.lifecycle = Lifecycle::Open;
+        }
+    }
+
+    /// Asks SQLite whether a transaction is open; a failing connection is released.
+    async fn refresh_transaction_state(&mut self) -> Option<CloseReason> {
+        self.interrupt.clear();
+        let connection = self.connection.as_mut()?;
+        let limit = self.settings.health_check_timeout;
+        match probe_transaction_state(connection, limit).await {
+            Ok(state) => {
+                self.transaction = state;
+                None
+            }
+            Err(()) => {
+                self.release_connection(CloseReason::HealthCheckFailed)
+                    .await;
+                Some(CloseReason::HealthCheckFailed)
+            }
         }
     }
 
@@ -186,13 +211,14 @@ impl Session for SqliteSession {
             return Ok(finish_without_running(&sink, RunReport::refused(refusal)).await);
         }
         self.lifecycle = Lifecycle::Busy;
+        let before = self.transaction;
         let Some(connection) = self.connection.as_mut() else {
             self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
             return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
         };
         let context = RunContext {
             cancel_handle: &self.cancel_handle,
-            stops_may_discard_work: changes_data(sql.as_str()),
+            stops_may_discard_work: before.protects_user_work() || changes_data(sql.as_str()),
             settings: &self.settings,
             token: &token,
         };
@@ -205,7 +231,7 @@ impl Session for SqliteSession {
             send_best_effort(&sink, RowSinkMessage::Outcome(outcome)).await;
             return Err(error);
         }
-        let health = if report.drain_timed_out {
+        let mut health = if report.drain_timed_out {
             self.release_connection(CloseReason::DrainTimeout).await;
             SessionHealth::Closed(CloseReason::DrainTimeout)
         } else if report.cancel_sent || report.server_error.as_ref().is_some_and(needs_health_check)
@@ -214,6 +240,18 @@ impl Session for SqliteSession {
         } else {
             SessionHealth::Healthy
         };
+        if !matches!(health, SessionHealth::Closed(_)) {
+            let keyword = leading_keyword(sql.as_str());
+            // @NOTE: any statement that did not complete may have rolled the transaction back.
+            let may_have_changed = !report.completed()
+                || can_change_state(&keyword)
+                || before == TransactionState::Unknown;
+            if may_have_changed && let Some(reason) = self.refresh_transaction_state().await {
+                health = SessionHealth::Closed(reason);
+            } else {
+                report.rolled_back = rolled_back_implicitly(before, self.transaction, &keyword);
+            }
+        }
         self.finish_operation();
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
@@ -270,6 +308,7 @@ struct RunReport {
     cancel_error: Option<String>,
     server_error: Option<DatabaseErrorInfo>,
     extra_statements: bool,
+    rolled_back: bool,
     drain_timed_out: bool,
     /// A failure of the session itself (not a database error); the session must close.
     fatal: Option<CoreError>,
@@ -290,6 +329,10 @@ impl RunReport {
             extra_statements: refusal == Refusal::SeveralStatements,
             ..Self::default()
         }
+    }
+
+    fn completed(&self) -> bool {
+        self.cancel.is_none() && self.server_error.is_none()
     }
 
     fn into_outcome(self, session: SessionHealth) -> StatementOutcome {
@@ -314,7 +357,7 @@ impl RunReport {
             server_error: self.server_error,
             cancel_error: self.cancel_error,
             extra_statements_discarded: self.extra_statements,
-            transaction_rolled_back: false,
+            transaction_rolled_back: self.rolled_back,
             session,
         }
     }

@@ -6,6 +6,7 @@ mod interrupt;
 mod metadata;
 mod session;
 mod sql;
+mod transaction;
 mod values;
 
 use std::sync::atomic::{AtomicU64, Ordering};
