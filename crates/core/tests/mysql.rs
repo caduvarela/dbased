@@ -8,8 +8,8 @@ use std::time::Duration;
 use dbased_commands::Value;
 use dbased_core::drivers::mysql::{MysqlConfig, MysqlDriver, TlsMode};
 use dbased_core::{
-    CancelOutcome, CloseReason, CoreError, Driver, DriverFactory, RowSink, Session, SessionHealth,
-    SessionLimits, StatementStatus, TableRef, UserSql,
+    CancelOutcome, CloseReason, CoreError, Driver, DriverFactory, Routine, RoutineKind, RowSink,
+    Session, SessionHealth, SessionLimits, StatementStatus, TableRef, UserSql,
 };
 use secrecy::SecretString;
 use support::mysql::TestDatabase;
@@ -832,10 +832,50 @@ async fn metadata_lists_schemas_tables_views_and_columns() {
     assert_eq!(columns[0].data_type, "int unsigned");
     assert_eq!(columns[1].data_type, "varchar(40)");
     assert!(columns[1].nullable);
-    assert!(matches!(
-        driver.list_routines(&database.name).await,
-        Err(CoreError::NotImplemented(_))
-    ));
+}
+
+#[tokio::test]
+async fn metadata_lists_functions_and_procedures_per_schema() {
+    let database = TestDatabase::create().await;
+    // @NOTE: with binary logging on, the server requires a function to declare its determinism.
+    database
+        .setup(&[
+            "CREATE FUNCTION area(width INT, height INT) RETURNS BIGINT \
+             DETERMINISTIC RETURN width * height",
+            "CREATE FUNCTION answer() RETURNS VARCHAR(10) DETERMINISTIC RETURN '42'",
+            "CREATE PROCEDURE archive(IN before_day DATE, OUT moved INT, INOUT note TEXT) \
+             SET moved = 0",
+            "CREATE PROCEDURE area() SELECT 1",
+        ])
+        .await;
+    let (driver, _session) = open(&database).await;
+
+    let routines = driver.list_routines(&database.name).await.unwrap();
+
+    let routine = |name: &str, arguments: &str, kind: RoutineKind| Routine {
+        schema: database.name.clone(),
+        name: name.into(),
+        arguments: arguments.into(),
+        kind,
+    };
+    let returning = |return_type: &str| RoutineKind::Function {
+        return_type: return_type.into(),
+    };
+    assert_eq!(
+        routines,
+        vec![
+            routine("answer", "", returning("varchar(10)")),
+            routine(
+                "archive",
+                "IN before_day date, OUT moved int, INOUT note text",
+                RoutineKind::Procedure
+            ),
+            routine("area", "width int, height int", returning("bigint")),
+            routine("area", "", RoutineKind::Procedure),
+        ]
+    );
+    assert!(driver.list_routines("missing").await.unwrap().is_empty());
+    driver.close().await;
 }
 
 #[tokio::test]

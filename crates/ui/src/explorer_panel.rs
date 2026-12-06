@@ -47,6 +47,8 @@ pub struct ExplorerPanel {
     sink: CommandSink,
     tree: Entity<TreeState>,
     keys: HashMap<SharedString, NodeKey>,
+    /// The connection each row sits under, including the rows that cannot be expanded.
+    owners: HashMap<SharedString, ConnectionId>,
     rows: RowTable,
     focus_handle: FocusHandle,
     _observe_state: Subscription,
@@ -68,6 +70,7 @@ impl ExplorerPanel {
             sink,
             tree,
             keys: HashMap::new(),
+            owners: HashMap::new(),
             rows: Rc::new(RefCell::new(HashMap::new())),
             focus_handle: cx.focus_handle(),
             _observe_state: observe_state,
@@ -93,10 +96,14 @@ impl ExplorerPanel {
         &self.tree
     }
 
+    pub fn focus_tree(&self, window: &mut Window, cx: &mut App) {
+        self.tree.update(cx, |tree, cx| tree.focus(window, cx));
+    }
+
     /// The connection the selected row belongs to.
     pub fn selected_connection(&self, cx: &App) -> Option<ConnectionId> {
         let item = self.tree.read(cx).selected_item()?;
-        Some(self.keys.get(&item.id)?.connection())
+        self.owners.get(&item.id).copied()
     }
 
     fn emit_for_selection(
@@ -176,8 +183,12 @@ impl ExplorerPanel {
             state.explorer.nodes(&state.connections)
         };
         self.keys.clear();
+        self.owners.clear();
         self.rows.borrow_mut().clear();
-        let items: Vec<TreeItem> = nodes.iter().map(|node| self.tree_item(node)).collect();
+        let items: Vec<TreeItem> = nodes
+            .iter()
+            .map(|node| self.tree_item(node, None))
+            .collect();
         let selected = self
             .tree
             .read(cx)
@@ -194,16 +205,20 @@ impl ExplorerPanel {
         cx.notify();
     }
 
-    fn tree_item(&mut self, node: &ExplorerNode) -> TreeItem {
+    fn tree_item(&mut self, node: &ExplorerNode, parent: Option<ConnectionId>) -> TreeItem {
         let id = SharedString::from(node.id.clone());
         if let Some(key) = &node.key {
             self.keys.insert(id.clone(), key.clone());
+        }
+        let owner = node.key.as_ref().map(NodeKey::connection).or(parent);
+        if let Some(owner) = owner {
+            self.owners.insert(id.clone(), owner);
         }
         self.rows.borrow_mut().insert(id.clone(), row_info(node));
         let children: Vec<TreeItem> = node
             .children
             .iter()
-            .map(|child| self.tree_item(child))
+            .map(|child| self.tree_item(child, owner))
             .collect();
         TreeItem::new(id, node.label.clone())
             .expanded(node.expanded)
@@ -244,6 +259,9 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
         NodeKind::Schema => ("▤", false, false),
         NodeKind::Table => ("▦", false, false),
         NodeKind::View => ("◫", false, false),
+        NodeKind::RoutineGroup => ("▣", false, false),
+        NodeKind::Function => ("ƒ", false, false),
+        NodeKind::Procedure => ("▷", false, false),
         NodeKind::Column { .. } => ("·", false, false),
         NodeKind::Placeholder => ("", true, false),
     };

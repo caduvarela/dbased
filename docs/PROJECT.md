@@ -103,6 +103,25 @@ reasoning kept, rather than deleted.
     UI pulls windows; coalesced progress events; shutdown on channel close.
   - A pure `FakeCore` behind a `commands` feature for UI work and tests; a
     five-step implementation plan; product calls listed in Open decisions.
+- **2026-12 — SQLite joins the MVP.** Product decision: SQLite becomes a
+  target database alongside PostgreSQL and MySQL, implemented after the
+  pending integration (csv-export and mysql-driver merged into the app). It
+  stays separate from the internal history store (5.2). Sections touched are
+  marked **(revised 2026-12)**; the design is the new Part 12:
+  - MVP Scope, Quick reference, Technology Stack, 1.2, 1.3, 2.1, 2.5, 2.7,
+    3.2, 5.1, 5.2, Part 7, 11.1 and 11.5 now name SQLite. Four product calls
+    are listed as OPEN-10 to OPEN-13.
+  - A connection is a file path plus a read-only flag: no host, TLS or
+    password. `ConnectionSettings` splits into a server and a file endpoint
+    (12.2).
+  - Cancel is an in-process interrupt through sqlx's safe progress handler;
+    `sqlite3_interrupt` would need `unsafe` and is not used (12.4).
+  - The driver tracks transaction state with a `BEGIN` probe and reports
+    when SQLite rolled back an open transaction by itself (12.5).
+  - Bundled SQLite, sqlx feature narrowed to `sqlite-bundled` (12.1).
+  - SQLite driver tests need no Docker and run in the default suite (12.12).
+  - Recorded in 11.2: the implementation deviations found by the execution
+    review.
 
 ---
 
@@ -114,7 +133,7 @@ reasoning kept, rather than deleted.
 | **Language** | Rust (stable, pinned by `rust-toolchain.toml`), workspace of `commands`, `core`, `ui`, `app` |
 | **UI** | GPUI + gpui-component. Native, GPU-accelerated, no webview. Contained to the `ui` crate. Exact-pinned from crates.io. |
 | **Async** | `tokio`, confined to `core` |
-| **Database access** | `sqlx` 0.9 (runtime API, `AssertSqlSafe` for user SQL), PostgreSQL + MySQL for MVP |
+| **Database access** | `sqlx` 0.9 (runtime API, `AssertSqlSafe` for user SQL), PostgreSQL + MySQL + SQLite for MVP *(revised 2026-12)* |
 | **SQL handling** | In-house tokenizer (split, parameters, cursor) + `sqlparser` (AST, DDL classification) |
 | **Config storage** | TOML (human-facing) + SQLite via sqlx (history) + OS keychain via `keyring-core` stores (credentials) |
 | **Result loading** | Ad-hoc queries: bounded buffer in Core. Table browse: keyset pagination, continuous scroll. |
@@ -143,7 +162,7 @@ Part 0, UI Platform · Part 1, Foundations · Part 2, The Data Path · Part 3,
 Jobs, Cancellation, Errors · Part 4, Metadata and Explorer · Part 5,
 Persistence and Security · Part 6, Frontend (GPUI) · Part 7, Testing ·
 Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
-Service Layer · Open Decisions ·
+Service Layer · Part 12, SQLite Driver · Open Decisions ·
 Part 8, Constitution and Philosophy Alignment
 
 ---
@@ -158,7 +177,9 @@ Part 8, Constitution and Philosophy Alignment
 > strategy live in Part B, Part 0. This document reflects the current
 > decision throughout. Sections that changed as a result are marked
 > **(updated)**; nothing else was altered. Sections changed by the
-> 2026-11 re-verification are marked **(revised 2026-11)**.
+> 2026-11 re-verification are marked **(revised 2026-11)**, and sections
+> changed by the 2026-12 decision to add SQLite to the MVP are marked
+> **(revised 2026-12)**.
 
 ## Overview
 
@@ -360,14 +381,21 @@ whichever UI technology is in use.
 
 ---
 
-# MVP Scope
+# MVP Scope *(revised 2026-12)*
 
 The first version should support only:
 
 * PostgreSQL
 * MySQL
+* SQLite (a local database file)
 
 Nothing else.
+
+SQLite was added by a product decision in 2026-12. It is a user-facing
+target database, separate from the SQLite file DBased uses internally for
+query history (Part B, 5.2). Items below that SQLite does not have
+(functions and procedures) are simply absent for it. Design in Part B,
+Part 12.
 
 The MVP must provide:
 
@@ -468,11 +496,11 @@ virtualized Table and List.
 
 ---
 
-## Database Access
+## Database Access *(revised 2026-12)*
 
 `sqlx` 0.9, async, using its runtime query API rather than compile-time
-macros, covering PostgreSQL and MySQL through one dependency behind the
-project's own `Driver` trait.
+macros, covering PostgreSQL, MySQL and SQLite through one dependency behind
+the project's own `Driver` trait.
 
 ---
 
@@ -1287,8 +1315,9 @@ Acceptable.
 **Decision.** Use `sqlx` 0.9 (MSRV 1.94) with the runtime query API, **not** the
 `query!` compile-time macros. Features: `runtime-tokio`, an explicit rustls
 variant with native roots (for example `tls-rustls-ring-native-roots`; the bare
-`tls-rustls` is only a compatibility alias), `postgres`, `mysql`, `sqlite`. No
-`DATABASE_URL` at build time. Concrete rules that follow from sqlx 0.9 and from
+`tls-rustls` is only a compatibility alias), `postgres`, `mysql`, and
+`sqlite-bundled` rather than the umbrella `sqlite` *(revised 2026-12, see
+12.1)*. No `DATABASE_URL` at build time. Concrete rules that follow from sqlx 0.9 and from
 running arbitrary SQL:
 
 1. **User SQL is wrapped in `AssertSqlSafe`.** sqlx 0.9 requires `&'static str`
@@ -1313,7 +1342,8 @@ running arbitrary SQL:
    protocol with `persistent(false)` / statement cache disabled, so cached
    plans never go stale after DDL.
 3. **Never use `sqlx::Any`.** Its decoding is lossy (decimal, uuid, enums,
-   chrono). Use `PgPool` / `MySqlPool` concretely behind the `Driver` trait.
+   chrono). Use `PgPool` / `MySqlPool` / `SqlitePool` concretely behind the
+   `Driver` trait (SQLite raw cell access is in 12.7).
    Raw cell access in 0.9 (`ValueRef::as_bytes()` is private) is
    `try_get_unchecked::<Option<String>, _>` for Postgres text-format values and
    `try_get_unchecked::<Option<&[u8]>, _>` for MySQL and binary-format values,
@@ -1359,8 +1389,8 @@ dbased/
     │                 and shared DTOs (Value, ColumnMeta, ConnectionConfig,
     │                 JobId, error shape). No dependency on core or gpui.
     ├── core/       # dbased-core: business logic: sqlx, Driver trait + driver
-    │                 impls (as modules, e.g. drivers::postgres,
-    │                 drivers::mysql), jobs, cache, metadata, SQL tokenizer,
+    │                 impls (as modules: drivers::postgres, drivers::mysql,
+    │                 drivers::sqlite), jobs, cache, metadata, SQL tokenizer,
     │                 workspace/settings persistence, credential storage.
     │                 No GPUI. Depends on `commands`.
     ├── ui/         # dbased-ui: GPUI + gpui-component: panels, editor, grid,
@@ -1484,10 +1514,12 @@ pub trait Canceller: Send + Sync {
 Canceller split is applied when the first real driver is written.)
 
 **Why.** Matches the Constitution's "traits and composition, not giant match".
-Postgres and MySQL each implement it once. Adding a third database later is a
-new impl, not a change to the engine. Splitting `Session` from `Driver` makes the
-per-tab dedicated connection (2.2) a first-class concept instead of a pool
-side effect. Serves Maintainability.
+Postgres and MySQL each implement it once, and SQLite is the third impl
+*(revised 2026-12, Part 12)*: it fits the trait unchanged, with an
+in-process interrupt behind `Canceller` and a counter as `SessionId`.
+Adding a database is a new impl, not a change to the engine. Splitting
+`Session` from `Driver` makes the per-tab dedicated connection (2.2) a
+first-class concept instead of a pool side effect. Serves Maintainability.
 
 **Trade-off.** Some duplication between impls for similar metadata queries. We
 accept duplication over a leaky shared base.
@@ -1638,6 +1670,9 @@ example `BIGINT UNSIGNED` above `i64::MAX`) falls back to `Unknown`, never
 to an error or a rounded value. The Core never rewrites user SQL to fix a
 type (no injected `ST_AsText`); table browse, whose SQL we build, may.
 
+*(Revised 2026-12.)* SQLite is dynamically typed: the storage class of each
+cell, not the column's declared type, picks the variant (12.7).
+
 Known quirks: Postgres simple mode reports enum, composite and xml type names
 as `?`, so the Core resolves unknown type OIDs through a cached `pg_type`
 lookup on the pool; MySQL `SET` columns report `CHAR`. Session settings
@@ -1696,7 +1731,8 @@ keep destructive operations honest.
 **Decision.** SQL text is processed in two layers, both inside `core` (the
 scanner later moves to a pure `dbased-sql` crate shared with `ui`, 1.3, 9.4.1):
 
-1. **An in-house tokenizer** (small, dialect-aware for Postgres and MySQL)
+1. **An in-house tokenizer** (small, dialect-aware for Postgres, MySQL and,
+   *revised 2026-12*, SQLite, whose rules are in 12.9)
    that never fails on broken SQL. It understands line and block comments
    (including nesting where the dialect allows it), single-quoted and
    double-quoted strings, backtick identifiers, Postgres dollar-quoted strings
@@ -1705,7 +1741,7 @@ scanner later moves to a pure `dbased-sql` crate shared with `ui`, 1.3, 9.4.1):
    **statement under the cursor**, **query parameter detection** (9.3), and
    **block navigation** (9.4). Because it works at token level, half-typed SQL
    still splits and navigates correctly.
-2. **`sqlparser`** (Postgres and MySQL dialects) for everything that needs a real
+2. **`sqlparser`** (Postgres, MySQL and SQLite dialects) for everything that needs a real
    AST: DDL classification and target extraction for cache invalidation (4.2),
    CTE and subquery extraction (9.5). It is applied only to statements that
    parse; a parse failure is a normal outcome handled by the conservative
@@ -1749,7 +1785,9 @@ top-level `;` is not enough: `BEGIN ... END` bodies in MySQL `CREATE
 PROCEDURE / FUNCTION / TRIGGER / EVENT` and Postgres `BEGIN ATOMIC` bodies
 are tracked as blocks (a bare `BEGIN;` is a transaction start), and MySQL's
 client-side `DELIMITER` directive is honored by a line-level pre-pass and never
-sent to the server.
+sent to the server. SQLite has its own lexing rules (12.9): its `CREATE
+TRIGGER` ends only at `; END ;`, as in `sqlite3_complete`, and `:a`, `@a` and
+`$a` are three distinct parameters, so binding keys on the full marker text.
 
 **Trade-off.** We own and must test a tokenizer. Its scope is intentionally
 small (no grammar), and its test matrix (table-driven with `rstest`, snapshot
@@ -1780,6 +1818,10 @@ lifecycle for everything cancellable. Serves Maintainability and UX.
 
 **Decision.** Cancel is always explicit, then the statement is driven to its
 end; a future is never dropped as a way to stop work.
+
+*(Revised 2026-12.)* Item 1 describes the server databases. SQLite has no
+server and no side connection: its cancel is an in-process interrupt flag
+read by a progress handler (12.4). Items 2 to 5 apply to it unchanged.
 
 1. **Server-side cancel.** When a session is opened the Core captures its
    backend id (`SELECT pg_backend_pid()` / `SELECT CONNECTION_ID()`). Cancel
@@ -1834,7 +1876,8 @@ The spike verified the clean path on simple-protocol queries only. If Postgres c
 
 #### 3.2.4 Postgres driver: implementation status and deviations *(new 2026-11)*
 
-Recorded after the first Postgres slice and an independent review:
+Recorded after the first Postgres slice and an independent review (the
+service-layer deviations found by the execution review are in 11.2):
 
 - **Multi-statement strings run in full on the server.** `raw_sql` executes
   every statement (`SELECT 1; DROP TABLE x` drops the table). The driver only
@@ -1926,6 +1969,12 @@ objects and eager loading would stall the connect. Serves Performance.
 
 **Trade-off.** More round trips as the user explores. Each is small and lazy.
 
+Routines load only when a schema's "Functions" or "Procedures" folder is
+expanded. On Postgres, routines owned by an extension and routines the server
+generates for another object (such as range constructors) are hidden: they are
+not the user's and would bury the ones that are. MySQL lists the stored
+functions and procedures of `information_schema.ROUTINES`.
+
 ### 4.2 Caching and invalidation *(revised 2026-11)*
 
 **Decision.** The Core caches loaded metadata per connection. Two refresh paths:
@@ -2004,7 +2053,9 @@ error's text kept as detail. The Core does not downcast to `secret_service` /
 with the store's, to change only a message.
 
 The workspace config file stores only non-secret connection metadata (host,
-port, database, user, options) plus a key referencing the keychain entry.
+port, database, user, options; for SQLite, the file path and read-only flag,
+*revised 2026-12*) plus a key referencing the keychain entry. SQLite
+connections have no password and never touch the keychain (12.2).
 Plaintext passwords are never written to disk. In DBased's own code, secrets
 are held in `secrecy::SecretString` and excluded from `Debug` and log output.
 **Known limit, stated rather than overpromised:** `secrecy` only limits copies
@@ -2048,7 +2099,12 @@ verified when those targets are first built.
   reused through sqlx's sqlite backend, so it is **not a new major dependency**
   (see 1.2), and it gives durable incremental appends plus indexed search and
   pagination over a history that grows without bound. (`rusqlite` is the
-  lighter alternative if sqlx is ever dropped.)
+  lighter alternative if sqlx is ever dropped.) *(Revised 2026-12.)* SQLite
+  is now also a user-facing target database (Part 12). The two never mix:
+  the history store is a Core-owned file in the app data directory, opened
+  by its own module with its own options (it may create its file and choose
+  WAL), never listed as a connection and never reachable through the
+  `Driver` trait or user SQL.
 - Credentials stay in the OS keychain (5.1), never in either store.
 
 **Why.** Config is small, mostly static, and benefits from being readable and
@@ -2248,7 +2304,8 @@ regressions cheaply. Serves Testing and Maintainability.
 1. **Layers, separated by cost.** Unit and tokenizer tests need no Docker and
    always run (`cargo test`). Integration tests need a container runtime and sit
    behind an `integration` cargo feature, so a plain `cargo test` stays fast for
-   anyone without Docker.
+   anyone without Docker. *(Revised 2026-12.)* SQLite driver tests need no
+   container (temporary files) and run in the default suite (12.12).
 2. **One source of truth for images.** Database images and versions are
    declared once, in a test-support module of `core`. Initial matrix: Postgres 17
    and MySQL 8.4; older supported versions (Postgres 14, MySQL 8.0) and MariaDB
@@ -2450,6 +2507,19 @@ Default preset (Linux and Windows; macOS uses Cmd for Ctrl, as VS Code does):
 | Toggle line comment | Ctrl+/ | build |
 | Format document or selection | Shift+Alt+F | 9.6 (Later) |
 | Code actions (quick fix) | Ctrl+. | 6.1 |
+
+Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
+
+| Action | Binding |
+|---|---|
+| Command palette | Ctrl+Shift+P |
+| Focus explorer | Ctrl+Shift+E |
+| Focus editor | Ctrl+1 |
+| Focus results | Ctrl+2 |
+| Run current statement or selection | Ctrl+Enter |
+| Run all statements | Ctrl+Shift+Enter |
+
+The keymap and the command palette are built from one action registry in `ui`.
 
 **This mapping is VS Code's on Windows and macOS, not on Linux.** VS Code on
 Linux uses Shift+Alt+Up/Down for *add cursor* and Ctrl+Shift+Alt+Up/Down for
@@ -2837,6 +2907,11 @@ one terminal event**: its specific success event or `RequestFailed`.
 DTOs (connection settings never travel as a URL, 2.2; passwords only as
 `secrecy::SecretString`, 5.1):
 
+*(Revised 2026-12.)* `ConnectionSettings` below is the shape implemented
+for the server databases. Adding SQLite replaces it with a server or file
+endpoint, `DatabaseKind` gains `Sqlite`, and `ResultOutcome` gains
+`transaction_rolled_back`; the exact change is in 12.2 and 12.5.
+
 ```rust
 pub enum DatabaseKind { Postgres, MySql }
 pub enum TlsMode { Disable, Prefer, Require }      // verify-* arrive with 5.3
@@ -3089,8 +3164,8 @@ outlive the sessions), then calls `Driver::close()`, emits `Disconnected` and
 `DeleteConnection` disconnects, closes the connection's tabs (`TabClosed`
 each), removes the entry and the keychain secret, then emits
 `ConnectionsChanged`; the UI asks the user before sending it. `TestConnection`
-connects a throwaway driver, runs nothing else, and closes it. A MySQL
-connection returns `NotImplemented` until the MySQL driver lands.
+connects a throwaway driver, runs nothing else, and closes it. The default
+connector serves both Postgres and MySQL connections.
 
 **Shutdown.** The command channel closing (every `UiLink` sender dropped) is
 the shutdown signal; there is no `Shutdown` command to forget. The dispatcher
@@ -3117,6 +3192,38 @@ variant, and one function in `core`, `fn error_info(&CoreError) -> ErrorInfo`, i
 the only mapping. Messages
 come from `Display`, which never includes secrets or user SQL (`UserSql` does
 not print, 1.2).
+
+**Implementation deviations (execution review, 2026-11).** The code differs
+from the description above in these points, all deliberate and covered by
+tests:
+
+- **The dispatcher claims the running slot**, not the tab actor. It plans
+  the statements and claims the slot when it accepts the `Execute`, so a
+  second `Execute` or a `Cancel` that arrives before the actor starts already
+  sees the tab as busy.
+- **Planning moves to the dispatcher.** Splitting and target selection run
+  before the slot is claimed or any auto-connect starts, so an empty script
+  or a bad range fails at once with `RequestFailed(EmptyScript)` (or
+  `Configuration` for a `Selection` range that is not valid in the script)
+  and never connects.
+- **Cancel before start.** A `Cancel` that lands after the dispatcher
+  accepted the request but before the first statement runs ends it with
+  `ExecutionStarted` then `ExecutionFinished(Cancelled { statement: 0 })`,
+  with no result events, keeping one terminal event per request.
+- **`ResultBuffer` holds rows only.** Columns travel once in
+  `ResultStarted` and are not kept in the store; `FetchRows` returns rows.
+- **`StatementSpan.index` counts within the plan** (0 for the first planned
+  statement), not within the whole script. With `Current` or `Selection`,
+  index 0 is the first statement that runs.
+- **`Disconnected` is emitted before the sessions finish closing.** The
+  dispatcher marks the connection disconnected and emits
+  `ConnectionStateChanged { Disconnected }` immediately; `RequestCompleted`
+  follows once every session and the pool are closed. A `Disconnect` while a
+  connect is still running fails with `Internal`.
+- **MySQL `Selection` loses a `DELIMITER` above the selection.** The
+  selected slice is split alone, so a `DELIMITER` directive earlier in the
+  script does not apply to it; select the directive too, or run the whole
+  script.
 
 **Why.** One owner per piece of state, with messages between owners, needs no
 locks except the two named, and makes ordering explicit (the dispatcher never
@@ -3254,7 +3361,478 @@ Steps 2 and 3 can run in parallel with the UI shell once step 1 is merged.
    a script, quits cleanly (sessions gone from `pg_stat_activity`).
 
 Then, outside this plan: metadata cache and DDL invalidation (4.2), session
-idle timeout (2.2), the MySQL driver, history.
+idle timeout (2.2), the MySQL driver, history, and *(revised 2026-12)* the
+SQLite driver (Part 12).
+
+---
+
+## Part 12 — SQLite driver *(new 2026-12)*
+
+**Product decision (2026-12).** SQLite is an MVP target database alongside
+PostgreSQL and MySQL. It is built after the pending integration (csv-export
+and mysql-driver merged into the app). It is unrelated to the internal
+history store (5.2), which keeps its own module and options.
+
+Everything not named here carries over unchanged: the `Driver`, `Session`
+and `Canceller` traits (2.1), sessions per tab outside the pool (2.2), one
+statement per `raw_sql` call after splitting in the Core (1.2, 9.2, 11.2),
+the caps and the Core buffer (2.3), the `Value` enum (2.5), the cancel policy
+of 3.2 items 2 to 5, the error shape (3.4), the export pipeline (3.3) and the
+event contract (11.1). All sqlx facts below were checked in the pinned
+sources (sqlx-sqlite 0.9.0, libsqlite3-sys 0.37.0 with SQLite 3.51.3).
+
+### 12.1 Build: bundled SQLite
+
+**Decision.** Keep the bundled SQLite that sqlx already builds, and narrow
+the workspace sqlx feature from `sqlite` to `sqlite-bundled`.
+
+Facts: sqlx 0.9.0's `sqlite` feature is `sqlite-bundled` +
+`sqlite-deserialize` + `sqlite-load-extension` + `sqlite-unlock-notify`. The
+workspace manifest already enables `sqlite`, so `libsqlite3-sys` (with
+`bundled`, compiled with `cc`) is already in `Cargo.lock`: no new crate. The
+bundled build sets `SQLITE_DEFAULT_FOREIGN_KEYS=1` and enables FTS3/FTS5,
+JSON, RTREE, column metadata and the extension-loading C API. sqlx turns
+that API on only while it loads extensions listed in the connect options;
+DBased lists none, so `load_extension()` from user SQL stays disabled.
+Deserialize and unlock-notify (shared cache) are unused. `sqlite-unbundled`
+links the system library instead and needs bindgen (clang) and
+`libsqlite3-dev` at build time.
+
+**Why.** One SQLite version on every OS, so metadata can rely on
+`pragma_table_list` (3.37) and users get `RETURNING`, `STRICT` and JSONB
+everywhere. No new build prerequisite (a C compiler is already required).
+Declaring only the features used follows the dependency rule.
+
+**Trade-off.** A clean build compiles `sqlite3.c` once, and the binary
+carries the library. SQLite security fixes arrive only through a
+`libsqlite3-sys` upgrade, which is done deliberately like the sqlx pin and
+watched through `cargo deny` advisories.
+
+### 12.2 Connection model and contract changes
+
+**Decision.** A SQLite connection is a file path plus a read-only flag. It
+has no host, port, user, database name, TLS mode or password.
+
+`commands` changes (replacing the flat `ConnectionSettings` of 11.1):
+
+```rust
+pub enum DatabaseKind { Postgres, MySql, Sqlite }     // dialect and labels
+pub enum ServerKind { Postgres, MySql }
+
+pub struct ConnectionSettings { pub name: String, pub endpoint: Endpoint }
+pub enum Endpoint { Server(ServerEndpoint), File(FileEndpoint) }
+pub struct ServerEndpoint {
+    pub kind: ServerKind, pub host: String, pub port: u16,
+    pub user: String, pub database: String, pub tls: TlsMode,
+}
+pub struct FileEndpoint { pub path: PathBuf, pub read_only: bool }
+
+impl ConnectionSettings {
+    pub fn kind(&self) -> DatabaseKind;        // derived, never stored twice
+    pub fn needs_password(&self) -> bool;      // false for File
+}
+
+// ResultOutcome gains one field (12.5):
+pub transaction_rolled_back: bool,
+```
+
+The endpoint enum makes "a SQLite connection with a TLS mode" or "a
+Postgres connection without a host" unrepresentable; the only `match` on it
+is in the connector. `Command` and `Event` are unchanged, except
+`CreateDatabaseFile` if OPEN-11 is approved.
+
+Rules:
+
+- **Path.** Absolute, valid UTF-8 (the TOML file stores it as a string),
+  not empty, not `:memory:`, and not starting with `file:` (sqlx always
+  opens with `SQLITE_OPEN_URI`, so such a string would be read as a URI).
+  The Core validates on Save, Test and Connect (`Configuration`); the
+  dialog runs the same checks for inline errors. In-memory databases are
+  out of the MVP (OPEN-10).
+- **Create if missing: never on Test or Connect.** A typo must not create
+  an empty database that then looks valid. A missing file fails with a
+  `Connection` error naming the path. Creating a file is only an explicit
+  action (OPEN-11).
+- **Read-only** opens the pool and every session with
+  `SQLITE_OPEN_READONLY`; writes fail with SQLite's own error. The explorer
+  shows a read-only badge, and editing (2.6) is disabled for such a
+  connection when it lands.
+- **No password.** For a file endpoint, Connect, Test and the auto-connect
+  of 11.2 never read the keychain and never return `PasswordRequired`;
+  `PasswordSource` is ignored; `SaveConnection` with `PasswordUpdate::Save`
+  fails with `Configuration` (it can only be a UI bug); `password_saved` is
+  always false. `DriverConnector::connect` takes `Option<SecretString>`.
+- **Connect validates the file.** SQLite opens lazily, so a file that is not
+  a database (`SQLITE_NOTADB`) or cannot be read fails only at the first
+  read. `connect` opens one direct connection and runs
+  `SELECT count(*) FROM sqlite_schema` before building the lazy pool, like
+  the eager first connection of the Postgres driver (3.2.4).
+- **Config file.** A `[[connections]]` record gains `kind = "sqlite"`,
+  `path` and `read_only`; the server fields become optional in the record
+  and required by kind when loading. Existing files load unchanged.
+
+Connection dialog (`ui`): the driver selector gains SQLite. For SQLite it
+shows a path field with **Browse…** (`App::prompt_for_paths`), a
+**Read-only** checkbox and, if OPEN-11 is approved, **Create new file…**
+(`App::prompt_for_new_path`), and hides host, port, user, database, TLS
+and password. On Linux the file prompt goes through the XDG desktop portal
+and may fail where none runs; the typed path field is the fallback. The
+password prompt never opens for a SQLite connection, and the explorer shows
+the file name as the connection detail.
+
+**Why.** A file is the whole identity of a SQLite database, so asking for
+anything else would be noise (Simplicity, UX). Never creating files
+implicitly is No Magic.
+
+**Trade-off.** Every user of `ConnectionSettings` changes once (store,
+dispatcher, connector, FakeCore, dialog, tests), a mechanical, compiler-led
+change done in one step.
+
+### 12.3 Sessions, pool and connect options
+
+**Decision.** The model of 2.2 holds: each saved SQLite connection has a
+small lazy `SqlitePool` (max 2) for metadata and other stateless work, and
+each editor tab gets a dedicated `SqliteConnection` outside the pool. SQLite
+session state is per connection exactly as on a server (temp tables,
+`PRAGMA` values, `ATTACH`, an open transaction), so the reasons of 2.2
+apply. `SessionId` is a process-local counter, since there is no backend id.
+
+Connect options, built with the typed `SqliteConnectOptions` builder:
+`filename`, `read_only`, `create_if_missing(false)`, `busy_timeout(5 s)`,
+`statement_cache_capacity(0)` on sessions (the header prepare of 12.8 would
+otherwise cache every user statement), foreign keys on (sqlx's default,
+OPEN-12). Left at sqlx's defaults on purpose: no `journal_mode` (sqlx sets
+none), no `optimize_on_close`, no extensions, private cache, no `immutable`.
+**DBased never changes the user's file on its own:** no journal-mode
+switch, `VACUUM`, `PRAGMA optimize` or checkpoint unless the user runs it.
+
+Consequences, stated rather than hidden: `ATTACH` and temp objects created
+in a tab live on that tab's connection and do not appear in the explorer
+(the pool's connection does not see them); export runs on its own
+connection (3.3) and sees only committed data.
+
+**Why.** The same session semantics as the server databases, so the UI and
+the service layer need no SQLite case. Serves UX and No Magic.
+
+**Trade-off.** Several connections to one file inside DBased compete for
+SQLite's single writer lock (12.6).
+
+### 12.4 Cancellation: in-process interrupt
+
+**Facts (sqlx-sqlite 0.9.0).**
+
+- sqlx exposes no wrapper for `sqlite3_interrupt`. The only route to it is
+  `SqliteConnection::lock_handle()` → `LockedSqliteHandle::as_raw_handle()`
+  (a `NonNull<sqlite3>`) plus a direct `libsqlite3_sys` call, which needs
+  `unsafe`. The workspace forbids `unsafe_code`, so this route is **not
+  used**. It would not work anyway: `lock_handle` waits until the worker
+  thread is idle, so it cannot be taken while a statement runs.
+- A safe route exists: `LockedSqliteHandle::set_progress_handler(num_ops,
+  callback)`, a safe method (sqlx owns the FFI). SQLite calls the callback
+  every `num_ops` virtual machine instructions, also during prepare; when it
+  returns `false`, the statement ends with `SQLITE_INTERRUPT`. The handler
+  stays installed for the life of the connection.
+
+**Decision.** When a session (or an export session) opens, the driver
+takes `lock_handle()` once, while the connection is idle, and installs a
+progress handler every 1,000 instructions that returns
+`!interrupt.load(Ordering::Relaxed)` on an `Arc<AtomicBool>` owned by the
+session. The session's `Canceller` sets that flag (no side connection: the
+database is in-process); `CancelHandle` and its "connection still held" rule
+are reused as they are. The session clears the flag before each statement,
+probe and health check, then checks the request token, in that order, so a
+cancel is never lost and never hits the next statement. Everything after
+the interrupt follows 3.2: keep reading until the terminal result, record
+`Cancelled` as a Core fact, health check with `SELECT 1`, keep the session.
+
+**Limits, measured by the tests in 12.12:**
+
+- Latency is the next callback (microseconds) for normal VM work.
+- A statement waiting for a lock is not interruptible: SQLite's default busy
+  handler only sleeps and checks neither the progress handler nor the
+  interrupt flag (verified in the 3.51.3 source). The wait ends at the busy
+  timeout, so **the busy timeout (5 s) must stay below the drain timeout
+  (10 s)**; then a drain always finishes.
+- A few internal loops check only the `sqlite3_interrupt` flag, not the
+  progress handler: the whole-table `count(*)` fast path and WAL checkpoint.
+  `SELECT count(*) FROM huge_table` runs to its end before the cancel is
+  seen.
+- An interrupted write inside an explicit transaction makes SQLite roll back
+  the whole transaction; an interrupted read-only statement leaves it
+  intact (`sqlite3VdbeHalt`). 12.5 handles the consequence.
+
+**Why.** Real cancellation without `unsafe` and without dropping futures.
+Serves Performance, UX and the code rules.
+
+**Trade-off.** One atomic load per 1,000 instructions, and the latency gaps
+above. If sqlx later exposes a safe interrupt, the driver switches to it;
+`unsafe` in DBased's crates stays forbidden.
+
+### 12.5 Transaction state and implicit rollback
+
+**Facts.** sqlx's `Connection::is_in_transaction` counts only its own
+`Transaction` API (never used on sessions, 3.2), not a user's `BEGIN`.
+`sqlite3_get_autocommit` is reachable only through `unsafe`.
+
+**Decision.** The session tracks Idle / InTransaction / Unknown like the
+Postgres driver (3.2.4), with a SQLite probe built from DBased's own static
+SQL: run `BEGIN`. Success means the session was idle, and the driver runs
+`ROLLBACK` at once (a deferred `BEGIN` takes no lock, and the pair changes
+neither `changes()`, `last_insert_rowid()` nor `total_changes()`). An
+`SQLITE_ERROR` ("cannot start a transaction within a transaction") means
+inside. An I/O failure closes the session.
+
+The probe runs after a statement whose leading keyword can change the state
+(anything but `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `WITH`,
+`VALUES`, `CREATE`, `DROP`, `ALTER`, `PRAGMA`, `EXPLAIN`, `ANALYZE`,
+`REINDEX`, `ATTACH`, `DETACH`, `VACUUM`), and after **every** statement that
+did not complete, because SQLite errors can roll back a transaction by
+themselves (an interrupted write, `SQLITE_FULL`, I/O errors, `ON CONFLICT
+ROLLBACK`). It costs two in-process calls.
+
+Uses:
+
+1. The 3.2.4 policy applies unchanged: a Core-initiated stop (row or memory
+   cap, consumer gone) inside a transaction drains and discards instead of
+   interrupting; an explicit user cancel interrupts.
+2. **Implicit rollback is reported.** When the state was InTransaction
+   before a statement and Idle after it, and the statement was not
+   `COMMIT`, `END`, `ROLLBACK` or `RELEASE`, the outcome carries
+   `transaction_rolled_back: true` (driver `StatementOutcome` and contract
+   `ResultOutcome`), and the result tab says that SQLite rolled back the
+   open transaction. The Postgres driver always reports false (it aborts
+   instead, 25P02); MySQL may set it later for deadlock rollbacks.
+
+SQLite has no aborted-transaction state, so `TransactionAborted` never
+appears for it.
+
+**Why.** A user cancel that silently discards a whole transaction is the
+worst kind of magic; SQLite does it by design, so DBased must say so.
+Serves No Magic and data safety.
+
+**Trade-off.** A probe after non-plain or unsuccessful statements, and one
+contract field.
+
+### 12.6 Locking: busy timeout and WAL
+
+**Decision.**
+
+- Busy timeout 5 s (sqlx's default) on the pool and every session.
+  `SQLITE_BUSY` ends the statement as a normal failure with SQLite's message
+  and a hint naming the usual causes (another DBased tab, the explorer, or
+  another program holds the lock). Nothing is retried silently.
+- Inside DBased each tab is its own connection, so a tab holding an open
+  write transaction makes other tabs' writes wait and then fail with
+  `SQLITE_BUSY`; in rollback-journal mode a committing or cache-spilling
+  writer briefly blocks readers too, including explorer metadata. That is
+  SQLite's concurrency model, shown and not worked around.
+- **The journal mode is never changed.** WAL persists in the file and
+  affects every other program that opens it. A file already in WAL gets
+  concurrent readers and a writer for free. WAL needs write access to the
+  `-wal` / `-shm` files even for a read-only connection; where that is
+  impossible (read-only media) the open fails with SQLite's error
+  (`immutable` mode is Later).
+
+**Why.** A client must not change how other programs see a file (No Magic),
+and a lock wait must be bounded and explained (UX).
+
+**Trade-off.** Users who want concurrency switch to WAL themselves
+(`PRAGMA journal_mode = WAL` in a tab).
+
+### 12.7 Values, column metadata and errors
+
+**Decision.** The storage class of each cell picks the `Value` variant:
+`NULL` → `Null`, `INTEGER` → `Int` (always fits `i64`), `REAL` → `Float`,
+`TEXT` → `Text`, `BLOB` → `Bytes`. The declared type never changes the
+variant: a `1` in a `BOOLEAN` column stays `Int`, text in a `DATETIME`
+column stays `Text`, because SQLite stores no booleans or dates and DBased
+shows what is stored. Mixed storage classes in one column are normal and
+each cell keeps its own. `TEXT` that is not valid UTF-8 becomes `Bytes`
+(hex), never an error or a lossy replacement. Floats use Rust's shortest
+round-trip form (`0.1 + 0.2` shows `0.30000000000000004`, where the sqlite3
+shell rounds to 15 digits).
+
+Raw access: `try_get_raw` and `ValueRef::type_info()`, which for a non-NULL
+value is that value's storage class, then `try_get_unchecked` as `i64`,
+`f64`, `String` or `Vec<u8>` (`Vec<u8>` also after a failed UTF-8 decode).
+The value-matrix test proves the fallback path.
+
+Column metadata: sqlx derives column types from the declared type only
+coarsely (`INTEGER`, `TEXT`, `REAL`, `BLOB`, `BOOLEAN`, `DATE`, `TIME`,
+`DATETIME`) and reports `NULL` for expressions and for declared types it
+does not recognize (`DECIMAL(10,2)`). The driver maps `NULL` to an empty
+type name; the exact declared type is shown in the explorer (12.10).
+`nullable` is `None`.
+
+`rows_affected`: sqlx reports `sqlite3_changes()`, which is the count of
+the connection's **last** `INSERT` / `UPDATE` / `DELETE`, not of this
+statement (stale after DDL). The driver reports it only for statements
+without result columns whose leading keyword is `INSERT`, `UPDATE`,
+`DELETE` or `REPLACE`; otherwise `None`.
+
+Errors: SQLite has no SQLSTATE. `DatabaseError.sqlstate` carries the
+extended result code as decimal text (`2067` is a unique-constraint
+violation), `position` is `None` (sqlx exposes no error offset), and the
+driver fills `hint` for busy (5 and its extended codes) and read-only (8)
+errors. Interrupt (9) is the cancel outcome. `WorkerCrashed`, I/O errors,
+`SQLITE_CORRUPT` (11) and `SQLITE_NOTADB` (26) lead to the health check and,
+when it fails, to a session reset.
+
+**Why.** Faithful values over pretty ones (2.5, No Magic).
+
+**Trade-off.** Dates and booleans look like the text and integers they are.
+Grid formatting by declared type is a possible later refinement in `ui`,
+never in the stored value.
+
+### 12.8 Execution differences
+
+**Decision.** Headers always come first: the session prepares the
+statement (`Executor::prepare`, which runs nothing) and sends `Columns`
+before executing it, inside or outside a transaction, since preparing
+touches no transaction state in SQLite. A prepare failure is the
+statement's error and the statement is not run. Execution then uses
+`raw_sql` with `fetch_many` as on the other drivers. `raw_sql` on SQLite
+also runs every statement in a string, so splitting in the Core (11.2)
+remains the guard; the dialect is `Dialect::Sqlite`.
+
+**Why.** Prepare is local and cheap here, so the Postgres compromise
+(headers early only outside a transaction, 3.2.4) is not needed.
+
+**Trade-off.** Each statement is parsed twice, a cost of microseconds.
+
+### 12.9 Scanner dialect
+
+**Decision.** `dbased-sql` has `Dialect::Sqlite`, following SQLite's own
+`tokenize.c`:
+
+- `--` starts a comment with no whitespace rule; `/* */` does not nest and
+  `/*! */` is an ordinary comment; no `#` comments; an unterminated block
+  comment runs to the end.
+- `'...'` strings with `''` escapes, no backslash escapes and no `E''` form.
+  `X'..'` blob literals are one string token that ends at the first quote.
+- Quoted identifiers: `"..."`, `` `...` `` and `[...]` (no escape, ends at
+  the first `]`), so `[a;b]` never splits.
+- Numbers include `1.`, and trailing word characters stay in the number
+  token. A byte order mark is whitespace. SQLite has its own operator table,
+  so `<@x` is `<` followed by a parameter. `]`, `{`, `}`, `#` and `^` are
+  unknown tokens.
+- `$` never starts a dollar quote. Parameters are `?` (anonymous), `?NNN`
+  (numbered) and `:name`, `@name`, `$name` (named); they are tokenized now so
+  they never break other tokens, and binding them stays in 9.3. A name may
+  start with a digit, contain `::` and end in a `(...)` suffix without
+  whitespace (Tcl variables). `:a`, `@a` and `$a` are **distinct**
+  parameters: the reported name drops the prefix, so binding must key on the
+  full marker text.
+- The only compound body is `[EXPLAIN [QUERY PLAN]] CREATE [TEMP | TEMPORARY]
+  TRIGGER`, and its end follows the state machine of `sqlite3_complete`: only
+  `; END ;` ends it (comments and whitespace aside). `BEGIN` and `CASE ...
+  END` are not counted, so columns named `begin` or `end` do not confuse the
+  split. There is no `BEGIN ATOMIC`, `END IF` or `DELIMITER`. A bare `BEGIN;`
+  or `END;` is a transaction statement.
+
+**Why.** Matching the engine's own rules means the splitter cuts a script
+where SQLite would, including on half-typed input. Serves No Magic.
+
+**Trade-off.** An unfinished trigger swallows the rest of the script until a
+`; END ;` appears, exactly as in the `sqlite3` shell.
+
+Tests: table-driven cases for each rule and the lossless round trip. The
+differential oracle against `sqlparser`'s `SQLiteDialect` (2.7) is not built
+yet. 4.2 will use the same `sqlparser` dialect when it lands.
+
+### 12.10 Metadata
+
+**Decision.** Metadata runs on the pool with static SQL and bound values
+(no identifier quoting needed):
+
+| Trait method | SQL |
+|---|---|
+| `list_schemas` | `pragma_database_list` without `temp` (in practice `main`) |
+| `list_tables` | `pragma_table_list` where `schema = ?` and `type` is `table` or `virtual`, excluding `sqlite_%` names |
+| `list_views` | `pragma_table_list` where `type = 'view'` |
+| `list_columns` | `pragma_table_xinfo(?table, ?schema)` without hidden virtual-table columns, by `cid`, with the exact declared type |
+| `list_routines` | empty: SQLite has no stored functions or procedures |
+
+The explorer keeps the uniform connection → schema → table shape, with the
+single `main` node expanded automatically. Indexes and triggers are not in
+the MVP explorer. `quote_identifier` doubles `"` as on Postgres, and
+`paginate` uses `LIMIT` / `OFFSET`. For table browse and editing (2.4, 2.6,
+not built yet for any driver), rowid tables raise OPEN-13.
+
+### 12.11 CSV export
+
+No SQLite-specific code. `open_export_session` opens a dedicated uncapped
+connection with its own interrupt flag (12.4), the encoder of 3.3 writes
+the values of 12.7, and cancel works as for a session. The export sees only
+committed data, and a writer holding the lock can make it wait up to the
+busy timeout, then fail with the 12.6 message.
+
+### 12.12 Fake Core and tests
+
+- **FakeCore** gains a third fake connection, "Local SQLite", with a file
+  endpoint it never opens, a catalog with one `main` schema, and the SQLite
+  dialect for splitting. Its scripts are unchanged.
+- **Driver tests need no Docker.** They run in the default suite
+  (`cargo test`, `cargo nextest run`), not behind `integration`, each on its
+  own file in a `tempfile` directory (already a dev-dependency). Lock tests
+  use two connections on one file with a short busy timeout. Cancel tests
+  use an endless CPU-bound query, for example
+  `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c)
+  SELECT max(x) FROM c`.
+- **Contract test over a real driver.** The FakeCore-versus-real-Core
+  scenarios (11.4) also run against the real Core with the SQLite driver,
+  giving the first end-to-end Core test in the default suite.
+
+### 12.13 Implementation plan
+
+Precondition: HANDOFF steps 1 to 3 are done (csv-export and mysql-driver
+merged into the app branch, MySQL wired). Then one pull request per step,
+each with its acceptance tests:
+
+1. **Scanner dialect** (`dbased-sql`). *Tests:* table-driven splits for
+   every rule of 12.9 (`[a;b]`, backticks, `--x` as a comment, non-nesting
+   comments, no backslash escapes, `$a$` not a quote, `?NNN` / `@a` / `$a`
+   as parameters, trigger bodies with `CASE ... END` and columns named
+   `begin` / `end`, `CREATE TEMP TRIGGER IF NOT EXISTS`, bare `BEGIN;` and
+   `END TRANSACTION;`); `statement_at` on a trigger body.
+2. **Contract, store and connector.** `Endpoint`, `DatabaseKind::Sqlite`,
+   `ResultOutcome.transaction_rolled_back` (always false for now),
+   `DriverConnector` with `Option<SecretString>`, the no-password paths in
+   the dispatcher, path validation, the TOML record, FakeCore's SQLite
+   connection; `ui` compiles with SQLite not yet selectable. *Tests:* TOML
+   round trip for both endpoints and an old-format file loading unchanged;
+   Connect and Test of a file endpoint with `PasswordSource::Saved` never
+   call the `SecretStore` (counting fake); `PasswordUpdate::Save` on a file
+   endpoint fails with `Configuration`; each invalid path fails with
+   `Configuration`; FakeCore splits with the SQLite dialect.
+3. **Driver: connect, metadata, execute, values, errors**, and the
+   `sqlite-bundled` feature. *Tests (no Docker):* missing file fails and
+   creates nothing; a text file fails with not-a-database at connect;
+   read-only rejects an `INSERT`; metadata lists tables, views, virtual
+   tables and exact declared types, and hides `sqlite_%`; value matrix
+   (one column holding each storage class, invalid UTF-8, `i64` limits,
+   float round trip); headers for an empty result; `rows_affected` after
+   DDL is `None`; a two-statement string is rejected by the split guard;
+   `cargo tree -e features` shows no `sqlite-load-extension`.
+4. **Cancel, caps, transaction state, locking.** *Tests:* cancel of the
+   endless query returns `Cancelled` within 100 ms and the session passes
+   its health check; cancel before start; a row cap outside a transaction
+   interrupts, inside one drains and keeps the transaction; a user cancel of
+   a long `INSERT ... SELECT` inside `BEGIN` reports
+   `transaction_rolled_back`; probe results after `BEGIN`, `SAVEPOINT`,
+   `RELEASE`, `COMMIT`, `END` and a failed statement; `last_insert_rowid()`
+   and `changes()` are unchanged by the probe; `SQLITE_BUSY` with the hint
+   after the busy timeout when another connection holds `BEGIN IMMEDIATE`.
+5. **Wiring and export.** `DefaultConnector`, `open_export_session`, the
+   contract test over the real SQLite Core. *Tests:* contract scenarios
+   pass; export of 200,000 rows and a cancelled export (partial file
+   removed); closing a tab mid-statement interrupts and closes.
+6. **UI.** Dialog fields, file prompts, read-only badge, file name in the
+   explorer, the rolled-back notice in the result tab, `main` expanded
+   automatically. *Tests:* `#[gpui::test]` for switching the driver to
+   SQLite (server fields hidden, path validation inline), saving sends a
+   file endpoint, connecting never opens the password prompt; manual run on
+   a real file.
 
 ---
 
@@ -3340,6 +3918,30 @@ fallback paths (a wrapped or custom editor element) remain available.
   - Run-all continues after a truncated statement (a cap is not an error).
   - Deleting a connection with open tabs asks, then closes those tabs.
   - "Save password" is checked by default (OS keychain, 5.1).
+- **SQLite driver (Part 12), product calls** *(new 2026-12)*:
+  - **OPEN-10, in-memory databases.** `:memory:` is private to one
+    connection, so every tab and the explorer would each see a different,
+    empty database that vanishes on disconnect. *Recommendation:* out of the
+    MVP; a scratch database is a temporary file the user creates.
+  - **OPEN-11, creating database files.** Connect never creates a file
+    (12.2). Should the dialog offer an explicit "Create new file…" (save
+    prompt, then the Core creates an empty database through a new
+    `CreateDatabaseFile { request, path }` command answered by
+    `RequestCompleted`)? *Recommendation:* yes; it is small, explicit, and
+    saves a trip to the sqlite3 shell.
+  - **OPEN-12, foreign keys.** sqlx turns `PRAGMA foreign_keys` on for every
+    connection (and the bundled build defaults it on), while the sqlite3
+    shell and many tools leave it off, so a `DELETE` the shell allows can
+    fail in DBased. *Recommendation:* keep it on (data safety), document
+    it, and let users run `PRAGMA foreign_keys = OFF` in a tab; no setting
+    in the MVP.
+  - **OPEN-13, rowid as row identity.** For browse and editing (2.4, 2.6), a
+    rowid table without a primary key still has a stable `rowid` (it can be
+    renumbered only by `VACUUM` when no `INTEGER PRIMARY KEY` aliases it).
+    *Recommendation:* use `rowid` for keyset paging and as the tier-1 key of
+    such tables, so they are editable like in other SQLite tools; `WITHOUT
+    ROWID` tables always have a primary key anyway. The alternative keeps
+    them read-only by default as in 2.6.
 
 ---
 

@@ -1,7 +1,8 @@
 use dbased_commands::{ResultId, ResultStatus, Value};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -25,6 +26,8 @@ pub struct ResultPanel {
     sink: CommandSink,
     table: Option<Entity<TableState<GridDelegate>>>,
     focus_handle: FocusHandle,
+    /// Whether this is the displayed tab of its dock group.
+    shown: bool,
     _observe_state: Subscription,
 }
 
@@ -44,6 +47,7 @@ impl ResultPanel {
             sink,
             table,
             focus_handle: cx.focus_handle(),
+            shown: false,
             _observe_state: observe_state,
         };
         panel.sync_from_state(cx);
@@ -52,6 +56,27 @@ impl ResultPanel {
 
     pub fn result(&self) -> ResultId {
         self.result
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Gives keyboard focus to the grid, or to the message when there is none.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        let handle = match &self.table {
+            Some(table) => table.focus_handle(cx),
+            None => self.focus_handle.clone(),
+        };
+        handle.focus(window, cx);
+    }
+
+    #[cfg(test)]
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        match &self.table {
+            Some(table) => table.focus_handle(cx).is_focused(window),
+            None => self.focus_handle.is_focused(window),
+        }
     }
 
     #[cfg(test)]
@@ -145,6 +170,10 @@ impl BasePanel for ResultPanel {
         false
     }
 
+    fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.shown = active;
+    }
+
     fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let commands = self
             .state
@@ -199,12 +228,12 @@ impl Render for ResultPanel {
                 .into_any_element(),
             None => message_body(&model, cx).into_any_element(),
         };
-        v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .child(strip)
-            .child(body)
-            .into_any_element()
+        let mut root = v_flex().size_full().bg(cx.theme().background);
+        // @NOTE: a grid tracks its own focus; without one the panel has to.
+        if self.table.is_none() {
+            root = root.track_focus(&self.focus_handle);
+        }
+        root.child(strip).child(body).into_any_element()
     }
 }
 

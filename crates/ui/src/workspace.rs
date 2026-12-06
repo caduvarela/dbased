@@ -19,6 +19,7 @@ use crate::{
         WORKSPACE_CONTEXT,
     },
     client::{self, CommandSink},
+    command_palette::CommandPalette,
     connection_dialog::{self, ConnectionDialog},
     editor_panel::{EditorPanel, EditorPanelEvent, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
@@ -26,6 +27,8 @@ use crate::{
     results_panel::{ResultPanel, ResultsPlaceholder},
     state::{ConnectionForm, UiState},
 };
+
+mod palette_actions;
 
 const EXPLORER_WIDTH: f32 = 260.0;
 const RESULTS_HEIGHT: f32 = 300.0;
@@ -36,7 +39,6 @@ pub struct Workspace {
     sink: CommandSink,
     dock: Entity<DockArea>,
     _dock_skin: Rc<DockSkin>,
-    #[cfg(test)]
     explorer: Entity<ExplorerPanel>,
     placeholder: Entity<ResultsPlaceholder>,
     placeholder_shown: bool,
@@ -44,6 +46,7 @@ pub struct Workspace {
     results: Vec<Entity<ResultPanel>>,
     connection_dialog: WeakEntity<ConnectionDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
+    command_palette: WeakEntity<CommandPalette>,
     focus_handle: FocusHandle,
     subscriptions: Vec<Subscription>,
 }
@@ -88,12 +91,16 @@ impl Workspace {
                 workspace.on_explorer_event(*event, window, cx);
             },
         );
+        let focus_handle = cx.focus_handle();
+        // @NOTE: shortcuts need a focused element inside the workspace.
+        let keep_focus = cx.on_focus_lost(window, |workspace, window, cx| {
+            workspace.focus_handle.focus(window, cx);
+        });
         let workspace = Self {
             state,
             sink,
             dock,
             _dock_skin: skin,
-            #[cfg(test)]
             explorer,
             placeholder,
             placeholder_shown: true,
@@ -101,8 +108,9 @@ impl Workspace {
             results: Vec::new(),
             connection_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
-            focus_handle: cx.focus_handle(),
-            subscriptions: vec![observe_state, observe_explorer],
+            command_palette: WeakEntity::new_invalid(),
+            focus_handle,
+            subscriptions: vec![observe_state, observe_explorer, keep_focus],
         };
         workspace.pump_events(events, window, cx);
         workspace
@@ -126,6 +134,11 @@ impl Workspace {
     #[cfg(test)]
     pub fn password_dialog(&self) -> Option<Entity<PasswordDialog>> {
         self.password_dialog.upgrade()
+    }
+
+    #[cfg(test)]
+    pub fn command_palette(&self) -> Option<Entity<CommandPalette>> {
+        self.command_palette.upgrade()
     }
 
     #[cfg(test)]
@@ -657,7 +670,7 @@ impl Render for Workspace {
         };
         let toolbar = self.render_toolbar(cx);
         let status_bar = self.render_status_bar(cx);
-        v_flex()
+        let root = v_flex()
             .id("workspace")
             .size_full()
             .key_context(context.as_str())
@@ -676,7 +689,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &NewTab, _, cx| workspace.new_tab(cx)))
             .on_action(cx.listener(|workspace, _: &CloseActiveTab, window, cx| {
                 workspace.close_active_tab(window, cx);
-            }))
+            }));
+        Self::register_palette_actions(root, cx)
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(self.dock.clone()))
             .child(status_bar)

@@ -8,8 +8,8 @@ use std::time::Duration;
 use dbased_commands::Value;
 use dbased_core::drivers::postgres::{PostgresDriver, TlsMode};
 use dbased_core::{
-    CancelOutcome, CloseReason, CoreError, Driver, DriverFactory, RowSink, Session, SessionHealth,
-    SessionLimits, StatementStatus, TableRef, UserSql,
+    CancelOutcome, CloseReason, CoreError, Driver, DriverFactory, Routine, RoutineKind, RowSink,
+    Session, SessionHealth, SessionLimits, StatementStatus, TableRef, UserSql,
 };
 use secrecy::SecretString;
 use sqlx::Connection as _;
@@ -645,10 +645,54 @@ async fn metadata_lists_schemas_tables_and_columns() {
         ("id", false)
     );
     assert_eq!(columns[1].data_type, "text");
-    assert!(matches!(
-        driver.list_routines("public").await,
-        Err(CoreError::NotImplemented(_))
-    ));
+}
+
+#[tokio::test]
+async fn metadata_lists_overloaded_functions_and_procedures_per_schema() {
+    let database = TestDatabase::create().await;
+    let (driver, mut session) = open(&database).await;
+    for statement in [
+        "CREATE SCHEMA shop",
+        "CREATE FUNCTION shop.area(side int) RETURNS int LANGUAGE sql AS 'SELECT side * side'",
+        "CREATE FUNCTION shop.area(width int, height int) RETURNS bigint \
+         LANGUAGE sql AS 'SELECT (width * height)::bigint'",
+        "CREATE FUNCTION shop.pairs() RETURNS TABLE (id int, label text) \
+         LANGUAGE sql AS 'SELECT 1, ''one'''",
+        "CREATE PROCEDURE shop.archive(before date) LANGUAGE sql AS 'SELECT 1'",
+        // The server generates constructor functions for a range type.
+        "CREATE TYPE shop.span AS RANGE (subtype = float8)",
+        "CREATE EXTENSION pgcrypto SCHEMA shop",
+        "CREATE FUNCTION public.elsewhere() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    ] {
+        let result = run(&mut session, statement).await;
+        assert_eq!(
+            result.outcome.status,
+            StatementStatus::Completed,
+            "{statement}"
+        );
+    }
+
+    let routines = driver.list_routines("shop").await.unwrap();
+
+    let routine = |name: &str, arguments: &str, kind: RoutineKind| Routine {
+        schema: "shop".into(),
+        name: name.into(),
+        arguments: arguments.into(),
+        kind,
+    };
+    let returning = |return_type: &str| RoutineKind::Function {
+        return_type: return_type.into(),
+    };
+    assert_eq!(
+        routines,
+        vec![
+            routine("archive", "IN before date", RoutineKind::Procedure),
+            routine("area", "side integer", returning("integer")),
+            routine("area", "width integer, height integer", returning("bigint")),
+            routine("pairs", "", returning("TABLE(id integer, label text)")),
+        ]
+    );
+    assert!(driver.list_routines("missing").await.unwrap().is_empty());
 }
 
 fn capped_config(
@@ -707,8 +751,12 @@ async fn a_row_cap_outside_a_transaction_still_cancels_after_commit_and_rollback
             StatementStatus::Truncated,
             "{closing}"
         );
+        // @NOTE: a server error proves the cancel was sent; draining would end cleanly.
+        assert!(capped.outcome.server_error.is_some(), "{closing}");
+        // @NOTE: the server builds the whole series before the first row, which alone can
+        // take around ten seconds on a loaded machine.
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(30),
             "{closing}: the cap should have cancelled instead of draining 100M rows"
         );
     }

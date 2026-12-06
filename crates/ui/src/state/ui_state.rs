@@ -5,6 +5,7 @@ use dbased_commands::{Command, ConnectionId, Event, ExecuteTarget, RequestId, Re
 use super::{
     connection_flow::{ConnectionFlow, Outcome, PendingExecute},
     connections::ConnectionsModel,
+    error_marker::ErrorMarkers,
     explorer::{ExplorerModel, NodeKey},
     ids::IdAllocator,
     results::ResultModel,
@@ -28,6 +29,7 @@ pub struct UiState {
     pub explorer: ExplorerModel,
     pub tabs: TabsModel,
     pub flow: ConnectionFlow,
+    pub markers: ErrorMarkers,
     results: HashMap<ResultId, ResultModel>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
@@ -105,6 +107,7 @@ impl UiState {
         for result in closed.results {
             self.results.remove(&result);
         }
+        self.markers.forget(tab);
         vec![Command::CloseTab { tab }]
     }
 
@@ -122,6 +125,7 @@ impl UiState {
         }
         let fresh = self.ids.tab();
         let old = self.tabs.rebind(tab, fresh, connection)?;
+        self.markers.forget(tab);
         for result in old.results {
             self.results.remove(&result);
         }
@@ -151,6 +155,7 @@ impl UiState {
                 target,
             },
         );
+        self.markers.submitted(request, tab, script.clone());
         let stale = std::mem::take(&mut model.results);
         model.statements.clear();
         model.last_run = None;
@@ -196,6 +201,15 @@ impl UiState {
 
     pub fn toggle_node(&mut self, key: &NodeKey) -> Vec<Command> {
         self.explorer.toggle(key, &self.connections, &mut self.ids)
+    }
+
+    /// Reloads the explorer's metadata of a connected connection.
+    pub fn refresh_metadata(&mut self, connection: ConnectionId) -> Vec<Command> {
+        let state = self.connections.state_of(Some(connection));
+        if state != Some(dbased_commands::ConnectionState::Connected) {
+            return Vec::new();
+        }
+        self.explorer.refresh(connection, &mut self.ids)
     }
 
     // Core events.
@@ -252,6 +266,9 @@ impl UiState {
                 Vec::new()
             }
             Event::ResultFinished { result, outcome } => {
+                if let Some(error) = &outcome.error {
+                    self.mark_error(result, error);
+                }
                 if let Some(model) = self.results.get_mut(&result) {
                     model.outcome = Some(outcome);
                 }
@@ -259,6 +276,7 @@ impl UiState {
             }
             Event::ExecutionFinished { request, status } => {
                 self.flow.take_execute(request);
+                self.markers.finished(request);
                 if let Some(model) = self.tabs.by_request_mut(request) {
                     model.activity = Activity::Idle;
                     model.last_run = Some(LastRun::from_status(&status));
@@ -314,6 +332,7 @@ impl UiState {
 
     fn execution_request_failed(&mut self, request: RequestId, error: dbased_commands::ErrorInfo) {
         let execute = self.flow.take_execute(request);
+        self.markers.finished(request);
         if let Some(model) = self.tabs.by_request_mut(request) {
             if error.kind == dbased_commands::ErrorKind::PasswordRequired
                 && let Some(execute) = execute
@@ -351,6 +370,19 @@ impl UiState {
             model.activity = Activity::Running(request);
         }
         model.statements = statements;
+    }
+
+    fn mark_error(&mut self, result: ResultId, error: &dbased_commands::DatabaseError) {
+        let Some(tab) = self.tabs.by_request_mut(result.request) else {
+            return;
+        };
+        let statement = tab
+            .statements
+            .iter()
+            .find(|statement| statement.index == result.statement);
+        if let Some(statement) = statement {
+            self.markers.failed(result.request, *statement, error);
+        }
     }
 
     fn result_started(&mut self, result: ResultId, columns: Vec<dbased_commands::ColumnMeta>) {

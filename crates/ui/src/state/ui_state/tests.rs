@@ -232,7 +232,20 @@ fn the_explorer_loads_schemas_then_tables_lazily() {
         .iter()
         .map(|node| node.label.as_str())
         .collect();
-    assert_eq!(tables, vec!["orders", "users", "active_users"]);
+    assert_eq!(
+        tables,
+        vec!["orders", "users", "active_users", "Functions", "Procedures"]
+    );
+
+    let procedures = nodes[0].children[0].children[4]
+        .key
+        .clone()
+        .expect("procedures key");
+    let commands = harness.state.toggle_node(&procedures);
+    harness.run(commands);
+    let nodes = harness.state.explorer.nodes(&harness.state.connections);
+    let loaded = &nodes[0].children[0].children[4].children;
+    assert_eq!(loaded[0].label, "archive_orders(before date)");
 }
 
 #[test]

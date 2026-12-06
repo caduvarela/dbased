@@ -1,7 +1,7 @@
 use sqlx::mysql::MySqlPool;
 
 use super::errors::map_sqlx_error;
-use crate::{Column, CoreError, Schema, TableRef, ViewRef};
+use crate::{Column, CoreError, Routine, RoutineKind, Schema, TableRef, ViewRef};
 
 // @NOTE: every information_schema column is cast to CHAR: the catalog reports some of them as
 // binary strings, which sqlx refuses to read as text.
@@ -80,4 +80,75 @@ pub(super) async fn list_columns(
             nullable: nullable == "YES",
         })
         .collect())
+}
+
+/// Name, type, return type, then the mode, name and type of one parameter. A routine without
+/// parameters yields a single row whose parameter columns are NULL.
+type RoutineRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+pub(super) async fn list_routines(
+    pool: &MySqlPool,
+    schema: &str,
+) -> Result<Vec<Routine>, CoreError> {
+    // @NOTE: the argument list is joined here because `GROUP_CONCAT` silently truncates.
+    // @NOTE: position 0 is a function's return value, which `ROUTINES` already reports.
+    let rows = sqlx::query_as::<_, RoutineRow>(
+        "SELECT CAST(r.ROUTINE_NAME AS CHAR), CAST(r.ROUTINE_TYPE AS CHAR), \
+             CAST(r.DTD_IDENTIFIER AS CHAR), CAST(p.PARAMETER_MODE AS CHAR), \
+             CAST(p.PARAMETER_NAME AS CHAR), CAST(p.DTD_IDENTIFIER AS CHAR) \
+         FROM information_schema.ROUTINES r \
+         LEFT JOIN information_schema.PARAMETERS p \
+             ON p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME \
+             AND p.ROUTINE_TYPE = r.ROUTINE_TYPE AND p.ORDINAL_POSITION > 0 \
+         WHERE r.ROUTINE_SCHEMA = ? AND r.ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE') \
+         ORDER BY r.ROUTINE_NAME, r.ROUTINE_TYPE, p.ORDINAL_POSITION",
+    )
+    .bind(schema)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(rows
+        .chunk_by(|left, right| left.0 == right.0 && left.1 == right.1)
+        .filter_map(|parameters| routine_from_rows(schema, parameters))
+        .collect())
+}
+
+fn routine_from_rows(schema: &str, parameters: &[RoutineRow]) -> Option<Routine> {
+    let (name, routine_type, return_type, ..) = parameters.first()?;
+    let is_procedure = routine_type == "PROCEDURE";
+    let arguments: Vec<String> = parameters
+        .iter()
+        .filter_map(|row| argument(row, is_procedure))
+        .collect();
+    let kind = if is_procedure {
+        RoutineKind::Procedure
+    } else {
+        RoutineKind::Function {
+            return_type: return_type.clone().unwrap_or_default(),
+        }
+    };
+    Some(Routine {
+        schema: schema.to_owned(),
+        name: name.clone(),
+        arguments: arguments.join(", "),
+        kind,
+    })
+}
+
+// @NOTE: only procedure parameters are shown with their mode, as Postgres prints them.
+fn argument(row: &RoutineRow, is_procedure: bool) -> Option<String> {
+    let (.., mode, name, parameter_type) = row;
+    let name = name.as_deref()?;
+    let parameter_type = parameter_type.as_deref()?;
+    match mode.as_deref() {
+        Some(mode) if is_procedure => Some(format!("{mode} {name} {parameter_type}")),
+        _ => Some(format!("{name} {parameter_type}")),
+    }
 }

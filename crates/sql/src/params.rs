@@ -4,7 +4,7 @@ use crate::token::{Dialect, ParameterKind, Span, TokenKind};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parameter {
     pub kind: ParameterKind,
-    /// Covers the whole marker: `?`, `$1` or `:name` (colon included).
+    /// Covers the whole marker, prefix included: `?`, `$1`, `?1`, `:name`, `@name`.
     pub span: Span,
 }
 
@@ -13,10 +13,11 @@ impl Parameter {
         self.span.text(source)
     }
 
-    /// The name without the colon for `:name`; `None` for the other kinds.
+    /// The name without its one-character prefix; `None` for the other kinds.
+    // @NOTE: SQLite treats `:a`, `@a` and `$a` as distinct parameters; use `text` to tell them apart.
     pub fn name<'a>(&self, source: &'a str) -> Option<&'a str> {
         match self.kind {
-            ParameterKind::Named => self.text(source).strip_prefix(':'),
+            ParameterKind::Named => self.text(source).get(1..),
             _ => None,
         }
     }
