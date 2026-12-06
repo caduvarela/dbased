@@ -1,12 +1,16 @@
 //! Fake Core for UI development and tests (docs/PROJECT.md 11.4): a synchronous state
 //! machine behind the same `Command`/`Event` contract. Time never passes inside it.
 
+mod browse;
+mod browse_tables;
 mod catalog;
 pub mod contract;
 mod export;
 mod rows;
 mod script;
 
+#[cfg(test)]
+mod browse_tests;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +23,8 @@ use crate::{
     FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId,
     ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, Value,
 };
+pub use browse::BROWSE_PORTION;
+use browse::BrowseStore;
 pub use rows::MAX_ROWS;
 use rows::{select_columns, select_row};
 use script::{Cue, ScriptStatement, parse_cue, resolve_statements};
@@ -48,6 +54,7 @@ pub struct FakeCore {
     exports: HashMap<RequestId, ConnectionId>,
     // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
     created_files: HashSet<PathBuf>,
+    browsing: BrowseStore,
 }
 
 impl Default for FakeCore {
@@ -64,6 +71,7 @@ impl FakeCore {
             results: HashMap::new(),
             exports: HashMap::new(),
             created_files: HashSet::new(),
+            browsing: BrowseStore::default(),
         }
     }
 
@@ -127,6 +135,24 @@ impl FakeCore {
                 self.results.remove(&result);
                 Vec::new()
             }
+            Command::OpenBrowse {
+                request,
+                browse,
+                connection,
+                table,
+            } => self.open_browse(request, browse, connection, table),
+            Command::BrowseMore { request, browse } => self.browse_more(request, browse),
+            Command::CloseBrowse { browse } => self.close_browse(browse),
+            Command::PreviewChanges {
+                request,
+                browse,
+                changes,
+            } => self.preview_changes(request, browse, &changes),
+            Command::ApplyChanges {
+                request,
+                browse,
+                changes,
+            } => self.apply_changes(request, browse, &changes),
             Command::ExportCsv {
                 request,
                 connection,
@@ -240,6 +266,7 @@ impl FakeCore {
             return vec![unknown_connection(request)];
         }
         let mut events = self.cancel_exports_of(id);
+        events.extend(self.close_browses_of(id));
         events.push(self.connections_changed());
         events.push(Event::RequestCompleted { request });
         events
@@ -302,6 +329,7 @@ impl FakeCore {
         }
         let mut events = self.set_state(id, ConnectionState::Disconnected);
         events.extend(self.cancel_exports_of(id));
+        events.extend(self.interrupt_browses_of(id));
         events.push(Event::RequestCompleted { request });
         events
     }
@@ -421,6 +449,13 @@ impl FakeCore {
     }
 
     fn fetch_rows(&self, result: ResultId, start: u64, count: u32) -> Vec<Event> {
+        if let Some(rows) = self.browsing.window(result, start, count) {
+            return vec![Event::RowsWindow {
+                result,
+                start,
+                rows,
+            }];
+        }
         let Some(state) = self.results.get(&result) else {
             return vec![Event::Error {
                 error: error_info(ErrorKind::Internal, "unknown result"),

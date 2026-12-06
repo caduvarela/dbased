@@ -1,0 +1,158 @@
+//! Table browse and row editing DTOs (docs/PROJECT.md 13.7). Plain data only.
+
+use crate::{ColumnMeta, DatabaseError, ErrorInfo, ResultId};
+
+/// Browse id, allocated by the UI from a process-wide counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BrowseId(pub u64);
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TableName {
+    pub schema: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowseInfo {
+    /// Rows are read with `FetchRows`.
+    pub result: ResultId,
+    /// In table order.
+    pub columns: Vec<BrowseColumn>,
+    pub identity: RowIdentity,
+    /// `None`: editable, or editable only by opting into `KeyMode::AllColumns` when
+    /// `identity` is `RowIdentity::None`.
+    pub read_only: Option<BrowseReadOnly>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowseColumn {
+    /// Name, declared type, nullability.
+    pub meta: ColumnMeta,
+    pub has_default: bool,
+    pub read_only: Option<ColumnReadOnly>,
+}
+
+/// What tells one row from another (docs/PROJECT.md 13.2). Columns are indexes into
+/// `BrowseInfo::columns`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowIdentity {
+    PrimaryKey {
+        columns: Vec<u32>,
+    },
+    UniqueIndex {
+        name: String,
+        columns: Vec<u32>,
+    },
+    /// The SQLite hidden row id.
+    RowId,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowseReadOnly {
+    View,
+    VirtualTable,
+    ForeignTable,
+    ReadOnlyConnection,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnReadOnly {
+    Generated,
+    IdentityAlways,
+    Binary,
+    Unsupported,
+}
+
+/// The state of a browse buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadedRows {
+    pub count: u64,
+    pub end: BrowseEnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowseEnd {
+    MoreAvailable,
+    EndOfTable,
+    CapReached,
+}
+
+/// Which columns find the row of an update or a delete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyMode {
+    Identity,
+    /// The explicit opt-in for tables without a row identity.
+    AllColumns,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeSet {
+    pub key: KeyMode,
+    pub changes: Vec<RowChange>,
+}
+
+/// `row` is an index into the browse buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowChange {
+    Update {
+        row: u64,
+        cells: Vec<CellEdit>,
+    },
+    /// Columns not named take their default.
+    Insert {
+        cells: Vec<CellEdit>,
+    },
+    Delete {
+        row: u64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellEdit {
+    /// Index into `BrowseInfo::columns`.
+    pub column: u32,
+    pub value: EditValue,
+}
+
+/// Typed text is converted to the column's type by the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditValue {
+    Text(String),
+    Null,
+    /// Only in an insert.
+    Default,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChangeCounts {
+    pub updated: u64,
+    pub inserted: u64,
+    pub deleted: u64,
+}
+
+/// How an apply that reached its transaction ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApplyOutcome {
+    /// Committed. `rows` is the reloaded buffer; `reload_error` says why there is none.
+    Applied {
+        counts: ChangeCounts,
+        rows: Option<LoadedRows>,
+        reload_error: Option<ErrorInfo>,
+    },
+    /// Nothing was written. `change` is a position in the change set as sent; `None` means
+    /// the commit itself failed.
+    RolledBack {
+        change: Option<u32>,
+        reason: ChangeRejection,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChangeRejection {
+    /// The statement matched `matched` rows instead of exactly one.
+    Conflict {
+        matched: u64,
+    },
+    Database(DatabaseError),
+}

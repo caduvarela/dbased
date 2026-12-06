@@ -47,6 +47,12 @@ pub enum CoreError {
     TabBusy,
     #[error("there is no statement to run")]
     EmptyScript,
+    #[error("unknown browse")]
+    UnknownBrowse,
+    #[error("the browse already has a request in flight")]
+    BrowseBusy,
+    #[error("invalid change set: {0}")]
+    InvalidChange(&'static str),
     #[error("storage failure: {0}")]
     Storage(String),
     #[error("secret store failure: {0}")]
@@ -75,6 +81,9 @@ impl CoreError {
             Self::UnknownTab => "unknown_tab",
             Self::TabBusy => "tab_busy",
             Self::EmptyScript => "empty_script",
+            Self::UnknownBrowse => "unknown_browse",
+            Self::BrowseBusy => "browse_busy",
+            Self::InvalidChange(_) => "invalid_change",
             Self::Storage(_) => "storage",
             Self::SecretStore(_) => "secret_store",
             Self::Internal(_) => "internal",

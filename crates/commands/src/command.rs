@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use crate::{
-    ConnectionId, ConnectionSettings, CsvOptions, ExecuteTarget, MetadataNode, PasswordSource,
-    PasswordUpdate, RequestId, ResultId, TabId,
+    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CsvOptions, ExecuteTarget, MetadataNode,
+    PasswordSource, PasswordUpdate, RequestId, ResultId, TabId, TableName,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -58,6 +58,32 @@ pub enum Command {
     },
     ReleaseResult {
         result: ResultId,
+    },
+    // Table browse and row editing (docs/PROJECT.md 13.7).
+    /// Reusing a live `browse` id replaces it.
+    OpenBrowse {
+        request: RequestId,
+        browse: BrowseId,
+        connection: ConnectionId,
+        table: TableName,
+    },
+    BrowseMore {
+        request: RequestId,
+        browse: BrowseId,
+    },
+    /// Frees the buffer; no reply. A no-op for an unknown id.
+    CloseBrowse {
+        browse: BrowseId,
+    },
+    PreviewChanges {
+        request: RequestId,
+        browse: BrowseId,
+        changes: ChangeSet,
+    },
+    ApplyChanges {
+        request: RequestId,
+        browse: BrowseId,
+        changes: ChangeSet,
     },
     /// Streams a fresh run of ONE statement to `path` (docs/PROJECT.md 3.3). The terminal event
     /// is `ExportFinished` or `RequestFailed`.

@@ -2,6 +2,7 @@
 //! This crate depends on neither of them.
 
 mod bridge;
+mod browse;
 mod command;
 mod dto;
 mod error;
@@ -13,6 +14,11 @@ mod value;
 pub mod fake;
 
 pub use bridge::{CoreLink, UiLink, bridge};
+pub use browse::{
+    ApplyOutcome, BrowseColumn, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, CellEdit,
+    ChangeCounts, ChangeRejection, ChangeSet, ColumnReadOnly, EditValue, KeyMode, LoadedRows,
+    RowChange, RowIdentity, TableName,
+};
 pub use command::Command;
 pub use dto::{
     ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions, DatabaseKind, Endpoint,
