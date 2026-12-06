@@ -21,8 +21,26 @@ fn main() -> ExitCode {
         }
     };
     let (ui_link, core_link) = bridge(COMMAND_CAPACITY, EVENT_CAPACITY);
-    let core_task = start_core(&runtime, core_link);
+    #[cfg(feature = "fake-core")]
+    let scenario = match scenario_from_args() {
+        Ok(scenario) => scenario,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::FAILURE;
+        }
+    };
+    #[cfg(feature = "fake-core")]
+    let empty = scenario.is_some_and(|(scenario, _)| scenario.starts_empty());
+    #[cfg(not(feature = "fake-core"))]
+    let empty = false;
+    let core_task = start_core(&runtime, core_link, empty);
 
+    #[cfg(feature = "fake-core")]
+    match scenario {
+        Some((scenario, dark)) => dbased_ui::run_scenario(ui_link, scenario, dark),
+        None => dbased_ui::run(ui_link),
+    }
+    #[cfg(not(feature = "fake-core"))]
     dbased_ui::run(ui_link);
 
     // @NOTE: the UI link is gone, so the Core sees the closed channel and shuts down on its own.
@@ -36,12 +54,46 @@ fn main() -> ExitCode {
 }
 
 #[cfg(feature = "fake-core")]
-fn start_core(runtime: &Runtime, core_link: CoreLink) -> JoinHandle<()> {
-    runtime.spawn(dbased_commands::fake::FakeCore::new().serve(core_link))
+fn start_core(runtime: &Runtime, core_link: CoreLink, empty: bool) -> JoinHandle<()> {
+    use dbased_commands::fake::FakeCore;
+
+    let core = if empty {
+        FakeCore::without_connections()
+    } else {
+        FakeCore::new()
+    };
+    runtime.spawn(core.serve(core_link))
+}
+
+/// `--scenario <name> [--theme dark|light]`: a deterministic screenshot state (dev/README.md).
+#[cfg(feature = "fake-core")]
+fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool)>, String> {
+    let mut name = None;
+    let mut dark = true;
+    let mut args = std::env::args().skip(1);
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--scenario" => name = args.next(),
+            "--theme" => match args.next().as_deref() {
+                Some("dark") => dark = true,
+                Some("light") => dark = false,
+                _ => return Err("--theme takes dark or light".to_string()),
+            },
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let Some(scenario) = dbased_ui::Scenario::parse(&name) else {
+        let known = dbased_ui::Scenario::NAMES.join(", ");
+        return Err(format!("unknown scenario {name}; known: {known}"));
+    };
+    Ok(Some((scenario, dark)))
 }
 
 #[cfg(not(feature = "fake-core"))]
-fn start_core(runtime: &Runtime, core_link: CoreLink) -> JoinHandle<()> {
+fn start_core(runtime: &Runtime, core_link: CoreLink, _empty: bool) -> JoinHandle<()> {
     use dbased_commands::{ErrorInfo, ErrorKind, Event};
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,

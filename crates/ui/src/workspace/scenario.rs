@@ -1,0 +1,252 @@
+//! Deterministic UI states for screenshots (dev/README.md). Compiled only with the
+//! `scenarios` feature; every step goes through the same paths a user would take.
+
+use std::time::Duration;
+
+use dbased_commands::{ConnectionId, TableName};
+use gpui::{Action, AsyncWindowContext, Context, Keystroke, Window};
+use gpui_component::{Theme, ThemeMode};
+
+use super::Workspace;
+use crate::{
+    actions::{ApplyChanges, ExportCsv, NewConnection, OpenCommandPalette},
+    editor_panel::RunMode,
+};
+
+const POSTGRES: ConnectionId = ConnectionId(1);
+const STEP_PAUSE: Duration = Duration::from_millis(350);
+const SETTLE_PAUSE: Duration = Duration::from_millis(1200);
+
+/// Printed on stderr when the window shows the final state.
+pub const READY_MARKER: &str = "DBASED_SHOT_READY";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scenario {
+    Empty,
+    Connected,
+    EditorResult,
+    Browse,
+    BrowseEditing,
+    DialogConnection,
+    Palette,
+    ErrorUnderline,
+    ExportDialog,
+}
+
+impl Scenario {
+    pub const NAMES: &'static [&'static str] = &[
+        "empty",
+        "connected",
+        "editor-result",
+        "browse",
+        "browse-editing",
+        "dialog-connection",
+        "palette",
+        "error-underline",
+        "export-dialog",
+    ];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        let scenario = match name {
+            "empty" => Self::Empty,
+            "connected" => Self::Connected,
+            "editor-result" => Self::EditorResult,
+            "browse" => Self::Browse,
+            "browse-editing" => Self::BrowseEditing,
+            "dialog-connection" => Self::DialogConnection,
+            "palette" => Self::Palette,
+            "error-underline" => Self::ErrorUnderline,
+            "export-dialog" => Self::ExportDialog,
+            _ => return None,
+        };
+        Some(scenario)
+    }
+
+    /// Whether the scenario starts on a Core without saved connections.
+    pub fn starts_empty(self) -> bool {
+        self == Self::Empty
+    }
+
+    fn steps(self) -> Vec<Step> {
+        use Step::*;
+        match self {
+            Self::Empty => vec![],
+            Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
+            Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
+            Self::Browse => vec![Connect, ExpandPublic, OpenUsers],
+            Self::BrowseEditing => vec![
+                Connect,
+                ExpandPublic,
+                OpenUsers,
+                Edit {
+                    row: 0,
+                    text: "renamed@example.com",
+                },
+                CommitEdit,
+                Edit {
+                    row: 3,
+                    text: "conflict",
+                },
+                CommitEdit,
+                Edit {
+                    row: 5,
+                    text: "second@example.com",
+                },
+                CommitEdit,
+                Do(|window, cx| window.dispatch_action(ApplyChanges.boxed_clone(), cx)),
+            ],
+            Self::DialogConnection => vec![Do(|window, cx| {
+                window.dispatch_action(NewConnection.boxed_clone(), cx);
+            })],
+            Self::Palette => vec![
+                Connect,
+                Do(|window, cx| window.dispatch_action(OpenCommandPalette.boxed_clone(), cx)),
+            ],
+            Self::ErrorUnderline => vec![
+                Connect,
+                Sql("select 1;\nselect 2;\nfail nonexistent_column"),
+                RunAll,
+            ],
+            Self::ExportDialog => vec![
+                Connect,
+                Sql("select 3"),
+                RunAll,
+                Do(|window, cx| window.dispatch_action(ExportCsv.boxed_clone(), cx)),
+            ],
+        }
+    }
+}
+
+enum Step {
+    Connect,
+    ExpandPublic,
+    OpenUsers,
+    Sql(&'static str),
+    RunAll,
+    Edit { row: usize, text: &'static str },
+    CommitEdit,
+    Do(fn(&mut Window, &mut gpui::App)),
+}
+
+impl Workspace {
+    /// Applies the scenario's theme, then its steps with a pause after each, then reports
+    /// readiness.
+    pub fn run_scenario(
+        &mut self,
+        scenario: Scenario,
+        dark: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        Theme::change(mode, Some(window), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            pause(cx, SETTLE_PAUSE).await;
+            for step in scenario.steps() {
+                let applied = this.update_in(cx, |workspace, window, cx| {
+                    workspace.apply_step(&step, window, cx);
+                });
+                if applied.is_err() {
+                    return;
+                }
+                // @NOTE: keys and actions re-enter the workspace, so they run outside its update.
+                let driven = cx.update(|window, cx| drive(&step, window, cx));
+                if driven.is_err() {
+                    return;
+                }
+                pause(cx, STEP_PAUSE).await;
+            }
+            pause(cx, SETTLE_PAUSE).await;
+            eprintln!("{READY_MARKER}");
+        })
+        .detach();
+    }
+
+    fn apply_step(&mut self, step: &Step, window: &mut Window, cx: &mut Context<Self>) {
+        match step {
+            Step::Connect => self.connect(POSTGRES, cx),
+            Step::ExpandPublic => self.expand_public(window, cx),
+            Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
+            Step::Sql(script) => {
+                if let Some(editor) = self.active_editor(cx) {
+                    editor.update(cx, |editor, cx| {
+                        editor.set_text(script, window, cx);
+                        editor.focus(window, cx);
+                    });
+                }
+            }
+            Step::RunAll => self.run(RunMode::All, cx),
+            Step::Edit { row, text } => self.edit_users_cell(*row, text, window, cx),
+            Step::CommitEdit => {
+                if let Some(panel) = self.active_browse(cx) {
+                    panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
+                }
+            }
+            Step::Do(_) => {}
+        }
+    }
+
+    /// Expands the first connection and its first schema, as the arrow keys would.
+    fn expand_public(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.explorer.read(cx).tree().clone();
+        tree.update(cx, |tree, cx| {
+            tree.set_selected_index(Some(0), cx);
+            tree.focus(window, cx);
+        });
+    }
+
+    fn edit_users_cell(
+        &mut self,
+        row: usize,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(browse) = self.state.read(cx).browses.active() else {
+            return;
+        };
+        let Some(panel) = self.browse_panel(browse, cx) else {
+            return;
+        };
+        let Some(table) = panel.read(cx).table().cloned() else {
+            return;
+        };
+        table.update(cx, |table, cx| table.set_selected_cell(row, 1, cx));
+        panel.update(cx, |panel, cx| {
+            panel.focus(window, cx);
+            panel.start_edit(Some(text.to_string()), window, cx);
+        });
+        // @NOTE: the row is fetched first, so the editor opens a moment later; CommitEdit
+        // runs in a later step.
+    }
+}
+
+/// The part of a step that sends keys or actions through the window.
+fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
+    match step {
+        Step::ExpandPublic => {
+            for key in ["right", "down", "right"] {
+                if let Ok(keystroke) = Keystroke::parse(key) {
+                    window.dispatch_keystroke(keystroke, cx);
+                }
+            }
+        }
+        Step::Do(action) => action(window, cx),
+        _ => {}
+    }
+}
+
+fn users_table() -> TableName {
+    TableName {
+        schema: "public".to_string(),
+        name: "users".to_string(),
+    }
+}
+
+async fn pause(cx: &mut AsyncWindowContext, duration: Duration) {
+    cx.background_executor().timer(duration).await;
+}

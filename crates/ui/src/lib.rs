@@ -41,6 +41,8 @@ use gpui::{AppContext as _, TitlebarOptions, WindowOptions};
 use gpui_component::Root;
 use gpui_kit_assets::Assets;
 
+#[cfg(feature = "scenarios")]
+pub use workspace::Scenario;
 use workspace::Workspace;
 
 /// Registers what the UI needs at app level: components, key bindings.
@@ -51,6 +53,34 @@ fn init(cx: &mut gpui::App) {
 
 /// Opens the main window on `link` and runs until it closes.
 pub fn run(link: UiLink) {
+    run_with(link, |_| {}, |_, _, _| {});
+}
+
+/// Runs a screenshot scenario at a fixed window size (docs: dev/README.md).
+#[cfg(feature = "scenarios")]
+pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool) {
+    run_with(
+        link,
+        |options| {
+            let origin = gpui::point(gpui::px(0.0), gpui::px(0.0));
+            let size = gpui::size(gpui::px(1440.0), gpui::px(900.0));
+            options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                origin, size,
+            )));
+        },
+        move |workspace, window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.run_scenario(scenario, dark, window, cx);
+            });
+        },
+    );
+}
+
+fn run_with(
+    link: UiLink,
+    customize: impl FnOnce(&mut WindowOptions) + 'static,
+    after_open: impl FnOnce(&gpui::Entity<Workspace>, &mut gpui::Window, &mut gpui::App) + 'static,
+) {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx| {
@@ -61,15 +91,17 @@ pub fn run(link: UiLink) {
                 }
             })
             .detach();
-            let options = WindowOptions {
+            let mut options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("DBased".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
             };
+            customize(&mut options);
             let opened = cx.open_window(options, |window, cx| {
                 let view = cx.new(|cx| Workspace::new(link, window, cx));
+                after_open(&view, window, cx);
                 cx.new(|cx| Root::new(view, window, cx))
             });
             if let Err(error) = opened {

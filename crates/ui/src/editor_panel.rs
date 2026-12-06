@@ -86,7 +86,7 @@ impl EditorPanel {
         &self.editor
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "scenarios"))]
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_string();
         self.editor

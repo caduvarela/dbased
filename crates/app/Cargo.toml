@@ -18,7 +18,7 @@ tokio.workspace = true
 
 [features]
 # @NOTE: serves FakeCore instead of the real Core, for manual UI work; never in release builds.
-fake-core = ["dbased-commands/fake"]
+fake-core = ["dbased-commands/fake", "dbased-ui/scenarios"]
 
 [lints]
 workspace = true

@@ -108,7 +108,7 @@ impl ExplorerPanel {
         Some((info.detail.clone(), info.badge))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "scenarios"))]
     pub fn tree(&self) -> &Entity<TreeState> {
         &self.tree
     }

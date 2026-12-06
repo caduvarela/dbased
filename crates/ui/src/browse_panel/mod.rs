@@ -89,7 +89,7 @@ impl BrowsePanel {
         self.table.is_some()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "scenarios"))]
     pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
         self.table.as_ref().map(|(_, table)| table)
     }

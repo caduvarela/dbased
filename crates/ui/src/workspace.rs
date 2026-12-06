@@ -33,6 +33,10 @@ use crate::{
 
 mod export_strip;
 mod palette_actions;
+#[cfg(feature = "scenarios")]
+mod scenario;
+#[cfg(feature = "scenarios")]
+pub use scenario::Scenario;
 
 const EXPLORER_WIDTH: f32 = 260.0;
 const RESULTS_HEIGHT: f32 = 300.0;

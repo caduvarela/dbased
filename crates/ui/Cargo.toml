@@ -19,6 +19,10 @@ gpui-platform.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-platform = { workspace = true, features = ["wayland", "x11"] }
 
+# @NOTE: dev-only screenshot scenarios (dev/README.md); never enabled in release builds.
+[features]
+scenarios = []
+
 [dev-dependencies]
 dbased-commands = { workspace = true, features = ["fake"] }
 gpui = { workspace = true, features = ["test-support"] }
