@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Renders UI scenarios on FakeCore inside a private Xvfb display and saves PNGs to
+# target/ui-shots/<scenario>-<theme>.png. Never touches the real desktop: DISPLAY and
+# WAYLAND_DISPLAY are discarded and only the virtual display's root window is captured.
+#
+# Usage: scripts/ui-shots.sh [scenario...]        (default: every scenario)
+# Env:   THEMES="dark light"  SHOT_TIMEOUT=40  SKIP_BUILD=1
+set -euo pipefail
+
+ALL_SCENARIOS="empty connected editor-result browse browse-editing dialog-connection palette error-underline export-dialog"
+THEMES="${THEMES:-dark light}"
+SHOT_TIMEOUT="${SHOT_TIMEOUT:-40}"
+READY_MARKER="DBASED_SHOT_READY"
+
+fail() { echo "ui-shots: $*" >&2; exit 1; }
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+target_dir="${CARGO_TARGET_DIR:-$repo_root/target}"
+output_dir="$target_dir/ui-shots"
+binary="$target_dir/debug/dbased"
+
+command -v Xvfb >/dev/null || fail "Xvfb is not installed"
+command -v import >/dev/null || fail "ImageMagick 'import' is not installed"
+vulkan_icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1 || true)"
+[ -n "$vulkan_icd" ] || fail "no lavapipe Vulkan driver (lvp_icd.json): install mesa-vulkan-drivers"
+
+if [ -z "${SKIP_BUILD:-}" ]; then
+  (cd "$repo_root" && cargo build -p dbased-app --features fake-core) || fail "build failed"
+fi
+[ -x "$binary" ] || fail "missing $binary (build with --features fake-core)"
+
+scenarios=("$@")
+[ ${#scenarios[@]} -gt 0 ] || read -r -a scenarios <<<"$ALL_SCENARIOS"
+mkdir -p "$output_dir"
+
+xvfb_pid=""
+app_pid=""
+workdir="$(mktemp -d)"
+cleanup() {
+  [ -z "$app_pid" ] || kill "$app_pid" 2>/dev/null || true
+  [ -z "$xvfb_pid" ] || kill "$xvfb_pid" 2>/dev/null || true
+  rm -rf "$workdir"
+}
+trap cleanup EXIT
+
+# A free display number, never :0.
+free_display() {
+  local number
+  for number in $(seq 90 189); do
+    if [ ! -e "/tmp/.X11-unix/X$number" ] && [ ! -e "/tmp/.X$number-lock" ]; then
+      echo "$number"
+      return 0
+    fi
+  done
+  return 1
+}
+
+shoot() {
+  local scenario="$1" theme="$2" number log
+  number="$(free_display)" || fail "no free X display number"
+  log="$workdir/$scenario-$theme.log"
+  Xvfb ":$number" -screen 0 1440x900x24 -nolisten tcp >"$workdir/xvfb.log" 2>&1 &
+  xvfb_pid=$!
+  for _ in $(seq 50); do
+    [ -e "/tmp/.X11-unix/X$number" ] && break
+    kill -0 "$xvfb_pid" 2>/dev/null || fail "Xvfb exited: $(cat "$workdir/xvfb.log")"
+    sleep 0.1
+  done
+  [ -e "/tmp/.X11-unix/X$number" ] || fail "Xvfb :$number did not start"
+
+  env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE DISPLAY=":$number" \
+    VK_ICD_FILENAMES="$vulkan_icd" \
+    "$binary" --scenario "$scenario" --theme "$theme" >"$log" 2>&1 &
+  app_pid=$!
+
+  local waited=0
+  until grep -q "$READY_MARKER" "$log" 2>/dev/null; do
+    kill -0 "$app_pid" 2>/dev/null || fail "app exited early for $scenario/$theme: $(tail -n 5 "$log")"
+    [ "$waited" -lt $((SHOT_TIMEOUT * 10)) ] || fail "timeout waiting for $scenario/$theme: $(tail -n 5 "$log")"
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  sleep 0.3
+
+  DISPLAY=":$number" import -window root "$output_dir/$scenario-$theme.png" \
+    || fail "capture failed for $scenario/$theme"
+  echo "ui-shots: $output_dir/$scenario-$theme.png"
+
+  kill "$app_pid" 2>/dev/null || true
+  wait "$app_pid" 2>/dev/null || true
+  app_pid=""
+  kill "$xvfb_pid" 2>/dev/null || true
+  wait "$xvfb_pid" 2>/dev/null || true
+  xvfb_pid=""
+}
+
+for scenario in "${scenarios[@]}"; do
+  for theme in $THEMES; do
+    shoot "$scenario" "$theme"
+  done
+done
