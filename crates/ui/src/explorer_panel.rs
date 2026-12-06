@@ -244,6 +244,9 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
         NodeKind::Schema => ("▤", false, false),
         NodeKind::Table => ("▦", false, false),
         NodeKind::View => ("◫", false, false),
+        NodeKind::RoutineGroup => ("▣", false, false),
+        NodeKind::Function => ("ƒ", false, false),
+        NodeKind::Procedure => ("▷", false, false),
         NodeKind::Column { .. } => ("·", false, false),
         NodeKind::Placeholder => ("", true, false),
     };

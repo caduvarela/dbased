@@ -21,7 +21,7 @@ use super::tab::{
     PendingExecute, RunningSlot, TabHandle, TabMessage, dialect_of, new_tab, plan_statements,
 };
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
-use crate::{CoreError, Driver, TableRef};
+use crate::{CoreError, Driver, Routine, RoutineKind, TableRef};
 
 struct ConnectionEntry {
     settings: ConnectionSettings,
@@ -1160,7 +1160,36 @@ async fn children_of(
                 })
                 .collect())
         }
+        MetadataNode::Functions { schema } => {
+            let routines = driver.list_routines(schema).await?;
+            Ok(routines.into_iter().filter_map(function_item).collect())
+        }
+        MetadataNode::Procedures { schema } => {
+            let routines = driver.list_routines(schema).await?;
+            Ok(routines.into_iter().filter_map(procedure_item).collect())
+        }
     }
+}
+
+fn function_item(routine: Routine) -> Option<MetadataItem> {
+    let RoutineKind::Function { return_type } = routine.kind else {
+        return None;
+    };
+    let kind = MetadataItemKind::Function {
+        arguments: routine.arguments,
+        return_type,
+    };
+    Some(item(kind, routine.name))
+}
+
+fn procedure_item(routine: Routine) -> Option<MetadataItem> {
+    if routine.kind != RoutineKind::Procedure {
+        return None;
+    }
+    let kind = MetadataItemKind::Procedure {
+        arguments: routine.arguments,
+    };
+    Some(item(kind, routine.name))
 }
 
 fn item(kind: MetadataItemKind, name: String) -> MetadataItem {

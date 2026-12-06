@@ -44,6 +44,25 @@ fn column(name: &str, type_name: &str, nullable: bool) -> MetadataItem {
     )
 }
 
+fn function(name: &str, arguments: &str, return_type: &str) -> MetadataItem {
+    item(
+        MetadataItemKind::Function {
+            arguments: arguments.to_string(),
+            return_type: return_type.to_string(),
+        },
+        name,
+    )
+}
+
+fn procedure(name: &str, arguments: &str) -> MetadataItem {
+    item(
+        MetadataItemKind::Procedure {
+            arguments: arguments.to_string(),
+        },
+        name,
+    )
+}
+
 /// The same small catalog for both fake connections.
 pub fn children(node: &MetadataNode) -> Vec<MetadataItem> {
     match node {
@@ -73,6 +92,13 @@ pub fn children(node: &MetadataNode) -> Vec<MetadataItem> {
             column("id", "bigint", false),
             column("paid_at", "timestamp", true),
         ],
+        MetadataNode::Functions { schema } if schema == "public" => vec![
+            function("order_total", "order_id bigint", "numeric"),
+            function("order_total", "order_id bigint, currency text", "numeric"),
+        ],
+        MetadataNode::Procedures { schema } if schema == "public" => {
+            vec![procedure("archive_orders", "before date")]
+        }
         _ => Vec::new(),
     }
 }

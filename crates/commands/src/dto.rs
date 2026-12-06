@@ -83,8 +83,20 @@ pub struct StatementSpan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MetadataNode {
     Connection,
-    Schema { schema: String },
-    Table { schema: String, name: String },
+    Schema {
+        schema: String,
+    },
+    Table {
+        schema: String,
+        name: String,
+    },
+    /// The functions of a schema, loaded apart from its tables and views.
+    Functions {
+        schema: String,
+    },
+    Procedures {
+        schema: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,7 +104,18 @@ pub enum MetadataItemKind {
     Schema,
     Table,
     View,
-    Column { type_name: String, nullable: bool },
+    /// `arguments` is the list without parentheses; overloads share a name and differ here.
+    Function {
+        arguments: String,
+        return_type: String,
+    },
+    Procedure {
+        arguments: String,
+    },
+    Column {
+        type_name: String,
+        nullable: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
