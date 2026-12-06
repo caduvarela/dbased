@@ -759,7 +759,7 @@ async fn require_fails_clearly_against_a_server_without_tls() {
 
     let error = MysqlDriver::connect(config).await.err().expect("fails");
 
-    assert_eq!(error.kind(), "tls", "{error}");
+    assert_eq!(error.kind(), "tls_unsupported", "{error}");
 }
 
 #[tokio::test]

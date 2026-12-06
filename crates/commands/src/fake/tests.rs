@@ -847,3 +847,38 @@ fn a_sleeping_script_reports_its_change_when_cancelled() {
         Some(Event::ExecutionFinished { .. })
     ));
 }
+
+#[test]
+fn require_against_the_no_tls_host_fails_with_tls_unsupported() {
+    let mut core = opened();
+    let server = |tls| ServerEndpoint {
+        kind: ServerKind::Postgres,
+        host: NO_TLS_HOST.into(),
+        port: 5432,
+        user: "u".into(),
+        database: "d".into(),
+        tls,
+    };
+    let test = |core: &mut FakeCore, request: u64, tls| {
+        core.handle(Command::TestConnection {
+            request: RequestId(request),
+            id: None,
+            settings: ConnectionSettings {
+                name: "n".into(),
+                endpoint: Endpoint::Server(server(tls)),
+            },
+            password: PasswordSource::Typed(SecretString::from("pw")),
+        })
+    };
+
+    let refused = test(&mut core, 1, TlsMode::Require);
+    assert!(matches!(
+        refused.as_slice(),
+        [Event::RequestFailed { error, .. }] if error.kind == ErrorKind::TlsUnsupported
+    ));
+    let accepted = test(&mut core, 2, TlsMode::Disable);
+    assert!(matches!(
+        accepted.as_slice(),
+        [Event::RequestCompleted { .. }]
+    ));
+}
