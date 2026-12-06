@@ -39,7 +39,7 @@ pub(super) fn map_sqlx_error(error: sqlx::Error) -> CoreError {
             map_database_error(info)
         }
         sqlx::Error::Io(error) => CoreError::Connection(error.to_string()),
-        sqlx::Error::Tls(error) => CoreError::Tls(error.to_string()),
+        sqlx::Error::Tls(error) => CoreError::from_tls_failure(error.to_string()),
         sqlx::Error::PoolTimedOut => CoreError::Timeout("acquiring a pool connection"),
         sqlx::Error::PoolClosed => CoreError::Connection("the connection pool is closed".into()),
         sqlx::Error::Configuration(error) => CoreError::Configuration(error.to_string()),
@@ -101,6 +101,10 @@ mod tests {
         let io = sqlx::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
         assert_eq!(map_sqlx_error(io).kind(), "connection");
         assert_eq!(map_sqlx_error(sqlx::Error::PoolTimedOut).kind(), "timeout");
+        let no_tls = sqlx::Error::Tls("server does not support TLS".into());
+        assert_eq!(map_sqlx_error(no_tls).kind(), "tls_unsupported");
+        let other_tls = sqlx::Error::Tls("bad certificate".into());
+        assert_eq!(map_sqlx_error(other_tls).kind(), "tls");
         assert_eq!(
             map_sqlx_error(sqlx::Error::Protocol("x".into())).kind(),
             "protocol"

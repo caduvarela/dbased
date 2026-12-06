@@ -13,6 +13,8 @@ pub struct DatabaseErrorInfo {
     pub position: Option<u32>,
 }
 
+const SERVER_WITHOUT_TLS: &str = "server does not support TLS";
+
 #[derive(Debug, Error)]
 pub enum CoreError {
     #[error("could not connect: {0}")]
@@ -21,6 +23,9 @@ pub enum CoreError {
     Authentication(String),
     #[error("TLS failure: {0}")]
     Tls(String),
+    /// The server answered the TLS handshake request with "no TLS here" (docs/PROJECT.md 5.3).
+    #[error("the server does not support TLS, so an encrypted connection could not be made")]
+    TlsUnsupported,
     #[error("timed out: {0}")]
     Timeout(&'static str),
     #[error("invalid configuration: {0}")]
@@ -62,12 +67,23 @@ pub enum CoreError {
 }
 
 impl CoreError {
+    /// Maps a sqlx TLS failure; "the server has no TLS" gets its own stable kind.
+    // @NOTE: sqlx reports it only as this message; the driver integration tests fail loudly if a
+    // sqlx upgrade rewords it.
+    pub(crate) fn from_tls_failure(message: String) -> Self {
+        if message == SERVER_WITHOUT_TLS {
+            return Self::TlsUnsupported;
+        }
+        Self::Tls(message)
+    }
+
     /// Stable machine-readable category, mirrored by the `commands` error shape (3.4).
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Connection(_) => "connection",
             Self::Authentication(_) => "authentication",
             Self::Tls(_) => "tls",
+            Self::TlsUnsupported => "tls_unsupported",
             Self::Timeout(_) => "timeout",
             Self::Configuration(_) => "configuration",
             Self::Database(_) => "database",

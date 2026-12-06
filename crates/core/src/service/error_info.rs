@@ -31,6 +31,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::Connection(_) => ErrorKind::Connection,
         CoreError::Authentication(_) => ErrorKind::Authentication,
         CoreError::Tls(_) => ErrorKind::Tls,
+        CoreError::TlsUnsupported => ErrorKind::TlsUnsupported,
         CoreError::Timeout(_) => ErrorKind::Timeout,
         CoreError::Configuration(_) => ErrorKind::Configuration,
         CoreError::Database(_) => ErrorKind::Database,
