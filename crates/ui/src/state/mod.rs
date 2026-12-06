@@ -1,5 +1,6 @@
 //! View models of the UI, free of GPUI so they can be unit tested (docs/PROJECT.md 6.2, 7.1).
 
+mod browse;
 mod column_fit;
 mod connection_flow;
 mod connection_form;
@@ -16,6 +17,7 @@ mod tabs;
 mod ui_state;
 mod window_cache;
 
+pub use browse::BrowseModel;
 pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
 pub use connection_flow::{CreateFileStatus, SaveStatus, TestStatus};
 pub use connection_form::{ConnectionForm, FormErrors, tls_label, tls_warning};

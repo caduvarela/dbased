@@ -16,13 +16,13 @@ use crate::state::{
 
 /// Plays commands through the fake and feeds every event back into the state, the way the
 /// app does, until nothing is left to send.
-struct Harness {
-    state: UiState,
+pub(super) struct Harness {
+    pub(super) state: UiState,
     core: FakeCore,
 }
 
 impl Harness {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let core = FakeCore::new();
         let mut harness = Self {
             state: UiState::new(),
@@ -35,7 +35,7 @@ impl Harness {
         harness
     }
 
-    fn run(&mut self, commands: Vec<Command>) {
+    pub(super) fn run(&mut self, commands: Vec<Command>) {
         // @NOTE: first in, first out: the order the Core receives them in matters.
         let mut queue = VecDeque::from(commands);
         while let Some(command) = queue.pop_front() {
