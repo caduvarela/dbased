@@ -13,6 +13,7 @@ mod fuzzy;
 mod ids;
 mod read_only;
 mod results;
+mod staging;
 mod tabs;
 mod ui_state;
 mod window_cache;
@@ -26,6 +27,7 @@ pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin, ex
 pub use format::is_numeric_type;
 pub use fuzzy::rank;
 pub use results::ResultModel;
+pub use staging::{RowRef, StagedCounts, original_row};
 pub use tabs::TabStatus;
 pub use ui_state::{SendFailure, UiState};
 pub use window_cache::{CellLookup, FetchRequest, WindowCache};
