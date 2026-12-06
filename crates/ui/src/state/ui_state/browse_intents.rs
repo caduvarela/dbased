@@ -1,0 +1,162 @@
+use dbased_commands::{
+    BrowseId, BrowseInfo, Command, ConnectionId, ConnectionState, ErrorInfo, ErrorKind, LoadedRows,
+    RequestId, TableName,
+};
+
+use super::UiState;
+use crate::state::browse::{BrowseModel, BrowseRequest};
+
+/// User intents and Core answers of the table browse (docs/PROJECT.md 13.1).
+impl UiState {
+    pub fn browse(&self, id: BrowseId) -> Option<&BrowseModel> {
+        self.browses.get(id)
+    }
+
+    pub fn browse_connected(&self, id: BrowseId) -> bool {
+        let Some(browse) = self.browses.get(id) else {
+            return false;
+        };
+        self.connections.state_of(Some(browse.connection)) == Some(ConnectionState::Connected)
+    }
+
+    /// Whether the grid should ask for the next portion now.
+    pub fn browse_wants_more(&self, id: BrowseId) -> bool {
+        let connected = self.browse_connected(id);
+        self.browses
+            .get(id)
+            .is_some_and(|browse| browse.wants_more(connected))
+    }
+
+    /// Opens `table` in a browse tab, or focuses the one already open for it. A browse
+    /// that failed to open is asked for again.
+    pub fn open_browse(
+        &mut self,
+        connection: ConnectionId,
+        table: TableName,
+    ) -> Option<(BrowseId, Vec<Command>)> {
+        if let Some(existing) = self.browses.find(connection, &table) {
+            self.browses.set_active(existing);
+            let failed = self
+                .browses
+                .get(existing)
+                .is_some_and(|browse| browse.failure.is_some() && browse.info.is_none());
+            if !failed {
+                return Some((existing, Vec::new()));
+            }
+            return Some((existing, self.reopen(existing)));
+        }
+        if self.connections.state_of(Some(connection)) != Some(ConnectionState::Connected) {
+            self.notice = Some("Connect first to open a table.".to_string());
+            return None;
+        }
+        let id = self.ids.browse();
+        let request = self.ids.request();
+        self.browses
+            .insert(BrowseModel::new(id, connection, table.clone(), request));
+        let command = Command::OpenBrowse {
+            request,
+            browse: id,
+            connection,
+            table,
+        };
+        Some((id, vec![command]))
+    }
+
+    /// Loads the browse again from the start. The Core replaces the browse that has this id.
+    pub fn refresh_browse(&mut self, id: BrowseId) -> Vec<Command> {
+        let busy = self.browses.get(id).is_none_or(BrowseModel::is_busy);
+        if busy || !self.browse_connected(id) {
+            return Vec::new();
+        }
+        self.reopen(id)
+    }
+
+    fn reopen(&mut self, id: BrowseId) -> Vec<Command> {
+        let request = self.ids.request();
+        let Some(browse) = self.browses.get_mut(id) else {
+            return Vec::new();
+        };
+        browse.restart(request);
+        vec![Command::OpenBrowse {
+            request,
+            browse: id,
+            connection: browse.connection,
+            table: browse.table.clone(),
+        }]
+    }
+
+    /// Asks for the next portion, unless the buffer is complete, one is on its way, or the
+    /// connection is closed.
+    pub fn load_more_browse(&mut self, id: BrowseId) -> Vec<Command> {
+        if !self.browse_wants_more(id) {
+            return Vec::new();
+        }
+        let request = self.ids.request();
+        let Some(browse) = self.browses.get_mut(id) else {
+            return Vec::new();
+        };
+        browse.request = Some(BrowseRequest::LoadingMore(request));
+        vec![Command::BrowseMore {
+            request,
+            browse: id,
+        }]
+    }
+
+    /// The browse tab was closed; the Core frees its buffer.
+    pub fn close_browse(&mut self, id: BrowseId) -> Vec<Command> {
+        if self.browses.close(id).is_none() {
+            return Vec::new();
+        }
+        vec![Command::CloseBrowse { browse: id }]
+    }
+
+    pub(super) fn close_browses_of(&mut self, connection: ConnectionId) -> Vec<Command> {
+        let ids = self.browses.of_connection(connection);
+        ids.into_iter()
+            .flat_map(|id| self.close_browse(id))
+            .collect()
+    }
+
+    pub(super) fn browse_opened(
+        &mut self,
+        request: RequestId,
+        id: BrowseId,
+        info: BrowseInfo,
+        rows: LoadedRows,
+    ) {
+        let Some(browse) = self.browses.get_mut(id) else {
+            return;
+        };
+        if browse.request != Some(BrowseRequest::Opening(request)) {
+            return;
+        }
+        browse.opened(info, rows);
+    }
+
+    pub(super) fn browse_rows(&mut self, request: RequestId, id: BrowseId, rows: LoadedRows) {
+        let Some(browse) = self.browses.get_mut(id) else {
+            return;
+        };
+        if browse.request != Some(BrowseRequest::LoadingMore(request)) {
+            return;
+        }
+        browse.rows_loaded(rows);
+    }
+
+    /// True when `request` belonged to a browse and has been dealt with.
+    pub(super) fn browse_request_failed(&mut self, request: RequestId, error: &ErrorInfo) -> bool {
+        if self.browses.take_abandoned(request) {
+            return true;
+        }
+        let Some(browse) = self.browses.by_request_mut(request) else {
+            return false;
+        };
+        if error.kind == ErrorKind::BrowseBusy {
+            browse.found_busy();
+            return true;
+        }
+        browse.failed(&error.message);
+        self.notice = Some(format!("{}: {}", browse.title(), error.message));
+        true
+    }
+}

@@ -1,5 +1,6 @@
 //! View models of the UI, free of GPUI so they can be unit tested (docs/PROJECT.md 6.2, 7.1).
 
+mod browse;
 mod column_fit;
 mod connection_flow;
 mod connection_form;

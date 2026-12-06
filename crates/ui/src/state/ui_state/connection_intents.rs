@@ -150,6 +150,7 @@ impl UiState {
             .into_iter()
             .flat_map(|tab| self.close_tab(tab))
             .collect();
+        commands.extend(self.close_browses_of(connection));
         let request = self.ids.request();
         self.flow.track(request, Pending::Delete);
         commands.push(Command::DeleteConnection {

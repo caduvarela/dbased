@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use dbased_commands::{Command, ConnectionId, Event, ResultId, TabId, UiLink};
+use dbased_commands::{BrowseId, Command, ConnectionId, Event, ResultId, TabId, TableName, UiLink};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -18,6 +18,7 @@ use crate::{
         CancelExecution, CloseActiveTab, NewTab, RUNNING_CONTEXT, RunAll, RunCurrent,
         WORKSPACE_CONTEXT,
     },
+    browse_panel::BrowsePanel,
     client::{self, CommandSink},
     command_palette::CommandPalette,
     connection_dialog::{self, ConnectionDialog},
@@ -46,6 +47,7 @@ pub struct Workspace {
     placeholder_shown: bool,
     editors: Vec<Entity<EditorPanel>>,
     results: Vec<Entity<ResultPanel>>,
+    browses: Vec<Entity<BrowsePanel>>,
     connection_dialog: WeakEntity<ConnectionDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
     command_palette: WeakEntity<CommandPalette>,
@@ -108,6 +110,7 @@ impl Workspace {
             placeholder_shown: true,
             editors: Vec::new(),
             results: Vec::new(),
+            browses: Vec::new(),
             connection_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
             command_palette: WeakEntity::new_invalid(),
@@ -160,6 +163,26 @@ impl Workspace {
             .iter()
             .find(|panel| panel.read(cx).result() == result)
             .cloned()
+    }
+
+    pub fn browse_panel(&self, browse: BrowseId, cx: &App) -> Option<Entity<BrowsePanel>> {
+        self.browses
+            .iter()
+            .find(|panel| panel.read(cx).browse() == browse)
+            .cloned()
+    }
+
+    fn browse_panel_of_result(&self, result: ResultId, cx: &App) -> Option<Entity<BrowsePanel>> {
+        self.browses
+            .iter()
+            .find(|panel| panel.read(cx).result() == Some(result))
+            .cloned()
+    }
+
+    /// The browse tab on screen, unless an editor tab is.
+    pub fn active_browse(&self, cx: &App) -> Option<Entity<BrowsePanel>> {
+        let browse = self.state.read(cx).browses.active()?;
+        self.browse_panel(browse, cx)
     }
 
     pub fn active_editor(&self, cx: &App) -> Option<Entity<EditorPanel>> {
@@ -239,10 +262,13 @@ impl Workspace {
         rows: Vec<Vec<dbased_commands::Value>>,
         cx: &mut Context<Self>,
     ) {
-        let Some(panel) = self.result_panel(result, cx) else {
+        if let Some(panel) = self.result_panel(result, cx) {
+            panel.update(cx, |panel, cx| panel.apply_window(start, rows, cx));
             return;
-        };
-        panel.update(cx, |panel, cx| panel.apply_window(start, rows, cx));
+        }
+        if let Some(panel) = self.browse_panel_of_result(result, cx) {
+            panel.update(cx, |panel, cx| panel.apply_window(start, rows, cx));
+        }
     }
 
     fn dispatch(&mut self, commands: Vec<Command>, cx: &mut Context<Self>) {
@@ -253,7 +279,56 @@ impl Workspace {
     /// result.
     fn sync_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_editors(window, cx);
+        self.sync_browses(window, cx);
         self.sync_results(window, cx);
+    }
+
+    fn sync_browses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open: Vec<BrowseId> = self.state.read(cx).browses.iter().map(|b| b.id).collect();
+        let stale: Vec<Entity<BrowsePanel>> = self
+            .browses
+            .iter()
+            .filter(|panel| !open.contains(&panel.read(cx).browse()))
+            .cloned()
+            .collect();
+        for panel in stale {
+            self.browses.retain(|known| known != &panel);
+            self.dock
+                .update(cx, |dock, cx| dock.remove_panel(panel, window, cx));
+        }
+        for browse in open {
+            if self.browse_panel(browse, cx).is_some() {
+                continue;
+            }
+            self.add_browse(browse, window, cx);
+        }
+    }
+
+    fn add_browse(&mut self, browse: BrowseId, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.clone();
+        let sink = self.sink.clone();
+        let panel = cx.new(|cx| BrowsePanel::new(browse, state, sink, window, cx));
+        self.browses.push(panel.clone());
+        self.show_browse(&panel, window, cx);
+    }
+
+    /// Brings a browse tab to the front of the center dock and gives it the keyboard.
+    fn show_browse(
+        &mut self,
+        panel: &Entity<BrowsePanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dock.update(cx, |dock, cx| {
+            dock.add_panel_view(
+                panel_handle(panel.clone()),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
+        });
+        panel.update(cx, |panel, cx| panel.focus(window, cx));
     }
 
     fn sync_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -521,7 +596,32 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
+    /// Opens `table` in a browse tab, or focuses the one already open (docs/PROJECT.md 13.1).
+    pub fn open_table(
+        &mut self,
+        connection: ConnectionId,
+        table: TableName,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.open_browse(connection, table)
+        });
+        let Some((browse, commands)) = opened else {
+            return;
+        };
+        self.sync_panels(window, cx);
+        self.dispatch(commands, cx);
+        if let Some(panel) = self.browse_panel(browse, cx) {
+            self.show_browse(&panel, window, cx);
+        }
+    }
+
     pub fn run(&mut self, mode: RunMode, cx: &mut Context<Self>) {
+        if self.state.read(cx).browses.active().is_some() {
+            return;
+        }
         let Some(editor) = self.active_editor(cx) else {
             return;
         };
@@ -560,6 +660,15 @@ impl Workspace {
     }
 
     pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(browse) = self.state.read(cx).browses.active() {
+            let commands = self.state.update(cx, |state, cx| {
+                cx.notify();
+                state.close_browse(browse)
+            });
+            self.sync_panels(window, cx);
+            self.dispatch(commands, cx);
+            return;
+        }
         let Some(tab) = self.state.read(cx).tabs.active_id() else {
             return;
         };
@@ -574,8 +683,9 @@ impl Workspace {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
         let active = state.tabs.active_id();
-        let can_run = active.is_some_and(|tab| state.can_run(tab));
-        let can_cancel = active.is_some_and(|tab| state.can_cancel(tab));
+        let editing = state.browses.active().is_none();
+        let can_run = editing && active.is_some_and(|tab| state.can_run(tab));
+        let can_cancel = editing && active.is_some_and(|tab| state.can_cancel(tab));
         let can_open = state.default_connection().is_some();
         h_flex()
             .h(px(38.0))

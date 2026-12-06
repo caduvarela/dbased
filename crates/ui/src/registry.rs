@@ -7,8 +7,8 @@ use gpui::{Action, KeyBinding, Keystroke};
 use crate::actions::{
     AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected, DeleteSelectedConnection,
     DisconnectSelected, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
-    FocusResults, NewConnection, NewTab, OpenCommandPalette, RUNNING_CONTEXT, RefreshMetadata,
-    RunAll, RunCurrent, ToggleTheme, WORKSPACE_CONTEXT,
+    FocusResults, NewConnection, NewTab, OpenCommandPalette, OpenSelectedTable, RUNNING_CONTEXT,
+    RefreshMetadata, RunAll, RunCurrent, ToggleTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub enum ActionId {
     Connect,
     Disconnect,
     RefreshMetadata,
+    OpenTable,
     ToggleTheme,
     FocusExplorer,
     FocusEditor,
@@ -95,6 +96,9 @@ const WORKSPACE: &[&str] = &[WORKSPACE_CONTEXT];
 const EDITOR_AND_WORKSPACE: &[&str] = &["Input", WORKSPACE_CONTEXT];
 // @NOTE: scoped to inputs inside the workspace, so dialog inputs keep their own keys.
 const ANYWHERE_IN_WORKSPACE: &[&str] = &["Workspace > Input", WORKSPACE_CONTEXT];
+// @NOTE: deeper than the tree's own "Tree" context, so Enter reaches this action first; it
+// passes the key on when the selected row is not a table.
+const IN_EXPLORER_TREE: &[&str] = &["Explorer > Tree"];
 const WHILE_RUNNING: &[&str] = &["Running > Input", RUNNING_CONTEXT];
 
 const fn bound(keys: &'static str, contexts: &'static [&'static str]) -> Option<Shortcut> {
@@ -164,6 +168,11 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec::<ConnectSelected>(ActionId::Connect, "Connect selected connection", None),
     spec::<DisconnectSelected>(ActionId::Disconnect, "Disconnect selected connection", None),
     spec::<RefreshMetadata>(ActionId::RefreshMetadata, "Refresh metadata", None),
+    spec::<OpenSelectedTable>(
+        ActionId::OpenTable,
+        "Open Table…",
+        bound("enter", IN_EXPLORER_TREE),
+    ),
     spec::<ToggleTheme>(ActionId::ToggleTheme, "Toggle theme", None),
     spec::<FocusExplorer>(
         ActionId::FocusExplorer,
