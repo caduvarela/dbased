@@ -2035,50 +2035,83 @@ generates for another object (such as range constructors) are hidden: they are
 not the user's and would bury the ones that are. MySQL lists the stored
 functions and procedures of `information_schema.ROUTINES`.
 
-### 4.2 Caching and invalidation *(revised 2026-11)*
+### 4.2 Caching and invalidation *(revised 2026-12, implemented)*
 
-**Decision.** The Core caches loaded metadata per connection. Two refresh paths:
+**Decision.** Loaded metadata is held by the explorer (the UI), not cached by
+the Core: the Core answers every `LoadChildren` from the driver, and there is no
+TTL and no polling. Two refresh paths:
 
-- **Manual.** A "Refresh" action (per node and global) always exists, clears, and
-  reloads. There is no TTL and no time-based polling.
-- **Automatic, on DBased's own DDL.** When a statement executed *through DBased*
-  changes the schema, the Core invalidates the affected metadata so the explorer
-  reflects reality without a manual refresh. Detection does **not** use leading
-  keyword matching (too brittle). It uses, in order:
+- **Manual.** The "Refresh metadata" action (palette, for the selected or active
+  connection) marks everything loaded stale and reloads what is on screen.
+- **Automatic, on DBased's own DDL.** When statements executed *through DBased*
+  may have changed the schema, the Core sends `Event::MetadataInvalidated {
+  connection }` and the UI does the same as for a manual refresh.
 
-  1. **Tokenize and split** the executed batch with the in-house tokenizer
-     (2.7), so comments, whitespace, keyword case, strings and multiple
-     statements are handled without relying on a successful parse.
-  2. **AST classification** of each statement with `sqlparser` (Postgres /
-     MySQL dialect), yielding statement kind and target object so invalidation
-     is **scoped** (just that table or schema node), not a full-tree reload.
-  3. **Server confirmation: not available today.** It would use the command tag
-     the server returns, but sqlx's `QueryResult` exposes only `rows_affected`,
-     so no such signal exists and the classification in step 2 is the only
-     signal. Revisit only if a driver (for example a `tokio-postgres` Postgres
-     driver, see 1.2) exposes the command tag.
-  4. **Conservative fallback.** Anything the parser cannot confidently classify,
-     or constructs that can hide DDL (`DO $$ ... $$` blocks, `CALL` procedures,
-     `EXECUTE` / dynamic SQL, parse failures on exotic syntax) is treated as
-     "schema may have changed" and invalidates at the connection (or current
-     database) scope. We over-invalidate rather than risk staleness.
+*Implemented detection (Core).* Each executed statement is classified by
+`dbased_sql::schema_effect`, built on the in-house tokenizer (2.7), not on the
+first keyword alone: comments, case, quoting and strings are skipped;
+`EXPLAIN ANALYZE <ddl>` and Postgres `SELECT ... INTO new_table` count as
+changes; a text with several statements or a MySQL executable comment counts as
+a change. Clearly read-only statements (`SELECT`, `WITH`, `VALUES`, `SHOW`,
+plain `EXPLAIN`), plain DML (`INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `MERGE`),
+`SET`, `USE`, `PRAGMA`, `ANALYZE`, `VACUUM`, `PREPARE` and savepoints do not.
+`CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `RENAME`, `COMMENT`, `GRANT`, `REVOKE`,
+`ATTACH`, `DO`, `CALL`, `EXECUTE`, and anything unknown or unparseable do
+(conservative fallback).
 
-Invalidation mechanics: mark cache entries dirty; collapsed nodes re-fetch
-lazily on next expand; currently visible nodes re-fetch in the background and
-update in place, with a subtle in-progress indicator so the update never looks
-like a spontaneous flicker.
+*Transactions.* The explorer reads through the pool, so it never sees an
+uncommitted change. A per-tab `SchemaChangeTracker` remembers that a change may
+sit in an open transaction (the text cannot tell whether one is open, so it
+assumes it until the next end). `COMMIT` and `END` then invalidate again;
+`ROLLBACK` (not `ROLLBACK TO`) and closing the session forget the change;
+SQLite `RELEASE` invalidates, since it commits when it releases the outermost
+savepoint. MySQL DDL commits implicitly, so its first invalidation is already
+the right one. The price is at most one extra reload after an autocommit DDL
+followed by a later `COMMIT`.
+
+*When it fires.* After a statement was sent, whatever came of it: completed,
+failed or cancelled, because it may have applied partly (scripts, MySQL implicit
+commits, procedures that commit). Coalesced to at most one event per execution,
+sent just before `ExecutionFinished`.
+
+*UI mechanics (implemented).* Every loaded node is marked stale but keeps its
+children on screen. Expanded nodes whose ancestors are all expanded reload at
+once in the background and update in place, with a subtle "refreshing..."
+marker; expansion and selection are kept. Collapsed or hidden stale nodes
+reload when next shown, showing their old children meanwhile. A node that
+vanished from its parent's new listing is dropped with its expansion (a late
+answer for it is ignored). A reload that fails keeps the old children, marks the
+node "may be outdated", shows a notice, and retries on the next expand. A newer
+invalidation supersedes a reload in flight. Disconnecting forgets everything, so
+reconnecting always starts from fresh metadata.
+
+**Scope: connection-wide.** The event names a connection, not an object. The
+explorer is lazy (4.1), so a full reload is only the few expanded nodes, small
+queries on the pool; scoping would need the `sqlparser` AST for the target
+object and buys little. *@TODO:* scoped invalidation with `sqlparser` (2.7).
+
+**Limits.**
+- Text only: `SELECT my_function()` that runs DDL, a trigger that does, and
+  other server-side effects are not detected. `CALL` and `DO` are, by being
+  treated as changes.
+- Changes from another connection or tool stay invisible without polling; the
+  manual refresh is the escape hatch. No client can guarantee zero staleness on
+  a shared database without server-side hooks, which a client must not install.
+- A server confirmation (command tag) is not available: sqlx's `QueryResult`
+  exposes only `rows_affected` (see 1.2).
+- Exports and table browse editing never run DDL, so they do not invalidate.
 
 **Why.** Stale metadata after a user's own `ALTER TABLE` is one of the most
-common DBeaver complaints, and DBased should fix it. Over-invalidating is cheap
-because metadata is lazy and small (4.1). This trades a strict reading of "No
-Magic" for correctness, but the behavior stays predictable: it only ever reacts
-to the user's own action, never spontaneously.
+common DBeaver complaints. Over-invalidating is cheap because metadata is lazy
+and small (4.1). The behavior stays predictable: it only ever reacts to the
+user's own action. The FakeCore applies the same classifier and understands
+`create table <name>` and `drop table <name>` (11.4), so UI tests see tables
+appear and vanish.
 
-**Trade-off and boundary.** Automatic invalidation covers only DDL issued
-*through DBased*. Schema changes from another connection or external tool are
-invisible without polling, so the manual global refresh remains the escape
-hatch. No client can guarantee zero staleness on a shared database without
-invasive server-side hooks (event triggers), which a client must not install.
+*Also fixed with it:* expanding a disconnected connection in the explorer now
+sends a tracked `Connect` (saved password, or the prompt when there is none) and
+loads its children once connected, instead of an untracked `Connect` plus a
+queued load that could only show a notice on `PasswordRequired`.
 
 ---
 
@@ -2945,7 +2978,7 @@ calls, and turns driver results into `Event` values. Scope is the MVP slice
 only: connection CRUD, test, connect, disconnect; one session per tab;
 run-current, run-selection and run-all (9.2); streamed results paged from the
 Core buffer (2.3); cancel; lazy schema browse (4.1); the error shape (3.4).
-Not in this slice: metadata cache and DDL invalidation (4.2), table browse
+Not in this slice: table browse
 and editing (2.4, 2.6, Part 13), export (3.3), parameters (9.3), session idle timeout
 (2.2), history, workspace and layout persistence (5.2). Each lands later as
 new variants and handlers, without reshaping what is below.
@@ -3077,6 +3110,7 @@ pub enum Event {
     ExecutionFinished { request: RequestId, status: ExecutionStatus },
     RowsWindow        { result: ResultId, start: u64, rows: Vec<Vec<Value>> },
     ChildrenLoaded    { request: RequestId, connection: ConnectionId, node: MetadataNode, items: Vec<MetadataItem> },
+    MetadataInvalidated { connection: ConnectionId },               // not a request's answer (4.2)
     ExportProgress    { request: RequestId, rows_written: u64, bytes_written: u64 },   // dropped when the channel is full
     ExportFinished    { request: RequestId, status: ExportStatus, rows_written: u64, bytes_written: u64 },
     Error             { error: ErrorInfo },                         // not tied to a request (startup, config file)
@@ -3084,8 +3118,9 @@ pub enum Event {
 ```
 
 Ordering guarantee per execution: `ExecutionStarted`, then per statement
-`ResultStarted` → `ResultProgress`* → `ResultFinished`, then
-`ExecutionFinished`. `RowsWindow` may interleave anywhere after its
+`ResultStarted` → `ResultProgress`* → `ResultFinished`, then, at most once and
+only when a statement may have changed the schema (4.2), `MetadataInvalidated`,
+then `ExecutionFinished`. `RowsWindow` may interleave anywhere after its
 `ResultStarted`, and may hold fewer rows than asked while the result is still
 filling or at its end. A failed statement still gets `ResultStarted` (with
 empty columns) and a `ResultFinished` carrying the database error. Failures
