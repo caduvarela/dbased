@@ -1834,7 +1834,8 @@ The spike verified the clean path on simple-protocol queries only. If Postgres c
 
 #### 3.2.4 Postgres driver: implementation status and deviations *(new 2026-11)*
 
-Recorded after the first Postgres slice and an independent review:
+Recorded after the first Postgres slice and an independent review (the
+service-layer deviations found by the execution review are in 11.2):
 
 - **Multi-statement strings run in full on the server.** `raw_sql` executes
   every statement (`SELECT 1; DROP TABLE x` drops the table). The driver only
@@ -3117,6 +3118,38 @@ variant, and one function in `core`, `fn error_info(&CoreError) -> ErrorInfo`, i
 the only mapping. Messages
 come from `Display`, which never includes secrets or user SQL (`UserSql` does
 not print, 1.2).
+
+**Implementation deviations (execution review, 2026-11).** The code differs
+from the description above in these points, all deliberate and covered by
+tests:
+
+- **The dispatcher claims the running slot**, not the tab actor. It plans
+  the statements and claims the slot when it accepts the `Execute`, so a
+  second `Execute` or a `Cancel` that arrives before the actor starts already
+  sees the tab as busy.
+- **Planning moves to the dispatcher.** Splitting and target selection run
+  before the slot is claimed or any auto-connect starts, so an empty script
+  or a bad range fails at once with `RequestFailed(EmptyScript)` (or
+  `Configuration` for a `Selection` range that is not valid in the script)
+  and never connects.
+- **Cancel before start.** A `Cancel` that lands after the dispatcher
+  accepted the request but before the first statement runs ends it with
+  `ExecutionStarted` then `ExecutionFinished(Cancelled { statement: 0 })`,
+  with no result events, keeping one terminal event per request.
+- **`ResultBuffer` holds rows only.** Columns travel once in
+  `ResultStarted` and are not kept in the store; `FetchRows` returns rows.
+- **`StatementSpan.index` counts within the plan** (0 for the first planned
+  statement), not within the whole script. With `Current` or `Selection`,
+  index 0 is the first statement that runs.
+- **`Disconnected` is emitted before the sessions finish closing.** The
+  dispatcher marks the connection disconnected and emits
+  `ConnectionStateChanged { Disconnected }` immediately; `RequestCompleted`
+  follows once every session and the pool are closed. A `Disconnect` while a
+  connect is still running fails with `Internal`.
+- **MySQL `Selection` loses a `DELIMITER` above the selection.** The
+  selected slice is split alone, so a `DELIMITER` directive earlier in the
+  script does not apply to it; select the directive too, or run the whole
+  script.
 
 **Why.** One owner per piece of state, with messages between owners, needs no
 locks except the two named, and makes ordering explicit (the dispatcher never
