@@ -9,7 +9,7 @@ use crate::{
     actions::{
         AutosizeColumns, ConnectSelected, DeleteSelectedConnection, DisconnectSelected,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
-        OpenCommandPalette, RefreshMetadata, ToggleTheme,
+        OpenCommandPalette, OpenSelectedTable, RefreshMetadata, ToggleTheme,
     },
     command_palette,
     registry::ActionId,
@@ -54,6 +54,15 @@ impl Workspace {
                     workspace.disconnect(connection, cx);
                 }
             }))
+            .on_action(cx.listener(|workspace, _: &OpenSelectedTable, window, cx| {
+                let table = workspace.explorer.read(cx).selected_table(cx);
+                let Some((connection, table)) = table else {
+                    // @NOTE: Enter on any other row is left to whoever else binds it.
+                    cx.propagate();
+                    return;
+                };
+                workspace.open_table(connection, table, window, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &RefreshMetadata, _, cx| {
                 workspace.refresh_metadata(cx);
             }))
@@ -63,7 +72,9 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|workspace, _: &AutosizeColumns, window, cx| {
-                if let Some(panel) = workspace.shown_result(cx) {
+                if let Some(panel) = workspace.active_browse(cx) {
+                    panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
+                } else if let Some(panel) = workspace.shown_result(cx) {
                     panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
                 }
             }))
@@ -101,6 +112,7 @@ impl Workspace {
     fn is_available(&self, id: ActionId, cx: &App) -> bool {
         let state = self.state.read(cx);
         let active = state.tabs.active_id();
+        let editing = state.browses.active().is_none();
         let selected = self.selected_connection(cx);
         let selected_state = state.connections.state_of(selected);
         match id {
@@ -109,9 +121,18 @@ impl Workspace {
             | ActionId::ToggleTheme
             | ActionId::FocusExplorer => true,
             ActionId::NewTab => state.default_connection().is_some(),
-            ActionId::CloseTab | ActionId::FocusEditor => active.is_some(),
-            ActionId::RunCurrent | ActionId::RunAll => active.is_some_and(|tab| state.can_run(tab)),
-            ActionId::Cancel => active.is_some_and(|tab| state.can_cancel(tab)),
+            ActionId::CloseTab => active.is_some() || !editing,
+            ActionId::FocusEditor => active.is_some(),
+            ActionId::RunCurrent | ActionId::RunAll => {
+                editing && active.is_some_and(|tab| state.can_run(tab))
+            }
+            ActionId::Cancel => editing && active.is_some_and(|tab| state.can_cancel(tab)),
+            ActionId::OpenTable => {
+                let table = self.explorer.read(cx).selected_table(cx);
+                table.is_some_and(|(connection, _)| {
+                    state.connections.state_of(Some(connection)) == Some(ConnectionState::Connected)
+                })
+            }
             ActionId::EditConnection | ActionId::DeleteConnection => selected.is_some(),
             ActionId::Connect => selected_state == Some(ConnectionState::Disconnected),
             ActionId::Disconnect => {
@@ -122,9 +143,12 @@ impl Workspace {
                 state.connections.state_of(target) == Some(ConnectionState::Connected)
             }
             ActionId::FocusResults => !self.results.is_empty(),
-            ActionId::AutosizeColumns => self
-                .shown_result(cx)
-                .is_some_and(|panel| panel.read(cx).has_grid()),
+            ActionId::AutosizeColumns => match self.active_browse(cx) {
+                Some(panel) => panel.read(cx).has_grid(),
+                None => self
+                    .shown_result(cx)
+                    .is_some_and(|panel| panel.read(cx).has_grid()),
+            },
             ActionId::ExportCsv => self
                 .shown_result(cx)
                 .is_some_and(|panel| panel.read(cx).can_export(cx)),

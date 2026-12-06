@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use dbased_commands::{Command, ConnectionId, Event, ExecuteTarget, RequestId, ResultId, TabId};
 
 use super::{
+    browse::BrowsesModel,
     connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
     connections::{ConnectionsModel, kind_label},
     error_marker::ErrorMarkers,
@@ -32,6 +33,7 @@ pub struct UiState {
     pub flow: ConnectionFlow,
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
+    pub browses: BrowsesModel,
     results: HashMap<ResultId, ResultModel>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
@@ -334,12 +336,29 @@ impl UiState {
                 }
                 Vec::new()
             }
-            // @TODO: the browse panel consumes these (docs/PROJECT.md 13.9).
-            Event::BrowseOpened { .. }
-            | Event::BrowseRows { .. }
-            | Event::ChangesPreview { .. }
-            | Event::ChangesApplied { .. }
-            | Event::BrowseClosed { .. } => Vec::new(),
+            Event::BrowseOpened {
+                request,
+                browse,
+                info,
+                rows,
+            } => {
+                self.browse_opened(request, browse, info, rows);
+                Vec::new()
+            }
+            Event::BrowseRows {
+                request,
+                browse,
+                rows,
+            } => {
+                self.browse_rows(request, browse, rows);
+                Vec::new()
+            }
+            Event::BrowseClosed { browse } => {
+                self.browses.close(browse);
+                Vec::new()
+            }
+            // @TODO: the editing UI consumes these (docs/PROJECT.md 13.9).
+            Event::ChangesPreview { .. } | Event::ChangesApplied { .. } => Vec::new(),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => Vec::new(),
             Event::ChildrenLoaded {
@@ -407,6 +426,9 @@ impl UiState {
 
     fn request_failed(&mut self, request: RequestId, error: dbased_commands::ErrorInfo) {
         if self.exports.failed(request, &error.message) {
+            return;
+        }
+        if self.browse_request_failed(request, &error) {
             return;
         }
         // @NOTE: an expansion that could not connect leaves its node closed, as the Core's
@@ -513,8 +535,11 @@ fn result_origin(tab: &TabModel, flow: &ConnectionFlow, result: ResultId) -> Opt
     })
 }
 
+mod browse_intents;
 mod connection_intents;
 mod export_intents;
 
+#[cfg(test)]
+mod browse_tests;
 #[cfg(test)]
 mod tests;
