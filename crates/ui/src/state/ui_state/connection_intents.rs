@@ -1,9 +1,13 @@
+use std::path::PathBuf;
+
 use dbased_commands::{Command, ConnectionId, PasswordSource, PasswordUpdate};
 use secrecy::SecretString;
 
 use super::UiState;
 use crate::state::{
-    connection_flow::{DeleteConfirmation, Outcome, Pending, SaveStatus, TestStatus},
+    connection_flow::{
+        CreateFileStatus, DeleteConfirmation, Outcome, Pending, SaveStatus, TestStatus,
+    },
     connection_form::{ConnectionForm, FormErrors},
 };
 
@@ -41,6 +45,20 @@ impl UiState {
             settings,
             password: form.password_update(),
         }])
+    }
+
+    /// Asks the Core for an empty database file. Nothing is sent while one is being made.
+    pub fn create_database_file(&mut self, path: PathBuf) -> Vec<Command> {
+        if matches!(self.flow.create_file, CreateFileStatus::Creating { .. }) {
+            return Vec::new();
+        }
+        let request = self.ids.request();
+        self.flow.create_file = CreateFileStatus::Creating {
+            request,
+            path: path.clone(),
+        };
+        self.flow.track(request, Pending::CreateFile);
+        vec![Command::CreateDatabaseFile { request, path }]
     }
 
     /// Always asks for the saved password: the Core answers `PasswordRequired` when
