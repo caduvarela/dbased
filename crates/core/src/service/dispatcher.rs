@@ -56,6 +56,12 @@ impl ConnectionEntry {
             waiting_children: Vec::new(),
         }
     }
+
+    fn open_driver(&self) -> Result<Arc<dyn Driver>, CoreError> {
+        self.driver
+            .clone()
+            .ok_or_else(|| CoreError::Connection("the connection is not open".to_owned()))
+    }
 }
 
 struct PendingChildren {
@@ -878,10 +884,12 @@ impl Dispatcher {
             entry.waiting_children.push(pending);
             return;
         }
-        let Some(driver) = entry.driver.clone() else {
-            let error = CoreError::Connection("the connection is not open".to_owned());
-            self.fail(request, &error).await;
-            return;
+        let driver = match entry.open_driver() {
+            Ok(driver) => driver,
+            Err(error) => {
+                self.fail(request, &error).await;
+                return;
+            }
         };
         self.spawn_children(connection, pending, driver);
     }
@@ -937,10 +945,12 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownConnection).await;
             return;
         };
-        let Some(driver) = entry.driver.clone() else {
-            let error = CoreError::Connection("the connection is not open".to_owned());
-            self.fail(request, &error).await;
-            return;
+        let driver = match entry.open_driver() {
+            Ok(driver) => driver,
+            Err(error) => {
+                self.fail(request, &error).await;
+                return;
+            }
         };
         let token = CancellationToken::new();
         let (done, finished) = oneshot::channel();
