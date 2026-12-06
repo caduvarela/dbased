@@ -140,8 +140,21 @@ async fn shape_column(pool: &PgPool, record: ColumnRecord) -> Result<ShapeColumn
         has_default,
         read_only,
         decode_type,
-        assign_type: Some(assign_type),
+        assign_type: Some(cast_target(assign_type)),
     })
+}
+
+/// `format_type` without a modifier names `character` and `bit`, which a `CAST` reads as
+/// `character(1)` and `bit(1)` and silently truncates to one character. The bare forms below
+/// keep the whole text, and the column's own length still applies on assignment (13.3).
+fn cast_target(formatted: String) -> String {
+    match formatted.as_str() {
+        "character" => "bpchar".to_owned(),
+        "character[]" => "bpchar[]".to_owned(),
+        "bit" => "bit varying".to_owned(),
+        "bit[]" => "bit varying[]".to_owned(),
+        _ => formatted,
+    }
 }
 
 /// Follows a domain to the type it is built on.
