@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dbased_commands::ColumnMeta;
+use dbased_sql::{Dialect, is_clearly_read_only};
 use futures_util::StreamExt as _;
 use sqlx::mysql::MySqlRow;
 use sqlx::{
@@ -201,6 +202,7 @@ impl Session for MysqlSession {
         let context = RunContext {
             cancel_handle: &self.cancel_handle,
             in_transaction: self.transaction.protects_user_work(),
+            clearly_read_only: is_clearly_read_only(sql.as_str(), Dialect::MySql),
             settings: &self.settings,
         };
         let mut report = run_statement(&context, connection, &sql, &sink, &token).await;
@@ -303,6 +305,8 @@ struct RunContext<'a> {
     cancel_handle: &'a CancelHandle,
     /// Whether the session was inside a user transaction when the statement started.
     in_transaction: bool,
+    /// Only then may a stop the user did not ask for cancel the statement.
+    clearly_read_only: bool,
     settings: &'a SessionSettings,
 }
 
@@ -334,6 +338,8 @@ impl RunReport {
 
     fn into_outcome(self, session: SessionHealth) -> StatementOutcome {
         let status = match (self.cancel, &self.server_error) {
+            // @NOTE: nothing was cancelled, so the error is the statement's own failure.
+            (Some(_), Some(_)) if !self.cancel_sent => StatementStatus::Failed,
             (Some(CancelReason::RowCap | CancelReason::MemoryCap), _) => StatementStatus::Truncated,
             (Some(CancelReason::User | CancelReason::ConsumerGone), _) => {
                 StatementStatus::Cancelled
@@ -368,7 +374,7 @@ impl RunReport {
 /// Tracks the explicit cancel of one statement (docs/PROJECT.md 3.2, rule 5).
 struct CancelState {
     reason: Option<CancelReason>,
-    /// Core-initiated stop inside a transaction: rows are discarded, nothing is cancelled.
+    /// Core-initiated stop that may not cancel: rows are discarded, nothing is cancelled.
     discarding: bool,
     error: Option<String>,
     delivered: bool,
@@ -392,9 +398,10 @@ impl CancelState {
         if self.reason.is_some() && !(self.discarding && reason == CancelReason::User) {
             return;
         }
-        // @NOTE: a cap or a gone consumer must not abort the user's open transaction, so those
-        // only discard the rest of the stream. An explicit user cancel always cancels.
-        if reason != CancelReason::User && context.in_transaction {
+        // @NOTE: a cap or a gone consumer must not abort a write or the user's open transaction,
+        // so those only discard the rest of the stream. An explicit user cancel always cancels.
+        let may_lose_work = context.in_transaction || !context.clearly_read_only;
+        if reason != CancelReason::User && may_lose_work {
             self.reason = Some(reason);
             self.discarding = true;
             return;

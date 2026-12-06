@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dbased_commands::ColumnMeta;
+use dbased_sql::{Dialect, is_clearly_read_only};
 use futures_util::StreamExt as _;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{
@@ -14,9 +15,7 @@ use tokio_util::sync::CancellationToken;
 use super::SqliteConfig;
 use super::errors::{database_error_info, is_interruption, map_sqlx_error, needs_health_check};
 use super::interrupt::Interrupt;
-use super::sql::{
-    Refusal, assert_user_sql, changes_data, leading_keyword, refusal, reports_rows_affected,
-};
+use super::sql::{Refusal, assert_user_sql, leading_keyword, refusal, reports_rows_affected};
 use super::transaction::{
     TransactionState, can_change_state, probe_transaction_state, rolled_back_implicitly,
 };
@@ -218,7 +217,8 @@ impl Session for SqliteSession {
         };
         let context = RunContext {
             cancel_handle: &self.cancel_handle,
-            stops_may_discard_work: before.protects_user_work() || changes_data(sql.as_str()),
+            stops_may_discard_work: before.protects_user_work()
+                || !is_clearly_read_only(sql.as_str(), Dialect::Sqlite),
             settings: &self.settings,
             token: &token,
         };
@@ -337,6 +337,8 @@ impl RunReport {
 
     fn into_outcome(self, session: SessionHealth) -> StatementOutcome {
         let status = match (self.cancel, &self.server_error) {
+            // @NOTE: nothing was cancelled, so the error is the statement's own failure.
+            (Some(_), Some(_)) if !self.cancel_sent => StatementStatus::Failed,
             (Some(CancelReason::RowCap | CancelReason::MemoryCap), _) => StatementStatus::Truncated,
             (Some(CancelReason::User | CancelReason::ConsumerGone), _) => {
                 StatementStatus::Cancelled
