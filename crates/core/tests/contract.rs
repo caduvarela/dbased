@@ -651,3 +651,203 @@ async fn the_postgres_core_matches_the_fake() {
     .await;
     compare(Flavor::Postgres, real, Rig::fake(FAKE_SERVER).await).await;
 }
+
+// -- browse and edit: the fake's tables against the same tables in a real server --
+
+#[cfg(feature = "integration")]
+mod browse {
+    use super::*;
+    use dbased_commands::{
+        BrowseId, CellEdit, ChangeSet, EditValue, KeyMode, RowChange, TableName,
+    };
+    use sqlx::Connection as _;
+
+    const BROWSE: BrowseId = BrowseId(1);
+
+    /// The shapes the fake serves (13.10), created for real.
+    const TABLES: &[&str] = &[
+        "CREATE TABLE users (id bigint PRIMARY KEY, email text NOT NULL, nickname text)",
+        "INSERT INTO users SELECT n, 'user' || n || '@example.com', 'user ' || n \
+           FROM generate_series(1, 500) n",
+        "CREATE TABLE orders (id bigint GENERATED ALWAYS AS IDENTITY NOT NULL UNIQUE, \
+           user_id bigint NOT NULL, total numeric NOT NULL)",
+        "INSERT INTO orders (user_id, total) SELECT n, n FROM generate_series(1, 450) n",
+        "CREATE SCHEMA sales",
+        "CREATE TABLE sales.invoices (id bigint DEFAULT 1, paid_at timestamp)",
+        "INSERT INTO sales.invoices SELECT n, now() FROM generate_series(1, 30) n",
+        "CREATE VIEW active_users AS SELECT id, email FROM users WHERE id <= 100",
+    ];
+
+    async fn ask(rig: &mut Rig, build: impl FnOnce(RequestId) -> Command) -> Vec<String> {
+        let request = rig.request_id();
+        rig.send(build(request)).await;
+        let events = rig.until_terminal(request).await;
+        check_one_terminal(&events, request).unwrap();
+        shapes(&events)
+    }
+
+    async fn open(rig: &mut Rig, schema: &str, name: &str) -> Vec<String> {
+        let connection = rig.connection;
+        let table = TableName {
+            schema: schema.into(),
+            name: name.into(),
+        };
+        ask(rig, |request| Command::OpenBrowse {
+            request,
+            browse: BROWSE,
+            connection,
+            table,
+        })
+        .await
+    }
+
+    async fn more(rig: &mut Rig) -> Vec<String> {
+        ask(rig, |request| Command::BrowseMore {
+            request,
+            browse: BROWSE,
+        })
+        .await
+    }
+
+    async fn apply(rig: &mut Rig, changes: ChangeSet) -> Vec<String> {
+        ask(rig, |request| Command::ApplyChanges {
+            request,
+            browse: BROWSE,
+            changes,
+        })
+        .await
+    }
+
+    async fn preview(rig: &mut Rig, changes: ChangeSet) -> Vec<String> {
+        ask(rig, |request| Command::PreviewChanges {
+            request,
+            browse: BROWSE,
+            changes,
+        })
+        .await
+    }
+
+    fn cell(column: u32, text: &str) -> CellEdit {
+        CellEdit {
+            column,
+            value: EditValue::Text(text.to_owned()),
+        }
+    }
+
+    fn by_identity(changes: Vec<RowChange>) -> ChangeSet {
+        ChangeSet {
+            key: KeyMode::Identity,
+            changes,
+        }
+    }
+
+    fn update(row: u64, cells: Vec<CellEdit>) -> RowChange {
+        RowChange::Update { row, cells }
+    }
+
+    async fn play_browse(rig: &mut Rig) -> Vec<(&'static str, Vec<String>)> {
+        let mut log = Vec::new();
+        let request = rig.request_id();
+        let connection = rig.connection;
+        rig.send(Command::Connect {
+            request,
+            id: connection,
+            password: PasswordSource::Saved,
+        })
+        .await;
+        rig.until_terminal(request).await;
+        log.push(("open users", open(rig, "public", "users").await));
+        log.push(("more", more(rig).await));
+        log.push(("more to the end", more(rig).await));
+        log.push(("more past the end", more(rig).await));
+        log.push(("reopen replaces", open(rig, "public", "users").await));
+        let edit = by_identity(vec![update(0, vec![cell(2, "renamed")])]);
+        log.push(("preview", preview(rig, edit.clone()).await));
+        log.push(("apply", apply(rig, edit).await));
+        let insert = by_identity(vec![RowChange::Insert {
+            cells: vec![cell(0, "9001"), cell(1, "new@example.com")],
+        }]);
+        log.push(("insert", apply(rig, insert).await));
+        log.push(("empty set", apply(rig, by_identity(Vec::new())).await));
+        let unloaded = by_identity(vec![RowChange::Delete { row: 9_999 }]);
+        log.push(("row not loaded", apply(rig, unloaded).await));
+        let repeated = by_identity(vec![update(1, vec![cell(2, "a"), cell(2, "b")])]);
+        log.push(("repeated column", apply(rig, repeated).await));
+        let no_cells = by_identity(vec![update(1, Vec::new())]);
+        log.push(("update without cells", apply(rig, no_cells).await));
+        let all_columns = ChangeSet {
+            key: KeyMode::AllColumns,
+            changes: vec![RowChange::Delete { row: 1 }],
+        };
+        log.push((
+            "all-columns key on a keyed table",
+            apply(rig, all_columns).await,
+        ));
+        log.push(("open orders", open(rig, "public", "orders").await));
+        let generated = by_identity(vec![update(0, vec![cell(0, "5")])]);
+        log.push(("identity-always column", apply(rig, generated).await));
+        log.push(("open keyless", open(rig, "sales", "invoices").await));
+        let keyless = by_identity(vec![RowChange::Delete { row: 0 }]);
+        log.push(("keyless without opt-in", apply(rig, keyless).await));
+        log.push(("open view", open(rig, "public", "active_users").await));
+        let view = by_identity(vec![RowChange::Delete { row: 0 }]);
+        log.push(("edit a view", apply(rig, view).await));
+        log.push(("open missing", open(rig, "public", "nope").await));
+        rig.send(Command::CloseBrowse { browse: BROWSE }).await;
+        log.push(("more after close", more(rig).await));
+        log
+    }
+
+    #[tokio::test]
+    async fn the_postgres_core_browses_like_the_fake() {
+        let database = support::TestDatabase::create().await;
+        let mut connection = database.connection().await;
+        for statement in TABLES {
+            sqlx::raw_sql(sqlx::AssertSqlSafe((*statement).to_owned()))
+                .execute(&mut connection)
+                .await
+                .unwrap_or_else(|error| panic!("{statement}: {error}"));
+        }
+        connection.close().await.unwrap();
+        let settings = ConnectionSettings {
+            name: "contract".into(),
+            endpoint: Endpoint::Server(ServerEndpoint {
+                kind: ServerKind::Postgres,
+                host: "127.0.0.1".into(),
+                port: database.server.port,
+                user: "postgres".into(),
+                database: database.name.clone(),
+                tls: TlsMode::Disable,
+            }),
+        };
+        let mut real = Rig::real(
+            Flavor::Postgres,
+            Arc::new(dbased_core::DefaultConnector),
+            settings,
+        )
+        .await;
+        let mut fake = Rig::fake(FAKE_SERVER).await;
+
+        let fake_log = play_browse(&mut fake).await;
+        let real_log = play_browse(&mut real).await;
+
+        let mut failures = Vec::new();
+        for ((name, fake_shapes), (_, real_shapes)) in fake_log.iter().zip(&real_log) {
+            if fake_shapes != real_shapes {
+                failures.push(format!(
+                    "{name}\n  fake: {fake_shapes:?}\n  real: {real_shapes:?}"
+                ));
+            }
+        }
+        fake.shutdown().await;
+        real.shutdown().await;
+        assert!(failures.is_empty(), "drift:\n{}", failures.join("\n"));
+        // The scripts must have done real work for the comparison to mean anything.
+        let applied = real_log
+            .iter()
+            .find(|(name, _)| *name == "apply")
+            .map(|(_, shapes)| shapes.join(","))
+            .unwrap();
+        assert!(applied.contains("ChangesApplied(Applied)"), "{applied}");
+    }
+}
