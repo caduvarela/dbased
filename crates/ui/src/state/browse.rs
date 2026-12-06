@@ -189,9 +189,13 @@ impl BrowseModel {
         })
     }
 
-    /// A change set is on its way to the Core.
-    pub fn is_applying(&self) -> bool {
-        matches!(self.request, Some(BrowseRequest::Applying(_)))
+    pub fn column_nullable(&self, column: u32) -> Option<bool> {
+        self.info
+            .as_ref()?
+            .columns
+            .get(column as usize)?
+            .meta
+            .nullable
     }
 
     /// The change set of the staged edits, remembering what each position stands for so a
@@ -309,8 +313,13 @@ impl BrowseModel {
             return "Opening...".to_string();
         };
         let rows = format_count(loaded.count);
-        if matches!(self.request, Some(BrowseRequest::LoadingMore(_))) {
-            return format!("{rows} rows loaded, loading more...");
+        match self.request {
+            Some(BrowseRequest::LoadingMore(_)) => {
+                return format!("{rows} rows loaded, loading more...");
+            }
+            Some(BrowseRequest::Applying(_)) => return "Applying the changes...".to_string(),
+            Some(BrowseRequest::Previewing(_)) => return "Preparing the preview...".to_string(),
+            _ => {}
         }
         match loaded.end {
             BrowseEnd::MoreAvailable => format!("{rows} rows loaded, scroll for more"),

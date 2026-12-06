@@ -1,4 +1,4 @@
-use dbased_commands::Value;
+use dbased_commands::{EditValue, Value};
 
 /// Longest text shown in a cell; the full value stays in the Core.
 const MAX_CELL_CHARS: usize = 512;
@@ -29,6 +29,21 @@ pub fn display_value(value: &Value) -> DisplayCell {
         | Value::Uuid(text)
         | Value::Json(text)
         | Value::Unknown(text) => text_cell(single_line(text)),
+    }
+}
+
+/// A staged value as the grid draws it.
+pub fn display_edit_value(value: &EditValue) -> DisplayCell {
+    match value {
+        EditValue::Null => DisplayCell {
+            text: "NULL".to_string(),
+            is_null: true,
+        },
+        EditValue::Default => DisplayCell {
+            text: "DEFAULT".to_string(),
+            is_null: true,
+        },
+        EditValue::Text(text) => text_cell(single_line(text)),
     }
 }
 

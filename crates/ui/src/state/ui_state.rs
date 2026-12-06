@@ -556,6 +556,7 @@ mod export_intents;
 
 #[cfg(test)]
 mod browse_edit_tests;
+#[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
 mod tests;

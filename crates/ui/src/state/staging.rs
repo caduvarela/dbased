@@ -66,16 +66,6 @@ impl StagedChanges {
         self.deleted.contains(&row)
     }
 
-    /// Whether `row` holds a change that Revert would undo.
-    pub fn is_staged(&self, row: RowRef) -> bool {
-        match row {
-            RowRef::Loaded(index) => {
-                self.edits.contains_key(&index) || self.deleted.contains(&index)
-            }
-            RowRef::New(index) => index < self.new_rows.len(),
-        }
-    }
-
     /// The loaded values of a row that has staged edits.
     pub fn originals(&self, row: u64) -> Option<&[Option<EditValue>]> {
         self.edits.get(&row).map(|edit| edit.originals.as_slice())
@@ -432,8 +422,8 @@ mod tests {
         staged.edit_loaded(1, &originals(), 1, text("m"));
         staged.edit_loaded(2, &originals(), 1, text("n"));
         staged.revert(RowRef::Loaded(1));
-        assert!(!staged.is_staged(RowRef::Loaded(1)));
-        assert!(staged.is_staged(RowRef::Loaded(2)));
+        assert_eq!(staged.value(RowRef::Loaded(1), 1), None);
+        assert_eq!(staged.value(RowRef::Loaded(2), 1), Some(&text("n")));
     }
 
     #[test]

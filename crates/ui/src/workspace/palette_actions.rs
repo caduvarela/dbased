@@ -7,10 +7,13 @@ use gpui_component::{ActiveTheme as _, Theme, ThemeMode};
 use super::Workspace;
 use crate::{
     actions::{
-        AutosizeColumns, ConnectSelected, DeleteSelectedConnection, DisconnectSelected,
+        AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, DeleteRow,
+        DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
-        OpenCommandPalette, OpenSelectedTable, RefreshMetadata, ToggleTheme,
+        OpenCommandPalette, OpenSelectedTable, PreviewChanges, RefreshMetadata, RevertRow,
+        SetCellDefault, SetCellNull, ToggleTheme,
     },
+    browse_panel::BrowsePanel,
     command_palette,
     registry::ActionId,
     results_panel::ResultPanel,
@@ -79,6 +82,33 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| toggle_theme(window, cx)))
+            .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &SetCellNull, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.set_cell_null(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &SetCellDefault, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.set_cell_default(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &AddRow, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.add_row(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &DeleteRow, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.delete_row(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &RevertRow, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.revert_row(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &DiscardChanges, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.discard_changes(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &PreviewChanges, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.preview_changes(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &ApplyChanges, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.apply_changes(window, cx));
+            }))
             .on_action(cx.listener(|workspace, _: &FocusExplorer, window, cx| {
                 workspace
                     .explorer
@@ -149,10 +179,43 @@ impl Workspace {
                     .shown_result(cx)
                     .is_some_and(|panel| panel.read(cx).has_grid()),
             },
+            ActionId::EditCell
+            | ActionId::SetCellNull
+            | ActionId::SetCellDefault
+            | ActionId::AddRow
+            | ActionId::DeleteRow
+            | ActionId::RevertRow => self.browse_can_edit(cx),
+            ActionId::DiscardChanges | ActionId::PreviewChanges | ActionId::ApplyChanges => {
+                let Some(browse) = state.browses.active() else {
+                    return false;
+                };
+                let staged = state.staged_change_count(browse) > 0;
+                let can_send = id == ActionId::DiscardChanges || self.browse_can_edit(cx);
+                staged && can_send && !state.browse(browse).is_some_and(|model| model.is_busy())
+            }
             ActionId::ExportCsv => self
                 .shown_result(cx)
                 .is_some_and(|panel| panel.read(cx).can_export(cx)),
         }
+    }
+
+    /// Runs `act` on the browse tab on screen, if there is one.
+    fn on_browse(
+        &mut self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut BrowsePanel, &mut Context<BrowsePanel>),
+    ) {
+        if let Some(panel) = self.active_browse(cx) {
+            panel.update(cx, act);
+        }
+    }
+
+    fn browse_can_edit(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        state
+            .browses
+            .active()
+            .is_some_and(|browse| state.browse_can_edit(browse))
     }
 
     fn selected_connection(&self, cx: &App) -> Option<ConnectionId> {

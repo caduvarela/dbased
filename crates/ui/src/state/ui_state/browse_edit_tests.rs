@@ -134,7 +134,7 @@ fn applying_sends_the_canonical_change_set_and_reloads_on_commit() {
         RowChange::Update { row: 3, .. }
     ));
     assert!(matches!(changes.changes[2], RowChange::Insert { .. }));
-    assert!(harness.state.browse(id).expect("browse").is_applying());
+    assert!(harness.state.browse(id).expect("browse").is_busy());
     assert!(!harness.state.browse_can_edit(id));
 
     harness.run(commands);

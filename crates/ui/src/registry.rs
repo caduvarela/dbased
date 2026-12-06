@@ -5,10 +5,12 @@
 use gpui::{Action, KeyBinding, Keystroke};
 
 use crate::actions::{
-    AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected, DeleteSelectedConnection,
-    DisconnectSelected, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
-    FocusResults, NewConnection, NewTab, OpenCommandPalette, OpenSelectedTable, RUNNING_CONTEXT,
-    RefreshMetadata, RunAll, RunCurrent, ToggleTheme, WORKSPACE_CONTEXT,
+    AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
+    DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
+    EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
+    NewTab, OpenCommandPalette, OpenSelectedTable, PreviewChanges, RUNNING_CONTEXT,
+    RefreshMetadata, RevertRow, RunAll, RunCurrent, SetCellDefault, SetCellNull, ToggleTheme,
+    WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +34,15 @@ pub enum ActionId {
     FocusExplorer,
     FocusEditor,
     FocusResults,
+    EditCell,
+    SetCellNull,
+    SetCellDefault,
+    AddRow,
+    DeleteRow,
+    RevertRow,
+    DiscardChanges,
+    PreviewChanges,
+    ApplyChanges,
 }
 
 /// The platform's main modifier in front of `keys`: Cmd on macOS, Ctrl elsewhere.
@@ -188,6 +199,23 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::FocusResults,
         "Focus results",
         bound(secondary!("2"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<EditCell>(ActionId::EditCell, "Edit cell", bound("f2", WORKSPACE)),
+    spec::<SetCellNull>(ActionId::SetCellNull, "Set cell to NULL", None),
+    spec::<SetCellDefault>(
+        ActionId::SetCellDefault,
+        "Set cell to its default (new row)",
+        None,
+    ),
+    spec::<AddRow>(ActionId::AddRow, "Add row", None),
+    spec::<DeleteRow>(ActionId::DeleteRow, "Delete row", None),
+    spec::<RevertRow>(ActionId::RevertRow, "Revert row", None),
+    spec::<DiscardChanges>(ActionId::DiscardChanges, "Discard all changes", None),
+    spec::<PreviewChanges>(ActionId::PreviewChanges, "Preview changes", None),
+    spec::<ApplyChanges>(
+        ActionId::ApplyChanges,
+        "Apply changes",
+        bound(secondary!("s"), WORKSPACE),
     ),
 ];
 
