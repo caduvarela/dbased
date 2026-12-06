@@ -4,7 +4,7 @@ use dbased_commands::{Command, ConnectionId, Event, ExecuteTarget, RequestId, Re
 
 use super::{
     connection_flow::{ConnectionFlow, Outcome, PendingExecute},
-    connections::ConnectionsModel,
+    connections::{ConnectionsModel, kind_label},
     error_marker::ErrorMarkers,
     explorer::{ExplorerModel, NodeKey},
     export::{ExportsModel, ResultOrigin},
@@ -48,6 +48,25 @@ impl UiState {
 
     pub fn result(&self, id: ResultId) -> Option<&ResultModel> {
         self.results.get(&id)
+    }
+
+    /// What the result tab says when the database ended the user's transaction by itself
+    /// (docs/PROJECT.md 12.5).
+    pub fn rollback_notice(&self, result: ResultId) -> Option<String> {
+        let model = self.results.get(&result)?;
+        if !model.outcome.as_ref()?.transaction_rolled_back {
+            return None;
+        }
+        let database = self
+            .tabs
+            .get(model.tab)
+            .and_then(|tab| self.connections.get(tab.connection))
+            .map_or("The database", |connection| {
+                kind_label(connection.settings.kind())
+            });
+        Some(format!(
+            "{database} rolled back the open transaction: its uncommitted changes are gone."
+        ))
     }
 
     pub fn tab_status(&self, tab: TabId) -> Option<TabStatus> {
