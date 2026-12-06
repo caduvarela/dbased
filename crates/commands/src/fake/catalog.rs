@@ -1,13 +1,31 @@
 use crate::{
-    ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, Endpoint, MetadataItem,
-    MetadataItemKind, MetadataNode, ServerEndpoint, ServerKind, TlsMode,
+    ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, DatabaseKind, Endpoint,
+    FileEndpoint, MetadataItem, MetadataItemKind, MetadataNode, ServerEndpoint, ServerKind,
+    TlsMode,
 };
 
 pub fn initial_connections() -> Vec<ConnectionSummary> {
     vec![
         connection(1, "Local Postgres", ServerKind::Postgres, 5432),
         connection(2, "Local MySQL", ServerKind::MySql, 3306),
+        file_connection(3, "Local SQLite", "/dbased-fake/local.sqlite"),
     ]
+}
+
+/// The file is never opened.
+fn file_connection(id: u64, name: &str, path: &str) -> ConnectionSummary {
+    ConnectionSummary {
+        id: ConnectionId(id),
+        settings: ConnectionSettings {
+            name: name.to_string(),
+            endpoint: Endpoint::File(FileEndpoint {
+                path: path.into(),
+                read_only: false,
+            }),
+        },
+        password_saved: false,
+        state: ConnectionState::Disconnected,
+    }
 }
 
 fn connection(id: u64, name: &str, kind: ServerKind, port: u16) -> ConnectionSummary {
@@ -65,8 +83,30 @@ fn procedure(name: &str, arguments: &str) -> MetadataItem {
     )
 }
 
-/// The same small catalog for both fake connections.
-pub fn children(node: &MetadataNode) -> Vec<MetadataItem> {
+/// A small fixed catalog: one for the fake servers, one for the fake SQLite file.
+pub fn children(kind: DatabaseKind, node: &MetadataNode) -> Vec<MetadataItem> {
+    match kind {
+        DatabaseKind::Postgres | DatabaseKind::MySql => server_children(node),
+        DatabaseKind::Sqlite => sqlite_children(node),
+    }
+}
+
+/// SQLite has the `main` schema and no stored routines.
+fn sqlite_children(node: &MetadataNode) -> Vec<MetadataItem> {
+    match node {
+        MetadataNode::Connection => vec![item(MetadataItemKind::Schema, "main")],
+        MetadataNode::Schema { schema } if schema == "main" => vec![
+            item(MetadataItemKind::Table, "notes"),
+            item(MetadataItemKind::View, "recent_notes"),
+        ],
+        MetadataNode::Table { schema, name } if schema == "main" && name == "notes" => {
+            vec![column("id", "INTEGER", false), column("body", "TEXT", true)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn server_children(node: &MetadataNode) -> Vec<MetadataItem> {
     match node {
         MetadataNode::Connection => vec![
             item(MetadataItemKind::Schema, "public"),

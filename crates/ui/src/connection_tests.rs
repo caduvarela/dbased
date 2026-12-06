@@ -159,13 +159,13 @@ fn enter_saves_the_connection_and_closes_the_dialog(cx: &mut TestAppContext) {
     fill_required(&dialog, cx);
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!(connection_count(&workspace, cx), 3);
+    assert_eq!(connection_count(&workspace, cx), 4);
     let saved = workspace.read_with(cx, |workspace, cx| {
         workspace
             .state()
             .read(cx)
             .connections
-            .get(ConnectionId(3))
+            .get(ConnectionId(4))
             .cloned()
     });
     let saved = saved.expect("the new connection");
@@ -191,7 +191,7 @@ fn unchecking_save_password_saves_without_it(cx: &mut TestAppContext) {
             .state()
             .read(cx)
             .connections
-            .get(ConnectionId(3))
+            .get(ConnectionId(4))
             .cloned()
     });
     assert!(!saved.expect("saved").password_saved);
@@ -205,7 +205,7 @@ fn escape_cancels_without_saving(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!dialog_open(cx));
-    assert_eq!(connection_count(&workspace, cx), 2);
+    assert_eq!(connection_count(&workspace, cx), 3);
     let save = workspace.read_with(cx, |workspace, cx| {
         workspace.state().read(cx).flow.save.clone()
     });
@@ -224,7 +224,7 @@ fn editing_starts_from_the_saved_settings_and_updates_in_place(cx: &mut TestAppC
     set_text(&dialog, Field::Name, "Renamed", cx);
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!(connection_count(&workspace, cx), 2);
+    assert_eq!(connection_count(&workspace, cx), 3);
     let name = workspace.read_with(cx, |workspace, cx| {
         workspace.state().read(cx).connections.name(ConnectionId(2))
     });
@@ -278,7 +278,7 @@ fn deleting_asks_first_then_closes_the_open_tabs(cx: &mut TestAppContext) {
     assert!(dialog_open(cx), "a confirmation appears");
     assert_eq!(
         connection_count(&workspace, cx),
-        2,
+        3,
         "nothing is deleted yet"
     );
     let tabs = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len());
@@ -286,7 +286,7 @@ fn deleting_asks_first_then_closes_the_open_tabs(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!(connection_count(&workspace, cx), 1);
+    assert_eq!(connection_count(&workspace, cx), 2);
     let tabs = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len());
     assert_eq!(tabs, 0, "its tabs closed with it");
     let editor = workspace.read_with(cx, |workspace, cx| workspace.active_editor(cx));
@@ -303,7 +303,7 @@ fn cancelling_the_delete_keeps_everything(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!dialog_open(cx));
-    assert_eq!(connection_count(&workspace, cx), 2);
+    assert_eq!(connection_count(&workspace, cx), 3);
     let tabs = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len());
     assert_eq!(tabs, 1);
 }

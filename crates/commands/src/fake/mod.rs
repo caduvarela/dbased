@@ -13,9 +13,10 @@ mod tests;
 use std::collections::HashMap;
 
 use crate::{
-    Command, ConnectionId, ConnectionState, ConnectionSummary, CoreLink, DatabaseError, ErrorInfo,
-    ErrorKind, Event, ExecuteTarget, ExecutionStatus, MetadataNode, PasswordSource, PasswordUpdate,
-    RequestId, ResultId, ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, Value,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
+    DatabaseError, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus,
+    MetadataNode, PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome,
+    ResultStatus, SessionState, StatementSpan, TabId, Value,
 };
 pub use rows::MAX_ROWS;
 use rows::{select_columns, select_row};
@@ -95,9 +96,9 @@ impl FakeCore {
             Command::TestConnection {
                 request,
                 id,
+                settings,
                 password,
-                ..
-            } => self.test_connection(request, id, &password),
+            } => self.test_connection(request, id, &settings, &password),
             Command::Connect {
                 request,
                 id,
@@ -154,9 +155,16 @@ impl FakeCore {
         &mut self,
         request: RequestId,
         id: Option<ConnectionId>,
-        settings: crate::ConnectionSettings,
+        settings: ConnectionSettings,
         password: PasswordUpdate,
     ) -> Vec<Event> {
+        if let Some(message) = file_problem(&settings) {
+            return vec![failed(request, ErrorKind::Configuration, message)];
+        }
+        if !settings.needs_password() && matches!(password, PasswordUpdate::Save(_)) {
+            let message = "a database file has no password to save";
+            return vec![failed(request, ErrorKind::Configuration, message)];
+        }
         let saved_id = match id {
             Some(id) => {
                 let Some(existing) = self.connection_mut(id) else {
@@ -214,9 +222,14 @@ impl FakeCore {
         &self,
         request: RequestId,
         id: Option<ConnectionId>,
+        settings: &ConnectionSettings,
         password: &PasswordSource,
     ) -> Vec<Event> {
-        if matches!(password, PasswordSource::Saved) && !self.has_saved_password(id) {
+        if let Some(message) = file_problem(settings) {
+            return vec![failed(request, ErrorKind::Configuration, message)];
+        }
+        let reads_saved = settings.needs_password() && matches!(password, PasswordSource::Saved);
+        if reads_saved && !self.has_saved_password(id) {
             return vec![password_required(request)];
         }
         vec![Event::RequestCompleted { request }]
@@ -234,14 +247,16 @@ impl FakeCore {
         id: ConnectionId,
         password: &PasswordSource,
     ) -> Vec<Event> {
-        if !self
+        let Some(known) = self
             .connections
             .iter()
-            .any(|connection| connection.id == id)
-        {
+            .find(|connection| connection.id == id)
+        else {
             return vec![unknown_connection(request)];
-        }
-        if matches!(password, PasswordSource::Saved) && !self.has_saved_password(Some(id)) {
+        };
+        let reads_saved =
+            known.settings.needs_password() && matches!(password, PasswordSource::Saved);
+        if reads_saved && !known.password_saved {
             return vec![password_required(request)];
         }
         let mut events = self.set_state(id, ConnectionState::Connecting);
@@ -400,10 +415,10 @@ impl FakeCore {
         connection: ConnectionId,
         node: MetadataNode,
     ) -> Vec<Event> {
-        if !self.connections.iter().any(|known| known.id == connection) {
+        let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
             return vec![unknown_connection(request)];
-        }
-        let items = catalog::children(&node);
+        };
+        let items = catalog::children(known.settings.kind(), &node);
         vec![Event::ChildrenLoaded {
             request,
             connection,
@@ -563,7 +578,18 @@ fn cancelled_events(running: Running) -> Vec<Event> {
     ]
 }
 
+fn file_problem(settings: &ConnectionSettings) -> Option<&'static str> {
+    let Endpoint::File(file) = &settings.endpoint else {
+        return None;
+    };
+    file.check_path().err().map(PathProblem::message)
+}
+
 fn apply_password_update(connection: &mut ConnectionSummary, update: &PasswordUpdate) {
+    if !connection.settings.needs_password() {
+        connection.password_saved = false;
+        return;
+    }
     match update {
         PasswordUpdate::Keep => {}
         PasswordUpdate::Save(_) => connection.password_saved = true,

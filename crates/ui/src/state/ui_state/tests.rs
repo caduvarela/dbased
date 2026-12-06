@@ -63,7 +63,7 @@ impl Harness {
 #[test]
 fn the_first_connection_list_opens_a_tab() {
     let harness = Harness::new();
-    assert_eq!(harness.state.connections.items().len(), 2);
+    assert_eq!(harness.state.connections.items().len(), 3);
     assert_eq!(harness.state.tabs.len(), 1);
     let tab = harness.state.tabs.active().expect("active tab");
     assert_eq!(tab.connection, ConnectionId(1));
@@ -427,8 +427,8 @@ mod connections {
             }
         ));
         harness.run(commands);
-        assert_eq!(harness.state.flow.save, SaveStatus::Saved(ConnectionId(3)));
-        let saved = harness.state.connections.get(ConnectionId(3)).unwrap();
+        assert_eq!(harness.state.flow.save, SaveStatus::Saved(ConnectionId(4)));
+        let saved = harness.state.connections.get(ConnectionId(4)).unwrap();
         assert_eq!(saved.settings.name, "Reports");
         assert!(saved.password_saved);
     }
@@ -440,7 +440,7 @@ mod connections {
         form.save_password = false;
         let commands = harness.state.save_connection(&form).unwrap();
         harness.run(commands);
-        let saved = harness.state.connections.get(ConnectionId(3)).unwrap();
+        let saved = harness.state.connections.get(ConnectionId(4)).unwrap();
         assert!(!saved.password_saved);
     }
 
@@ -458,7 +458,7 @@ mod connections {
         let commands = harness.state.save_connection(&form).unwrap();
         harness.run(commands);
         assert_eq!(harness.state.connections.name(ConnectionId(2)), "Renamed");
-        assert_eq!(harness.state.connections.items().len(), 2);
+        assert_eq!(harness.state.connections.items().len(), 3);
     }
 
     #[test]

@@ -93,7 +93,10 @@ fn the_explorer_lists_the_connections(cx: &mut TestAppContext) {
     let labels = workspace.read_with(cx, |workspace, cx| {
         workspace.explorer().read(cx).visible_labels(cx)
     });
-    assert_eq!(labels, vec!["Local Postgres", "Local MySQL"]);
+    assert_eq!(
+        labels,
+        vec!["Local Postgres", "Local MySQL", "Local SQLite"]
+    );
 }
 
 #[gpui::test]
@@ -113,7 +116,13 @@ fn expanding_a_connection_loads_its_schemas_lazily(cx: &mut TestAppContext) {
     });
     assert_eq!(
         labels,
-        vec!["Local Postgres", "public", "sales", "Local MySQL"]
+        vec![
+            "Local Postgres",
+            "public",
+            "sales",
+            "Local MySQL",
+            "Local SQLite"
+        ]
     );
     let state = workspace.read_with(cx, |workspace, cx| {
         let state = workspace.state().read(cx);
