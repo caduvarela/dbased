@@ -294,9 +294,18 @@ impl UiState {
                 node,
                 items,
             } => {
-                self.explorer
-                    .apply_children(request, connection, &node, items);
-                Vec::new()
+                if !self
+                    .explorer
+                    .apply_children(request, connection, &node, items)
+                {
+                    return Vec::new();
+                }
+                self.explorer.open_default_schema(
+                    connection,
+                    &node,
+                    &self.connections,
+                    &mut self.ids,
+                )
             }
             Event::ExportProgress {
                 request,

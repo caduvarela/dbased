@@ -1,6 +1,6 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use dbased_commands::{ConnectionId, ConnectionState};
+use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
@@ -25,6 +25,7 @@ use crate::{
 struct RowInfo {
     glyph: &'static str,
     detail: Option<String>,
+    badge: Option<&'static str>,
     muted: bool,
     online: bool,
 }
@@ -89,6 +90,19 @@ impl ExplorerPanel {
             .map_while(|index| tree.entry(index))
             .map(|entry| entry.item().label.to_string())
             .collect()
+    }
+
+    /// The detail and badge drawn next to the row labelled `label`.
+    #[cfg(test)]
+    pub fn annotations(&self, label: &str, cx: &App) -> Option<(Option<String>, Option<&str>)> {
+        let tree = self.tree.read(cx);
+        let id = (0..)
+            .map_while(|index| tree.entry(index))
+            .find(|entry| entry.item().label.as_ref() == label)
+            .map(|entry| entry.item().id.clone())?;
+        let rows = self.rows.borrow();
+        let info = rows.get(&id)?;
+        Some((info.detail.clone(), info.badge))
     }
 
     #[cfg(test)]
@@ -266,14 +280,32 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
         NodeKind::Placeholder => ("", true, false),
     };
     let detail = match &node.kind {
-        NodeKind::Connection { database, .. } => Some(kind_label(*database).to_string()),
+        NodeKind::Connection { database, .. } => {
+            Some(connection_detail(*database, node.detail.as_deref()))
+        }
         _ => node.detail.clone(),
+    };
+    let badge = match node.kind {
+        NodeKind::Connection {
+            read_only: true, ..
+        } => Some("read-only"),
+        _ => None,
     };
     RowInfo {
         glyph,
         detail,
+        badge,
         muted,
         online,
+    }
+}
+
+/// The driver, plus the file name when the connection is a file.
+fn connection_detail(database: DatabaseKind, endpoint: Option<&str>) -> String {
+    let driver = kind_label(database);
+    match endpoint {
+        Some(file_name) if database == DatabaseKind::Sqlite => format!("{driver} · {file_name}"),
+        _ => driver.to_string(),
     }
 }
 
@@ -316,6 +348,7 @@ impl Render for ExplorerPanel {
         let success = cx.theme().success;
         let muted_foreground = cx.theme().muted_foreground;
         let foreground = cx.theme().foreground;
+        let warning = cx.theme().warning;
         let body = if self.state.read(cx).connections.is_empty() {
             div()
                 .p_3()
@@ -329,6 +362,7 @@ impl Render for ExplorerPanel {
                 let info = info.unwrap_or(RowInfo {
                     glyph: "",
                     detail: None,
+                    badge: None,
                     muted: true,
                     online: false,
                 });
@@ -357,6 +391,18 @@ impl Render for ExplorerPanel {
                             .text_xs()
                             .text_color(muted_foreground)
                             .child(SharedString::from(detail)),
+                    );
+                }
+                if let Some(badge) = info.badge {
+                    line = line.child(
+                        div()
+                            .px_1()
+                            .rounded_sm()
+                            .border_1()
+                            .border_color(warning)
+                            .text_xs()
+                            .text_color(warning)
+                            .child(badge),
                     );
                 }
                 ListItem::new(index)
