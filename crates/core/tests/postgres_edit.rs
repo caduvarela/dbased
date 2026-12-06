@@ -7,7 +7,7 @@
 mod browse_support;
 mod support;
 
-use browse_support::{Rig, failure_kind, text};
+use browse_support::{Rig, all_columns, delete, failure_kind, identity, insert, text, update};
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseReadOnly, CellEdit, ChangeCounts, ChangeRejection,
     ChangeSet, Command, ConnectionId, ErrorKind, Event, KeyMode, RowChange, RowIdentity,
@@ -51,49 +51,6 @@ async fn scalar(database: &TestDatabase, query: &str) -> String {
             .unwrap();
     connection.close().await.ok();
     value
-}
-
-fn identity(changes: Vec<RowChange>) -> ChangeSet {
-    ChangeSet {
-        key: KeyMode::Identity,
-        changes,
-    }
-}
-
-fn all_columns(changes: Vec<RowChange>) -> ChangeSet {
-    ChangeSet {
-        key: KeyMode::AllColumns,
-        changes,
-    }
-}
-
-fn update(row: u64, cells: &[(u32, &str)]) -> RowChange {
-    RowChange::Update {
-        row,
-        cells: cells
-            .iter()
-            .map(|(column, value)| CellEdit {
-                column: *column,
-                value: text(value),
-            })
-            .collect(),
-    }
-}
-
-fn insert(cells: &[(u32, &str)]) -> RowChange {
-    RowChange::Insert {
-        cells: cells
-            .iter()
-            .map(|(column, value)| CellEdit {
-                column: *column,
-                value: text(value),
-            })
-            .collect(),
-    }
-}
-
-fn delete(row: u64) -> RowChange {
-    RowChange::Delete { row }
 }
 
 async fn items_table(database: &TestDatabase) {

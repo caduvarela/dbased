@@ -9,10 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbased_commands::{
-    ApplyOutcome, BrowseId, BrowseInfo, Command, ConnectionId, ConnectionSettings, EditValue,
-    Endpoint, ErrorInfo, ErrorKind, Event, FileEndpoint, LoadedRows, PasswordSource,
-    PasswordUpdate, RequestId, ResultId, ServerEndpoint, ServerKind, TableName, TlsMode, UiLink,
-    Value, bridge,
+    ApplyOutcome, BrowseId, BrowseInfo, CellEdit, ChangeSet, Command, ConnectionId,
+    ConnectionSettings, EditValue, Endpoint, ErrorInfo, ErrorKind, Event, FileEndpoint, KeyMode,
+    LoadedRows, PasswordSource, PasswordUpdate, RequestId, ResultId, RowChange, ServerEndpoint,
+    ServerKind, TableName, TlsMode, UiLink, Value, bridge,
 };
 use dbased_core::{ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore};
 use secrecy::SecretString;
@@ -314,4 +314,47 @@ pub fn failure_kind(events: &[Event]) -> ErrorKind {
 
 pub fn text(value: &str) -> EditValue {
     EditValue::Text(value.to_owned())
+}
+
+pub fn identity(changes: Vec<RowChange>) -> ChangeSet {
+    ChangeSet {
+        key: KeyMode::Identity,
+        changes,
+    }
+}
+
+pub fn all_columns(changes: Vec<RowChange>) -> ChangeSet {
+    ChangeSet {
+        key: KeyMode::AllColumns,
+        changes,
+    }
+}
+
+pub fn update(row: u64, cells: &[(u32, &str)]) -> RowChange {
+    RowChange::Update {
+        row,
+        cells: cells
+            .iter()
+            .map(|(column, value)| CellEdit {
+                column: *column,
+                value: text(value),
+            })
+            .collect(),
+    }
+}
+
+pub fn insert(cells: &[(u32, &str)]) -> RowChange {
+    RowChange::Insert {
+        cells: cells
+            .iter()
+            .map(|(column, value)| CellEdit {
+                column: *column,
+                value: text(value),
+            })
+            .collect(),
+    }
+}
+
+pub fn delete(row: u64) -> RowChange {
+    RowChange::Delete { row }
 }
