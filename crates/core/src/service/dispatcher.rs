@@ -124,6 +124,8 @@ struct ExportEntry {
 
 /// One task owns all service state. It never awaits database I/O: anything slower than a map
 /// lookup runs in `tasks` and reports back through a `Completion`.
+// @NOTE: the exception is the config file and the secret store, which are awaited inline (off
+// the thread, via `blocking`), so a keychain prompt can stall the dispatcher until it resolves.
 pub(super) struct Dispatcher {
     store: Arc<ConnectionStore>,
     secrets: Arc<dyn SecretStore>,
@@ -1241,7 +1243,8 @@ fn terminal_event(request: RequestId, outcome: Result<(), CoreError>) -> Event {
     }
 }
 
-/// Secret store calls may block (a keychain can prompt), so they never run on the dispatcher.
+// @NOTE: runs blocking work (file and keychain calls) off the async threads. The caller still
+// awaits it, so the dispatcher itself waits.
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
 ) -> Result<T, CoreError> {
