@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionSettings, CsvOptions, DatabaseKind, Event, ExecuteTarget, ExecutionStatus,
+    Command, ConnectionSettings, CsvOptions, Endpoint, Event, ExecuteTarget, ExecutionStatus,
     ExportStatus, MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, RequestId,
-    ResultId, TabId, TlsMode, UiLink, Value, bridge,
+    ResultId, ServerEndpoint, ServerKind, TabId, TlsMode, UiLink, Value, bridge,
 };
 use dbased_core::{ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore};
 use secrecy::SecretString;
@@ -62,12 +62,14 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
     let core = tokio::spawn(core.run(core_link));
     let settings = ConnectionSettings {
         name: "mysql".into(),
-        kind: DatabaseKind::MySql,
-        host: "127.0.0.1".into(),
-        port: database.server.port,
-        user: "root".into(),
-        database: database.name.clone(),
-        tls: TlsMode::Require,
+        endpoint: Endpoint::Server(ServerEndpoint {
+            kind: ServerKind::MySql,
+            host: "127.0.0.1".into(),
+            port: database.server.port,
+            user: "root".into(),
+            database: database.name.clone(),
+            tls: TlsMode::Require,
+        }),
     };
 
     let saved = request(

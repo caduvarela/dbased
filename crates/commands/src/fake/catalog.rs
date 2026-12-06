@@ -1,26 +1,28 @@
 use crate::{
-    ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, DatabaseKind,
-    MetadataItem, MetadataItemKind, MetadataNode, TlsMode,
+    ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, Endpoint, MetadataItem,
+    MetadataItemKind, MetadataNode, ServerEndpoint, ServerKind, TlsMode,
 };
 
 pub fn initial_connections() -> Vec<ConnectionSummary> {
     vec![
-        connection(1, "Local Postgres", DatabaseKind::Postgres, 5432),
-        connection(2, "Local MySQL", DatabaseKind::MySql, 3306),
+        connection(1, "Local Postgres", ServerKind::Postgres, 5432),
+        connection(2, "Local MySQL", ServerKind::MySql, 3306),
     ]
 }
 
-fn connection(id: u64, name: &str, kind: DatabaseKind, port: u16) -> ConnectionSummary {
+fn connection(id: u64, name: &str, kind: ServerKind, port: u16) -> ConnectionSummary {
     ConnectionSummary {
         id: ConnectionId(id),
         settings: ConnectionSettings {
             name: name.to_string(),
-            kind,
-            host: "127.0.0.1".to_string(),
-            port,
-            user: "dbased".to_string(),
-            database: "dbased".to_string(),
-            tls: TlsMode::Prefer,
+            endpoint: Endpoint::Server(ServerEndpoint {
+                kind,
+                host: "127.0.0.1".to_string(),
+                port,
+                user: "dbased".to_string(),
+                database: "dbased".to_string(),
+                tls: TlsMode::Prefer,
+            }),
         },
         password_saved: true,
         state: ConnectionState::Disconnected,

@@ -15,10 +15,10 @@ pub mod fake;
 pub use bridge::{CoreLink, UiLink, bridge};
 pub use command::Command;
 pub use dto::{
-    ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions, DatabaseKind,
-    ExecuteTarget, ExecutionStatus, ExportStatus, MetadataItem, MetadataItemKind, MetadataNode,
-    PasswordSource, PasswordUpdate, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
-    StatementSpan, TlsMode,
+    ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions, DatabaseKind, Endpoint,
+    ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, MetadataItem, MetadataItemKind,
+    MetadataNode, PasswordSource, PasswordUpdate, ResultOutcome, ResultStatus, ServerEndpoint,
+    ServerKind, SessionResetReason, SessionState, StatementSpan, TlsMode,
 };
 pub use error::{DatabaseError, ErrorInfo, ErrorKind};
 pub use event::Event;

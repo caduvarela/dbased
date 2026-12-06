@@ -14,8 +14,8 @@ use super::contract::{
 };
 use super::*;
 use crate::{
-    COMMAND_CAPACITY, ConnectionSettings, CsvOptions, DatabaseKind, EVENT_CAPACITY, ErrorKind,
-    ExportStatus, TlsMode, bridge,
+    COMMAND_CAPACITY, ConnectionSettings, CsvOptions, EVENT_CAPACITY, Endpoint, ErrorKind,
+    ExportStatus, ServerEndpoint, ServerKind, TlsMode, bridge,
 };
 
 const TAB: TabId = TabId(1);
@@ -145,12 +145,14 @@ fn every_request_ends_with_exactly_one_terminal_event() {
     let mut core = opened();
     let settings = ConnectionSettings {
         name: "new".into(),
-        kind: DatabaseKind::MySql,
-        host: "h".into(),
-        port: 1,
-        user: "u".into(),
-        database: "d".into(),
-        tls: TlsMode::Disable,
+        endpoint: Endpoint::Server(ServerEndpoint {
+            kind: ServerKind::MySql,
+            host: "h".into(),
+            port: 1,
+            user: "u".into(),
+            database: "d".into(),
+            tls: TlsMode::Disable,
+        }),
     };
     let requests: Vec<(u64, Command)> = vec![
         (

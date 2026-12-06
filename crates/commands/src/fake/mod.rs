@@ -343,7 +343,7 @@ impl FakeCore {
         else {
             return vec![unknown_connection(request)];
         };
-        let statements = resolve_statements(script, target, connection.settings.kind);
+        let statements = resolve_statements(script, target, connection.settings.kind());
         if statements.is_empty() {
             return vec![failed(
                 request,

@@ -161,6 +161,7 @@ pub(super) fn dialect_of(kind: DatabaseKind) -> Dialect {
     match kind {
         DatabaseKind::Postgres => Dialect::Postgres,
         DatabaseKind::MySql => Dialect::MySql,
+        DatabaseKind::Sqlite => Dialect::Sqlite,
     }
 }
 

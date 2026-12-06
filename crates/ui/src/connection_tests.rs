@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, TlsMode};
+use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, Endpoint, TlsMode};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::WindowExt as _;
 
@@ -170,7 +170,10 @@ fn enter_saves_the_connection_and_closes_the_dialog(cx: &mut TestAppContext) {
     });
     let saved = saved.expect("the new connection");
     assert_eq!(saved.settings.name, "Reports");
-    assert_eq!(saved.settings.tls, TlsMode::Require);
+    let Endpoint::Server(server) = saved.settings.endpoint else {
+        panic!("expected a server endpoint");
+    };
+    assert_eq!(server.tls, TlsMode::Require);
     assert!(saved.password_saved);
     assert!(!dialog_open(cx), "the dialog closes after the save");
 }

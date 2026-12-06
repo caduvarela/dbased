@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_channel::{Receiver, Sender};
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
-    ErrorInfo, Event, ExecuteTarget, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource,
-    PasswordUpdate, RequestId, ResultId, TabId,
+    Endpoint, ErrorInfo, Event, ExecuteTarget, MetadataItem, MetadataItemKind, MetadataNode,
+    PasswordSource, PasswordUpdate, RequestId, ResultId, TabId,
 };
 use secrecy::SecretString;
 use tokio::sync::oneshot;
@@ -578,7 +578,7 @@ impl Dispatcher {
         let Some(kind) = self
             .connections
             .get(&connection)
-            .map(|entry| entry.settings.kind)
+            .map(|entry| entry.settings.kind())
         else {
             self.fail(request, &CoreError::UnknownConnection).await;
             return;
@@ -863,7 +863,7 @@ impl Dispatcher {
             sql,
             path,
             options,
-            dialect: dialect_of(entry.settings.kind),
+            dialect: dialect_of(entry.settings.kind()),
             token,
             events: self.events.clone(),
         };
@@ -1077,12 +1077,12 @@ fn validate_settings(settings: &ConnectionSettings) -> Result<(), CoreError> {
             "the connection needs a name".into(),
         ));
     }
-    if settings.host.trim().is_empty() {
-        return Err(CoreError::Configuration(
+    match &settings.endpoint {
+        Endpoint::Server(server) if server.host.trim().is_empty() => Err(CoreError::Configuration(
             "the connection needs a host".into(),
-        ));
+        )),
+        Endpoint::Server(_) | Endpoint::File(_) => Ok(()),
     }
-    Ok(())
 }
 
 fn terminal_event(request: RequestId, outcome: Result<(), CoreError>) -> Event {

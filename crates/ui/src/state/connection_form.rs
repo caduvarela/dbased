@@ -1,16 +1,18 @@
 use dbased_commands::{
-    ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, PasswordSource,
-    PasswordUpdate, TlsMode,
+    ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, Endpoint, FileEndpoint,
+    PasswordSource, PasswordUpdate, ServerEndpoint, ServerKind, TlsMode,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 
 const POSTGRES_PORT: u16 = 5432;
 const MYSQL_PORT: u16 = 3306;
 
-pub fn default_port(kind: DatabaseKind) -> u16 {
+/// `None` for a database that is not reached over the network.
+pub fn default_port(kind: DatabaseKind) -> Option<u16> {
     match kind {
-        DatabaseKind::Postgres => POSTGRES_PORT,
-        DatabaseKind::MySql => MYSQL_PORT,
+        DatabaseKind::Postgres => Some(POSTGRES_PORT),
+        DatabaseKind::MySql => Some(MYSQL_PORT),
+        DatabaseKind::Sqlite => None,
     }
 }
 
@@ -46,6 +48,9 @@ pub struct ConnectionForm {
     pub password: SecretString,
     pub save_password: bool,
     pub tls: TlsMode,
+    // @TODO: the dialog cannot pick SQLite yet (docs/PROJECT.md 12.13 step 6); this only
+    // carries the endpoint of an existing connection through an edit.
+    file: FileEndpoint,
     editing: Option<ConnectionId>,
     password_was_saved: bool,
 }
@@ -85,6 +90,7 @@ impl ConnectionForm {
             password: SecretString::from(String::new()),
             save_password: true,
             tls: TlsMode::Require,
+            file: FileEndpoint::default(),
             editing: None,
             password_was_saved: false,
         }
@@ -94,19 +100,31 @@ impl ConnectionForm {
     /// field starts empty and an empty field means "keep what is saved".
     pub fn from_summary(summary: &ConnectionSummary) -> Self {
         let settings = &summary.settings;
-        Self {
+        let mut form = Self {
             name: settings.name.clone(),
-            kind: settings.kind,
-            host: settings.host.clone(),
-            port: settings.port.to_string(),
-            database: settings.database.clone(),
-            user: settings.user.clone(),
-            password: SecretString::from(String::new()),
+            kind: settings.kind(),
             save_password: summary.password_saved,
-            tls: settings.tls,
             editing: Some(summary.id),
             password_was_saved: summary.password_saved,
+            ..Self::new()
+        };
+        match &settings.endpoint {
+            Endpoint::Server(server) => form.fill_server(server),
+            Endpoint::File(file) => {
+                form.host.clear();
+                form.port.clear();
+                form.file = file.clone();
+            }
         }
+        form
+    }
+
+    fn fill_server(&mut self, server: &ServerEndpoint) {
+        self.host = server.host.clone();
+        self.port = server.port.to_string();
+        self.database = server.database.clone();
+        self.user = server.user.clone();
+        self.tls = server.tls;
     }
 
     pub fn editing(&self) -> Option<ConnectionId> {
@@ -123,20 +141,36 @@ impl ConnectionForm {
         if self.kind == kind {
             return;
         }
+        let old_default = default_port(self.kind).map(|port| port.to_string());
         let untouched =
-            self.port.trim().is_empty() || self.port.trim() == default_port(self.kind).to_string();
-        if untouched {
-            self.port = default_port(kind).to_string();
+            self.port.trim().is_empty() || old_default.as_deref() == Some(self.port.trim());
+        if untouched && let Some(port) = default_port(kind) {
+            self.port = port.to_string();
         }
         self.kind = kind;
     }
 
     pub fn errors(&self) -> FormErrors {
+        let name = required(&self.name, "Name is required");
+        if self.server_kind().is_none() {
+            return FormErrors {
+                name,
+                ..FormErrors::default()
+            };
+        }
         FormErrors {
-            name: required(&self.name, "Name is required"),
+            name,
             host: required(&self.host, "Host is required"),
             port: self.port_error(),
             user: required(&self.user, "User is required"),
+        }
+    }
+
+    fn server_kind(&self) -> Option<ServerKind> {
+        match self.kind {
+            DatabaseKind::Postgres => Some(ServerKind::Postgres),
+            DatabaseKind::MySql => Some(ServerKind::MySql),
+            DatabaseKind::Sqlite => None,
         }
     }
 
@@ -151,21 +185,27 @@ impl ConnectionForm {
         }
     }
 
-    /// The settings to send, or what is wrong. The database is optional: both drivers
-    /// have a default.
+    /// The settings to send, or what is wrong. The database is optional: both server
+    /// drivers have a default.
     pub fn settings(&self) -> Result<ConnectionSettings, FormErrors> {
         let errors = self.errors();
         if !errors.is_empty() {
             return Err(errors);
         }
-        let port = self
-            .port
-            .trim()
-            .parse::<u16>()
-            .map_err(|_| errors.clone())?;
+        let endpoint = match self.server_kind() {
+            Some(kind) => Endpoint::Server(self.server_endpoint(kind)?),
+            None => Endpoint::File(self.file.clone()),
+        };
         Ok(ConnectionSettings {
             name: self.name.trim().to_string(),
-            kind: self.kind,
+            endpoint,
+        })
+    }
+
+    fn server_endpoint(&self, kind: ServerKind) -> Result<ServerEndpoint, FormErrors> {
+        let port = self.port.trim().parse::<u16>().map_err(|_| self.errors())?;
+        Ok(ServerEndpoint {
+            kind,
             host: self.host.trim().to_string(),
             port,
             user: self.user.trim().to_string(),
@@ -181,6 +221,9 @@ impl ConnectionForm {
     /// What `SaveConnection` does with the password: a typed one is stored when the box
     /// is checked, an empty one leaves what is stored alone, and unchecking forgets it.
     pub fn password_update(&self) -> PasswordUpdate {
+        if self.server_kind().is_none() {
+            return PasswordUpdate::Keep;
+        }
         if !self.save_password {
             return PasswordUpdate::Forget;
         }
@@ -192,6 +235,9 @@ impl ConnectionForm {
 
     /// What `TestConnection` authenticates with.
     pub fn password_source(&self) -> PasswordSource {
+        if self.server_kind().is_none() {
+            return PasswordSource::None;
+        }
         if self.has_typed_password() {
             return PasswordSource::Typed(self.password.clone());
         }

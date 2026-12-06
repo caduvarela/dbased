@@ -9,9 +9,9 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use async_trait::async_trait;
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, DatabaseKind,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, Endpoint,
     ErrorKind, Event, ExecuteTarget, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource,
-    PasswordUpdate, RequestId, TabId, TlsMode, bridge,
+    PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TabId, TlsMode, bridge,
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::task::JoinHandle;
@@ -314,12 +314,14 @@ impl Harness {
 pub(super) fn settings(name: &str) -> ConnectionSettings {
     ConnectionSettings {
         name: name.to_owned(),
-        kind: DatabaseKind::Postgres,
-        host: "localhost".to_owned(),
-        port: 5432,
-        user: "app".to_owned(),
-        database: "app".to_owned(),
-        tls: TlsMode::Disable,
+        endpoint: Endpoint::Server(ServerEndpoint {
+            kind: ServerKind::Postgres,
+            host: "localhost".to_owned(),
+            port: 5432,
+            user: "app".to_owned(),
+            database: "app".to_owned(),
+            tls: TlsMode::Disable,
+        }),
     }
 }
 

@@ -1,11 +1,31 @@
+use std::path::PathBuf;
+
 use secrecy::SecretString;
 
 use crate::{ConnectionId, DatabaseError, ErrorInfo};
 
+/// Picks the SQL dialect and the labels of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatabaseKind {
     Postgres,
     MySql,
+    Sqlite,
+}
+
+/// The databases reached over the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerKind {
+    Postgres,
+    MySql,
+}
+
+impl From<ServerKind> for DatabaseKind {
+    fn from(kind: ServerKind) -> Self {
+        match kind {
+            ServerKind::Postgres => Self::Postgres,
+            ServerKind::MySql => Self::MySql,
+        }
+    }
 }
 
 /// The verify-* modes arrive with docs/PROJECT.md 5.3.
@@ -19,12 +39,44 @@ pub enum TlsMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionSettings {
     pub name: String,
-    pub kind: DatabaseKind,
+    pub endpoint: Endpoint,
+}
+
+/// Where a connection leads (docs/PROJECT.md 12.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Endpoint {
+    Server(ServerEndpoint),
+    File(FileEndpoint),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerEndpoint {
+    pub kind: ServerKind,
     pub host: String,
     pub port: u16,
     pub user: String,
     pub database: String,
     pub tls: TlsMode,
+}
+
+/// A SQLite database: the file is its whole identity.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileEndpoint {
+    pub path: PathBuf,
+    pub read_only: bool,
+}
+
+impl ConnectionSettings {
+    pub fn kind(&self) -> DatabaseKind {
+        match &self.endpoint {
+            Endpoint::Server(server) => server.kind.into(),
+            Endpoint::File(_) => DatabaseKind::Sqlite,
+        }
+    }
+
+    pub fn needs_password(&self) -> bool {
+        matches!(self.endpoint, Endpoint::Server(_))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
