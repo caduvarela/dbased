@@ -1,8 +1,8 @@
 use crate::*;
-use Dialect::{MySql, Postgres};
+use Dialect::{MySql, Postgres, Sqlite};
 use TokenKind as K;
 
-fn significant(source: &str, dialect: Dialect) -> Vec<(TokenKind, String)> {
+pub(crate) fn significant(source: &str, dialect: Dialect) -> Vec<(TokenKind, String)> {
     tokenize(source, dialect)
         .into_iter()
         .filter(|t| t.kind != K::Whitespace)
@@ -10,28 +10,28 @@ fn significant(source: &str, dialect: Dialect) -> Vec<(TokenKind, String)> {
         .collect()
 }
 
-fn kinds(source: &str, dialect: Dialect) -> Vec<TokenKind> {
+pub(crate) fn kinds(source: &str, dialect: Dialect) -> Vec<TokenKind> {
     significant(source, dialect)
         .into_iter()
         .map(|(k, _)| k)
         .collect()
 }
 
-fn split(source: &str, dialect: Dialect) -> Vec<&str> {
+pub(crate) fn split(source: &str, dialect: Dialect) -> Vec<&str> {
     split_statements(source, dialect)
         .iter()
         .map(|s| s.text(source))
         .collect()
 }
 
-fn params(source: &str, dialect: Dialect) -> Vec<String> {
+pub(crate) fn params(source: &str, dialect: Dialect) -> Vec<String> {
     find_parameters(source, dialect)
         .iter()
         .map(|p| p.text(source).to_string())
         .collect()
 }
 
-fn assert_round_trip(source: &str, dialect: Dialect) {
+pub(crate) fn assert_round_trip(source: &str, dialect: Dialect) {
     let tokens = tokenize(source, dialect);
     let rebuilt: String = tokens.iter().map(|t| t.text(source)).collect();
     assert_eq!(rebuilt, source, "{dialect:?}");
@@ -248,7 +248,7 @@ fn numbers_operators_and_punctuation() {
 #[test]
 fn unterminated_input_never_fails() {
     for source in ["'abc", "\"abc", "`abc", "/* abc", "$$ abc", "E'abc\\"] {
-        for dialect in [Postgres, MySql] {
+        for dialect in [Postgres, MySql, Sqlite] {
             assert_round_trip(source, dialect);
         }
     }
@@ -409,7 +409,7 @@ fn delimiter_directive_never_appears_in_statements() {
 
 // Round trips.
 
-const SAMPLES: [&str; 14] = [
+const SAMPLES: [&str; 18] = [
     "select 1; -- c\nselect 'a''b', \"q\", `bt` /* x /* y */ */ from t where a::int = :p and b ? $1",
     "CREATE FUNCTION f() RETURNS int AS $body$ select 'é;' $body$ LANGUAGE sql;",
     "DELIMITER $$\nCREATE PROCEDURE p() BEGIN SELECT 1; END$$\nDELIMITER ;",
@@ -424,12 +424,16 @@ const SAMPLES: [&str; 14] = [
     "--",
     "é'é",
     "select 'x\\",
+    "select [a b], `c`, X'0F', x'zz', ?1, @a, $b::c(d), 1., 0x1F, a==b<@c",
+    "CREATE TEMP TRIGGER t DELETE ON a BEGIN select case 1 when 1 then 2 end; END; select 1",
+    "\u{feff}select $a(é",
+    "[é",
 ];
 
 #[test]
 fn round_trip_on_samples_and_every_prefix() {
     for sample in SAMPLES {
-        for dialect in [Postgres, MySql] {
+        for dialect in [Postgres, MySql, Sqlite] {
             assert_round_trip(sample, dialect);
             for end in (0..=sample.len()).filter(|&i| sample.is_char_boundary(i)) {
                 let prefix = &sample[..end];
@@ -480,6 +484,14 @@ fn round_trip_on_pseudo_random_fragments() {
         "E'",
         "->>",
         "/*!",
+        "[",
+        "x'",
+        "@",
+        "$a(",
+        "?12",
+        "TRIGGER",
+        "CREATE",
+        "\u{feff}",
     ];
     let mut state = 0x2545_f491_4f6c_dd1du64;
     for _ in 0..3000 {
@@ -490,7 +502,7 @@ fn round_trip_on_pseudo_random_fragments() {
             state ^= state << 17;
             source.push_str(fragments[(state % fragments.len() as u64) as usize]);
         }
-        for dialect in [Postgres, MySql] {
+        for dialect in [Postgres, MySql, Sqlite] {
             assert_round_trip(&source, dialect);
             for statement in split_statements(&source, dialect) {
                 assert!(statement.span.end <= source.len());

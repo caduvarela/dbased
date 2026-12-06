@@ -1,3 +1,5 @@
+mod sqlite;
+
 use crate::token::{Dialect, ParameterKind, Span, Token, TokenKind};
 
 const THREE_CHAR_OPERATORS: [&str; 4] = ["->>", "#>>", "<=>", "!~*"];
@@ -75,6 +77,11 @@ impl<'a> Scanner<'a> {
         }
         let byte = self.bytes()[start];
         let next = self.byte_at(start + 1);
+        if self.dialect == Dialect::Sqlite
+            && let Some(kind) = self.scan_sqlite_token(byte)
+        {
+            return kind;
+        }
         match byte {
             _ if byte.is_ascii_whitespace() => self.scan_whitespace(),
             b'-' if next == Some(b'-') && self.dashes_start_comment() => self.scan_line_comment(),
@@ -133,7 +140,7 @@ impl<'a> Scanner<'a> {
 
     // @NOTE: MySQL only treats `--` as a comment when whitespace or a control character follows.
     fn dashes_start_comment(&self) -> bool {
-        if self.dialect == Dialect::Postgres {
+        if self.dialect != Dialect::MySql {
             return true;
         }
         match self.byte_at(self.position + 2) {
@@ -236,17 +243,23 @@ impl<'a> Scanner<'a> {
 
     fn scan_number(&mut self) -> TokenKind {
         self.consume_while(|b| b.is_ascii_digit() || b == b'_');
+        // @NOTE: SQLite reads `1.` as one number, with or without digits after the dot.
+        let digit_follows_dot = self
+            .byte_at(self.position + 1)
+            .is_some_and(|b| b.is_ascii_digit());
         if self.byte_at(self.position) == Some(b'.')
-            && self
-                .byte_at(self.position + 1)
-                .is_some_and(|b| b.is_ascii_digit())
+            && (digit_follows_dot || self.dialect == Dialect::Sqlite)
         {
             self.position += 1;
             self.consume_while(|b| b.is_ascii_digit() || b == b'_');
         }
         self.consume_exponent();
         // @NOTE: trailing word characters keep `0x1F` and MySQL `1abc` identifiers in one token.
-        self.consume_while(|b| b.is_ascii_alphanumeric() || b == b'_');
+        if self.dialect == Dialect::Sqlite {
+            self.consume_while(is_word_continue);
+        } else {
+            self.consume_while(|b| b.is_ascii_alphanumeric() || b == b'_');
+        }
         TokenKind::Number
     }
 

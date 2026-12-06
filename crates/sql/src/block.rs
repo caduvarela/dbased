@@ -1,4 +1,5 @@
 use crate::token::{Dialect, Token, TokenKind};
+use crate::trigger::TriggerState;
 
 const ROUTINE_KINDS: [&str; 4] = ["PROCEDURE", "FUNCTION", "TRIGGER", "EVENT"];
 const OTHER_OBJECT_KINDS: [&str; 10] = [
@@ -32,14 +33,16 @@ enum Pending {
     Begin,
 }
 
-/// Tracks `BEGIN`/`CASE` ... `END` nesting inside one `CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`
-/// statement so its inner semicolons do not split it. It is not a grammar: it only counts.
+/// Tracks the compound body of one statement so its inner semicolons do not split it.
+/// MySQL and Postgres count `BEGIN`/`CASE` ... `END` nesting inside `CREATE` routine
+/// statements; SQLite triggers follow `TriggerState`. It is not a grammar.
 #[derive(Debug)]
 pub(crate) struct BlockTracker {
     dialect: Dialect,
     detection: Detection,
     pending: Pending,
     depth: usize,
+    sqlite_trigger: TriggerState,
 }
 
 impl BlockTracker {
@@ -49,17 +52,25 @@ impl BlockTracker {
             detection: Detection::Start,
             pending: Pending::Nothing,
             depth: 0,
+            sqlite_trigger: TriggerState::Start,
         }
     }
 
     /// True while a compound body is open, counting a just-seen `END` as already closing.
     pub(crate) fn in_block(&self) -> bool {
+        if self.dialect == Dialect::Sqlite {
+            return self.sqlite_trigger.in_body();
+        }
         let closing = usize::from(self.pending == Pending::End);
         self.depth.saturating_sub(closing) > 0
     }
 
     /// Feeds one non-trivia token of the current statement.
     pub(crate) fn feed(&mut self, token: &Token, source: &str) {
+        if self.dialect == Dialect::Sqlite {
+            self.sqlite_trigger = self.sqlite_trigger.advance(token, source);
+            return;
+        }
         let word = (token.kind == TokenKind::Word).then(|| token.text(source));
         if self.resolve_pending(word) {
             return;
@@ -73,9 +84,10 @@ impl BlockTracker {
             return;
         }
         if word.eq_ignore_ascii_case("BEGIN") {
-            match self.dialect {
-                Dialect::MySql => self.depth += 1,
-                Dialect::Postgres => self.pending = Pending::Begin,
+            if self.dialect == Dialect::MySql {
+                self.depth += 1;
+            } else {
+                self.pending = Pending::Begin;
             }
         } else if word.eq_ignore_ascii_case("CASE") {
             self.depth += 1;
