@@ -72,6 +72,17 @@ fn select_connection(workspace: &Entity<Workspace>, row: usize, cx: &mut VisualT
     cx.run_until_parked();
 }
 
+fn select_label(workspace: &Entity<Workspace>, label: &str, cx: &mut VisualTestContext) {
+    let labels = workspace.read_with(cx, |workspace, cx| {
+        workspace.explorer().read(cx).visible_labels(cx)
+    });
+    let row = labels
+        .iter()
+        .position(|visible| visible == label)
+        .unwrap_or_else(|| panic!("no row {label:?} in {labels:?}"));
+    select_connection(workspace, row, cx);
+}
+
 fn connection_state(
     workspace: &Entity<Workspace>,
     id: u64,
@@ -191,6 +202,25 @@ fn connect_and_disconnect_act_on_the_selected_connection(cx: &mut TestAppContext
         connection_state(&workspace, 2, cx),
         Some(ConnectionState::Disconnected)
     );
+}
+
+#[gpui::test]
+fn a_selected_routine_row_belongs_to_its_connection(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    for label in ["Local Postgres", "public", "Functions"] {
+        select_label(&workspace, label, cx);
+        let tree = workspace.read_with(cx, |workspace, cx| {
+            workspace.explorer().read(cx).tree().clone()
+        });
+        tree.update_in(cx, |tree, window, cx| tree.focus(window, cx));
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+    }
+    select_label(&workspace, "order_total(order_id bigint)", cx);
+    let selected = workspace.read_with(cx, |workspace, cx| {
+        workspace.explorer().read(cx).selected_connection(cx)
+    });
+    assert_eq!(selected, Some(ConnectionId(1)));
 }
 
 #[gpui::test]
