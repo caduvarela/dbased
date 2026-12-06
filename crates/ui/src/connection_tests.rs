@@ -309,7 +309,7 @@ fn cancelling_the_delete_keeps_everything(cx: &mut TestAppContext) {
 }
 
 /// Saves connection 2 without its password, so the next connect needs a prompt.
-fn forget_password_of_second(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+pub(crate) fn forget_password_of_second(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
     let dialog = open_dialog(workspace, Some(ConnectionId(2)), cx);
     dialog.update(cx, |dialog, cx| dialog.set_save_password(false, cx));
     dialog.update_in(cx, |dialog, window, cx| dialog.submit(window, cx));

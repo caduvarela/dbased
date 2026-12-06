@@ -713,3 +713,247 @@ fn a_refused_export_fails_without_a_status_bar_notice() {
     );
     assert_eq!(harness.state.notice, None);
 }
+
+// Metadata invalidation and refresh (docs/PROJECT.md 4.2).
+
+mod metadata {
+    use dbased_commands::{
+        ConnectionState, ErrorInfo, ErrorKind, Event, PasswordUpdate, RequestId,
+    };
+
+    use super::*;
+    use crate::state::NodeActivity;
+
+    const POSTGRES: ConnectionId = ConnectionId(1);
+
+    fn schema(name: &str) -> NodeKey {
+        NodeKey::Schema {
+            connection: POSTGRES,
+            schema: name.to_string(),
+        }
+    }
+
+    fn visible(harness: &Harness) -> Vec<String> {
+        fn walk(node: &crate::state::ExplorerNode, out: &mut Vec<String>) {
+            out.push(node.label.clone());
+            if node.expanded {
+                node.children.iter().for_each(|child| walk(child, out));
+            }
+        }
+        let mut out = Vec::new();
+        for node in harness.state.explorer.nodes(&harness.state.connections) {
+            walk(&node, &mut out);
+        }
+        out
+    }
+
+    fn expand(harness: &mut Harness, key: &NodeKey) {
+        let commands = harness.state.toggle_node(key);
+        harness.run(commands);
+    }
+
+    /// Postgres and its `public` schema open in the explorer.
+    fn opened() -> Harness {
+        let mut harness = Harness::new();
+        expand(&mut harness, &NodeKey::Connection(POSTGRES));
+        expand(&mut harness, &schema("public"));
+        harness
+    }
+
+    fn has(harness: &Harness, label: &str) -> bool {
+        visible(harness).iter().any(|shown| shown == label)
+    }
+
+    #[test]
+    fn a_created_table_appears_in_the_open_schema_by_itself() {
+        let mut harness = opened();
+        assert!(!has(&harness, "fresh"));
+
+        harness.execute("create table fresh (a int)");
+
+        assert!(has(&harness, "fresh"));
+        assert!(harness.state.explorer.is_expanded(&schema("public")));
+    }
+
+    #[test]
+    fn a_read_or_a_data_change_reloads_nothing() {
+        let mut harness = opened();
+        let tab = harness.first_tab();
+        let sent = harness.state.execute(
+            tab,
+            "select 3; insert into t values (1)".into(),
+            ExecuteTarget::All,
+        );
+        let mut reloads = 0;
+        let mut queue = VecDeque::from(sent);
+        while let Some(command) = queue.pop_front() {
+            reloads += usize::from(matches!(command, Command::LoadChildren { .. }));
+            for event in harness.core.handle(command) {
+                queue.extend(harness.state.apply(event));
+            }
+        }
+        assert_eq!(reloads, 0);
+    }
+
+    #[test]
+    fn a_dropped_table_leaves_the_tree_and_its_expansion() {
+        let mut harness = opened();
+        let users = NodeKey::Table {
+            connection: POSTGRES,
+            schema: "public".to_string(),
+            name: "users".to_string(),
+        };
+        expand(&mut harness, &users);
+        assert!(has(&harness, "email"));
+
+        harness.execute("drop table users");
+
+        assert!(!has(&harness, "users"));
+        assert!(!has(&harness, "email"));
+        assert!(!harness.state.explorer.is_expanded(&users));
+        assert!(harness.state.notice.is_none());
+    }
+
+    #[test]
+    fn collapsed_schemas_reload_when_expanded_again() {
+        let mut harness = opened();
+        expand(&mut harness, &schema("public"));
+        harness.execute("create table fresh (a int)");
+
+        expand(&mut harness, &schema("public"));
+
+        assert!(has(&harness, "fresh"));
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_tree_and_tells_the_user() {
+        let mut harness = opened();
+        let commands = harness.state.apply(Event::MetadataInvalidated {
+            connection: POSTGRES,
+        });
+        let Some(Command::LoadChildren { request, .. }) = commands.first() else {
+            panic!("expected reloads: {commands:?}");
+        };
+        let before = visible(&harness);
+
+        harness.state.apply(Event::RequestFailed {
+            request: *request,
+            error: ErrorInfo {
+                kind: ErrorKind::Connection,
+                message: "gone".to_string(),
+                database: None,
+            },
+        });
+
+        assert_eq!(visible(&harness), before);
+        let notice = harness.state.notice.clone().unwrap_or_default();
+        assert!(notice.contains("gone"), "{notice}");
+        let nodes = harness.state.explorer.nodes(&harness.state.connections);
+        assert_eq!(nodes[0].activity, NodeActivity::RefreshFailed);
+    }
+
+    #[test]
+    fn an_invalidation_of_a_disconnected_connection_does_nothing() {
+        let mut harness = Harness::new();
+        let commands = harness.state.apply(Event::MetadataInvalidated {
+            connection: ConnectionId(2),
+        });
+        assert!(commands.is_empty());
+    }
+
+    #[test]
+    fn reconnecting_starts_from_fresh_metadata() {
+        let mut harness = opened();
+        harness.execute("create table fresh (a int)");
+        let commands = harness.state.disconnect(POSTGRES);
+        harness.run(commands);
+        assert!(
+            !harness
+                .state
+                .explorer
+                .is_expanded(&NodeKey::Connection(POSTGRES))
+        );
+
+        harness.core.handle(Command::Execute {
+            request: RequestId(9_000),
+            tab: harness.first_tab(),
+            script: "drop table orders".into(),
+            target: ExecuteTarget::All,
+        });
+        expand(&mut harness, &NodeKey::Connection(POSTGRES));
+        expand(&mut harness, &schema("public"));
+
+        assert!(has(&harness, "fresh"));
+        assert!(!has(&harness, "orders"));
+    }
+
+    fn forget_password(harness: &mut Harness, connection: ConnectionId) {
+        let settings = harness
+            .state
+            .connections
+            .get(connection)
+            .map(|summary| summary.settings.clone())
+            .expect("a known connection");
+        harness.run(vec![Command::SaveConnection {
+            request: RequestId(9_100),
+            id: Some(connection),
+            settings,
+            password: PasswordUpdate::Forget,
+        }]);
+    }
+
+    #[test]
+    fn expanding_without_a_saved_password_prompts_and_then_loads() {
+        let mut harness = Harness::new();
+        let mysql = ConnectionId(2);
+        forget_password(&mut harness, mysql);
+
+        expand(&mut harness, &NodeKey::Connection(mysql));
+        let prompt = harness
+            .state
+            .flow
+            .password_prompt
+            .clone()
+            .expect("a prompt");
+        assert_eq!(prompt.connection, mysql);
+        assert!(harness.state.notice.is_none(), "the prompt, not a notice");
+        assert!(
+            !harness
+                .state
+                .explorer
+                .is_expanded(&NodeKey::Connection(mysql))
+        );
+
+        let commands = harness
+            .state
+            .submit_password(secrecy::SecretString::from("typed"), false);
+        harness.run(commands);
+
+        let state = harness.state.connections.get(mysql).map(|c| c.state);
+        assert_eq!(state, Some(ConnectionState::Connected));
+        assert!(
+            harness
+                .state
+                .explorer
+                .is_expanded(&NodeKey::Connection(mysql))
+        );
+        assert!(has(&harness, "public"));
+    }
+
+    #[test]
+    fn cancelling_the_prompt_leaves_the_connection_closed() {
+        let mut harness = Harness::new();
+        let mysql = ConnectionId(2);
+        forget_password(&mut harness, mysql);
+        expand(&mut harness, &NodeKey::Connection(mysql));
+        harness.state.cancel_password();
+
+        assert!(
+            !harness
+                .state
+                .explorer
+                .is_expanded(&NodeKey::Connection(mysql))
+        );
+        assert!(harness.state.flow.password_prompt.is_none());
+    }
+}
