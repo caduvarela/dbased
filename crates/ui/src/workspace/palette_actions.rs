@@ -1,0 +1,159 @@
+//! What the workspace does for the actions that arrived with the command palette.
+
+use dbased_commands::{ConnectionId, ConnectionState};
+use gpui::{App, Context, InteractiveElement, Window};
+use gpui_component::{ActiveTheme as _, Theme, ThemeMode};
+
+use super::Workspace;
+use crate::{
+    actions::{
+        ConnectSelected, DeleteSelectedConnection, DisconnectSelected, EditSelectedConnection,
+        FocusEditor, FocusExplorer, FocusResults, NewConnection, OpenCommandPalette,
+        RefreshMetadata, ToggleTheme,
+    },
+    command_palette,
+    registry::ActionId,
+};
+
+impl Workspace {
+    pub(super) fn register_palette_actions<E: InteractiveElement>(
+        element: E,
+        cx: &mut Context<Self>,
+    ) -> E {
+        element
+            .on_action(
+                cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
+                    workspace.open_command_palette(window, cx);
+                }),
+            )
+            .on_action(cx.listener(|workspace, _: &NewConnection, window, cx| {
+                workspace.open_connection_dialog(None, window, cx);
+            }))
+            .on_action(
+                cx.listener(|workspace, _: &EditSelectedConnection, window, cx| {
+                    if let Some(connection) = workspace.selected_connection(cx) {
+                        workspace.open_connection_dialog(Some(connection), window, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|workspace, _: &DeleteSelectedConnection, window, cx| {
+                    if let Some(connection) = workspace.selected_connection(cx) {
+                        workspace.confirm_delete(connection, window, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|workspace, _: &ConnectSelected, _, cx| {
+                if let Some(connection) = workspace.selected_connection(cx) {
+                    workspace.connect(connection, cx);
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &DisconnectSelected, _, cx| {
+                if let Some(connection) = workspace.selected_connection(cx) {
+                    workspace.disconnect(connection, cx);
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &RefreshMetadata, _, cx| {
+                workspace.refresh_metadata(cx);
+            }))
+            .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| toggle_theme(window, cx)))
+            .on_action(cx.listener(|workspace, _: &FocusExplorer, window, cx| {
+                workspace
+                    .explorer
+                    .update(cx, |explorer, cx| explorer.focus_tree(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &FocusEditor, window, cx| {
+                if let Some(editor) = workspace.active_editor(cx) {
+                    editor.update(cx, |editor, cx| editor.focus(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &FocusResults, window, cx| {
+                workspace.focus_results(window, cx);
+            }))
+    }
+
+    fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let enabled: Vec<ActionId> = crate::registry::ACTIONS
+            .iter()
+            .map(|spec| spec.id)
+            .filter(|id| self.is_available(*id, cx))
+            .collect();
+        let palette = command_palette::open(
+            self.focus_handle.clone(),
+            |id| enabled.contains(&id),
+            window,
+            cx,
+        );
+        self.command_palette = palette.downgrade();
+    }
+
+    fn is_available(&self, id: ActionId, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let active = state.tabs.active_id();
+        let selected = self.selected_connection(cx);
+        let selected_state = state.connections.state_of(selected);
+        match id {
+            ActionId::CommandPalette
+            | ActionId::NewConnection
+            | ActionId::ToggleTheme
+            | ActionId::FocusExplorer => true,
+            ActionId::NewTab => state.default_connection().is_some(),
+            ActionId::CloseTab | ActionId::FocusEditor => active.is_some(),
+            ActionId::RunCurrent | ActionId::RunAll => active.is_some_and(|tab| state.can_run(tab)),
+            ActionId::Cancel => active.is_some_and(|tab| state.can_cancel(tab)),
+            ActionId::EditConnection | ActionId::DeleteConnection => selected.is_some(),
+            ActionId::Connect => selected_state == Some(ConnectionState::Disconnected),
+            ActionId::Disconnect => {
+                selected_state.is_some_and(|state| state != ConnectionState::Disconnected)
+            }
+            ActionId::RefreshMetadata => {
+                let target = self.metadata_target(cx);
+                state.connections.state_of(target) == Some(ConnectionState::Connected)
+            }
+            ActionId::FocusResults => !self.results.is_empty(),
+        }
+    }
+
+    fn selected_connection(&self, cx: &App) -> Option<ConnectionId> {
+        self.explorer.read(cx).selected_connection(cx)
+    }
+
+    /// The connection selected in the explorer, else the active tab's.
+    fn metadata_target(&self, cx: &App) -> Option<ConnectionId> {
+        self.selected_connection(cx)
+            .or_else(|| self.state.read(cx).default_connection())
+    }
+
+    fn refresh_metadata(&mut self, cx: &mut Context<Self>) {
+        let Some(connection) = self.metadata_target(cx) else {
+            return;
+        };
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.refresh_metadata(connection)
+        });
+        self.dispatch(commands, cx);
+    }
+
+    /// Focuses the result tab on screen.
+    fn focus_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self
+            .results
+            .iter()
+            .find(|panel| panel.read(cx).is_shown())
+            .or_else(|| self.results.last())
+            .cloned();
+        if let Some(panel) = shown {
+            panel.update(cx, |panel, cx| panel.focus(window, cx));
+        }
+    }
+}
+
+fn toggle_theme(window: &mut Window, cx: &mut App) {
+    let next = if cx.theme().is_dark() {
+        ThemeMode::Light
+    } else {
+        ThemeMode::Dark
+    };
+    Theme::change(next, Some(window), cx);
+}
