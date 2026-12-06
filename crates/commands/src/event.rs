@@ -108,6 +108,12 @@ pub enum Event {
         rows_written: u64,
         bytes_written: u64,
     },
+    /// Statements run on the connection may have changed its schema, so metadata loaded
+    /// before is stale. At most one per execution, sent before `ExecutionFinished`; also sent
+    /// when a commit publishes a change made earlier in the same tab (docs/PROJECT.md 4.2).
+    MetadataInvalidated {
+        connection: ConnectionId,
+    },
     /// Not tied to a request (startup, config file).
     Error {
         error: ErrorInfo,

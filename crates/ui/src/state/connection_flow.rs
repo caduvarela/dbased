@@ -44,12 +44,20 @@ pub struct PendingExecute {
     pub target: ExecuteTarget,
 }
 
+/// What to carry on with once a connection that needed a password is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resume {
+    Execute(PendingExecute),
+    /// The user expanded the connection in the explorer.
+    Expand,
+}
+
 /// The password prompt (docs/PROJECT.md 5.1): shown when a Connect or an Execute fails
 /// with `PasswordRequired`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PasswordPrompt {
     pub connection: ConnectionId,
-    pub resume: Option<PendingExecute>,
+    pub resume: Option<Resume>,
 }
 
 /// What a delete confirmation tells the user.
@@ -83,7 +91,7 @@ pub enum Pending {
     CreateFile,
     Connect {
         connection: ConnectionId,
-        resume: Option<PendingExecute>,
+        resume: Option<Resume>,
     },
 }
 
@@ -93,6 +101,8 @@ pub enum Outcome {
     /// Not a connection request, or nothing more to do.
     None,
     Replay(PendingExecute),
+    /// Load the children of the connection the user expanded.
+    Expand(ConnectionId),
     Notice(String),
 }
 
@@ -187,9 +197,13 @@ impl ConnectionFlow {
                 Outcome::None
             }
             Some(Pending::Connect {
-                resume: Some(execute),
+                resume: Some(Resume::Execute(execute)),
                 ..
             }) => Outcome::Replay(execute),
+            Some(Pending::Connect {
+                connection,
+                resume: Some(Resume::Expand),
+            }) => Outcome::Expand(connection),
             _ => Outcome::None,
         }
     }
@@ -229,7 +243,18 @@ impl ConnectionFlow {
         Some(outcome)
     }
 
-    pub fn ask_password(&mut self, connection: ConnectionId, resume: Option<PendingExecute>) {
+    /// The connection a still pending request is connecting for an explorer expansion.
+    pub fn expanding(&self, request: RequestId) -> Option<ConnectionId> {
+        match self.pending.get(&request) {
+            Some(Pending::Connect {
+                connection,
+                resume: Some(Resume::Expand),
+            }) => Some(*connection),
+            _ => None,
+        }
+    }
+
+    pub fn ask_password(&mut self, connection: ConnectionId, resume: Option<Resume>) {
         self.password_prompt = Some(PasswordPrompt { connection, resume });
     }
 }

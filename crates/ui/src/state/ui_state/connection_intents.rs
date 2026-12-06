@@ -181,6 +181,7 @@ impl UiState {
     ) -> Vec<Command> {
         match self.flow.completed(request) {
             Outcome::Replay(execute) => self.execute(execute.tab, execute.script, execute.target),
+            Outcome::Expand(connection) => self.explorer.connected(connection, &mut self.ids),
             Outcome::Notice(message) => {
                 self.notice = Some(message);
                 Vec::new()

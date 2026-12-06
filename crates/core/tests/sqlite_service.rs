@@ -518,3 +518,44 @@ async fn creating_a_database_at_a_relative_path_is_refused() {
     assert_eq!(error.kind, ErrorKind::Configuration);
     service.shutdown().await;
 }
+
+async fn table_names(service: &mut Service) -> Vec<String> {
+    let request = service.request_id();
+    let command = Command::LoadChildren {
+        request,
+        connection: service.connection,
+        node: MetadataNode::Schema {
+            schema: "main".into(),
+        },
+    };
+    let loaded = service.request(command, request).await;
+    let Some(Event::ChildrenLoaded { items, .. }) = loaded.last() else {
+        panic!("expected the tables: {loaded:?}");
+    };
+    items.iter().map(|item| item.name.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_created_table_invalidates_the_metadata_and_shows_on_reload() {
+    let mut service = Service::start().await;
+    service.open_tab(TabId(1)).await;
+    assert!(table_names(&mut service).await.is_empty());
+
+    let events = service
+        .run(TabId(1), "CREATE TABLE fresh (a INTEGER)")
+        .await;
+    assert_completed(&events);
+    let invalidated = Event::MetadataInvalidated {
+        connection: service.connection,
+    };
+    assert_eq!(
+        events.iter().filter(|event| **event == invalidated).count(),
+        1
+    );
+
+    assert_eq!(table_names(&mut service).await, vec!["fresh".to_string()]);
+
+    let events = service.run(TabId(1), "SELECT 1").await;
+    assert!(!events.contains(&invalidated), "{events:?}");
+    service.shutdown().await;
+}

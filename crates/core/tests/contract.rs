@@ -455,11 +455,18 @@ impl Rig {
     }
 }
 
-/// Shapes without the progress events: those are coalesced or dropped by design (11.1).
+/// Shapes without the progress events, which are coalesced or dropped by design (11.1), and
+/// without `MetadataInvalidated`: the scenarios' `fail` and `sleep` are cues the fake does not
+/// treat as SQL, while a real Core must treat unknown text as a possible change (4.2).
 fn shapes(events: &[Event]) -> Vec<String> {
     events
         .iter()
-        .filter(|event| !matches!(event, Event::ResultProgress { .. }))
+        .filter(|event| {
+            !matches!(
+                event,
+                Event::ResultProgress { .. } | Event::MetadataInvalidated { .. }
+            )
+        })
         .map(event_shape)
         .collect()
 }

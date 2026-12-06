@@ -21,6 +21,8 @@ mod tests;
 #[cfg(test)]
 mod tests_file;
 #[cfg(test)]
+mod tests_invalidation;
+#[cfg(test)]
 mod tests_metadata;
 #[cfg(test)]
 mod tests_session;

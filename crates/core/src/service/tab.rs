@@ -10,7 +10,7 @@ use dbased_commands::{
     RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
     StatementSpan, TabId, Value,
 };
-use dbased_sql::{Dialect, Span, split_statements, statement_at};
+use dbased_sql::{Dialect, SchemaChangeTracker, Span, split_statements, statement_at};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -87,6 +87,7 @@ pub(super) struct PendingExecute {
     pub(super) script: String,
     /// Planned by the dispatcher before the slot is claimed (11.2 step 1).
     pub(super) plan: Vec<StatementSpan>,
+    pub(super) dialect: Dialect,
     pub(super) token: CancellationToken,
 }
 
@@ -147,6 +148,9 @@ pub(super) fn new_tab(
         running: running.clone(),
         session: None,
         state: SessionState::NotOpen,
+        connection,
+        schema_changes: SchemaChangeTracker::default(),
+        schema_may_have_changed: false,
     };
     let handle = TabHandle {
         connection,
@@ -173,6 +177,10 @@ struct TabActor {
     running: RunningSlot,
     session: Option<Box<dyn Session>>,
     state: SessionState,
+    connection: ConnectionId,
+    schema_changes: SchemaChangeTracker,
+    /// Set while an execution runs; reported once when it ends (docs/PROJECT.md 4.2).
+    schema_may_have_changed: bool,
 }
 
 impl TabActor {
@@ -222,6 +230,7 @@ impl TabActor {
         if let Some(session) = self.session.take() {
             session.close().await;
         }
+        self.schema_changes.session_ended();
         self.set_state(SessionState::NotOpen).await;
     }
 
@@ -230,6 +239,10 @@ impl TabActor {
         let terminal = match self.prepare(&job, driver.as_ref()).await {
             Ok(()) => {
                 let status = self.run_plan(&job).await;
+                if std::mem::take(&mut self.schema_may_have_changed) {
+                    let connection = self.connection;
+                    emit(&self.events, Event::MetadataInvalidated { connection }).await;
+                }
                 Event::ExecutionFinished { request, status }
             }
             Err(error) => Event::RequestFailed {
@@ -326,6 +339,17 @@ impl TabActor {
             collector.run(&mut receiver),
         );
 
+        // @NOTE: whatever came of the statement, it was sent, so it may have taken effect.
+        let succeeded = matches!(
+            &executed,
+            Ok(outcome) if matches!(
+                outcome.status,
+                StatementStatus::Completed | StatementStatus::Truncated
+            )
+        );
+        if self.schema_changes.observe(text, job.dialect, succeeded) {
+            self.schema_may_have_changed = true;
+        }
         match executed {
             Ok(outcome) => {
                 collector.ensure_started().await;
@@ -380,6 +404,7 @@ impl TabActor {
             }
             SessionHealth::Closed(reason) => {
                 session.close().await;
+                self.schema_changes.session_ended();
                 self.set_state(SessionState::Reset {
                     reason: reset_reason(reason),
                 })
@@ -431,6 +456,7 @@ impl TabActor {
         .await;
         // @NOTE: after a session-level error the protocol state is unknown, so it is not reused.
         session.close().await;
+        self.schema_changes.session_ended();
         let reason = match error {
             CoreError::SessionClosed(reason) => reset_reason(*reason),
             _ => SessionResetReason::ConnectionError,

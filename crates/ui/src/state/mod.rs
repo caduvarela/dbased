@@ -18,7 +18,7 @@ mod window_cache;
 pub use connection_flow::{CreateFileStatus, SaveStatus, TestStatus};
 pub use connection_form::{ConnectionForm, FormErrors, tls_label, tls_warning};
 pub use connections::kind_label;
-pub use explorer::{ExplorerNode, NodeKey, NodeKind};
+pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind};
 pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin, export_risks};
 pub use format::is_numeric_type;
 pub use fuzzy::rank;
