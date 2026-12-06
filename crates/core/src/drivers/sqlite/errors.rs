@@ -7,6 +7,7 @@ use crate::{CoreError, DatabaseErrorInfo};
 // @NOTE: primary result codes; an extended code carries its primary code in the low byte.
 const BUSY: i32 = 5;
 const READ_ONLY: i32 = 8;
+const INTERRUPT: i32 = 9;
 const IO_ERROR: i32 = 10;
 const CORRUPT: i32 = 11;
 const CANNOT_OPEN: i32 = 14;
@@ -21,6 +22,13 @@ const READ_ONLY_HINT: &str =
 pub(super) fn primary_code(error: &DatabaseErrorInfo) -> Option<i32> {
     let extended = error.sqlstate.parse::<i32>().ok()?;
     Some(extended & 0xff)
+}
+
+pub(super) fn is_interruption(error: &sqlx::Error) -> bool {
+    let sqlx::Error::Database(error) = error else {
+        return false;
+    };
+    primary_code(&database_error_info(error.as_ref())) == Some(INTERRUPT)
 }
 
 /// Errors after which the connection may be unusable, so it must prove it is alive.

@@ -2,21 +2,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use dbased_commands::ColumnMeta;
 use futures_util::StreamExt as _;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{
     Connection as _, Either, Executor as _, SqlSafeStr as _, SqliteConnection, Statement as _,
 };
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
 use super::SqliteConfig;
-use super::errors::{database_error_info, map_sqlx_error, needs_health_check};
-use super::sql::{Refusal, assert_user_sql, refusal, reports_rows_affected};
-use super::values::{column_metadata, convert_row};
+use super::errors::{database_error_info, is_interruption, map_sqlx_error, needs_health_check};
+use super::interrupt::Interrupt;
+use super::sql::{Refusal, assert_user_sql, changes_data, refusal, reports_rows_affected};
+use super::values::{column_metadata, convert_row, estimated_size};
 use crate::{
-    CancelHandle, Canceller, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
+    CancelHandle, CancelOutcome, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink,
+    RowSinkMessage, Session, SessionHealth, SessionId, SessionLimits, StatementOutcome,
+    StatementStatus, UserSql,
 };
 
 /// Bound for messages that must not block forever once the caller stopped listening.
@@ -24,17 +27,27 @@ const FINAL_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub(super) struct SessionSettings {
+    limits: SessionLimits,
+    drain_timeout: Duration,
     health_check_timeout: Duration,
 }
 
 impl SessionSettings {
     /// The same settings without result caps, for exports (docs/PROJECT.md 3.3).
     pub(super) fn unlimited(&self) -> Self {
-        self.clone()
+        Self {
+            limits: SessionLimits {
+                max_rows: u64::MAX,
+                max_bytes: usize::MAX,
+            },
+            ..self.clone()
+        }
     }
 
     pub(super) fn from_config(config: &SqliteConfig) -> Self {
         Self {
+            limits: config.limits,
+            drain_timeout: config.drain_timeout,
             health_check_timeout: config.health_check_timeout,
         }
     }
@@ -49,19 +62,11 @@ enum Lifecycle {
     Closed(CloseReason),
 }
 
-struct NoCanceller;
-
-#[async_trait]
-impl Canceller for NoCanceller {
-    async fn cancel_backend(&self, _session: SessionId) -> Result<(), CoreError> {
-        Err(CoreError::NotImplemented("cancelling a SQLite statement"))
-    }
-}
-
 pub(super) struct SqliteSession {
     id: SessionId,
     connection: Option<SqliteConnection>,
     lifecycle: Lifecycle,
+    interrupt: Interrupt,
     cancel_handle: CancelHandle,
     settings: SessionSettings,
 }
@@ -69,18 +74,25 @@ pub(super) struct SqliteSession {
 impl SqliteSession {
     pub(super) async fn open(
         id: SessionId,
-        connection: SqliteConnection,
+        mut connection: SqliteConnection,
         settings: SessionSettings,
     ) -> Result<Self, CoreError> {
+        let interrupt = Interrupt::default();
+        interrupt
+            .install(&mut connection)
+            .await
+            .map_err(map_sqlx_error)?;
         Ok(Self {
             id,
             connection: Some(connection),
             lifecycle: Lifecycle::Open,
-            cancel_handle: CancelHandle::new(id, Arc::new(NoCanceller)),
+            cancel_handle: CancelHandle::new(id, Arc::new(interrupt.clone())),
+            interrupt,
             settings,
         })
     }
 
+    /// Drops the connection once the session is no longer usable.
     async fn release_connection(&mut self, reason: CloseReason) {
         if matches!(self.lifecycle, Lifecycle::Open | Lifecycle::Busy) {
             self.lifecycle = Lifecycle::Closed(reason);
@@ -89,6 +101,13 @@ impl SqliteSession {
             return;
         };
         self.cancel_handle.mark_released().await;
+        // @NOTE: left raised, so an abandoned statement stops and its thread can exit.
+        self.interrupt.raise();
+        if reason == CloseReason::DrainTimeout {
+            // The worker is stuck where the flag is not read; waiting for it would stall us too.
+            connection.close_hard().await.ok();
+            return;
+        }
         timeout(self.settings.health_check_timeout, connection.close())
             .await
             .ok();
@@ -118,18 +137,22 @@ impl SqliteSession {
     }
 
     async fn probe(&mut self) -> SessionHealth {
+        self.interrupt.clear();
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
         };
-        let probe = sqlx::raw_sql("SELECT 1").execute(connection);
-        match timeout(self.settings.health_check_timeout, probe).await {
-            Ok(Ok(_)) => SessionHealth::Healthy,
-            Ok(Err(_)) | Err(_) => {
-                self.release_connection(CloseReason::HealthCheckFailed)
-                    .await;
-                SessionHealth::Closed(CloseReason::HealthCheckFailed)
-            }
+        let health = probe_connection(connection, self.settings.health_check_timeout).await;
+        if let SessionHealth::Closed(reason) = health {
+            self.release_connection(reason).await;
         }
+        health
+    }
+}
+
+// @NOTE: a session dropped without `close()` must not leave its worker thread spinning.
+impl Drop for SqliteSession {
+    fn drop(&mut self) {
+        self.interrupt.raise();
     }
 }
 
@@ -150,10 +173,11 @@ impl Session for SqliteSession {
         token: CancellationToken,
     ) -> Result<StatementOutcome, CoreError> {
         self.ensure_open().await?;
+        // @NOTE: clear first, then look at the token, so a cancel is never lost in between.
+        self.interrupt.clear();
         if token.is_cancelled() {
-            // @NOTE: a cancel that fired before the first poll would otherwise be lost.
             let report = RunReport {
-                cancelled: true,
+                cancel: Some(CancelReason::User),
                 ..RunReport::default()
             };
             return Ok(finish_without_running(&sink, report).await);
@@ -166,7 +190,13 @@ impl Session for SqliteSession {
             self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
             return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
         };
-        let mut report = run_statement(connection, &sql, &sink).await;
+        let context = RunContext {
+            cancel_handle: &self.cancel_handle,
+            stops_may_discard_work: changes_data(sql.as_str()),
+            settings: &self.settings,
+            token: &token,
+        };
+        let mut report = run_statement(&context, connection, &sql, &sink).await;
 
         if let Some(error) = report.fatal.take() {
             self.release_connection(CloseReason::ConnectionError).await;
@@ -175,7 +205,11 @@ impl Session for SqliteSession {
             send_best_effort(&sink, RowSinkMessage::Outcome(outcome)).await;
             return Err(error);
         }
-        let health = if report.server_error.as_ref().is_some_and(needs_health_check) {
+        let health = if report.drain_timed_out {
+            self.release_connection(CloseReason::DrainTimeout).await;
+            SessionHealth::Closed(CloseReason::DrainTimeout)
+        } else if report.cancel_sent || report.server_error.as_ref().is_some_and(needs_health_check)
+        {
             self.probe().await
         } else {
             SessionHealth::Healthy
@@ -205,13 +239,38 @@ impl Session for SqliteSession {
     }
 }
 
+/// `SELECT 1`, retried once because a cancel that arrived late may be absorbed by it.
+async fn probe_connection(connection: &mut SqliteConnection, limit: Duration) -> SessionHealth {
+    for attempt in 0..2 {
+        let probe = sqlx::raw_sql("SELECT 1").execute(&mut *connection);
+        match timeout(limit, probe).await {
+            Ok(Ok(_)) => return SessionHealth::Healthy,
+            Ok(Err(error)) if attempt == 0 && is_interruption(&error) => continue,
+            Ok(Err(_)) | Err(_) => return SessionHealth::Closed(CloseReason::HealthCheckFailed),
+        }
+    }
+    SessionHealth::Closed(CloseReason::HealthCheckFailed)
+}
+
+struct RunContext<'a> {
+    cancel_handle: &'a CancelHandle,
+    /// A stop the user did not ask for must then read to the end instead of interrupting.
+    stops_may_discard_work: bool,
+    settings: &'a SessionSettings,
+    token: &'a CancellationToken,
+}
+
 #[derive(Default)]
 struct RunReport {
     rows_received: u64,
     rows_affected: Option<u64>,
-    cancelled: bool,
+    cancel: Option<CancelReason>,
+    /// The flag was raised; false when a Core-initiated stop only discarded rows.
+    cancel_sent: bool,
+    cancel_error: Option<String>,
     server_error: Option<DatabaseErrorInfo>,
     extra_statements: bool,
+    drain_timed_out: bool,
     /// A failure of the session itself (not a database error); the session must close.
     fatal: Option<CoreError>,
     session_failed: bool,
@@ -234,24 +293,62 @@ impl RunReport {
     }
 
     fn into_outcome(self, session: SessionHealth) -> StatementOutcome {
-        let status = if self.cancelled {
-            StatementStatus::Cancelled
-        } else if self.server_error.is_some() || self.session_failed {
-            StatementStatus::Failed
-        } else {
-            StatementStatus::Completed
+        let status = match (self.cancel, &self.server_error) {
+            (Some(CancelReason::RowCap | CancelReason::MemoryCap), _) => StatementStatus::Truncated,
+            (Some(CancelReason::User | CancelReason::ConsumerGone), _) => {
+                StatementStatus::Cancelled
+            }
+            (None, Some(_)) => StatementStatus::Failed,
+            (None, None) if self.session_failed => StatementStatus::Failed,
+            (None, None) => StatementStatus::Completed,
         };
+        let partial = matches!(
+            status,
+            StatementStatus::Cancelled | StatementStatus::Truncated
+        );
         StatementOutcome {
             status,
             rows_received: self.rows_received,
             rows_affected: self.rows_affected,
-            partial: status == StatementStatus::Cancelled,
+            partial,
             server_error: self.server_error,
-            cancel_error: None,
+            cancel_error: self.cancel_error,
             extra_statements_discarded: self.extra_statements,
             transaction_rolled_back: false,
             session,
         }
+    }
+}
+
+/// Tracks the explicit cancel of one statement (docs/PROJECT.md 3.2, rule 5).
+#[derive(Default)]
+struct CancelState {
+    reason: Option<CancelReason>,
+    /// Core-initiated stop that may not interrupt: rows are discarded, nothing is cancelled.
+    discarding: bool,
+    error: Option<String>,
+    drain_deadline: Option<Instant>,
+}
+
+impl CancelState {
+    async fn request(&mut self, context: &RunContext<'_>, reason: CancelReason) {
+        if self.reason.is_some() && !(self.discarding && reason == CancelReason::User) {
+            return;
+        }
+        self.reason = Some(reason);
+        // @NOTE: a cap or a gone consumer must not undo the user's work; an explicit cancel does.
+        self.discarding = reason != CancelReason::User && context.stops_may_discard_work;
+        if self.discarding {
+            return;
+        }
+        match context.cancel_handle.cancel().await {
+            Ok(CancelOutcome::Sent) => {}
+            Ok(CancelOutcome::SessionClosed) => {
+                self.error = Some("the session already released its connection".to_owned());
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        self.drain_deadline = Some(Instant::now() + context.settings.drain_timeout);
     }
 }
 
@@ -271,46 +368,136 @@ async fn send_best_effort(sink: &RowSink, message: RowSinkMessage) -> bool {
     )
 }
 
+/// Sends one message, but keeps honouring the token while the sink is full.
+/// Returns whether the message was actually delivered.
+async fn send_or_cancel(
+    context: &RunContext<'_>,
+    sink: &RowSink,
+    message: RowSinkMessage,
+    cancel: &mut CancelState,
+) -> bool {
+    if cancel.reason.is_some() {
+        return false;
+    }
+    tokio::select! {
+        sent = sink.send(message) => {
+            if sent.is_err() {
+                cancel.request(context, CancelReason::ConsumerGone).await;
+                return false;
+            }
+            true
+        }
+        () = context.token.cancelled() => {
+            cancel.request(context, CancelReason::User).await;
+            false
+        }
+    }
+}
+
 async fn run_statement(
+    context: &RunContext<'_>,
     connection: &mut SqliteConnection,
     sql: &UserSql,
     sink: &RowSink,
 ) -> RunReport {
     let mut report = RunReport::default();
+    let mut cancel = CancelState::default();
+
     // @NOTE: preparing runs nothing, so headers always precede execution (12.8).
-    let prepared = (&mut *connection)
-        .prepare(assert_user_sql(sql).into_sql_str())
-        .await;
-    let columns = match prepared {
-        Ok(statement) => column_metadata(statement.columns()),
-        Err(error) => {
-            record_error(&mut report, error);
-            send_best_effort(sink, RowSinkMessage::Columns(Vec::new())).await;
-            return report;
-        }
-    };
+    let columns = prepare(context, connection, sql, &mut cancel, &mut report).await;
     let returns_rows = !columns.is_empty();
-    if sink.send(RowSinkMessage::Columns(columns)).await.is_err() {
-        // Nothing has run yet and nobody is listening.
-        report.cancelled = true;
-        return report;
+    let message = RowSinkMessage::Columns(columns.clone());
+    if !send_or_cancel(context, sink, message, &mut cancel).await {
+        send_best_effort(sink, RowSinkMessage::Columns(columns)).await;
     }
-    stream_rows(connection, sql, sink, &mut report).await;
-    if returns_rows || report.server_error.is_some() || !reports_rows_affected(sql.as_str()) {
+    if context.token.is_cancelled() {
+        cancel.request(context, CancelReason::User).await;
+    }
+    // @NOTE: a statement that could not be prepared, or was stopped first, never runs.
+    let runnable = cancel.reason.is_none()
+        && report.server_error.is_none()
+        && report.fatal.is_none()
+        && !report.drain_timed_out;
+    if runnable {
+        stream_rows(context, connection, sql, sink, &mut cancel, &mut report).await;
+    }
+
+    if returns_rows || !reports_rows_affected(sql.as_str()) {
         report.rows_affected = None;
     }
+    report.cancel = cancel.reason;
+    report.cancel_sent = cancel.reason.is_some() && !cancel.discarding;
+    report.cancel_error = cancel.error;
     report
 }
 
+/// The headers of the statement; empty when it has none or could not be prepared. Preparing can
+/// wait for a lock, so the token is honoured meanwhile.
+async fn prepare(
+    context: &RunContext<'_>,
+    connection: &mut SqliteConnection,
+    sql: &UserSql,
+    cancel: &mut CancelState,
+    report: &mut RunReport,
+) -> Vec<ColumnMeta> {
+    let preparing = connection.prepare(assert_user_sql(sql).into_sql_str());
+    tokio::pin!(preparing);
+    loop {
+        let draining = cancel.drain_deadline.is_some();
+        let deadline = cancel.drain_deadline.unwrap_or_else(Instant::now);
+        tokio::select! {
+            prepared = &mut preparing => {
+                return match prepared {
+                    Ok(statement) => column_metadata(statement.columns()),
+                    Err(error) => {
+                        record_error(report, error);
+                        Vec::new()
+                    }
+                };
+            }
+            () = context.token.cancelled(), if cancel.reason.is_none() => {
+                cancel.request(context, CancelReason::User).await;
+            }
+            () = sleep_until(deadline), if draining => {
+                report.drain_timed_out = true;
+                return Vec::new();
+            }
+        }
+    }
+}
+
+/// Runs the statement and reads it to its terminal result, also after a cancel.
 async fn stream_rows(
+    context: &RunContext<'_>,
     connection: &mut SqliteConnection,
     sql: &UserSql,
     sink: &RowSink,
+    cancel: &mut CancelState,
     report: &mut RunReport,
 ) {
     let mut stream = sqlx::raw_sql(assert_user_sql(sql)).fetch_many(connection);
     let mut results_seen = 0u32;
-    while let Some(item) = stream.next().await {
+    let mut bytes_buffered = 0usize;
+    while report.fatal.is_none() {
+        let item = match cancel.drain_deadline {
+            Some(deadline) => tokio::select! {
+                item = stream.next() => item,
+                () = sleep_until(deadline) => {
+                    report.drain_timed_out = true;
+                    break;
+                }
+            },
+            None => tokio::select! {
+                () = context.token.cancelled() => {
+                    cancel.request(context, CancelReason::User).await;
+                    continue;
+                }
+                item = stream.next() => item,
+            },
+        };
+        let Some(item) = item else {
+            break;
+        };
         match item {
             Err(error) => record_error(report, error),
             Ok(Either::Left(result)) => {
@@ -321,21 +508,24 @@ async fn stream_rows(
                     report.extra_statements = true;
                 }
             }
+            Ok(Either::Right(_)) if results_seen > 0 => report.extra_statements = true,
+            Ok(Either::Right(_)) if cancel.reason.is_some() => {}
             Ok(Either::Right(row)) => {
-                if results_seen > 0 {
-                    report.extra_statements = true;
-                    continue;
-                }
-                forward_row(&row, sink, report).await;
+                forward_row(context, &row, sink, &mut bytes_buffered, cancel, report).await;
             }
         }
     }
 }
 
-async fn forward_row(row: &SqliteRow, sink: &RowSink, report: &mut RunReport) {
-    if report.cancelled || report.fatal.is_some() {
-        return;
-    }
+/// Sends one row, applying the two result caps (2.3).
+async fn forward_row(
+    context: &RunContext<'_>,
+    row: &SqliteRow,
+    sink: &RowSink,
+    bytes_buffered: &mut usize,
+    cancel: &mut CancelState,
+    report: &mut RunReport,
+) {
     let values = match convert_row(row) {
         Ok(values) => values,
         Err(error) => {
@@ -343,11 +533,20 @@ async fn forward_row(row: &SqliteRow, sink: &RowSink, report: &mut RunReport) {
             return;
         }
     };
-    if sink.send(RowSinkMessage::Row(values)).await.is_err() {
-        report.cancelled = true;
+    let size = estimated_size(&values);
+    let limits = context.settings.limits;
+    if report.rows_received >= limits.max_rows {
+        cancel.request(context, CancelReason::RowCap).await;
         return;
     }
-    report.rows_received += 1;
+    if report.rows_received > 0 && *bytes_buffered + size > limits.max_bytes {
+        cancel.request(context, CancelReason::MemoryCap).await;
+        return;
+    }
+    if send_or_cancel(context, sink, RowSinkMessage::Row(values), cancel).await {
+        report.rows_received += 1;
+        *bytes_buffered += size;
+    }
 }
 
 fn record_error(report: &mut RunReport, error: sqlx::Error) {

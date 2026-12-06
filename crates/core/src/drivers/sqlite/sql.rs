@@ -58,6 +58,36 @@ pub(super) fn reports_rows_affected(sql: &str) -> bool {
     )
 }
 
+/// Whether the statement is an `INSERT`, `UPDATE`, `DELETE` or `REPLACE`, with or without a
+/// `WITH` clause. Its rows, if any, only come back once every change is made, and interrupting
+/// it throws those changes away.
+pub(super) fn changes_data(sql: &str) -> bool {
+    let is_change = |word: &str| matches!(word, "insert" | "update" | "delete" | "replace");
+    let keyword = leading_keyword(sql);
+    if keyword != "with" {
+        return is_change(&keyword);
+    }
+    // @NOTE: the main verb of a `WITH` statement is the first one outside every parenthesis.
+    let mut depth = 0usize;
+    for token in tokenize(sql, Dialect::Sqlite) {
+        match (token.kind, token.text(sql)) {
+            (TokenKind::Punctuation, "(") => depth += 1,
+            (TokenKind::Punctuation, ")") => depth = depth.saturating_sub(1),
+            (TokenKind::Word, text) if depth == 0 => {
+                let word = text.to_ascii_lowercase();
+                if is_change(&word) {
+                    return true;
+                }
+                if matches!(word.as_str(), "select" | "values") {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use sqlx::SqlSafeStr;
@@ -94,6 +124,26 @@ mod tests {
             "-- only a comment",
         ] {
             assert_eq!(refusal(sql), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn tells_data_changes_from_reads() {
+        for sql in [
+            "insert into t values (1) returning *",
+            "UPDATE t SET a = 1",
+            "with c(x) as (select 1) delete from t where a in c returning *",
+            "with a as (select 1), b as materialized (select 2) insert into t select * from b",
+        ] {
+            assert!(changes_data(sql), "{sql}");
+        }
+        for sql in [
+            "select replace('a', 'a', 'b')",
+            "with c as (select 1) select replace(x, 1, 2) from c",
+            "with recursive c(x) as (values (1) union all select x from c) select x from c",
+            "create table t (a)",
+        ] {
+            assert!(!changes_data(sql), "{sql}");
         }
     }
 

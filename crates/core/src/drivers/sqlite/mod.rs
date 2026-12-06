@@ -2,6 +2,7 @@
 
 mod config;
 mod errors;
+mod interrupt;
 mod metadata;
 mod session;
 mod sql;

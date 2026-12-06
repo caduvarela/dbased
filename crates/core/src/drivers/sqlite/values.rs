@@ -51,3 +51,24 @@ fn convert_cell(row: &SqliteRow, index: usize) -> Result<Value, CoreError> {
     };
     Ok(value)
 }
+
+/// Approximate in-memory size of a row, for the memory cap (2.3).
+pub(super) fn estimated_size(row: &[Value]) -> usize {
+    row.iter()
+        .map(|value| {
+            std::mem::size_of::<Value>()
+                + match value {
+                    Value::Decimal(text)
+                    | Value::Text(text)
+                    | Value::Timestamp(text)
+                    | Value::Date(text)
+                    | Value::Time(text)
+                    | Value::Uuid(text)
+                    | Value::Json(text)
+                    | Value::Unknown(text) => text.len(),
+                    Value::Bytes(bytes) => bytes.len(),
+                    Value::Null | Value::Bool(_) | Value::Int(_) | Value::Float(_) => 0,
+                }
+        })
+        .sum()
+}
