@@ -18,6 +18,8 @@ mod unencrypted_alert;
 mod workspace;
 
 #[cfg(test)]
+mod browse_edit_tests;
+#[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
 mod connection_tests;

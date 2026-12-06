@@ -272,7 +272,11 @@ impl BrowsePanel {
         } = target;
         let shown = seed.clone().unwrap_or_else(|| initial.clone());
         let input = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true).rows(1));
-        input.update(cx, |input, cx| input.set_value(shown, window, cx));
+        let end = shown.len();
+        input.update(cx, |input, cx| {
+            input.set_value(shown, window, cx);
+            input.set_selected_range(end..end, cx);
+        });
         let events = cx.subscribe_in(
             &input,
             window,

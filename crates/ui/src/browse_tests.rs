@@ -20,7 +20,7 @@ fn labels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Stri
 }
 
 /// Expands Postgres and `public`, leaving the tree focused.
-fn open_public(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+pub(crate) fn open_public(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
     let tree = workspace.read_with(cx, |workspace, cx| {
         workspace.explorer().read(cx).tree().clone()
     });
@@ -50,13 +50,20 @@ fn select(workspace: &Entity<Workspace>, label: &str, cx: &mut VisualTestContext
 }
 
 /// Opens `label` of `public` with the Enter key.
-fn open_with_enter(workspace: &Entity<Workspace>, label: &str, cx: &mut VisualTestContext) {
+pub(crate) fn open_with_enter(
+    workspace: &Entity<Workspace>,
+    label: &str,
+    cx: &mut VisualTestContext,
+) {
     select(workspace, label, cx);
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
 }
 
-fn browse_ids(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<BrowseId> {
+pub(crate) fn browse_ids(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<BrowseId> {
     workspace.read_with(cx, |workspace, cx| {
         workspace
             .state()
@@ -68,7 +75,7 @@ fn browse_ids(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<
     })
 }
 
-fn panel(
+pub(crate) fn panel(
     workspace: &Entity<Workspace>,
     browse: BrowseId,
     cx: &mut VisualTestContext,
@@ -78,7 +85,7 @@ fn panel(
         .expect("a browse panel")
 }
 
-fn grid_rows(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> u64 {
+pub(crate) fn grid_rows(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> u64 {
     panel.read_with(cx, |panel, cx| {
         panel
             .table()
