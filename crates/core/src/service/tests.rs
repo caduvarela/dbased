@@ -21,8 +21,8 @@ use super::{
     error_info,
 };
 use crate::{
-    Column, CoreError, DatabaseErrorInfo, Driver, PageRequest, Routine, Schema, Session, TableRef,
-    ViewRef,
+    Column, CoreError, DatabaseErrorInfo, Driver, PageRequest, Routine, RoutineKind, Schema,
+    Session, TableRef, ViewRef,
 };
 
 use super::tests_session::{ScriptedSession, SessionLog};
@@ -87,8 +87,21 @@ impl Driver for ScriptedDriver {
         }])
     }
 
-    async fn list_routines(&self, _schema: &str) -> Result<Vec<Routine>, CoreError> {
-        Ok(Vec::new())
+    async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError> {
+        let routine = |name: &str, arguments: &str, kind: RoutineKind| Routine {
+            schema: schema.into(),
+            name: name.into(),
+            arguments: arguments.into(),
+            kind,
+        };
+        let function = || RoutineKind::Function {
+            return_type: "numeric".into(),
+        };
+        Ok(vec![
+            routine("archive", "before date", RoutineKind::Procedure),
+            routine("total", "order_id bigint", function()),
+            routine("total", "order_id bigint, currency text", function()),
+        ])
     }
 
     async fn close(&self) {
@@ -711,6 +724,67 @@ async fn metadata_requests_walk_the_tree() {
             assert_eq!(error.database.as_ref().unwrap().sqlstate, "42501");
         }
         other => panic!("expected RequestFailed, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn routine_nodes_split_functions_from_procedures() {
+    let harness = Harness::new().await;
+    let id = harness.save(1, None, "db").await;
+    harness.connect(2, id, PasswordSource::None).await;
+    let function = |arguments: &str| MetadataItem {
+        kind: MetadataItemKind::Function {
+            arguments: arguments.into(),
+            return_type: "numeric".into(),
+        },
+        name: "total".into(),
+    };
+    let procedure = MetadataItem {
+        kind: MetadataItemKind::Procedure {
+            arguments: "before date".into(),
+        },
+        name: "archive".into(),
+    };
+    let cases = [
+        (
+            3,
+            MetadataNode::Functions {
+                schema: "sales".into(),
+            },
+            vec![
+                function("order_id bigint"),
+                function("order_id bigint, currency text"),
+            ],
+        ),
+        (
+            4,
+            MetadataNode::Procedures {
+                schema: "sales".into(),
+            },
+            vec![procedure],
+        ),
+    ];
+
+    for (request, node, expected) in cases {
+        let events = harness
+            .request(
+                Command::LoadChildren {
+                    request: RequestId(request),
+                    connection: id,
+                    node: node.clone(),
+                },
+                RequestId(request),
+            )
+            .await;
+        assert_eq!(
+            events[0],
+            Event::ChildrenLoaded {
+                request: RequestId(request),
+                connection: id,
+                node,
+                items: expected,
+            }
+        );
     }
 }
 

@@ -20,6 +20,14 @@ pub enum NodeKey {
         schema: String,
         name: String,
     },
+    Functions {
+        connection: ConnectionId,
+        schema: String,
+    },
+    Procedures {
+        connection: ConnectionId,
+        schema: String,
+    },
 }
 
 impl NodeKey {
@@ -27,7 +35,9 @@ impl NodeKey {
         match self {
             NodeKey::Connection(connection)
             | NodeKey::Schema { connection, .. }
-            | NodeKey::Table { connection, .. } => *connection,
+            | NodeKey::Table { connection, .. }
+            | NodeKey::Functions { connection, .. }
+            | NodeKey::Procedures { connection, .. } => *connection,
         }
     }
 
@@ -40,6 +50,12 @@ impl NodeKey {
             NodeKey::Table { schema, name, .. } => MetadataNode::Table {
                 schema: schema.clone(),
                 name: name.clone(),
+            },
+            NodeKey::Functions { schema, .. } => MetadataNode::Functions {
+                schema: schema.clone(),
+            },
+            NodeKey::Procedures { schema, .. } => MetadataNode::Procedures {
+                schema: schema.clone(),
             },
         }
     }
@@ -55,6 +71,14 @@ impl NodeKey {
                 connection,
                 schema: schema.clone(),
                 name: name.clone(),
+            },
+            MetadataNode::Functions { schema } => NodeKey::Functions {
+                connection,
+                schema: schema.clone(),
+            },
+            MetadataNode::Procedures { schema } => NodeKey::Procedures {
+                connection,
+                schema: schema.clone(),
             },
         }
     }
@@ -74,6 +98,10 @@ pub enum NodeKind {
     Schema,
     Table,
     View,
+    /// The "Functions" or "Procedures" folder of a schema.
+    RoutineGroup,
+    Function,
+    Procedure,
     Column {
         nullable: bool,
     },
@@ -254,12 +282,37 @@ impl ExplorerModel {
         match self.loads.get(key) {
             None | Some(LoadState::Loading(_)) => placeholder("Loading..."),
             Some(LoadState::Failed(message)) => placeholder(&format!("Failed: {message}")),
-            Some(LoadState::Loaded(items)) if items.is_empty() => placeholder("(empty)"),
-            Some(LoadState::Loaded(items)) => items
-                .iter()
-                .map(|item| self.child_node(key, item))
-                .collect(),
+            Some(LoadState::Loaded(items)) => {
+                let mut children: Vec<ExplorerNode> = items
+                    .iter()
+                    .map(|item| self.child_node(key, item))
+                    .collect();
+                children.extend(self.routine_groups(key));
+                if children.is_empty() {
+                    return placeholder("(empty)");
+                }
+                children
+            }
         }
+    }
+
+    /// Every schema offers these folders; their content is only asked for when one is expanded.
+    fn routine_groups(&self, parent: &NodeKey) -> Vec<ExplorerNode> {
+        let NodeKey::Schema { connection, schema } = parent else {
+            return Vec::new();
+        };
+        let functions = NodeKey::Functions {
+            connection: *connection,
+            schema: schema.clone(),
+        };
+        let procedures = NodeKey::Procedures {
+            connection: *connection,
+            schema: schema.clone(),
+        };
+        [(functions, "Functions"), (procedures, "Procedures")]
+            .into_iter()
+            .map(|(key, label)| self.expandable(key, label.to_string(), NodeKind::RoutineGroup))
+            .collect()
     }
 
     fn child_node(&self, parent: &NodeKey, item: &MetadataItem) -> ExplorerNode {
@@ -293,6 +346,19 @@ impl ExplorerModel {
                     kind,
                 )
             }
+            MetadataItemKind::Function {
+                arguments,
+                return_type,
+            } => routine_node(
+                parent,
+                &item.name,
+                arguments,
+                Some(return_type.clone()),
+                NodeKind::Function,
+            ),
+            MetadataItemKind::Procedure { arguments } => {
+                routine_node(parent, &item.name, arguments, None, NodeKind::Procedure)
+            }
             MetadataItemKind::Column {
                 type_name,
                 nullable,
@@ -308,6 +374,26 @@ impl ExplorerModel {
                 children: Vec::new(),
             },
         }
+    }
+}
+
+/// The label carries the arguments, so overloads read (and are identified) as distinct rows.
+fn routine_node(
+    parent: &NodeKey,
+    name: &str,
+    arguments: &str,
+    return_type: Option<String>,
+    kind: NodeKind,
+) -> ExplorerNode {
+    let signature = format!("{name}({arguments})");
+    ExplorerNode {
+        id: format!("{}/routine/{signature}", parent.tree_id()),
+        key: None,
+        label: signature,
+        detail: return_type,
+        kind,
+        expanded: false,
+        children: Vec::new(),
     }
 }
 
@@ -458,6 +544,84 @@ mod tests {
             Vec::new(),
         );
         assert!(!applied);
+    }
+
+    fn loaded_schema(explorer: &mut ExplorerModel, ids: &mut IdAllocator) -> NodeKey {
+        let connections = connections();
+        let root = NodeKey::Connection(ConnectionId(1));
+        explorer.toggle(&root, &connections, ids);
+        explorer.apply_children(
+            RequestId(2),
+            ConnectionId(1),
+            &MetadataNode::Connection,
+            vec![schema_item("public")],
+        );
+        let schema = NodeKey::Schema {
+            connection: ConnectionId(1),
+            schema: "public".to_string(),
+        };
+        explorer.toggle(&schema, &connections, ids);
+        explorer.apply_children(
+            RequestId(3),
+            ConnectionId(1),
+            &schema.metadata_node(),
+            Vec::new(),
+        );
+        schema
+    }
+
+    #[test]
+    fn a_loaded_schema_offers_routine_folders_without_loading_them() {
+        let mut explorer = ExplorerModel::default();
+        let mut ids = IdAllocator::default();
+        loaded_schema(&mut explorer, &mut ids);
+        let nodes = explorer.nodes(&connections());
+        let folders = &nodes[0].children[0].children;
+        let labels: Vec<&str> = folders.iter().map(|node| node.label.as_str()).collect();
+        assert_eq!(labels, vec!["Functions", "Procedures"]);
+        assert!(folders.iter().all(|node| !node.expanded));
+    }
+
+    #[test]
+    fn expanding_the_functions_folder_loads_overloads_as_distinct_rows() {
+        let mut explorer = ExplorerModel::default();
+        let mut ids = IdAllocator::default();
+        loaded_schema(&mut explorer, &mut ids);
+        let key = NodeKey::Functions {
+            connection: ConnectionId(1),
+            schema: "public".to_string(),
+        };
+        let commands = explorer.toggle(&key, &connections(), &mut ids);
+        assert!(matches!(
+            commands.as_slice(),
+            [Command::LoadChildren {
+                node: MetadataNode::Functions { .. },
+                ..
+            }]
+        ));
+        let overload = |arguments: &str| MetadataItem {
+            kind: MetadataItemKind::Function {
+                arguments: arguments.to_string(),
+                return_type: "integer".to_string(),
+            },
+            name: "area".to_string(),
+        };
+        explorer.apply_children(
+            RequestId(4),
+            ConnectionId(1),
+            &key.metadata_node(),
+            vec![
+                overload("side integer"),
+                overload("width integer, height integer"),
+            ],
+        );
+        let nodes = explorer.nodes(&connections());
+        let functions = &nodes[0].children[0].children[0].children;
+        assert_eq!(functions[0].label, "area(side integer)");
+        assert_eq!(functions[1].label, "area(width integer, height integer)");
+        assert_ne!(functions[0].id, functions[1].id);
+        assert_eq!(functions[0].detail.as_deref(), Some("integer"));
+        assert_eq!(functions[0].kind, NodeKind::Function);
     }
 
     #[test]
