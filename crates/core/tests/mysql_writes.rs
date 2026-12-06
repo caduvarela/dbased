@@ -76,6 +76,21 @@ async fn a_row_cap_lets_a_writing_procedure_finish() {
 }
 
 #[tokio::test]
+async fn a_call_that_returns_rows_is_a_single_statement() {
+    let database = prepared_database().await;
+    database
+        .setup(&["CREATE PROCEDURE two_reports() BEGIN SELECT 1; SELECT 2; END"])
+        .await;
+    let (_driver, mut session) = open(&database, SessionLimits::default()).await;
+
+    let result = run(&mut session, "CALL two_reports()").await;
+
+    assert_eq!(result.outcome.status, StatementStatus::Completed);
+    assert!(!result.outcome.extra_statements_discarded);
+    assert_eq!(result.rows, vec![vec![Value::Int(1)]]);
+}
+
+#[tokio::test]
 async fn a_memory_cap_lets_a_writing_procedure_finish() {
     let database = prepared_database().await;
     let limits = SessionLimits {
