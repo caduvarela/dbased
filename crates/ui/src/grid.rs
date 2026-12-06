@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use dbased_commands::{ColumnMeta, Command, ResultId, Value};
 use gpui::{
-    App, Context, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
-    px,
+    App, Context, Entity, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
+    TextRun, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, h_flex,
@@ -12,7 +12,10 @@ use gpui_component::{
 
 use crate::{
     client::CommandSink,
-    state::{CellLookup, FetchRequest, UiState, WindowCache, is_numeric_type},
+    state::{
+        CellLookup, FetchRequest, MEASURED_CELLS, UiState, WindowCache, fit_content_width,
+        is_numeric_type, longest_texts,
+    },
 };
 
 /// Feeds gpui-component's virtual `Table` from a bounded window cache (docs/PROJECT.md 6.3).
@@ -57,6 +60,27 @@ impl GridDelegate {
 
     pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>) {
         self.cache.apply_window(start, rows);
+    }
+
+    fn text_width(&self, text: &str, window: &Window, cx: &App) -> f32 {
+        let font_size = cx.theme().font_size;
+        let mut font = window.text_style().font();
+        font.family = cx.theme().font_family.clone();
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window.text_system().shape_line(
+            SharedString::from(text.to_owned()),
+            font_size,
+            &[run],
+            None,
+        );
+        f32::from(line.width)
     }
 
     fn fetch(&mut self, requests: Vec<FetchRequest>, cx: &mut App) {
@@ -110,6 +134,24 @@ impl TableDelegate for GridDelegate {
 
     fn column(&self, column_index: usize, _cx: &App) -> Column {
         self.columns[column_index].clone()
+    }
+
+    fn fit_column(
+        &mut self,
+        column_index: usize,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Option<Pixels> {
+        let header = self.columns.get(column_index)?.name.clone();
+        // @NOTE: only rows in the window cache are measured; the rest stay in the Core, so
+        // the width can grow after a scroll loads longer values. Only the longest strings
+        // are shaped, to keep the double-click instant.
+        let candidates = longest_texts(self.cache.column_texts(column_index), MEASURED_CELLS);
+        let header_width = self.text_width(&header, window, cx);
+        let cell_widths = candidates
+            .into_iter()
+            .map(|text| self.text_width(text, window, cx));
+        Some(px(fit_content_width(header_width, cell_widths)))
     }
 
     fn visible_rows_changed(
