@@ -44,6 +44,20 @@ struct ConnectionEntry {
     waiting_children: Vec<PendingChildren>,
 }
 
+impl ConnectionEntry {
+    fn new(settings: ConnectionSettings, password_saved: bool) -> Self {
+        Self {
+            settings,
+            password_saved,
+            state: ConnectionState::Disconnected,
+            driver: None,
+            waiting_executes: Vec::new(),
+            joined_connects: Vec::new(),
+            waiting_children: Vec::new(),
+        }
+    }
+}
+
 struct PendingChildren {
     request: RequestId,
     node: MetadataNode,
@@ -164,18 +178,9 @@ impl Dispatcher {
         match loaded {
             Ok(stored) => {
                 for connection in stored {
-                    self.connections.insert(
-                        connection.id,
-                        ConnectionEntry {
-                            settings: connection.settings,
-                            password_saved: connection.password_saved,
-                            state: ConnectionState::Disconnected,
-                            driver: None,
-                            waiting_executes: Vec::new(),
-                            joined_connects: Vec::new(),
-                            waiting_children: Vec::new(),
-                        },
-                    );
+                    let entry =
+                        ConnectionEntry::new(connection.settings, connection.password_saved);
+                    self.connections.insert(connection.id, entry);
                 }
             }
             Err(error) => {
@@ -396,18 +401,8 @@ impl Dispatcher {
                 entry.password_saved = password_saved;
             }
             None => {
-                self.connections.insert(
-                    id,
-                    ConnectionEntry {
-                        settings,
-                        password_saved,
-                        state: ConnectionState::Disconnected,
-                        driver: None,
-                        waiting_executes: Vec::new(),
-                        joined_connects: Vec::new(),
-                        waiting_children: Vec::new(),
-                    },
-                );
+                self.connections
+                    .insert(id, ConnectionEntry::new(settings, password_saved));
             }
         }
         self.emit_connections_changed().await;
