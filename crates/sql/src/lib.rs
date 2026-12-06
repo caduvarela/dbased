@@ -6,6 +6,7 @@ mod params;
 mod scanner;
 mod split;
 mod token;
+mod trigger;
 
 pub use params::{Parameter, find_parameters};
 pub use scanner::{Scanner, tokenize};

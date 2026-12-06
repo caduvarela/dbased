@@ -139,3 +139,85 @@ fn there_is_no_delimiter_directive() {
         vec!["DELIMITER //\nselect 1", "select 2"]
     );
 }
+
+#[test]
+fn create_trigger_is_one_statement() {
+    let trigger = "CREATE TRIGGER t AFTER INSERT ON a BEGIN \
+                   UPDATE b SET n = CASE WHEN 1 THEN CASE new.x WHEN 2 THEN 3 END ELSE 4 END; \
+                   DELETE FROM c; END";
+    let source = format!("{trigger}; select 2");
+    assert_eq!(split(&source, Sqlite), vec![trigger, "select 2"]);
+}
+
+#[test]
+fn trigger_prefixes_and_comments_around_end() {
+    for prefix in [
+        "create trigger",
+        "CREATE TEMP TRIGGER",
+        "Create Temporary Trigger",
+        "CREATE TRIGGER IF NOT EXISTS",
+        "EXPLAIN CREATE TRIGGER",
+        "EXPLAIN QUERY PLAN CREATE TRIGGER",
+        "-- c\nCREATE /* c */ TRIGGER",
+    ] {
+        let source = format!("{prefix} t DELETE ON a BEGIN select 1; /* ; */ end -- ;\n; select 2");
+        assert_eq!(split(&source, Sqlite).len(), 2, "{prefix}");
+    }
+}
+
+#[test]
+fn begin_and_end_as_names_do_not_confuse_a_trigger() {
+    let trigger = "CREATE TRIGGER \"end\" AFTER UPDATE OF begin ON a WHEN new.end > 0 BEGIN \
+                   UPDATE b SET end = begin, begin = [end]; SELECT 'x; end;'; END";
+    let source = format!("{trigger};\nBEGIN; END;");
+    assert_eq!(split(&source, Sqlite), vec![trigger, "BEGIN", "END"]);
+}
+
+#[test]
+fn unfinished_trigger_keeps_everything_in_one_statement() {
+    for source in [
+        "CREATE TRIGGER t DELETE ON a BEGIN select 1; select 2;",
+        "CREATE TRIGGER t DELETE ON a BEGIN select CASE 1 WHEN 1 THEN 2 END; select 2",
+        "CREATE TRIGGER t DELETE ON a BEGIN select 1; END",
+    ] {
+        assert_eq!(split(source, Sqlite).len(), 1, "{source}");
+    }
+}
+
+#[test]
+fn bare_begin_is_a_transaction_start() {
+    assert_eq!(
+        split("BEGIN; select 1; COMMIT;", Sqlite),
+        vec!["BEGIN", "select 1", "COMMIT"]
+    );
+    assert_eq!(
+        split("begin immediate transaction; end transaction;", Sqlite).len(),
+        2
+    );
+}
+
+#[test]
+fn only_triggers_have_compound_bodies() {
+    assert_eq!(
+        split("CREATE TABLE trigger_log (a); select 1", Sqlite).len(),
+        2
+    );
+    assert_eq!(
+        split("CREATE VIEW v AS select 1; select 2", Sqlite).len(),
+        2
+    );
+    assert_eq!(split("DROP TRIGGER t; select 1", Sqlite).len(), 2);
+    assert_eq!(split("CREATE PROCEDURE p BEGIN; select 1", Sqlite).len(), 2);
+}
+
+#[test]
+fn statement_at_keeps_a_trigger_whole() {
+    let source = "select 0;\nCREATE TRIGGER t DELETE ON a BEGIN select 1; END;\nselect 2";
+    let statements = split_statements(source, Sqlite);
+    let cursor = source.find("select 1").unwrap_or(0);
+    let found = statement_at(&statements, cursor).map(|statement| statement.text(source));
+    assert_eq!(
+        found,
+        Some("CREATE TRIGGER t DELETE ON a BEGIN select 1; END")
+    );
+}
