@@ -114,6 +114,10 @@ impl ConnectionFlow {
         self.executes.insert(request, execute);
     }
 
+    pub fn execution(&self, request: RequestId) -> Option<&PendingExecute> {
+        self.executes.get(&request)
+    }
+
     /// Forgets an execution that ended; `Some` when it was tracked.
     pub fn take_execute(&mut self, request: RequestId) -> Option<PendingExecute> {
         self.executes.remove(&request)

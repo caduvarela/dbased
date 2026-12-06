@@ -1,6 +1,6 @@
 use dbased_commands::{ColumnMeta, ResultId, ResultOutcome, ResultStatus, TabId};
 
-use super::format::format_count;
+use super::{export::ResultOrigin, format::format_count};
 
 /// One result set as the UI tracks it. Rows are not here: the grid pulls them in windows.
 #[derive(Debug, Clone, PartialEq)]
@@ -9,6 +9,8 @@ pub struct ResultModel {
     pub tab: TabId,
     pub columns: Vec<ColumnMeta>,
     pub rows_buffered: u64,
+    /// Unknown only if the execution that produced it was not tracked.
+    pub origin: Option<ResultOrigin>,
     /// `None` while the statement is still running.
     pub outcome: Option<ResultOutcome>,
 }
@@ -20,6 +22,7 @@ impl ResultModel {
             tab,
             columns,
             rows_buffered: 0,
+            origin: None,
             outcome: None,
         }
     }
@@ -31,6 +34,18 @@ impl ResultModel {
     /// Statements without columns (DDL, errors, cancelled starts) show a message, not a grid.
     pub fn has_grid(&self) -> bool {
         !self.columns.is_empty()
+    }
+
+    /// The statement to run again, once a result with rows has ended without failing.
+    pub fn exportable_origin(&self) -> Option<&ResultOrigin> {
+        let ended_well = matches!(
+            self.status(),
+            Some(ResultStatus::Completed | ResultStatus::Truncated | ResultStatus::Cancelled)
+        );
+        if !ended_well || !self.has_grid() {
+            return None;
+        }
+        self.origin.as_ref()
     }
 
     /// Rows the grid may ask for.
@@ -85,7 +100,7 @@ fn failed_line(outcome: &ResultOutcome) -> String {
 
 #[cfg(test)]
 mod tests {
-    use dbased_commands::{DatabaseError, RequestId};
+    use dbased_commands::{ConnectionId, DatabaseError, RequestId};
 
     use super::*;
 
@@ -134,6 +149,26 @@ mod tests {
         result.outcome = Some(outcome(ResultStatus::Completed, 12));
         assert_eq!(result.row_count(), 12);
         assert_eq!(result.status_line(), "12 rows");
+    }
+
+    #[test]
+    fn only_an_ended_result_with_rows_can_be_exported() {
+        let origin = ResultOrigin {
+            connection: ConnectionId(1),
+            sql: "select 1".to_string(),
+        };
+        let mut result = model(1);
+        result.origin = Some(origin.clone());
+        assert_eq!(result.exportable_origin(), None);
+        result.outcome = Some(outcome(ResultStatus::Truncated, 1));
+        assert_eq!(result.exportable_origin(), Some(&origin));
+        result.outcome = Some(outcome(ResultStatus::Failed, 0));
+        assert_eq!(result.exportable_origin(), None);
+
+        let mut without_columns = model(0);
+        without_columns.origin = Some(origin);
+        without_columns.outcome = Some(outcome(ResultStatus::Completed, 0));
+        assert_eq!(without_columns.exportable_origin(), None);
     }
 
     #[test]

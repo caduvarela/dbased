@@ -6,6 +6,7 @@ mod command_palette;
 mod connection_dialog;
 mod editor_panel;
 mod explorer_panel;
+mod export_dialog;
 mod grid;
 mod password_dialog;
 mod registry;
@@ -17,6 +18,8 @@ mod workspace;
 mod connection_tests;
 #[cfg(test)]
 mod error_underline_tests;
+#[cfg(test)]
+mod export_tests;
 #[cfg(test)]
 mod palette_tests;
 #[cfg(test)]

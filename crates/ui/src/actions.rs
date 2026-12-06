@@ -9,6 +9,7 @@ actions!(
         RunCurrent,
         RunAll,
         CancelExecution,
+        ExportCsv,
         NewTab,
         CloseActiveTab,
         NewConnection,
