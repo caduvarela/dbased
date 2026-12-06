@@ -170,6 +170,11 @@ impl TestDatabase {
         connect_admin(&self.server, self.has_tls, None).await
     }
 
+    /// A plain connection to this test's database, for changes made behind the Core's back.
+    pub async fn connection(&self) -> MySqlConnection {
+        connect_admin(&self.server, self.has_tls, Some(&self.name)).await
+    }
+
     /// Runs setup statements inside this test's database.
     pub async fn setup(&self, statements: &[&str]) {
         let mut admin = connect_admin(&self.server, self.has_tls, Some(&self.name)).await;

@@ -141,6 +141,20 @@ impl TestDatabase {
     pub async fn admin(&self) -> PgConnection {
         connect_admin(&self.server).await
     }
+
+    /// A plain connection to this test's database, for changes made behind the Core's back.
+    pub async fn connection(&self) -> PgConnection {
+        let options = sqlx::postgres::PgConnectOptions::new_without_pgpass()
+            .host("127.0.0.1")
+            .port(self.server.port)
+            .username("postgres")
+            .password(PASSWORD)
+            .database(&self.name)
+            .ssl_mode(sqlx::postgres::PgSslMode::Disable);
+        PgConnection::connect_with(&options)
+            .await
+            .expect("connect to the test database")
+    }
 }
 
 async fn connect_admin(server: &Server) -> PgConnection {

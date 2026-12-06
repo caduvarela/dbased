@@ -48,6 +48,10 @@ impl SessionSettings {
         }
     }
 
+    pub(super) fn limits(&self) -> SessionLimits {
+        self.limits
+    }
+
     pub(super) fn from_config(config: &SqliteConfig) -> Self {
         Self {
             limits: config.limits,
