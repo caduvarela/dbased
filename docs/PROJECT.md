@@ -122,6 +122,13 @@ reasoning kept, rather than deleted.
   - SQLite driver tests need no Docker and run in the default suite (12.12).
   - Recorded in 11.2: the implementation deviations found by the execution
     review.
+- **2026-12 — Simple row editing.** New Part 13 **(new 2026-12)** turns 2.6
+  into a mechanism: browse tabs opened from the explorer, row identity per
+  driver (SQLite `rowid` with a full-row match), text editing converted by
+  the server, staging in the UI, one previewable transaction per apply with
+  an exactly-one-row check per statement, a reload after commit, the
+  contract additions and a seven-step plan. Three product calls are listed
+  as OPEN-14 to OPEN-16.
 
 ---
 
@@ -137,7 +144,7 @@ reasoning kept, rather than deleted.
 | **SQL handling** | In-house tokenizer (split, parameters, cursor) + `sqlparser` (AST, DDL classification) |
 | **Config storage** | TOML (human-facing) + SQLite via sqlx (history) + OS keychain via `keyring-core` stores (credentials) |
 | **Result loading** | Ad-hoc queries: bounded buffer in Core. Table browse: keyset pagination, continuous scroll. |
-| **Editing** | Table-browse only. Tiered key resolution (PK/unique → read-only → explicit all-columns opt-in). |
+| **Editing** | Table-browse only. Tiered key resolution (PK/unique → read-only → explicit all-columns opt-in). Staged in the UI, applied in one transaction (Part 13). |
 | **Docking / Grid / Editor** | gpui-component's Dock / virtualized Table / native code editor (multi-cursor exists upstream; Ctrl+D family built in-house, upstream-first) |
 | **Status** | See Part B, Open Decisions, and Part 10 (week-one spike). |
 
@@ -162,7 +169,8 @@ Part 0, UI Platform · Part 1, Foundations · Part 2, The Data Path · Part 3,
 Jobs, Cancellation, Errors · Part 4, Metadata and Explorer · Part 5,
 Persistence and Security · Part 6, Frontend (GPUI) · Part 7, Testing ·
 Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
-Service Layer · Part 12, SQLite Driver · Open Decisions ·
+Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
+Open Decisions ·
 Part 8, Constitution and Philosophy Alignment
 
 ---
@@ -1692,6 +1700,9 @@ data. Acceptable; display formatting is a UI concern anyway.
 
 ### 2.6 Editing
 
+*(2026-12.)* The mechanism (browse entry, identity per driver, value
+binding, staging, preview, apply and the contract) is specified in Part 13.
+
 **Decision.** In the MVP, **only table-browse results are editable.** Ad-hoc
 query results are read-only. Editing resolves the row identity through a
 **three-tier key strategy**, following DBeaver's model:
@@ -2881,7 +2892,7 @@ only: connection CRUD, test, connect, disconnect; one session per tab;
 run-current, run-selection and run-all (9.2); streamed results paged from the
 Core buffer (2.3); cancel; lazy schema browse (4.1); the error shape (3.4).
 Not in this slice: metadata cache and DDL invalidation (4.2), table browse
-and editing (2.4, 2.6), export (3.3), parameters (9.3), session idle timeout
+and editing (2.4, 2.6, Part 13), export (3.3), parameters (9.3), session idle timeout
 (2.2), history, workspace and layout persistence (5.2). Each lands later as
 new variants and handlers, without reshaping what is below.
 
@@ -3836,6 +3847,545 @@ each with its acceptance tests:
 
 ---
 
+## Part 13 — Simple row editing (MVP) *(new 2026-12)*
+
+The MVP item "Simple row editing", built on 2.4 (table browse) and 2.6
+(three-tier row identity). 2.6 stays the policy; this part is the
+mechanism: how a table is opened for browsing, how each driver identifies
+a row, which values can be edited, how changes are staged, previewed and
+applied, and what crosses the `commands` contract.
+
+**In scope.** Opening a table or view from the explorer in a browse tab;
+continuous scroll over it; editing cells, inserting rows and deleting rows
+of **one table**; a preview of the generated SQL; applying all staged
+changes in one transaction with affected-row checks.
+
+**Out of scope (Later).** Editing ad-hoc results (2.6); sorting and filtering
+a browse (2.4 point 2 already fixes the tiebreaker for when they land);
+editing views, virtual tables and binary values; a persisted virtual key
+(2.6); multi-row paste; a record (form) view; undo beyond reverting staged
+changes; cancelling a running apply; restoring browse tabs on restart.
+
+Everything not named here carries over: pool for stateless work (2.2), the
+caps of 2.3, the `Value` model (2.5), the error shape (3.4), one terminal
+event per request (11.1), the dispatcher that never awaits database I/O
+(11.2), and the SQLite rules of Part 12.
+
+### 13.1 Browse mode: entry and loading
+
+**Decision.**
+
+- **Entry.** Double-click or `Enter` on a table or view in the explorer, or
+  the palette command "Open Table…" on the selected node, opens a **browse
+  tab** in the center dock, titled `schema.table`. A browse tab is not an
+  editor tab: it has no session (2.2) and runs nothing typed by the user.
+  Opening a table that already has a browse tab on that connection focuses
+  it. Browse tabs are not persisted in the workspace in the MVP.
+- **Shape first.** The Core describes the table (columns in table order,
+  declared types, nullability, defaults, generated and identity columns, the
+  row identity of 13.2) on the pool, then loads the first portion.
+- **Loading.** Keyset pagination on the row identity, as 2.4 decides:
+  `ORDER BY` the key columns, `WHERE (k1, k2, …) > (…)` from the last loaded
+  row, `LIMIT portion + 1` (the extra row only tells whether more exist).
+  Portion size is the shared 200-row setting. Tables and views with no row
+  identity page with `LIMIT` / `OFFSET` (Postgres tables order by `ctid`,
+  2.4 point 3); rows may repeat or be skipped there if the table changes
+  between portions, which the UI does not hide.
+- **Buffer.** Loaded rows live in the Core's result store (11.2) under a
+  `ResultId`, so the grid pages them with `FetchRows` exactly like a query
+  result (6.3). Loading more is an explicit `BrowseMore` command the grid
+  sends when the visible range nears the end of the loaded rows; nothing
+  loads on its own. The 2.3 caps apply to the accumulated rows; reaching
+  one ends the browse with "cap reached" (refine or export instead).
+- **Values: one rendering for ad-hoc and browse.** Browse statements carry
+  bound values, so on Postgres and MySQL they run on the extended / binary
+  protocol, whose decoding differs from the text protocol of ad-hoc SQL
+  (2.5). To keep one value pipeline, the browse `SELECT` casts every
+  non-binary column to its text rendering (`CAST(c AS text)` on Postgres,
+  `CAST(c AS CHAR)` on MySQL; binary columns stay raw), and the driver
+  decodes it with the same text decoder as ad-hoc results, keyed by the
+  column's catalog type instead of the result's type (domains resolved to
+  their base type). SQLite needs no cast: storage classes decode as in
+  12.7. The rule this must satisfy, tested on the 2.5 type matrix: **a cell
+  shows the same `Value` in a browse as in `SELECT * FROM t`.** The cast
+  form is pinned by that test, not by this text.
+- **One request at a time per browse.** `BrowseMore`, `PreviewChanges` and
+  `ApplyChanges` on a browse with a request in flight fail with
+  `BrowseBusy`; the UI disables those actions meanwhile. This keeps a
+  reload after apply from racing an append.
+- **Connection state.** A browse needs its connection open; there is no
+  auto-connect (the explorer that opened it was connected). After a
+  disconnect, loaded rows stay readable and staged changes stay in the UI;
+  `BrowseMore` and `ApplyChanges` fail with the `Connection` error of
+  `LoadChildren` ("the connection is not open") and the UI offers Connect.
+  `Disconnect` waits for a running apply to finish (bounded by the lock
+  timeout of 13.6) before closing the pool; it never interrupts one.
+  `DeleteConnection` closes the connection's browses (`BrowseClosed`).
+
+**Why.** A browse is stateless work, so it belongs on the pool (2.2) and
+needs no session. Reusing the result store and `FetchRows` gives the grid
+one data path for both modes. Explicit "load more" keeps work visible (No
+Magic). Serves Performance and UX.
+
+**Trade-off.** Casting to text in the browse `SELECT` costs server CPU per
+cell and hides the result's own type names, which the catalog replaces.
+Keyless tables page with `OFFSET`, slower on deep scroll (2.4).
+
+### 13.2 Row identity per driver
+
+**Decision.** `describe_table` returns one row identity per table, chosen in
+this order. It is tier 1 of 2.6 when found, tier 2 (read-only until the
+all-columns opt-in) when not.
+
+| | Postgres | MySQL | SQLite |
+|---|---|---|---|
+| 1 | primary key | primary key | primary key (always present in `WITHOUT ROWID` tables) |
+| 2 | unique index: not partial, no expressions, every column `NOT NULL`, valid and ready; fewest columns, then name | unique index: no functional key parts, every column `NOT NULL`; fewest columns, then name | unique index: not partial, no expressions, every column `NOT NULL`; fewest columns, then name |
+| 3 | none (tier 2) | none (tier 2) | `rowid`, for rowid tables (OPEN-13 recommendation) |
+| never | views, foreign tables | views | views, virtual tables |
+
+Rules:
+
+- **Nullable unique indexes are not identities**: several rows may hold
+  `NULL` there, so a match could not be exact.
+- **SQLite `rowid`** is selected as a hidden column (whichever of `rowid`,
+  `_rowid_`, `oid` is not shadowed by a real column; if all three are, the
+  table has no identity). Because `VACUUM` may renumber rowids of a table
+  without an `INTEGER PRIMARY KEY`, a `rowid` identity is **always combined
+  with a full-row match** (13.5): an edit can never land on a renumbered
+  row, it fails as a conflict instead. If OPEN-13 is decided against the
+  recommendation, such tables fall to tier 2 and the table above loses
+  row 3.
+- **Postgres `ctid`** orders keyless pages (13.1) but is never an identity:
+  it changes on every update.
+- **Read-only browses**, whatever the identity: views (MVP), virtual and
+  foreign tables, and SQLite connections opened read-only (12.2). The
+  reason travels in the contract so the UI can say it.
+- **Tier 3, all-columns key (2.6).** Offered only when the identity is
+  none and the browse is not read-only otherwise. The user turns it on per
+  browse tab after a warning; it is not persisted and resets when the tab
+  closes. Every `UPDATE` and `DELETE` then matches every column's loaded
+  value (13.5), and the 13.6 count check rolls back anything but one row.
+
+**Why.** Each rule keeps the `WHERE` of an edit pointing at exactly one row
+the user saw. Serves data safety and No Magic.
+
+**Trade-off.** Tables whose only unique index allows `NULL` stay read-only
+by default, as 2.6 intends. The full-row match on SQLite rowid tables makes
+those edits fail when another program changed any column of that row since
+it was loaded, which is the safe direction.
+
+### 13.3 Editable values
+
+**Decision.** The user edits **text**; the server, not DBased, converts it
+to the column's type, with the same rules as a typed SQL literal. The Core
+never parses dates, numbers or JSON.
+
+- **Edit actions per cell:** type a value, **Set NULL** (distinct from the
+  empty string), and, in a new row only, **Default** (the column is left
+  out of the `INSERT`). A new row starts with every cell at Default.
+- **Initial text** is the cell's full value, not its grid display (the grid
+  cache holds truncated, single-line text, 6.3): starting an edit fetches
+  that row with a one-row `FetchRows`. The editor preserves line breaks.
+- **Read-only columns** (the cell cannot be edited, the column is left out
+  of inserts): generated columns (Postgres `GENERATED ALWAYS AS … STORED`,
+  MySQL `VIRTUAL` / `STORED GENERATED`, SQLite hidden columns 2 and 3 of
+  `table_xinfo`), Postgres `GENERATED ALWAYS AS IDENTITY`, **binary
+  columns** (Postgres `bytea`, MySQL `BINARY`, `VARBINARY`, `BLOB` family,
+  `BIT`) and MySQL spatial types. On SQLite, where types are per cell, a
+  cell holding a `BLOB` is read-only (its row can still be deleted).
+  Binary editing is OPEN-16. Binary columns still serve as key columns
+  (a `BINARY(16)` UUID key works).
+- **Everything else is editable as text,** including types the `Value`
+  model leaves as `Unknown` (arrays, intervals, ranges, enums, MySQL
+  `BIGINT UNSIGNED` beyond `i64`), because the server parses the text.
+- **Binding per driver** (values are always bound, never interpolated,
+  1.2 rule 1):
+
+| | Postgres | MySQL | SQLite |
+|---|---|---|---|
+| assigned value (`SET`, `VALUES`) | text, `CAST($n AS t)` | text, no cast: the column's own assignment conversion applies | typed text that is a canonical integer or real binds as `INTEGER` / `REAL`, anything else as `TEXT`; column affinity then applies as for a literal |
+| key match | `k = CAST($n AS t)` | `k = CAST(? AS ct)`; binary keys bind bytes | `k IS ?` with the loaded storage class |
+| value match (13.5) | `CAST(c AS text) IS NOT DISTINCT FROM CAST(CAST($n AS t) AS text)` | `CAST(c AS CHAR) COLLATE utf8mb4_bin <=> CAST(CAST(? AS ct) AS CHAR)`; binary columns `c <=> ?` with bytes | `c IS ?` with the loaded storage class |
+
+  `t` is the Postgres type **without its modifier**
+  (`format_type(atttypid, NULL)`), so the column's own assignment rules
+  still apply: a too-long `varchar(10)` value fails instead of being cut by
+  the cast. `ct` is the MySQL `CAST` target derived from the column type
+  (`SIGNED` / `UNSIGNED` for integers, `DECIMAL(p,s)`, `DATETIME(n)`,
+  `DATE`, `TIME(n)`, `DOUBLE`, `FLOAT`, `JSON`; string types are compared
+  without a cast, under their own collation). MySQL compares a string with
+  a number as `DOUBLE`, which is wrong above 2^53, hence the cast; it is
+  not applied to assignments because a `DECIMAL(p,s)` cast clips with only
+  a warning. The value match compares **renderings**, normalized through
+  the type, so it works for types without an equality operator (Postgres
+  `json`, `point`) and for floats rendered differently by Rust and the
+  server. The connection charset is utf8mb4 (sqlx's default). Each form
+  is pinned by the type-matrix integration tests of 13.11.
+
+**Why.** The text the server renders is the text it parses back, so typing
+over it is lossless without DBased knowing every type, and errors come from
+the server with its own message. Serves Simplicity and No Magic.
+
+**Trade-off.** No date pickers or typed widgets in the MVP. The SQLite
+numeric rule means the text `007` stays text but `7` becomes an integer, as
+an SQL literal would. A text-rendering comparison cannot use an index; it
+only ever runs next to an indexed key match, or on keyless tables, which
+are small by assumption (2.4).
+
+### 13.4 Staged changes
+
+**Decision.** Edits are **staged in the UI** and sent as one change set;
+nothing is written until Apply.
+
+- The browse's UI state holds, per tab: edited cells per loaded row (row
+  index into the browse buffer, column index, `EditValue`), rows marked for
+  deletion, and new rows in creation order. Row indexes are stable while
+  changes are staged: only `BrowseMore` changes the buffer, and it only
+  appends.
+- **Collapsing:** editing a cell back to its loaded value removes that edit;
+  deleting an edited row drops its edits; deleting a new row removes it;
+  editing a new row changes its insert. So a row appears at most once in a
+  change set.
+- **Display:** edited cells are highlighted, deleted rows are struck
+  through, new rows are pinned **above** the loaded rows (appends from
+  `BrowseMore` never move them), and the tab title and status bar show a
+  count of pending changes.
+- **Revert row** and **Discard all** undo staging. Closing a browse tab
+  with staged changes asks Apply / Discard / Cancel; so does quitting the
+  app.
+- The Core is stateless about staging: preview and apply both receive the
+  full change set, and the Core reads the loaded (original) values from its
+  own buffer, never from the UI.
+
+**Why.** Staging is a UI concern (6.2); SQL generation needs driver
+knowledge and the original values, both in the Core (Part A, Core
+Independence). Sending the whole set twice keeps the Core free of
+per-tab editing state and makes preview and apply the same function of
+the same input.
+
+**Trade-off.** A large change set crosses the channel twice (preview and
+apply). It is in-process and small next to a result window.
+
+### 13.5 Generated SQL and preview
+
+**Decision.** One statement per change, built by the Core from its
+identifiers (`quote_identifier`) and placeholders; never `UserSql`.
+
+- `UPDATE t SET c = <assigned>, … WHERE <identity match> [AND <value
+  match of each edited column>]`
+- `DELETE FROM t WHERE <identity match>`
+- `INSERT INTO t (c, …) VALUES (<assigned>, …)`; a row left entirely at
+  Default is `INSERT INTO t DEFAULT VALUES` (Postgres, SQLite) or
+  `INSERT INTO t () VALUES ()` (MySQL).
+
+The identity match is the key match on the key columns (13.2). With a
+SQLite `rowid` identity or the all-columns opt-in it is the value match of
+**every** column (plus `rowid` for SQLite). The extra value match of the
+edited columns on `UPDATE` is the conflict check of 13.6 (OPEN-15).
+
+**Execution order** is deletes, then updates, then inserts, each group in
+change-set order, so "delete the row with key 5, insert a new row with key
+5" works. Change indexes in events refer to positions in the change set as
+sent.
+
+**Preview** (`PreviewChanges`) returns the same statements with values
+rendered as literals, wrapped in `BEGIN;` … `COMMIT;`, with a `-- expects
+1 row` comment on each statement. Preview and apply share one builder: it
+produces a template plus values, and preview renders the values while
+apply binds them, so they cannot drift. The preview is valid SQL under
+default server settings, for reading and copying; what runs is the bound
+form. The browse tab shows it in a read-only editor with a **Copy** action
+and an **Apply** button.
+
+**Why.** 2.6 promises previewable SQL; literals read better than `$1`
+lists, and a single builder keeps that promise honest. Serves No Magic and
+Hidden Power.
+
+**Trade-off.** Two renderings (literal and bound) of one template; the
+builder's snapshot tests cover both.
+
+### 13.6 Apply: transaction, verification and conflicts
+
+**Decision.** `ApplyChanges` runs the whole change set as **one
+transaction** on one pool connection, all or nothing:
+
+1. **Validate** the change set against the browse (13.7): read-only browse,
+   key mode not allowed, row index not loaded, column not editable,
+   `Default` outside an insert, a row named twice, an empty set. Any
+   violation fails the request with `InvalidChange` before any SQL runs
+   (these are UI bugs, not user errors).
+2. **Begin.** Postgres: `BEGIN`, then `SET LOCAL lock_timeout = '5s'`.
+   MySQL: `SET SESSION innodb_lock_wait_timeout = 5` and `SET SESSION
+   sql_mode` with `STRICT_ALL_TABLES` added, then `BEGIN`; because this
+   changes session state, the connection is **detached from the pool and
+   closed** afterwards (3.2 item 4: pool connections never carry state).
+   SQLite: `BEGIN IMMEDIATE` (takes the write lock up front, so a busy
+   database fails at once with the 12.6 hint instead of after some
+   statements); the busy timeout (5 s) bounds the wait.
+3. **Run each statement and check `rows_affected` is exactly 1.** All three
+   drivers report matched rows: Postgres and SQLite count rows matched by
+   the `WHERE`, and sqlx's MySQL client sets `CLIENT_FOUND_ROWS`
+   (checked in sqlx-mysql 0.9.0), so an `UPDATE` that sets a value to
+   itself still counts 1. The first statement that errors or counts
+   anything else stops the apply.
+4. **Commit,** or `ROLLBACK` on any stop. A failed `ROLLBACK` or an I/O
+   error closes the connection instead of returning it. A `COMMIT` that
+   fails (for example a deferred constraint) is reported against no
+   single change.
+5. **Reload.** After a commit, the Core reloads the browse from its first
+   portion up to the number of rows that were loaded (capped as in 13.1),
+   replacing the buffer under the same `ResultId`, then sends the terminal
+   event. The UI drops its window cache and refetches the visible range.
+
+Outcomes, all reported in the terminal `ChangesApplied`:
+
+- **Applied:** counts of updated, inserted and deleted rows. If the reload
+  fails, the outcome still says Applied (the data is committed) and carries
+  the reload error; the tab offers Refresh.
+- **Conflict, 0 rows:** "the row was deleted or changed since it was
+  loaded" (a trigger that skips the row looks the same, and the message
+  says so). The staged changes stay, the conflicting row is marked, and
+  the user can revert that row and apply the rest, or Refresh, which asks
+  to discard every staged change first (row indexes do not survive a
+  reload).
+- **Conflict, more than 1 row:** only possible with the all-columns key or
+  a full-row match: "N rows match; this row cannot be told apart from
+  others". Rolled back.
+- **Database error:** the server's error (constraint, type, permission,
+  lock timeout with a hint naming open transactions in editor tabs),
+  attached to its change and cell when the column is known.
+
+Nothing is cancellable in the MVP: each statement waits at most the lock
+timeout, and a set of edits a person made by hand is small.
+
+**Why.** All or nothing means the table never holds half of what the user
+meant, and the exact-one check turns every surprise (deleted row, changed
+value, duplicate rows) into a visible rollback instead of a silent wrong
+write; 2.6 asks this for tier 3, and here it applies to every statement.
+Reloading instead of patching the buffer shows server-side effects
+(defaults, triggers, sequences, generated columns, normalized values) and
+puts inserted rows in their key order, with no per-driver read-back
+(`RETURNING` would come back in binary format on Postgres, and MySQL has
+none). Serves data safety, No Magic and Simplicity.
+
+**Trade-off.** A reload re-reads every loaded row; on a browse scrolled
+deep this costs a few round trips and moves rows by the number inserted.
+Edits are committed on a pool connection, independent of any transaction
+open in an editor tab, and wait for (or time out on) its locks. The 5 s
+lock timeout is fixed in the MVP.
+
+### 13.7 Contract additions (`commands`)
+
+```rust
+pub struct BrowseId(pub u64);                   // allocated by the UI, process lifetime
+
+pub struct TableName { pub schema: String, pub name: String }
+
+pub struct BrowseInfo {
+    pub result: ResultId,                       // rows are read with FetchRows
+    pub columns: Vec<BrowseColumn>,             // table order
+    pub identity: RowIdentity,
+    pub read_only: Option<BrowseReadOnly>,      // None: editable (tier 1) or tier 2 when identity is None
+}
+pub struct BrowseColumn {
+    pub meta: ColumnMeta,                       // name, declared type, nullable
+    pub has_default: bool,
+    pub read_only: Option<ColumnReadOnly>,
+}
+pub enum RowIdentity {
+    PrimaryKey { columns: Vec<u32> },
+    UniqueIndex { name: String, columns: Vec<u32> },
+    RowId,                                      // SQLite, 13.2
+    None,                                       // tier 2; AllColumns may be chosen
+}
+pub enum BrowseReadOnly { View, VirtualTable, ForeignTable, ReadOnlyConnection }
+pub enum ColumnReadOnly { Generated, IdentityAlways, Binary, Unsupported }
+
+pub struct LoadedRows { pub count: u64, pub end: BrowseEnd }
+pub enum BrowseEnd { MoreAvailable, EndOfTable, CapReached }
+
+pub enum KeyMode { Identity, AllColumns }
+pub struct ChangeSet { pub key: KeyMode, pub changes: Vec<RowChange> }
+pub enum RowChange {
+    Update { row: u64, cells: Vec<CellEdit> },  // row: index in the browse buffer
+    Insert { cells: Vec<CellEdit> },            // columns not named take their default
+    Delete { row: u64 },
+}
+pub struct CellEdit { pub column: u32, pub value: EditValue }
+pub enum EditValue { Text(String), Null, Default }
+
+pub struct ChangeCounts { pub updated: u64, pub inserted: u64, pub deleted: u64 }
+pub enum ApplyOutcome {
+    Applied { counts: ChangeCounts, rows: Option<LoadedRows>, reload_error: Option<ErrorInfo> },
+    RolledBack { change: Option<u32>, reason: ChangeRejection },   // None: the COMMIT failed
+}
+pub enum ChangeRejection { Conflict { matched: u64 }, Database(DatabaseError) }
+```
+
+Commands:
+
+```rust
+OpenBrowse     { request: RequestId, browse: BrowseId, connection: ConnectionId, table: TableName },
+BrowseMore     { request: RequestId, browse: BrowseId },
+CloseBrowse    { browse: BrowseId },                    // frees the buffer; no reply needed
+PreviewChanges { request: RequestId, browse: BrowseId, changes: ChangeSet },
+ApplyChanges   { request: RequestId, browse: BrowseId, changes: ChangeSet },
+```
+
+Events (each the terminal event of its request, or `RequestFailed`):
+
+```rust
+BrowseOpened   { request: RequestId, browse: BrowseId, info: BrowseInfo, rows: LoadedRows },
+BrowseRows     { request: RequestId, browse: BrowseId, rows: LoadedRows },   // BrowseMore
+ChangesPreview { request: RequestId, browse: BrowseId, sql: String },
+ChangesApplied { request: RequestId, browse: BrowseId, outcome: ApplyOutcome },
+BrowseClosed   { browse: BrowseId },                    // DeleteConnection closed it
+```
+
+`ErrorKind` and `CoreError` gain `UnknownBrowse`, `BrowseBusy` and
+`InvalidChange`. A conflict or a database error during apply is **not** a
+`RequestFailed`: the request did what it was asked (try, and roll back
+when unsafe), and `ChangesApplied` carries the change index the UI needs.
+`RequestFailed` is for everything before the transaction starts: unknown
+browse, busy, invalid change set, connection not open, connect or
+describe errors. `OpenBrowse` reusing a live `BrowseId` replaces it
+(Refresh); `CloseBrowse` for an unknown id is a no-op. Derives follow
+11.1 (`Debug`, `Clone`, `PartialEq` on events and DTOs).
+
+**Why.** Same id discipline as 11.1 (UI-allocated, no round trip), and one
+terminal event per request keeps spinners honest. Reusing `ResultId` and
+`FetchRows` avoids a second paging path. Serves Maintainability.
+
+**Trade-off.** Seventeen new types in the contract. All are plain data.
+
+### 13.8 Core responsibilities
+
+- **Dispatcher** keeps `browses: HashMap<BrowseId, BrowseEntry>` with the
+  connection, `TableName`, the described table, the `ResultId`, the paging
+  cursor (last key values, or an offset), the SQLite hidden `rowid` per
+  loaded row, and a busy flag. Each request is a spawned task holding an
+  `Arc<dyn Driver>` (11.2); its completion clears the busy flag. Disconnect
+  waits for running applies like it waits for exports.
+- **Driver trait** gains, per driver:
+  - `describe_table(&TableRef) -> TableShape` (13.2, 13.3 column facts);
+  - `fetch_browse_page(&TableShape, &PageCursor, limit) -> Vec<BrowseRow>`;
+  - `apply_edits(&EditPlan) -> ApplyReport` (13.6 steps 2 to 4; the only
+    method that writes);
+  - an `EditDialect` (pure, no I/O): placeholders, the assigned / key /
+    value match forms of 13.3, the default-values insert, and literal
+    rendering for preview.
+- **Pure modules in `core`** (no driver, no I/O, unit-tested): change-set
+  validation, ordering, and the generic statement builder that turns a
+  `ChangeSet` plus the loaded rows into an `EditPlan` (statements, binds,
+  expected count 1) through an `EditDialect`. One builder, three dialects:
+  composition rather than three copies of `UPDATE` assembly.
+- **Never `UserSql`.** Every browse and edit statement is DBased's own SQL
+  (1.2 rule 1). Fixed statements (`BEGIN`, `SET LOCAL …`) are
+  `&'static str`; statements with identifiers are assembled with sqlx's
+  `QueryBuilder` (`push` for fixed text and quoted identifiers,
+  `push_bind` for every value), which wraps its own text for sqlx
+  (checked in sqlx-core 0.9.0). DBased code therefore still applies
+  `AssertSqlSafe` only to `UserSql`, and no value is ever interpolated.
+
+### 13.9 UI responsibilities
+
+- **Explorer:** the open gesture and palette command of 13.1; a key icon on
+  key columns in the column list is Later.
+- **Browse panel** (center dock): toolbar with Refresh, Add Row, Delete
+  Row, Set NULL, Preview, Apply, Discard; a banner when read-only, naming
+  the reason, and for tier 2 the **Edit using all columns as key…** action
+  (a confirmation that states it may match several rows and that such
+  edits are rolled back); key column headers marked; the pending-change
+  count; conflict and error markers on the affected row and cell.
+- **Grid:** the same virtualized `Table` and window cache as results
+  (6.3), with new rows pinned on top and the staged overlay applied at
+  render time (still O(1) per cell: one map lookup). The cell editor is our
+  element, rendered by `render_td` for the active cell. Whether the pinned
+  Table offers cell-level focus is verified in step 5; if not, the panel
+  tracks the active cell itself.
+- **Keyboard:** `Enter` / `F2` or typing starts an edit, `Escape` cancels
+  it, `Enter` / `Tab` commits it to the staging; Apply is `Ctrl+S` in the
+  browse context; every action is in the registry and the palette (9.4).
+- **State** (`ui::state`): `BrowseState` per tab with the info, loaded-row
+  count and staging of 13.4, pure and tested without GPUI; it produces the
+  `ChangeSet` in canonical order.
+
+### 13.10 FakeCore and tests
+
+- **FakeCore** browses its catalog with fixed shapes: `public.users`
+  (primary key `id`), `public.orders` (unique index, no primary key),
+  `sales.invoices` (no identity, tier 2), `public.active_users` (view,
+  read-only). Rows are computed from the row index as for `select <n>`;
+  applied changes go to an overlay (edited cells, deleted indexes,
+  appended inserts) that the reload reads, so the UI sees its edits
+  persist. Scripted text values drive outcomes: a cell set to `conflict`
+  rejects with `Conflict { matched: 0 }`, `duplicate` with `matched: 2`,
+  `fail` with a `DatabaseError`. Preview returns a deterministic text.
+- **Contract test** (11.4) gains browse scenarios: open, more, preview,
+  apply success, apply conflict, busy, invalid change set.
+
+### 13.11 Implementation plan
+
+Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
+(its driver); each step below says which. One pull request per step.
+
+1. **Contract and FakeCore.** The 13.7 types, commands, events and error
+   kinds; FakeCore browse and apply. *Tests:* table-driven FakeCore
+   sequences (one terminal event each; `BrowseBusy` while a `BrowseMore`
+   is in flight; invalid change sets rejected; conflict and duplicate
+   scripts; reload reflects applied edits); `Debug` and derives compile.
+2. **Describe and browse (Postgres, MySQL).** `describe_table`,
+   `fetch_browse_page`, the dispatcher's browse entries, `OpenBrowse`,
+   `BrowseMore`, `CloseBrowse`, caps. *Tests (integration):* identity choice
+   for primary key, composite key, unique index with and without nullable
+   columns, partial and expression indexes ignored; keyset over a composite
+   key returns every row once in order across portions; keyless table pages
+   with `OFFSET`; view is read-only; generated and identity-always columns
+   flagged; **browse values equal ad-hoc values over the 2.5 type matrix**;
+   `BIGINT` keys above 2^53 page correctly on MySQL.
+3. **Builder and preview.** Validation, ordering, the generic builder, the
+   Postgres and MySQL `EditDialect`s, `PreviewChanges`. *Tests (unit,
+   `insta` snapshots):* update, insert, default-values insert and delete
+   per dialect, quoting of odd identifiers, literal escaping (quotes,
+   backslashes, line breaks), the all-columns form, execution order, every
+   `InvalidChange` case.
+4. **Apply (Postgres, MySQL).** `apply_edits`, `ApplyChanges`, reload.
+   *Tests (integration):* update, insert and delete round trip; a row
+   deleted by another connection gives `Conflict { matched: 0 }` and leaves
+   the other changes unapplied; an edited column changed by another
+   connection gives a conflict; all-columns key on two identical rows
+   gives `matched: 2` and rolls back; a constraint violation reports its
+   change; a row locked by another transaction fails after the lock
+   timeout with the hint; MySQL strict mode rejects an out-of-range value
+   instead of clipping it, and the apply connection is not returned to
+   the pool; setting a value to itself counts 1 on MySQL; a too-long
+   `varchar(10)` value fails on Postgres; type matrix: editing each
+   editable type to its own text leaves the stored value unchanged.
+5. **UI, read-only browse.** Explorer entry, browse panel, grid, load more,
+   read-only banners, Refresh, against FakeCore. Can start after step 1.
+   *Tests (`#[gpui::test]`):* double-click on a table opens one browse tab,
+   a second double-click focuses it; scrolling to the end sends one
+   `BrowseMore`; the view shows its read-only reason.
+6. **UI, editing.** Cell editor, Set NULL, Default, add and delete rows,
+   staging and collapsing, preview dialog, apply, conflict and error
+   markers, the all-columns opt-in, the close guard. *Tests:* pure
+   `BrowseState` tests for every collapsing rule and the canonical change
+   set; `#[gpui::test]`: typing in a cell and pressing `Enter` stages it,
+   `Escape` does not; `Ctrl+S` sends `ApplyChanges`; a `conflict` result
+   marks the row and keeps the staging; closing with pending changes asks.
+7. **SQLite** (after 12.13 step 3). `describe_table` with the `rowid` rule,
+   paging, its `EditDialect` and `apply_edits` with `BEGIN IMMEDIATE`.
+   *Tests (no Docker):* `rowid` identity on a table without a key, shadowed
+   `rowid` names fall to tier 2; `WITHOUT ROWID` uses its key; a row whose
+   rowid was reused after `VACUUM` is rejected by the full-row match; the
+   numeric binding rule in a column without affinity and in a `STRICT`
+   table; a `BLOB` cell is read-only; a read-only connection gives a
+   read-only browse; `SQLITE_BUSY` from `BEGIN IMMEDIATE` while another
+   connection writes.
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -3942,6 +4492,24 @@ fallback paths (a wrapped or custom editor element) remain available.
     such tables, so they are editable like in other SQLite tools; `WITHOUT
     ROWID` tables always have a primary key anyway. The alternative keeps
     them read-only by default as in 2.6.
+    *(2026-12.)* Part 13 is written with this recommendation (13.2); the
+    alternative only removes the `rowid` row of its identity table.
+- **Simple row editing (Part 13), product calls** *(new 2026-12)*:
+  - **OPEN-14, confirming an apply.** Should Apply (`Ctrl+S`) write at
+    once, or always show the preview and ask first? *Recommendation:*
+    write at once, like DBeaver's Save; the preview is one action away,
+    every apply is one transaction that rolls back on any surprise, and
+    the risky mode (all-columns key) already asks when it is turned on.
+  - **OPEN-15, what counts as a conflict.** Key match only (last writer
+    wins, as in DBeaver), or key match plus the loaded value of each
+    edited column, so a concurrent change to the same cell is caught?
+    *Recommendation:* key plus edited columns (13.5): it prevents silent
+    lost updates at the cost of a rare false conflict, which is safe (the
+    apply rolls back and says so).
+  - **OPEN-16, binary values.** Binary columns and SQLite `BLOB` cells are
+    read-only in the MVP (13.3). The alternative is typing hex (`\x…`).
+    *Recommendation:* read-only for the MVP; binary editing belongs with
+    "load from file / save to file", which is Later.
 
 ---
 
