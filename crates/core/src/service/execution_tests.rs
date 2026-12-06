@@ -162,6 +162,9 @@ fn shape(events: &[Event]) -> Vec<String> {
             Event::TabClosed { .. } => Some("tab_closed".to_owned()),
             Event::RequestCompleted { .. } => Some("completed".to_owned()),
             Event::ResultProgress { .. } | Event::RowsWindow { .. } => None,
+            // @NOTE: the scripted session's commands are unknown SQL, so they count as changes;
+            // `tests_invalidation` covers the event itself.
+            Event::MetadataInvalidated { .. } => None,
             other => Some(format!("{other:?}")),
         })
         .collect()

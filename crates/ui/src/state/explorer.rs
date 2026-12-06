@@ -151,7 +151,7 @@ enum Freshness {
     /// The schema may have changed: reload when the node is next on screen.
     Stale,
     Refreshing(RequestId),
-    RefreshFailed(String),
+    RefreshFailed,
 }
 
 /// What the row of an expandable node says about its children.
@@ -263,7 +263,7 @@ impl ExplorerModel {
             Some(LoadState::Loaded(loaded)) => {
                 matches!(
                     loaded.freshness,
-                    Freshness::Stale | Freshness::RefreshFailed(_)
+                    Freshness::Stale | Freshness::RefreshFailed
                 )
             }
             Some(LoadState::Connecting | LoadState::Loading(_)) => false,
@@ -495,7 +495,7 @@ impl ExplorerModel {
                 }
                 LoadState::Loaded(loaded) if matches!(loaded.freshness, Freshness::Refreshing(pending) if pending == request) =>
                 {
-                    loaded.freshness = Freshness::RefreshFailed(message);
+                    loaded.freshness = Freshness::RefreshFailed;
                     return Some(LoadFailure::RefreshFailed);
                 }
                 _ => {}
@@ -562,7 +562,7 @@ impl ExplorerModel {
         match self.loads.get(key) {
             Some(LoadState::Loaded(loaded)) => match loaded.freshness {
                 Freshness::Refreshing(_) => NodeActivity::Refreshing,
-                Freshness::RefreshFailed(_) => NodeActivity::RefreshFailed,
+                Freshness::RefreshFailed => NodeActivity::RefreshFailed,
                 Freshness::Fresh | Freshness::Stale => NodeActivity::Idle,
             },
             _ => NodeActivity::Idle,
@@ -719,6 +719,7 @@ fn endpoint_detail(endpoint: &Endpoint) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use dbased_commands::{
         ConnectionSettings, ConnectionSummary, ErrorKind, ServerEndpoint, ServerKind, TlsMode,
