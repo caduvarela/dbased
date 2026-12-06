@@ -35,6 +35,14 @@ struct ConnectionEntry {
     // @NOTE: explicit `Connect` requests that arrived while an attempt was running; they join it
     // and end with its result.
     joined_connects: Vec<RequestId>,
+    // @NOTE: metadata asked for while an attempt was running, so expanding a disconnected
+    // connection works; it loads once connected or fails with the attempt's error.
+    waiting_children: Vec<PendingChildren>,
+}
+
+struct PendingChildren {
+    request: RequestId,
+    node: MetadataNode,
 }
 
 /// What a spawned task serves, so a panic can still end its request (11.1: one terminal event).
@@ -150,6 +158,7 @@ impl Dispatcher {
                             driver: None,
                             waiting_executes: Vec::new(),
                             joined_connects: Vec::new(),
+                            waiting_children: Vec::new(),
                         },
                     );
                 }
@@ -373,6 +382,7 @@ impl Dispatcher {
                         driver: None,
                         waiting_executes: Vec::new(),
                         joined_connects: Vec::new(),
+                        waiting_children: Vec::new(),
                     },
                 );
             }
@@ -425,9 +435,14 @@ impl Dispatcher {
         let has_secret_slot = removed
             .as_ref()
             .is_some_and(|entry| entry.settings.needs_password());
-        let (driver, waiting, joined) = match removed {
-            Some(entry) => (entry.driver, entry.waiting_executes, entry.joined_connects),
-            None => (None, Vec::new(), Vec::new()),
+        let (driver, waiting, joined, children) = match removed {
+            Some(entry) => (
+                entry.driver,
+                entry.waiting_executes,
+                entry.joined_connects,
+                entry.waiting_children,
+            ),
+            None => (None, Vec::new(), Vec::new(), Vec::new()),
         };
         for pending in waiting {
             self.fail(pending.request, &CoreError::UnknownConnection)
@@ -436,6 +451,8 @@ impl Dispatcher {
         for request in joined {
             self.fail(request, &CoreError::UnknownConnection).await;
         }
+        self.fail_children(children, &error_info(&CoreError::UnknownConnection))
+            .await;
         let mut closing_tabs = self.cancel_exports_of(id);
         closing_tabs.extend(self.close_tabs_of(id));
         let secret_result = if has_secret_slot {
@@ -830,15 +847,30 @@ impl Dispatcher {
         connection: ConnectionId,
         node: MetadataNode,
     ) {
-        let Some(entry) = self.connections.get(&connection) else {
+        let Some(entry) = self.connections.get_mut(&connection) else {
             self.fail(request, &CoreError::UnknownConnection).await;
             return;
         };
+        let pending = PendingChildren { request, node };
+        if entry.state == ConnectionState::Connecting {
+            entry.waiting_children.push(pending);
+            return;
+        }
         let Some(driver) = entry.driver.clone() else {
             let error = CoreError::Connection("the connection is not open".to_owned());
             self.fail(request, &error).await;
             return;
         };
+        self.spawn_children(connection, pending, driver);
+    }
+
+    fn spawn_children(
+        &mut self,
+        connection: ConnectionId,
+        pending: PendingChildren,
+        driver: Arc<dyn Driver>,
+    ) {
+        let PendingChildren { request, node } = pending;
         let events = self.events.clone();
         let task = async move {
             let event = match children_of(driver.as_ref(), &node).await {
@@ -858,6 +890,12 @@ impl Dispatcher {
             Completion::Done
         };
         self.spawn_task(TaskRole::Request(request), task);
+    }
+
+    async fn fail_children(&self, waiting: Vec<PendingChildren>, error: &ErrorInfo) {
+        for pending in waiting {
+            self.fail_with(pending.request, error.clone()).await;
+        }
     }
 
     async fn export_csv(
@@ -1018,6 +1056,7 @@ impl Dispatcher {
             return;
         };
         let waiting = std::mem::take(&mut entry.waiting_executes);
+        let children = std::mem::take(&mut entry.waiting_children);
         let requests: Vec<RequestId> = request
             .into_iter()
             .chain(std::mem::take(&mut entry.joined_connects))
@@ -1030,6 +1069,7 @@ impl Dispatcher {
                 for request in requests {
                     self.fail(request, &error).await;
                 }
+                self.fail_children(children, &error_info(&error)).await;
                 self.fail_waiting(waiting, &error_info(&error)).await;
             }
             Ok(driver) => {
@@ -1042,6 +1082,9 @@ impl Dispatcher {
                 .await;
                 for request in requests {
                     self.emit(Event::RequestCompleted { request }).await;
+                }
+                for pending in children {
+                    self.spawn_children(id, pending, driver.clone());
                 }
                 for pending in waiting {
                     self.forward(pending, driver.clone()).await;
@@ -1057,6 +1100,7 @@ impl Dispatcher {
                 for request in requests {
                     self.fail(request, &error).await;
                 }
+                self.fail_children(children, &error_info(&error)).await;
                 self.fail_waiting(waiting, &error_info(&error)).await;
             }
         }

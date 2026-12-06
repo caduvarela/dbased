@@ -18,8 +18,8 @@ use dbased_commands::fake::contract::{
 };
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionSettings, Endpoint, Event, ExecuteTarget,
-    FileEndpoint, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TabId, TlsMode, Value,
-    bridge,
+    FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint,
+    ServerKind, TabId, TlsMode, Value, bridge,
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, ConnectionStore, Core, CoreDependencies, CoreError,
@@ -382,6 +382,16 @@ impl Rig {
             .expect("the terminal event arrives in time")
     }
 
+    async fn load_schemas(&self, request: RequestId) -> Vec<Event> {
+        self.send(Command::LoadChildren {
+            request,
+            connection: self.connection,
+            node: MetadataNode::Connection,
+        })
+        .await;
+        self.until_terminal(request).await
+    }
+
     async fn open_tab(&self) {
         self.send(Command::OpenTab {
             tab: TAB,
@@ -464,15 +474,17 @@ enum Scenario {
     SleepAndCancel,
     MultiStatement,
     ConnectOnExecute,
+    ExpandDisconnected,
 }
 
-const SCENARIOS: [Scenario; 6] = [
+const SCENARIOS: [Scenario; 7] = [
     Scenario::SelectRows,
     Scenario::SelectNothing,
     Scenario::Fail,
     Scenario::SleepAndCancel,
     Scenario::MultiStatement,
     Scenario::ConnectOnExecute,
+    Scenario::ExpandDisconnected,
 ];
 
 async fn play(rig: &mut Rig, scenario: Scenario) -> Vec<String> {
@@ -498,6 +510,31 @@ async fn play(rig: &mut Rig, scenario: Scenario) -> Vec<String> {
             first.push("--".to_owned());
             first.extend(shapes(&rig.run(&[Step::Select(1)]).await));
             first
+        }
+        Scenario::ExpandDisconnected => {
+            let request = rig.request_id();
+            rig.send(Command::Disconnect {
+                request,
+                id: rig.connection,
+            })
+            .await;
+            rig.until_terminal(request).await;
+            let request = rig.request_id();
+            let refused = rig.load_schemas(request).await;
+            let connect = rig.request_id();
+            rig.send(Command::Connect {
+                request: connect,
+                id: rig.connection,
+                password: PasswordSource::Saved,
+            })
+            .await;
+            // @NOTE: sent without waiting for the connect, as the explorer does.
+            let request = rig.request_id();
+            let loaded = rig.load_schemas(request).await;
+            let mut all = shapes(&refused);
+            all.push("--".to_owned());
+            all.extend(shapes(&loaded));
+            all
         }
     }
 }

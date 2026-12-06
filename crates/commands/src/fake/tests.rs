@@ -494,6 +494,14 @@ fn connection_crud_and_metadata() {
         ["RequestFailed(PasswordRequired)"]
     );
 
+    let refused = core.handle(Command::LoadChildren {
+        request: RequestId(5),
+        connection: ConnectionId(4),
+        node: MetadataNode::Connection,
+    });
+    assert_eq!(shapes(&refused), ["RequestFailed(Connection)"]);
+
+    connect(&mut core);
     let children = core.handle(Command::LoadChildren {
         request: RequestId(3),
         connection: POSTGRES,
@@ -593,6 +601,11 @@ fn the_sqlite_connection_needs_no_password() {
 #[test]
 fn the_sqlite_catalog_has_the_main_schema_only() {
     let mut core = FakeCore::new();
+    core.handle(Command::Connect {
+        request: RequestId(2),
+        id: SQLITE,
+        password: PasswordSource::None,
+    });
 
     let children = core.handle(Command::LoadChildren {
         request: RequestId(1),

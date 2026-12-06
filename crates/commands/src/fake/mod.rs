@@ -480,6 +480,12 @@ impl FakeCore {
         let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
             return vec![unknown_connection(request)];
         };
+        // @NOTE: connecting is instant here, so a load sent right after `Connect` already
+        // finds the connection open; the real Core makes it wait instead.
+        if known.state != ConnectionState::Connected {
+            let message = "the connection is not open";
+            return vec![failed(request, ErrorKind::Connection, message)];
+        }
         let items = catalog::children(known.settings.kind(), &node);
         vec![Event::ChildrenLoaded {
             request,
