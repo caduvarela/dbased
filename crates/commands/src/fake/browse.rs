@@ -314,7 +314,14 @@ fn validate(browse: &Browse, changes: &ChangeSet) -> Result<(), &'static str> {
                 return Err("a row is named twice");
             }
         }
+        if matches!(change, RowChange::Update { .. }) && cells.is_empty() {
+            return Err("an update names no cells");
+        }
+        let mut named_columns = HashSet::new();
         for cell in cells {
+            if !named_columns.insert(cell.column) {
+                return Err("a column is named twice in one change");
+            }
             let column = shape.columns.get(cell.column as usize);
             if column.is_none_or(|column| column.read_only.is_some()) {
                 return Err("the column is not editable");
