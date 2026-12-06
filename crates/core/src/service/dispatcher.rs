@@ -642,6 +642,7 @@ impl Dispatcher {
             tab,
             script,
             plan,
+            dialect: dialect_of(kind),
             token,
         };
         let Some(entry) = self.connections.get_mut(&connection) else {

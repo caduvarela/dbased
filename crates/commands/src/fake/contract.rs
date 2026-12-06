@@ -139,6 +139,7 @@ pub fn event_shape(event: &Event) -> String {
         Event::ExportProgress { .. } => "ExportProgress".to_string(),
         Event::ExportFinished { status, .. } => format!("ExportFinished({status:?})"),
         Event::ChildrenLoaded { .. } => "ChildrenLoaded".to_string(),
+        Event::MetadataInvalidated { .. } => "MetadataInvalidated".to_string(),
         Event::Error { error } => format!("Error({:?})", error.kind),
         Event::BrowseOpened { rows, .. } => format!("BrowseOpened({:?})", rows.end),
         Event::BrowseRows { rows, .. } => format!("BrowseRows({:?})", rows.end),

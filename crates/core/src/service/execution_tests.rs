@@ -16,12 +16,12 @@ use super::InMemorySecretStore;
 use super::tests::{Harness, ScriptedConnector, failed_kind, settings, terminal_request};
 use super::tests_session::SessionLog;
 
-const TAB: TabId = TabId(1);
+pub(super) const TAB: TabId = TabId(1);
 
-struct Fixture {
-    harness: Harness,
+pub(super) struct Fixture {
+    pub(super) harness: Harness,
     log: Arc<SessionLog>,
-    connection: ConnectionId,
+    pub(super) connection: ConnectionId,
 }
 
 impl Fixture {
@@ -58,7 +58,7 @@ impl Fixture {
         }
     }
 
-    async fn connected() -> Self {
+    pub(super) async fn connected() -> Self {
         let fixture = Self::disconnected().await;
         fixture
             .harness
