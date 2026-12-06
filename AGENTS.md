@@ -1,6 +1,6 @@
 # DBased
 
-Native desktop SQL client in Rust (GPUI + gpui-component, sqlx, PostgreSQL + MySQL for the MVP).
+Native desktop SQL client in Rust (GPUI + gpui-component, sqlx, PostgreSQL + MySQL + SQLite for the MVP).
 Goal: the SQL client developers enjoy using every day. Fast, clean, predictable.
 
 ## Start every session by reading
