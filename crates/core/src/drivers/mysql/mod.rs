@@ -20,7 +20,8 @@ use sqlx::{Connection, MySqlConnection};
 
 use self::canceller::MysqlCanceller;
 use self::errors::map_sqlx_error;
-use self::session::{MysqlSession, SessionSettings};
+use self::session::MysqlSession;
+use super::session_support::SessionSettings;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, PageRequest, Routine, Schema, Session,
@@ -63,7 +64,11 @@ impl DriverFactory for MysqlDriver {
             options,
             pool,
             canceller,
-            settings: SessionSettings::from_config(&config),
+            settings: SessionSettings {
+                limits: config.limits,
+                drain_timeout: config.drain_timeout,
+                health_check_timeout: config.health_check_timeout,
+            },
         }))
     }
 }
@@ -149,7 +154,7 @@ impl Driver for MysqlDriver {
     }
 
     fn session_limits(&self) -> SessionLimits {
-        self.settings.limits()
+        self.settings.limits
     }
 
     async fn close(&self) {

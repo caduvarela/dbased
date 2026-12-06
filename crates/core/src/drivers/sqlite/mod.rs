@@ -20,7 +20,8 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection as _, SqliteConnection};
 
 use self::errors::{map_sqlx_error, open_error};
-use self::session::{SessionSettings, SqliteSession};
+use self::session::SqliteSession;
+use super::session_support::SessionSettings;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     Column, CoreError, Driver, DriverFactory, PageRequest, Routine, Schema, Session, SessionId,
@@ -55,7 +56,11 @@ impl DriverFactory for SqliteDriver {
         Ok(Box::new(Self {
             options,
             pool,
-            settings: SessionSettings::from_config(&config),
+            settings: SessionSettings {
+                limits: config.limits,
+                drain_timeout: config.drain_timeout,
+                health_check_timeout: config.health_check_timeout,
+            },
             read_only: config.read_only,
             next_session: AtomicU64::new(1),
         }))
@@ -140,7 +145,7 @@ impl Driver for SqliteDriver {
     }
 
     fn session_limits(&self) -> SessionLimits {
-        self.settings.limits()
+        self.settings.limits
     }
 
     async fn close(&self) {

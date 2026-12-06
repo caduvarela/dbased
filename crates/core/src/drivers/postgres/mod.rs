@@ -22,7 +22,8 @@ use sqlx::{Connection, postgres::PgConnectOptions};
 
 use self::canceller::PostgresCanceller;
 use self::errors::map_sqlx_error;
-use self::session::{PostgresSession, SessionSettings};
+use self::session::PostgresSession;
+use super::session_support::SessionSettings;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, PageRequest, Routine, Schema, Session,
@@ -85,7 +86,11 @@ impl DriverFactory for PostgresDriver {
             options,
             pool,
             canceller,
-            settings: SessionSettings::from_config(&config),
+            settings: SessionSettings {
+                limits: config.limits,
+                drain_timeout: config.drain_timeout,
+                health_check_timeout: config.health_check_timeout,
+            },
             type_names: Arc::default(),
         }))
     }
@@ -168,7 +173,7 @@ impl Driver for PostgresDriver {
     }
 
     fn session_limits(&self) -> SessionLimits {
-        self.settings.limits()
+        self.settings.limits
     }
 
     async fn close(&self) {
