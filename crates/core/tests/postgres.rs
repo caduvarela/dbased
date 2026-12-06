@@ -707,8 +707,12 @@ async fn a_row_cap_outside_a_transaction_still_cancels_after_commit_and_rollback
             StatementStatus::Truncated,
             "{closing}"
         );
+        // @NOTE: a server error proves the cancel was sent; draining would end cleanly.
+        assert!(capped.outcome.server_error.is_some(), "{closing}");
+        // @NOTE: the server builds the whole series before the first row, which alone can
+        // take around ten seconds on a loaded machine.
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(30),
             "{closing}: the cap should have cancelled instead of draining 100M rows"
         );
     }
