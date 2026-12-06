@@ -1785,7 +1785,9 @@ top-level `;` is not enough: `BEGIN ... END` bodies in MySQL `CREATE
 PROCEDURE / FUNCTION / TRIGGER / EVENT` and Postgres `BEGIN ATOMIC` bodies
 are tracked as blocks (a bare `BEGIN;` is a transaction start), and MySQL's
 client-side `DELIMITER` directive is honored by a line-level pre-pass and never
-sent to the server.
+sent to the server. SQLite has its own lexing rules (12.9): its `CREATE
+TRIGGER` ends only at `; END ;`, as in `sqlite3_complete`, and `:a`, `@a` and
+`$a` are three distinct parameters, so binding keys on the full marker text.
 
 **Trade-off.** We own and must test a tokenizer. Its scope is intentionally
 small (no grammar), and its test matrix (table-driven with `rstest`, snapshot
@@ -1966,6 +1968,12 @@ loads only its direct children, through the Driver trait's `list_*` methods.
 objects and eager loading would stall the connect. Serves Performance.
 
 **Trade-off.** More round trips as the user explores. Each is small and lazy.
+
+Routines load only when a schema's "Functions" or "Procedures" folder is
+expanded. On Postgres, routines owned by an extension and routines the server
+generates for another object (such as range constructors) are hidden: they are
+not the user's and would bury the ones that are. MySQL lists the stored
+functions and procedures of `information_schema.ROUTINES`.
 
 ### 4.2 Caching and invalidation *(revised 2026-11)*
 
@@ -2499,6 +2507,19 @@ Default preset (Linux and Windows; macOS uses Cmd for Ctrl, as VS Code does):
 | Toggle line comment | Ctrl+/ | build |
 | Format document or selection | Shift+Alt+F | 9.6 (Later) |
 | Code actions (quick fix) | Ctrl+. | 6.1 |
+
+Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
+
+| Action | Binding |
+|---|---|
+| Command palette | Ctrl+Shift+P |
+| Focus explorer | Ctrl+Shift+E |
+| Focus editor | Ctrl+1 |
+| Focus results | Ctrl+2 |
+| Run current statement or selection | Ctrl+Enter |
+| Run all statements | Ctrl+Shift+Enter |
+
+The keymap and the command palette are built from one action registry in `ui`.
 
 **This mapping is VS Code's on Windows and macOS, not on Linux.** VS Code on
 Linux uses Shift+Alt+Up/Down for *add cursor* and Ctrl+Shift+Alt+Up/Down for
@@ -3143,8 +3164,8 @@ outlive the sessions), then calls `Driver::close()`, emits `Disconnected` and
 `DeleteConnection` disconnects, closes the connection's tabs (`TabClosed`
 each), removes the entry and the keychain secret, then emits
 `ConnectionsChanged`; the UI asks the user before sending it. `TestConnection`
-connects a throwaway driver, runs nothing else, and closes it. A MySQL
-connection returns `NotImplemented` until the MySQL driver lands.
+connects a throwaway driver, runs nothing else, and closes it. The default
+connector serves both Postgres and MySQL connections.
 
 **Shutdown.** The command channel closing (every `UiLink` sender dropped) is
 the shutdown signal; there is no `Shutdown` command to forget. The dispatcher
@@ -3681,26 +3702,43 @@ remains the guard; the dialect is `Dialect::Sqlite`.
 
 ### 12.9 Scanner dialect
 
-**Decision.** `dbased-sql` gains `Dialect::Sqlite`, following SQLite's own
-tokenizer:
+**Decision.** `dbased-sql` has `Dialect::Sqlite`, following SQLite's own
+`tokenize.c`:
 
-- `--` starts a comment with no whitespace rule; `/* */` does not nest; no
-  `#` comments; an unterminated block comment runs to the end.
-- `'...'` strings with `''` escapes and no backslash escapes; `X'..'` blob
-  literals need no special case (a word followed by a string).
+- `--` starts a comment with no whitespace rule; `/* */` does not nest and
+  `/*! */` is an ordinary comment; no `#` comments; an unterminated block
+  comment runs to the end.
+- `'...'` strings with `''` escapes, no backslash escapes and no `E''` form.
+  `X'..'` blob literals are one string token that ends at the first quote.
 - Quoted identifiers: `"..."`, `` `...` `` and `[...]` (no escape, ends at
   the first `]`), so `[a;b]` never splits.
-- `$` never starts a dollar quote. Parameters `?`, `?NNN`, `:name`,
-  `@name` and `$name` are tokenized as parameters now so they never break
-  other tokens; binding them stays in 9.3.
-- The only compound body is `CREATE [TEMP | TEMPORARY] TRIGGER ... BEGIN
-  ... END`: `BEGIN` opens a block as on MySQL, `CASE ... END` nests inside
-  it, and there is no `BEGIN ATOMIC`, `END IF` or `DELIMITER`. A bare
-  `BEGIN;` or `END;` is a transaction statement.
+- Numbers include `1.`, and trailing word characters stay in the number
+  token. A byte order mark is whitespace. SQLite has its own operator table,
+  so `<@x` is `<` followed by a parameter. `]`, `{`, `}`, `#` and `^` are
+  unknown tokens.
+- `$` never starts a dollar quote. Parameters are `?` (anonymous), `?NNN`
+  (numbered) and `:name`, `@name`, `$name` (named); they are tokenized now so
+  they never break other tokens, and binding them stays in 9.3. A name may
+  start with a digit, contain `::` and end in a `(...)` suffix without
+  whitespace (Tcl variables). `:a`, `@a` and `$a` are **distinct**
+  parameters: the reported name drops the prefix, so binding must key on the
+  full marker text.
+- The only compound body is `[EXPLAIN [QUERY PLAN]] CREATE [TEMP | TEMPORARY]
+  TRIGGER`, and its end follows the state machine of `sqlite3_complete`: only
+  `; END ;` ends it (comments and whitespace aside). `BEGIN` and `CASE ...
+  END` are not counted, so columns named `begin` or `end` do not confuse the
+  split. There is no `BEGIN ATOMIC`, `END IF` or `DELIMITER`. A bare `BEGIN;`
+  or `END;` is a transaction statement.
 
-Tests: `rstest` tables for each rule, and `sqlparser`'s `SQLiteDialect` as
-the differential oracle on complete inputs (2.7). 4.2 will use the same
-`sqlparser` dialect when it lands.
+**Why.** Matching the engine's own rules means the splitter cuts a script
+where SQLite would, including on half-typed input. Serves No Magic.
+
+**Trade-off.** An unfinished trigger swallows the rest of the script until a
+`; END ;` appears, exactly as in the `sqlite3` shell.
+
+Tests: table-driven cases for each rule and the lossless round trip. The
+differential oracle against `sqlparser`'s `SQLiteDialect` (2.7) is not built
+yet. 4.2 will use the same `sqlparser` dialect when it lands.
 
 ### 12.10 Metadata
 
@@ -3754,9 +3792,9 @@ each with its acceptance tests:
 1. **Scanner dialect** (`dbased-sql`). *Tests:* table-driven splits for
    every rule of 12.9 (`[a;b]`, backticks, `--x` as a comment, non-nesting
    comments, no backslash escapes, `$a$` not a quote, `?NNN` / `@a` / `$a`
-   as parameters, trigger bodies with `CASE ... END`, `CREATE TEMP TRIGGER
-   IF NOT EXISTS`, bare `BEGIN;` and `END TRANSACTION;`); differential tests
-   against `sqlparser`'s `SQLiteDialect`; `statement_at` on a trigger body.
+   as parameters, trigger bodies with `CASE ... END` and columns named
+   `begin` / `end`, `CREATE TEMP TRIGGER IF NOT EXISTS`, bare `BEGIN;` and
+   `END TRANSACTION;`); `statement_at` on a trigger body.
 2. **Contract, store and connector.** `Endpoint`, `DatabaseKind::Sqlite`,
    `ResultOutcome.transaction_rolled_back` (always false for now),
    `DriverConnector` with `Option<SecretString>`, the no-password paths in
