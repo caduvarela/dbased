@@ -33,6 +33,15 @@ pub struct ViewRef {
 pub struct Routine {
     pub schema: String,
     pub name: String,
+    /// The argument list as the server prints it, without parentheses; it tells overloads apart.
+    pub arguments: String,
+    pub kind: RoutineKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoutineKind {
+    Function { return_type: String },
+    Procedure,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

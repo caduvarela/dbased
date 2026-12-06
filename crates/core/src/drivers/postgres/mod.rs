@@ -130,8 +130,8 @@ impl Driver for PostgresDriver {
         metadata::list_views(&self.pool, schema).await
     }
 
-    async fn list_routines(&self, _schema: &str) -> Result<Vec<Routine>, CoreError> {
-        Err(CoreError::NotImplemented("listing routines"))
+    async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError> {
+        metadata::list_routines(&self.pool, schema).await
     }
 
     async fn close(&self) {
