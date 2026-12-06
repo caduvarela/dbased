@@ -249,6 +249,7 @@ impl RunReport {
             server_error: self.server_error,
             cancel_error: None,
             extra_statements_discarded: self.extra_statements,
+            transaction_rolled_back: false,
             session,
         }
     }

@@ -143,6 +143,7 @@ fn outcome(status: StatementStatus, rows: u64) -> StatementOutcome {
         server_error: None,
         cancel_error: None,
         extra_statements_discarded: false,
+        transaction_rolled_back: false,
         session: SessionHealth::Healthy,
     }
 }

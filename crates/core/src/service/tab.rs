@@ -485,7 +485,7 @@ fn result_outcome(outcome: &StatementOutcome) -> ResultOutcome {
         partial: outcome.partial,
         error: outcome.server_error.as_ref().map(database_error),
         cancel_error: outcome.cancel_error.clone(),
-        transaction_rolled_back: false,
+        transaction_rolled_back: outcome.transaction_rolled_back,
     }
 }
 
@@ -677,4 +677,26 @@ impl Collector {
 // an await. A closed event channel means the UI is gone; the shutdown path handles the rest.
 async fn emit(events: &Sender<Event>, event: Event) {
     events.send(event).await.ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_implicit_rollback_reaches_the_result_outcome() {
+        let outcome = StatementOutcome {
+            status: StatementStatus::Cancelled,
+            rows_received: 0,
+            rows_affected: None,
+            partial: true,
+            server_error: None,
+            cancel_error: None,
+            extra_statements_discarded: false,
+            transaction_rolled_back: true,
+            session: SessionHealth::Healthy,
+        };
+
+        assert!(result_outcome(&outcome).transaction_rolled_back);
+    }
 }
