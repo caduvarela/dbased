@@ -1,7 +1,9 @@
 //! SQLite driver (docs/PROJECT.md Part 12).
 
+mod browse;
 mod config;
 mod create;
+mod dialect;
 mod errors;
 mod interrupt;
 mod metadata;
@@ -19,9 +21,10 @@ use sqlx::{Connection as _, SqliteConnection};
 
 use self::errors::{map_sqlx_error, open_error};
 use self::session::{SessionSettings, SqliteSession};
+use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     Column, CoreError, Driver, DriverFactory, PageRequest, Routine, Schema, Session, SessionId,
-    TableRef, ViewRef,
+    SessionLimits, TableRef, ViewRef,
 };
 
 pub use self::config::SqliteConfig;
@@ -31,6 +34,7 @@ pub struct SqliteDriver {
     options: SqliteConnectOptions,
     pool: SqlitePool,
     settings: SessionSettings,
+    read_only: bool,
     /// There is no backend id in-process, so sessions are numbered.
     next_session: AtomicU64,
 }
@@ -52,6 +56,7 @@ impl DriverFactory for SqliteDriver {
             options,
             pool,
             settings: SessionSettings::from_config(&config),
+            read_only: config.read_only,
             next_session: AtomicU64::new(1),
         }))
     }
@@ -111,6 +116,31 @@ impl Driver for SqliteDriver {
     async fn list_routines(&self, _schema: &str) -> Result<Vec<Routine>, CoreError> {
         // SQLite has no stored functions or procedures.
         Ok(Vec::new())
+    }
+
+    async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
+        browse::describe_table(&self.pool, table, self.read_only).await
+    }
+
+    async fn fetch_browse_page(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        limit: u64,
+    ) -> Result<BrowsePage, CoreError> {
+        browse::fetch_page(&self.pool, shape, cursor, limit).await
+    }
+
+    async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {
+        browse::apply_edits(&self.pool, plan).await
+    }
+
+    fn edit_dialect(&self) -> Option<&'static dyn EditDialect> {
+        Some(&dialect::DIALECT)
+    }
+
+    fn session_limits(&self) -> SessionLimits {
+        self.settings.limits()
     }
 
     async fn close(&self) {

@@ -40,7 +40,7 @@ impl Rig {
             connector: Arc::new(DefaultConnector),
         });
         let core = tokio::spawn(core.run(core_link));
-        let mut rig = Self {
+        let rig = Self {
             link,
             core,
             _directory: directory,

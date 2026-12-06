@@ -223,12 +223,12 @@ async fn views_and_special_columns_are_flagged() {
         .iter()
         .map(|column| column.has_default)
         .collect();
-    assert_eq!(has_default[0], true, "auto_increment");
-    assert_eq!(has_default[7], true, "explicit default");
-    assert_eq!(has_default[8], false);
+    assert!(has_default[0], "auto_increment");
+    assert!(has_default[7], "explicit default");
+    assert!(!has_default[8]);
     assert_eq!(view.read_only, Some(BrowseReadOnly::View));
     assert_eq!(view.identity, ShapeIdentity::None);
-    assert_eq!(flags.columns[0].nullable, false);
+    assert!(!flags.columns[0].nullable);
 }
 
 #[tokio::test]

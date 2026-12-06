@@ -161,7 +161,7 @@ async fn views_and_special_columns_are_flagged() {
         .collect();
     assert_eq!(has_default, [true, true, true, false, true, false]);
     assert_eq!(flags.read_only, None);
-    assert!(flags.columns[0].nullable == false && flags.columns[5].nullable);
+    assert!(!flags.columns[0].nullable && flags.columns[5].nullable);
 
     for name in ["flags_view", "flags_materialized"] {
         let view = describe(driver.as_ref(), name).await;

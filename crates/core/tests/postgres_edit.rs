@@ -10,8 +10,7 @@ mod support;
 use browse_support::{Rig, all_columns, delete, failure_kind, identity, insert, text, update};
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseReadOnly, CellEdit, ChangeCounts, ChangeRejection,
-    ChangeSet, Command, ConnectionId, ErrorKind, Event, KeyMode, RowChange, RowIdentity,
-    ServerKind, TlsMode, Value,
+    Command, ConnectionId, ErrorKind, Event, RowChange, RowIdentity, ServerKind, TlsMode, Value,
 };
 use sqlx::Connection as _;
 use support::{PASSWORD, TestDatabase};
