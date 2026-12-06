@@ -270,12 +270,31 @@ impl Render for ResultPanel {
                 .into_any_element(),
             None => message_body(&model, cx).into_any_element(),
         };
+        let rollback = self
+            .state
+            .read(cx)
+            .rollback_notice(self.result)
+            .map(|notice| {
+                div()
+                    .debug_selector(|| "rolled-back-notice".to_string())
+                    .px_3()
+                    .py_1()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(cx.theme().warning)
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(SharedString::from(notice))
+            });
         let mut root = v_flex().size_full().bg(cx.theme().background);
         // @NOTE: a grid tracks its own focus; without one the panel has to.
         if self.table.is_none() {
             root = root.track_focus(&self.focus_handle);
         }
-        root.child(strip).child(body).into_any_element()
+        root.child(strip)
+            .children(rollback)
+            .child(body)
+            .into_any_element()
     }
 }
 

@@ -1,6 +1,8 @@
+use std::path::PathBuf;
+
 use dbased_commands::{
     ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, Endpoint, FileEndpoint,
-    PasswordSource, PasswordUpdate, ServerEndpoint, ServerKind, TlsMode,
+    PasswordSource, PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 
@@ -48,9 +50,11 @@ pub struct ConnectionForm {
     pub password: SecretString,
     pub save_password: bool,
     pub tls: TlsMode,
-    // @TODO: the dialog cannot pick SQLite yet (docs/PROJECT.md 12.13 step 6); this only
-    // carries the endpoint of an existing connection through an edit.
-    file: FileEndpoint,
+    /// The SQLite database file, as typed.
+    pub path: String,
+    pub read_only: bool,
+    /// The driver whose default the port may still be following.
+    port_driver: DatabaseKind,
     editing: Option<ConnectionId>,
     password_was_saved: bool,
 }
@@ -62,11 +66,12 @@ pub struct FormErrors {
     pub host: Option<&'static str>,
     pub port: Option<&'static str>,
     pub user: Option<&'static str>,
+    pub path: Option<&'static str>,
 }
 
 impl FormErrors {
     pub fn is_empty(&self) -> bool {
-        self.name.is_none() && self.host.is_none() && self.port.is_none() && self.user.is_none()
+        *self == Self::default()
     }
 }
 
@@ -90,7 +95,9 @@ impl ConnectionForm {
             password: SecretString::from(String::new()),
             save_password: true,
             tls: TlsMode::Require,
-            file: FileEndpoint::default(),
+            path: String::new(),
+            read_only: false,
+            port_driver: DatabaseKind::Postgres,
             editing: None,
             password_was_saved: false,
         }
@@ -110,11 +117,7 @@ impl ConnectionForm {
         };
         match &settings.endpoint {
             Endpoint::Server(server) => form.fill_server(server),
-            Endpoint::File(file) => {
-                form.host.clear();
-                form.port.clear();
-                form.file = file.clone();
-            }
+            Endpoint::File(file) => form.fill_file(file),
         }
         form
     }
@@ -125,6 +128,15 @@ impl ConnectionForm {
         self.database = server.database.clone();
         self.user = server.user.clone();
         self.tls = server.tls;
+        self.port_driver = server.kind.into();
+    }
+
+    fn fill_file(&mut self, file: &FileEndpoint) {
+        self.host.clear();
+        self.port.clear();
+        // @NOTE: a stored path is always valid UTF-8 (the Core refuses any other).
+        self.path = file.path.to_string_lossy().into_owned();
+        self.read_only = file.read_only;
     }
 
     pub fn editing(&self) -> Option<ConnectionId> {
@@ -141,13 +153,18 @@ impl ConnectionForm {
         if self.kind == kind {
             return;
         }
-        let old_default = default_port(self.kind).map(|port| port.to_string());
+        self.kind = kind;
+        // @NOTE: a file has no port, so the field and what it follows are left alone.
+        let Some(new_default) = default_port(kind) else {
+            return;
+        };
+        let old_default = default_port(self.port_driver).map(|port| port.to_string());
         let untouched =
             self.port.trim().is_empty() || old_default.as_deref() == Some(self.port.trim());
-        if untouched && let Some(port) = default_port(kind) {
-            self.port = port.to_string();
+        if untouched {
+            self.port = new_default.to_string();
         }
-        self.kind = kind;
+        self.port_driver = kind;
     }
 
     pub fn errors(&self) -> FormErrors {
@@ -155,6 +172,7 @@ impl ConnectionForm {
         if self.server_kind().is_none() {
             return FormErrors {
                 name,
+                path: self.path_error(),
                 ..FormErrors::default()
             };
         }
@@ -163,6 +181,19 @@ impl ConnectionForm {
             host: required(&self.host, "Host is required"),
             port: self.port_error(),
             user: required(&self.user, "User is required"),
+            path: None,
+        }
+    }
+
+    /// The same checks the Core runs on a database file path (docs/PROJECT.md 12.2).
+    pub fn path_error(&self) -> Option<&'static str> {
+        self.file_endpoint().check_path().err().map(path_message)
+    }
+
+    fn file_endpoint(&self) -> FileEndpoint {
+        FileEndpoint {
+            path: PathBuf::from(&self.path),
+            read_only: self.read_only,
         }
     }
 
@@ -194,7 +225,7 @@ impl ConnectionForm {
         }
         let endpoint = match self.server_kind() {
             Some(kind) => Endpoint::Server(self.server_endpoint(kind)?),
-            None => Endpoint::File(self.file.clone()),
+            None => Endpoint::File(self.file_endpoint()),
         };
         Ok(ConnectionSettings {
             name: self.name.trim().to_string(),
@@ -245,6 +276,16 @@ impl ConnectionForm {
             return PasswordSource::Saved;
         }
         PasswordSource::None
+    }
+}
+
+fn path_message(problem: PathProblem) -> &'static str {
+    match problem {
+        PathProblem::Empty => "Path is required",
+        PathProblem::NotUtf8 => "Path must be valid UTF-8",
+        PathProblem::InMemory => "In-memory databases are not supported",
+        PathProblem::Uri => "Enter a file path, not a file: URI",
+        PathProblem::Relative => "Path must be absolute",
     }
 }
 

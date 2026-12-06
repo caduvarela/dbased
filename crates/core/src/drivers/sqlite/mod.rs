@@ -1,6 +1,7 @@
 //! SQLite driver (docs/PROJECT.md Part 12).
 
 mod config;
+mod create;
 mod errors;
 mod interrupt;
 mod metadata;
@@ -24,6 +25,7 @@ use crate::{
 };
 
 pub use self::config::SqliteConfig;
+pub(crate) use self::create::create_database_file;
 
 pub struct SqliteDriver {
     options: SqliteConnectOptions,

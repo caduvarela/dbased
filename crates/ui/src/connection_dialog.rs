@@ -2,8 +2,8 @@ use std::cell::Cell;
 
 use dbased_commands::{DatabaseKind, TlsMode};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
@@ -23,6 +23,8 @@ use crate::{
     },
 };
 
+mod file_endpoint;
+
 const DIALOG_WIDTH: f32 = 480.0;
 const LABEL_WIDTH: f32 = 84.0;
 
@@ -38,6 +40,9 @@ pub struct ConnectionDialog {
     database: Entity<InputState>,
     user: Entity<InputState>,
     password: Entity<InputState>,
+    path: Entity<InputState>,
+    /// Why a file prompt gave nothing usable.
+    prompt_error: Option<String>,
     /// Shown after the first failed submit, so a fresh form is not covered in errors.
     errors: Option<FormErrors>,
     _subscriptions: Vec<Subscription>,
@@ -100,6 +105,7 @@ impl ConnectionDialog {
         let port = text_input(&form.port, window, cx);
         let database = text_input(&form.database, window, cx);
         let user = text_input(&form.user, window, cx);
+        let path = text_input(&form.path, window, cx);
         let placeholder = if form.password_was_saved() {
             "Leave empty to keep the saved password"
         } else {
@@ -113,7 +119,7 @@ impl ConnectionDialog {
         let mut subscriptions = vec![cx.observe_in(&state, window, |dialog, _, window, cx| {
             dialog.state_changed(window, cx);
         })];
-        for input in [&name, &host, &port, &database, &user, &password] {
+        for input in [&name, &host, &port, &database, &user, &password, &path] {
             subscriptions.push(cx.subscribe_in(
                 input,
                 window,
@@ -134,6 +140,8 @@ impl ConnectionDialog {
             database,
             user,
             password,
+            path,
+            prompt_error: None,
             errors: None,
             _subscriptions: subscriptions,
         }
@@ -144,8 +152,10 @@ impl ConnectionDialog {
     }
 
     fn edited(&mut self, cx: &mut Context<Self>) {
+        self.prompt_error = None;
         self.state.update(cx, |state, cx| {
             state.flow.clear_test_result();
+            state.flow.clear_create_failure();
             cx.notify();
         });
     }
@@ -154,6 +164,12 @@ impl ConnectionDialog {
         let saved = matches!(self.state.read(cx).flow.save, SaveStatus::Saved(_));
         if saved {
             window.close_dialog(cx);
+        }
+        let created = self
+            .state
+            .update(cx, |state, _| state.flow.take_created_file());
+        if let Some(path) = created {
+            self.use_path(path, window, cx);
         }
         cx.notify();
     }
@@ -166,18 +182,25 @@ impl ConnectionDialog {
         form.port = self.port.read(cx).value().to_string();
         form.database = self.database.read(cx).value().to_string();
         form.user = self.user.read(cx).value().to_string();
+        form.path = self.path.read(cx).value().to_string();
         // @NOTE: the input keeps its own copy of the text; this only limits ours.
         form.password = SecretString::from(self.password.read(cx).value().to_string());
         form
     }
 
     pub fn set_kind(&mut self, kind: DatabaseKind, window: &mut Window, cx: &mut Context<Self>) {
-        let mut form = self.collect(cx);
-        form.set_kind(kind);
-        let port = form.port.clone();
-        self.form.kind = kind;
+        self.form.port = self.port.read(cx).value().to_string();
+        self.form.set_kind(kind);
+        let port = self.form.port.clone();
         self.port
             .update(cx, |input, cx| input.set_value(port, window, cx));
+        self.edited(cx);
+        cx.notify();
+    }
+
+    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        self.form.read_only = read_only;
+        self.edited(cx);
         cx.notify();
     }
 
@@ -229,6 +252,12 @@ impl ConnectionDialog {
         self.errors.as_ref()
     }
 
+    /// The message currently under the path field.
+    #[cfg(test)]
+    pub fn path_message(&self, cx: &App) -> Option<&'static str> {
+        self.shown_path_error(&self.errors.clone().unwrap_or_default(), cx)
+    }
+
     #[cfg(test)]
     pub fn input(&self, field: Field) -> &Entity<InputState> {
         match field {
@@ -238,6 +267,7 @@ impl ConnectionDialog {
             Field::Database => &self.database,
             Field::User => &self.user,
             Field::Password => &self.password,
+            Field::Path => &self.path,
         }
     }
 
@@ -250,6 +280,7 @@ impl ConnectionDialog {
     ) -> AnyElement {
         let danger = cx.theme().danger;
         v_flex()
+            .debug_selector(move || format!("field-{label}"))
             .gap_0p5()
             .child(
                 h_flex()
@@ -326,35 +357,13 @@ pub enum Field {
     Database,
     User,
     Password,
+    Path,
 }
 
-impl Render for ConnectionDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let errors = self.errors.clone().unwrap_or_default();
-        let (testing, saving) = {
-            let flow = &self.state.read(cx).flow;
-            (
-                flow.test == TestStatus::Testing,
-                flow.save == SaveStatus::Saving,
-            )
-        };
-        let save_error = match &self.state.read(cx).flow.save {
-            SaveStatus::Failed(message) => Some(message.clone()),
-            _ => None,
-        };
-        let kinds = [
-            (DatabaseKind::Postgres, kind_label(DatabaseKind::Postgres)),
-            (DatabaseKind::MySql, kind_label(DatabaseKind::MySql)),
-        ];
+impl ConnectionDialog {
+    fn render_server_fields(&self, errors: &FormErrors, cx: &mut Context<Self>) -> AnyElement {
         let tls_modes = [TlsMode::Require, TlsMode::Prefer, TlsMode::Disable]
             .map(|mode| (mode, tls_label(mode)));
-        let driver = self.choice(
-            "driver",
-            &kinds,
-            self.form.kind,
-            |dialog, kind, window, cx| dialog.set_kind(kind, window, cx),
-            cx,
-        );
         let tls = self.choice(
             "tls",
             &tls_modes,
@@ -364,23 +373,14 @@ impl Render for ConnectionDialog {
         );
         let warning = tls_warning(self.form.tls);
         let warning_color = cx.theme().warning;
-        let danger = cx.theme().danger;
         let save_password = Checkbox::new("save-password")
             .label("Save password")
             .checked(self.form.save_password)
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_save_password(*checked, cx);
             }));
-
         v_flex()
             .gap_2()
-            .child(self.field(
-                "Name",
-                Input::new(&self.name).into_any_element(),
-                errors.name,
-                cx,
-            ))
-            .child(self.field("Driver", driver, None, cx))
             .child(self.field(
                 "Host",
                 Input::new(&self.host).into_any_element(),
@@ -420,6 +420,52 @@ impl Render for ConnectionDialog {
                     .text_color(warning_color)
                     .child(text)
             }))
+            .into_any_element()
+    }
+}
+
+impl Render for ConnectionDialog {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let errors = self.errors.clone().unwrap_or_default();
+        let (testing, saving) = {
+            let flow = &self.state.read(cx).flow;
+            (
+                flow.test == TestStatus::Testing,
+                flow.save == SaveStatus::Saving,
+            )
+        };
+        let save_error = match &self.state.read(cx).flow.save {
+            SaveStatus::Failed(message) => Some(message.clone()),
+            _ => None,
+        };
+        let kinds = [
+            (DatabaseKind::Postgres, kind_label(DatabaseKind::Postgres)),
+            (DatabaseKind::MySql, kind_label(DatabaseKind::MySql)),
+            (DatabaseKind::Sqlite, kind_label(DatabaseKind::Sqlite)),
+        ];
+        let driver = self.choice(
+            "driver",
+            &kinds,
+            self.form.kind,
+            |dialog, kind, window, cx| dialog.set_kind(kind, window, cx),
+            cx,
+        );
+        let endpoint_fields = match self.form.kind {
+            DatabaseKind::Sqlite => self.render_file_fields(&errors, cx),
+            DatabaseKind::Postgres | DatabaseKind::MySql => self.render_server_fields(&errors, cx),
+        };
+        let danger = cx.theme().danger;
+
+        v_flex()
+            .gap_2()
+            .child(self.field(
+                "Name",
+                Input::new(&self.name).into_any_element(),
+                errors.name,
+                cx,
+            ))
+            .child(self.field("Driver", driver, None, cx))
+            .child(endpoint_fields)
             .child(self.render_test_result(cx))
             .children(save_error.map(|message| {
                 div()

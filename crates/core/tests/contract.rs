@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! The same scenario scripts against `FakeCore` and the real Core, compared by event shape
-//! (docs/PROJECT.md 11.4, 11.5 step 5). The real Core runs with a scripted driver here and,
-//! under the `integration` feature, with Postgres.
+//! (docs/PROJECT.md 11.4, 11.5 step 5, 12.12). The real Core runs with a scripted driver and
+//! with SQLite here and, under the `integration` feature, with Postgres.
 
 #[cfg(feature = "integration")]
 mod support;
@@ -18,7 +18,8 @@ use dbased_commands::fake::contract::{
 };
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionSettings, Endpoint, Event, ExecuteTarget,
-    PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TabId, TlsMode, Value, bridge,
+    FileEndpoint, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TabId, TlsMode, Value,
+    bridge,
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, ConnectionStore, Core, CoreDependencies, CoreError,
@@ -36,6 +37,9 @@ use support::PASSWORD;
 const PASSWORD: &str = "secret";
 
 const TAB: TabId = TabId(1);
+/// The FakeCore connections a real Core is compared with.
+const FAKE_SERVER: ConnectionId = ConnectionId(1);
+const FAKE_SQLITE: ConnectionId = ConnectionId(3);
 const EVENT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// One statement of a scenario; each backend renders it in its own dialect.
@@ -50,6 +54,7 @@ enum Step {
 enum Flavor {
     Fake,
     Scripted,
+    Sqlite,
     #[cfg(feature = "integration")]
     Postgres,
 }
@@ -61,6 +66,18 @@ fn render(steps: &[Step], flavor: Flavor) -> String {
             (Step::Select(rows), Flavor::Fake | Flavor::Scripted) => format!("select {rows}"),
             (Step::Fail, Flavor::Fake | Flavor::Scripted) => "fail".to_owned(),
             (Step::Sleep, Flavor::Fake | Flavor::Scripted) => "sleep".to_owned(),
+            // @NOTE: the outer limit also covers a request for no rows at all.
+            (Step::Select(rows), Flavor::Sqlite) => format!(
+                "with recursive c(value) as (select 1 union all select value + 1 from c) \
+                 select value from c limit {rows}"
+            ),
+            (Step::Fail, Flavor::Sqlite) => "select * from table_that_does_not_exist".to_owned(),
+            // @NOTE: SQLite cannot sleep, so this burns CPU until it is interrupted.
+            (Step::Sleep, Flavor::Sqlite) => {
+                "with recursive c(value) as (select 1 union all select value + 1 from c) \
+                 select max(value) from c"
+                    .to_owned()
+            }
             #[cfg(feature = "integration")]
             (Step::Select(rows), Flavor::Postgres) => {
                 format!("select value from generate_series(1, {rows}) as value")
@@ -238,12 +255,12 @@ struct Rig {
 }
 
 impl Rig {
-    async fn fake() -> Self {
+    async fn fake(connection: ConnectionId) -> Self {
         let (ui, link) = bridge(256, 1024);
         let task = tokio::spawn(FakeCore::new().serve(link));
         let mut rig = Self::assemble(Flavor::Fake, ui, task, None);
         rig.expect_connections_changed().await;
-        rig.connection = ConnectionId(1);
+        rig.connection = connection;
         rig.open_tab().await;
         rig
     }
@@ -264,12 +281,17 @@ impl Rig {
         let mut rig = Self::assemble(flavor, ui, task, Some(directory));
         rig.expect_connections_changed().await;
         let request = rig.request_id();
+        // @NOTE: saved so that running connects on its own (11.2); a file has no password.
+        let password = if settings.needs_password() {
+            PasswordUpdate::Save(SecretString::from(PASSWORD))
+        } else {
+            PasswordUpdate::Keep
+        };
         rig.send(Command::SaveConnection {
             request,
             id: None,
             settings,
-            // @NOTE: saved so that running connects on its own (11.2).
-            password: PasswordUpdate::Save(SecretString::from(PASSWORD)),
+            password,
         })
         .await;
         let saved = rig.until_terminal(request).await;
@@ -294,6 +316,22 @@ impl Rig {
             }),
         };
         Self::real(Flavor::Scripted, Arc::new(ScriptedConnector), settings).await
+    }
+
+    async fn sqlite(path: std::path::PathBuf) -> Self {
+        let settings = ConnectionSettings {
+            name: "sqlite".into(),
+            endpoint: Endpoint::File(FileEndpoint {
+                path,
+                read_only: false,
+            }),
+        };
+        Self::real(
+            Flavor::Sqlite,
+            Arc::new(dbased_core::DefaultConnector),
+            settings,
+        )
+        .await
     }
 
     fn assemble(
@@ -490,7 +528,7 @@ async fn fetch_window(rig: &mut Rig) -> (u64, usize) {
 /// None for the scripted driver: it follows the `Session` contract exactly.
 fn tolerate(flavor: Flavor, shapes: Vec<String>) -> Vec<String> {
     match flavor {
-        Flavor::Fake | Flavor::Scripted => shapes,
+        Flavor::Fake | Flavor::Scripted | Flavor::Sqlite => shapes,
         #[cfg(feature = "integration")]
         Flavor::Postgres => shapes,
     }
@@ -516,7 +554,7 @@ async fn compare(real_flavor: Flavor, mut real: Rig, mut fake: Rig) {
     }
     // @NOTE: the Postgres driver sends Columns with the first row, so a slow statement has no
     // ResultStarted until it produces a row or ends; the fake announces it at once. Known drift.
-    let allowed_late_start = real_flavor != Flavor::Scripted;
+    let allowed_late_start = !matches!(real_flavor, Flavor::Scripted | Flavor::Sqlite);
     if fake.started_before_cancel != real.started_before_cancel
         && !(allowed_late_start && fake.started_before_cancel && !real.started_before_cancel)
     {
@@ -532,7 +570,18 @@ async fn compare(real_flavor: Flavor, mut real: Rig, mut fake: Rig) {
 
 #[tokio::test]
 async fn the_scripted_core_matches_the_fake() {
-    compare(Flavor::Scripted, Rig::scripted().await, Rig::fake().await).await;
+    let fake = Rig::fake(FAKE_SERVER).await;
+    compare(Flavor::Scripted, Rig::scripted().await, fake).await;
+}
+
+#[tokio::test]
+async fn the_sqlite_core_matches_the_fake() {
+    let directory = tempfile::tempdir().unwrap();
+    // @NOTE: an empty file is an empty database, and the Core never creates one on connect.
+    let path = directory.path().join("contract.db");
+    std::fs::File::create(&path).unwrap();
+    let real = Rig::sqlite(path).await;
+    compare(Flavor::Sqlite, real, Rig::fake(FAKE_SQLITE).await).await;
 }
 
 #[cfg(feature = "integration")]
@@ -556,5 +605,5 @@ async fn the_postgres_core_matches_the_fake() {
         settings,
     )
     .await;
-    compare(Flavor::Postgres, real, Rig::fake().await).await;
+    compare(Flavor::Postgres, real, Rig::fake(FAKE_SERVER).await).await;
 }
