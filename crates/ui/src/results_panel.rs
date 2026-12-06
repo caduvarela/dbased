@@ -2,10 +2,11 @@ use dbased_commands::{ResultId, ResultStatus, Value};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _,
+    ActiveTheme as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     table::{DataTable, TableState},
@@ -14,6 +15,7 @@ use gpui_component::{
 
 use crate::{
     client::CommandSink,
+    export_dialog::{self, ExportDialog},
     grid::GridDelegate,
     state::{ResultModel, UiState},
 };
@@ -28,6 +30,7 @@ pub struct ResultPanel {
     focus_handle: FocusHandle,
     /// Whether this is the displayed tab of its dock group.
     shown: bool,
+    export_dialog: WeakEntity<ExportDialog>,
     _observe_state: Subscription,
 }
 
@@ -48,6 +51,7 @@ impl ResultPanel {
             table,
             focus_handle: cx.focus_handle(),
             shown: false,
+            export_dialog: WeakEntity::new_invalid(),
             _observe_state: observe_state,
         };
         panel.sync_from_state(cx);
@@ -60,6 +64,31 @@ impl ResultPanel {
 
     pub fn is_shown(&self) -> bool {
         self.shown
+    }
+
+    pub fn can_export(&self, cx: &App) -> bool {
+        self.state.read(cx).export_origin(self.result).is_some()
+    }
+
+    /// Opens the export dialog for the statement behind this result, if it can be exported.
+    pub fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(origin) = self.state.read(cx).export_origin(self.result).cloned() else {
+            return;
+        };
+        let state = self.state.clone();
+        let sink = self.sink.clone();
+        let dialog = export_dialog::open(state, sink, origin, window, cx);
+        self.export_dialog = dialog.downgrade();
+    }
+
+    #[cfg(test)]
+    pub fn export_context(&self) -> (Entity<UiState>, CommandSink) {
+        (self.state.clone(), self.sink.clone())
+    }
+
+    #[cfg(test)]
+    pub fn export_dialog(&self) -> Option<Entity<ExportDialog>> {
+        self.export_dialog.upgrade()
     }
 
     /// Gives keyboard focus to the grid, or to the message when there is none.
@@ -219,7 +248,20 @@ impl Render for ResultPanel {
             .text_color(status_color)
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(SharedString::from(model.status_line()));
+            .justify_between()
+            .child(SharedString::from(model.status_line()))
+            .children(model.exportable_origin().map(|_| {
+                div().debug_selector(|| "export-csv".to_string()).child(
+                    Button::new("export-csv")
+                        .label("Export CSV")
+                        .xsmall()
+                        .ghost()
+                        .tooltip("Run the statement again and save all its rows")
+                        .on_click(cx.listener(|panel, _, window, cx| {
+                            panel.open_export(window, cx);
+                        })),
+                )
+            }));
         let body = match &self.table {
             Some(table) => div()
                 .flex_1()
