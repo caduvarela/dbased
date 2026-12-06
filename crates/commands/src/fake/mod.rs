@@ -470,6 +470,7 @@ fn run_statements(request: RequestId, tab: TabId, statements: &[ScriptStatement]
                         partial: outcome_status == ResultStatus::Truncated,
                         error: None,
                         cancel_error: None,
+                        transaction_rolled_back: false,
                     },
                 });
             }
@@ -484,6 +485,7 @@ fn run_statements(request: RequestId, tab: TabId, statements: &[ScriptStatement]
                         partial: false,
                         error: None,
                         cancel_error: None,
+                        transaction_rolled_back: false,
                     },
                 });
             }
@@ -504,6 +506,7 @@ fn run_statements(request: RequestId, tab: TabId, statements: &[ScriptStatement]
                             position: Some(position),
                         }),
                         cancel_error: None,
+                        transaction_rolled_back: false,
                     },
                 });
                 run.events.push(Event::ExecutionFinished {
@@ -548,6 +551,7 @@ fn cancelled_events(running: Running) -> Vec<Event> {
                 partial: false,
                 error: None,
                 cancel_error: None,
+                transaction_rolled_back: false,
             },
         },
         Event::ExecutionFinished {

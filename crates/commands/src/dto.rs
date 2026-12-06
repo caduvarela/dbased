@@ -157,6 +157,9 @@ pub struct ResultOutcome {
     pub partial: bool,
     pub error: Option<DatabaseError>,
     pub cancel_error: Option<String>,
+    /// The database ended the open transaction by itself while running the statement
+    /// (docs/PROJECT.md 12.5).
+    pub transaction_rolled_back: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

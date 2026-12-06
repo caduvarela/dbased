@@ -115,6 +115,7 @@ mod tests {
             partial: false,
             error: None,
             cancel_error: None,
+            transaction_rolled_back: false,
         }
     }
 

@@ -418,6 +418,7 @@ impl TabActor {
             partial: true,
             error: Some(failure_detail(error)),
             cancel_error: None,
+            transaction_rolled_back: false,
         };
         emit(
             &self.events,
@@ -483,6 +484,7 @@ fn result_outcome(outcome: &StatementOutcome) -> ResultOutcome {
         partial: outcome.partial,
         error: outcome.server_error.as_ref().map(database_error),
         cancel_error: outcome.cancel_error.clone(),
+        transaction_rolled_back: false,
     }
 }
 
