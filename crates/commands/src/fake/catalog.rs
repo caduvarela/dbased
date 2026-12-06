@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::{
     ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, DatabaseKind, Endpoint,
     FileEndpoint, MetadataItem, MetadataItemKind, MetadataNode, ServerEndpoint, ServerKind,
@@ -143,4 +145,100 @@ fn server_children(node: &MetadataNode) -> Vec<MetadataItem> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Tables a fake script created or dropped, on top of the fixed catalog. It lives with the
+/// connection, not the session, like a real database does.
+#[derive(Debug, Default)]
+pub struct Overlay {
+    created: BTreeSet<(String, String)>,
+    dropped: BTreeSet<(String, String)>,
+}
+
+impl Overlay {
+    /// Understands `create table <name>` and `drop table <name>`; anything else is ignored.
+    pub fn apply(&mut self, kind: DatabaseKind, statement: &str) {
+        let words: Vec<&str> = statement.split_whitespace().collect();
+        let [verb, noun, rest @ ..] = words.as_slice() else {
+            return;
+        };
+        if !noun.eq_ignore_ascii_case("table") {
+            return;
+        }
+        let name = rest.iter().find(|word| {
+            !["if", "not", "exists"]
+                .iter()
+                .any(|skipped| word.eq_ignore_ascii_case(skipped))
+        });
+        let Some(table) = name.and_then(|name| table_of(kind, name)) else {
+            return;
+        };
+        if verb.eq_ignore_ascii_case("create") {
+            self.dropped.remove(&table);
+            self.created.insert(table);
+        } else if verb.eq_ignore_ascii_case("drop") {
+            self.created.remove(&table);
+            self.dropped.insert(table);
+        }
+    }
+
+    fn tables_of(&self, schema: &str) -> impl Iterator<Item = &str> {
+        self.created
+            .iter()
+            .filter(move |(known, _)| known == schema)
+            .map(|(_, name)| name.as_str())
+    }
+
+    fn is_dropped(&self, schema: &str, name: &str) -> bool {
+        self.dropped
+            .contains(&(schema.to_string(), name.to_string()))
+    }
+}
+
+/// `schema.name` or just `name`, without quotes or a column list.
+fn table_of(kind: DatabaseKind, word: &str) -> Option<(String, String)> {
+    let word = word.split('(').next().unwrap_or("");
+    let cleaned = word.trim_matches(|c| matches!(c, '"' | '`' | ';'));
+    let (schema, name) = match cleaned.split_once('.') {
+        Some((schema, name)) => (schema, name),
+        None => (default_schema(kind), cleaned),
+    };
+    let strip = |text: &str| text.trim_matches(|c| matches!(c, '"' | '`')).to_string();
+    let name = strip(name);
+    (!name.is_empty()).then(|| (strip(schema), name))
+}
+
+fn default_schema(kind: DatabaseKind) -> &'static str {
+    match kind {
+        DatabaseKind::Sqlite => "main",
+        DatabaseKind::Postgres | DatabaseKind::MySql => "public",
+    }
+}
+
+/// The fixed catalog with the overlay's tables added and dropped ones removed.
+pub fn children_with(
+    kind: DatabaseKind,
+    node: &MetadataNode,
+    overlay: &Overlay,
+) -> Vec<MetadataItem> {
+    let mut items = children(kind, node);
+    match node {
+        MetadataNode::Schema { schema } => {
+            items.retain(|item| {
+                let is_table =
+                    matches!(item.kind, MetadataItemKind::Table | MetadataItemKind::View);
+                !(is_table && overlay.is_dropped(schema, &item.name))
+            });
+            for name in overlay.tables_of(schema) {
+                if !items.iter().any(|item| item.name == name) {
+                    items.push(item(MetadataItemKind::Table, name));
+                }
+            }
+        }
+        MetadataNode::Table { schema, name } if overlay.tables_of(schema).any(|n| n == name) => {
+            items = vec![column("id", "integer", false)];
+        }
+        _ => {}
+    }
+    items
 }

@@ -17,17 +17,19 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use dbased_sql::SchemaChangeTracker;
+
 use crate::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
-    DatabaseError, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus,
-    FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId,
-    ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, Value,
+    DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
+    ExecutionStatus, FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, PathProblem,
+    RequestId, ResultId, ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
 pub use rows::MAX_ROWS;
 use rows::{select_columns, select_row};
-use script::{Cue, ScriptStatement, parse_cue, resolve_statements};
+use script::{Cue, ScriptStatement, dialect_of, parse_cue, resolve_statements};
 
 struct Running {
     request: RequestId,
@@ -39,6 +41,9 @@ struct TabState {
     connection: ConnectionId,
     session_open: bool,
     running: Option<Running>,
+    schema_changes: SchemaChangeTracker,
+    // @NOTE: a script still running when it changed the schema; reported when it ends.
+    invalidates: bool,
 }
 
 struct ResultState {
@@ -55,6 +60,8 @@ pub struct FakeCore {
     // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
     created_files: HashSet<PathBuf>,
     browsing: BrowseStore,
+    // @NOTE: what scripts created or dropped, per connection.
+    overlays: HashMap<ConnectionId, catalog::Overlay>,
 }
 
 impl Default for FakeCore {
@@ -72,6 +79,7 @@ impl FakeCore {
             exports: HashMap::new(),
             created_files: HashSet::new(),
             browsing: BrowseStore::default(),
+            overlays: HashMap::new(),
         }
     }
 
@@ -353,6 +361,8 @@ impl FakeCore {
                 connection,
                 session_open: false,
                 running: None,
+                schema_changes: SchemaChangeTracker::default(),
+                invalidates: false,
             },
         );
         Vec::new()
@@ -365,7 +375,11 @@ impl FakeCore {
             }];
         };
         self.results.retain(|_, result| result.tab != tab);
+        let connection = state.connection;
         let mut events = state.running.map(cancelled_events).unwrap_or_default();
+        if state.invalidates && !events.is_empty() {
+            insert_invalidation(&mut events, connection);
+        }
         events.push(Event::TabClosed { tab });
         events
     }
@@ -381,11 +395,17 @@ impl FakeCore {
         if !matches_request {
             return Vec::new();
         }
-        state
+        let connection = state.connection;
+        let invalidates = std::mem::take(&mut state.invalidates);
+        let mut events = state
             .running
             .take()
             .map(cancelled_events)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if invalidates {
+            insert_invalidation(&mut events, connection);
+        }
+        events
     }
 
     fn execute(
@@ -413,7 +433,8 @@ impl FakeCore {
         else {
             return vec![unknown_connection(request)];
         };
-        let statements = resolve_statements(script, target, connection.settings.kind());
+        let kind = connection.settings.kind();
+        let statements = resolve_statements(script, target, kind);
         if statements.is_empty() {
             return vec![failed(
                 request,
@@ -437,15 +458,47 @@ impl FakeCore {
                 state: SessionState::Open,
             });
         }
-        let run = run_statements(request, tab, &statements);
+        let mut run = run_statements(request, tab, &statements);
+        let invalidated = self.observe_schema(connection_id, tab, kind, &statements, run.attempted);
+        if invalidated && run.running.is_none() {
+            insert_invalidation(&mut run.events, connection_id);
+        }
         events.extend(run.events);
         for (result, rows) in run.results {
             self.results.insert(result, ResultState { tab, rows });
         }
         if let Some(state) = self.tabs.get_mut(&tab) {
+            state.invalidates = invalidated && run.running.is_some();
             state.running = run.running;
         }
         events
+    }
+
+    /// Applies the script's tables to the catalog and says whether it may have changed the
+    /// schema. `fail` and `sleep` are cues of the fake, not SQL, so they never count.
+    fn observe_schema(
+        &mut self,
+        connection: ConnectionId,
+        tab: TabId,
+        kind: DatabaseKind,
+        statements: &[ScriptStatement],
+        attempted: usize,
+    ) -> bool {
+        let dialect = dialect_of(kind);
+        let mut invalidated = false;
+        for statement in statements.iter().take(attempted) {
+            if matches!(parse_cue(&statement.text), Cue::Fail { .. } | Cue::Sleep) {
+                continue;
+            }
+            self.overlays
+                .entry(connection)
+                .or_default()
+                .apply(kind, &statement.text);
+            if let Some(state) = self.tabs.get_mut(&tab) {
+                invalidated |= state.schema_changes.observe(&statement.text, dialect, true);
+            }
+        }
+        invalidated
     }
 
     fn fetch_rows(&self, result: ResultId, start: u64, count: u32) -> Vec<Event> {
@@ -486,7 +539,11 @@ impl FakeCore {
             let message = "the connection is not open";
             return vec![failed(request, ErrorKind::Connection, message)];
         }
-        let items = catalog::children(known.settings.kind(), &node);
+        let overlay = self.overlays.get(&connection);
+        let items = match overlay {
+            Some(overlay) => catalog::children_with(known.settings.kind(), &node, overlay),
+            None => catalog::children(known.settings.kind(), &node),
+        };
         vec![Event::ChildrenLoaded {
             request,
             connection,
@@ -498,6 +555,8 @@ impl FakeCore {
 
 struct Run {
     events: Vec<Event>,
+    /// How many statements were started, the failing or sleeping one included.
+    attempted: usize,
     results: Vec<(ResultId, u64)>,
     running: Option<Running>,
 }
@@ -521,8 +580,10 @@ fn run_statements(request: RequestId, tab: TabId, statements: &[ScriptStatement]
         }],
         results: Vec::new(),
         running: None,
+        attempted: 0,
     };
     for (index, statement) in statements.iter().enumerate() {
+        run.attempted = index + 1;
         let index = index as u32;
         let result = ResultId {
             request,
@@ -614,6 +675,15 @@ fn run_statements(request: RequestId, tab: TabId, statements: &[ScriptStatement]
         status: ExecutionStatus::Completed,
     });
     run
+}
+
+/// `MetadataInvalidated` comes just before the execution's terminal event (11.1).
+fn insert_invalidation(events: &mut Vec<Event>, connection: ConnectionId) {
+    let at = events
+        .iter()
+        .rposition(|event| matches!(event, Event::ExecutionFinished { .. }))
+        .unwrap_or(events.len());
+    events.insert(at, Event::MetadataInvalidated { connection });
 }
 
 fn started_without_columns(result: ResultId) -> Event {

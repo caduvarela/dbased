@@ -774,3 +774,76 @@ fn creating_a_database_file_succeeds_once_and_never_overwrites() {
     );
     assert_eq!(create(4, "relative.sqlite"), Some(ErrorKind::Configuration));
 }
+
+fn invalidations(events: &[Event]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, Event::MetadataInvalidated { .. }))
+        .count()
+}
+
+fn tables_of(core: &mut FakeCore, request: u64, schema: &str) -> Vec<String> {
+    let events = core.handle(Command::LoadChildren {
+        request: RequestId(request),
+        connection: POSTGRES,
+        node: MetadataNode::Schema {
+            schema: schema.to_string(),
+        },
+    });
+    let Some(Event::ChildrenLoaded { items, .. }) = events.last() else {
+        panic!("expected children: {events:?}");
+    };
+    items.iter().map(|item| item.name.clone()).collect()
+}
+
+#[test]
+fn ddl_scripts_invalidate_once_before_the_execution_finishes() {
+    let mut core = opened();
+    let events = execute(
+        &mut core,
+        1,
+        "create table fresh (a int); drop table orders",
+    );
+    assert_eq!(invalidations(&events), 1);
+    assert!(matches!(
+        events.last(),
+        Some(Event::ExecutionFinished { .. })
+    ));
+    assert!(matches!(
+        events[events.len() - 2],
+        Event::MetadataInvalidated { .. }
+    ));
+}
+
+#[test]
+fn reads_and_fake_cues_do_not_invalidate() {
+    let mut core = opened();
+    assert_eq!(invalidations(&execute(&mut core, 1, "select 3")), 0);
+    assert_eq!(invalidations(&execute(&mut core, 2, "fail now")), 0);
+}
+
+#[test]
+fn a_created_table_shows_in_the_catalog_and_a_dropped_one_leaves_it() {
+    let mut core = opened();
+    execute(&mut core, 1, "create table fresh (a int)");
+    execute(&mut core, 2, "drop table public.orders");
+    let tables = tables_of(&mut core, 3, "public");
+    assert!(tables.contains(&"fresh".to_string()), "{tables:?}");
+    assert!(!tables.contains(&"orders".to_string()), "{tables:?}");
+}
+
+#[test]
+fn a_sleeping_script_reports_its_change_when_cancelled() {
+    let mut core = opened();
+    let started = execute(&mut core, 1, "create table fresh (a int); sleep");
+    assert_eq!(invalidations(&started), 0);
+    let ended = core.handle(Command::Cancel {
+        tab: TAB,
+        request: RequestId(1),
+    });
+    assert_eq!(invalidations(&ended), 1);
+    assert!(matches!(
+        ended.last(),
+        Some(Event::ExecutionFinished { .. })
+    ));
+}
