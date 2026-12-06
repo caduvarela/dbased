@@ -6,18 +6,19 @@ Updated 2026-12-05. Read `docs/PROJECT.md` first (Part A constitution, Part B de
 
 Stacked PRs open on GitHub (HANDOFF-free copies of old history): #1 scaffold + docs, #2 Postgres driver, #3 `dbased-sql`.
 
-`feat/app-wiring` is the integration branch and holds everything: Core service (execution, review fixes), keychain store, FakeCore, UI shell, connection dialogs, command palette and keymap, editor error underline, CSV export (Core only), MySQL driver (wired), Postgres and MySQL routines, SQLite scope and design (Part 12), SQLite scanner dialect (12.13 step 1). Verified clean at `7afafad`: fmt, clippy, 364 workspace tests, 230 integration tests twice.
+`feat/app-wiring` is the integration branch and holds everything up to SQLite 12.13 steps 1-4, the CSV export (Core and UI), MySQL, routines, command palette and the row-editing design (Part 13). Result caps and gone consumers no longer cancel statements that may write (3.2.4). Verified clean at `8b5167d`: fmt, clippy, 465 workspace tests, 310 integration tests twice.
 
 ## Next steps
-1. SQLite per 12.13: step 2 (contract, store, connector), then 3 (driver), 4 (cancel, transactions, locking), 5 (wiring, export), 6 (UI).
-2. UI action for CSV export.
-3. Simple row editing (2.6): design, then Core and UI.
-4. Global search, layout persistence, theme persistence.
-5. Manual end-to-end run (`docker compose up -d`, `cargo run -p dbased-app`): connect, run, cancel, quit. Not yet done by a human; palette and error underline never seen on screen.
-6. Next round of PRs (only when asked). PR branches must exclude `HANDOFF.md`.
+1. SQLite 12.13 steps 5 (wiring, export) and 6 (UI), including the explicit "create database file" action (OPEN-11).
+2. Row editing per Part 13, seven steps, starting with contract and FakeCore.
+3. MySQL `CALL` returning rows sets `extra_statements_discarded` (false splitter error; export of a `CALL` fails).
+4. Unify the UI read-only heuristic with `dbased_sql::is_clearly_read_only` (they differ on `EXECUTE`).
+5. Global search, layout and theme persistence.
+6. Manual end-to-end run by a human; nothing has been checked on screen.
+7. Next round of PRs (only when asked). PR branches must exclude `HANDOFF.md`.
 
 ## Open questions (user)
-- OPEN-10..13 (SQLite, Part 12): unanswered; proceeding on the recommendations as provisional (no `:memory:`; create files only via an explicit button; foreign keys on; `rowid` as row key).
+- OPEN-10..13 (SQLite) and OPEN-14..16 (row editing): unanswered; proceeding on the doc's recommendations as provisional.
 - Confirm default shortcuts recorded in 9.4.
 - Formatting preset names and contents (9.6). Keep sqlx `mysql-rsa` off (recommended).
 
