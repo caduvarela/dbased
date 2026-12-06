@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use gpui_component::{ActiveTheme as _, WindowExt as _};
+use gpui_component::{ActiveTheme as _, WindowExt as _, table::TableDelegate as _};
 
 use crate::{
     command_palette::CommandPalette, editor_panel::EditorPanel, registry::ActionId, tests::launch,
@@ -109,7 +109,7 @@ fn the_shortcut_opens_the_palette_listing_every_action(cx: &mut TestAppContext) 
     let (workspace, cx) = launch(cx);
     let palette = open_palette(&workspace, cx);
     let titles = visible(&palette, cx);
-    assert_eq!(titles.len(), 16);
+    assert_eq!(titles.len(), 17);
     assert_eq!(titles.first(), Some(&"New tab"));
     assert!(!titles.contains(&"Command palette"));
 }
@@ -313,4 +313,51 @@ fn focus_results_works_for_a_result_without_a_grid(cx: &mut TestAppContext) {
     run_from_palette(&workspace, "focus results", cx);
     // @NOTE: the shortcuts must keep working from there.
     open_palette(&workspace, cx);
+}
+
+#[gpui::test]
+fn autosize_all_columns_fits_each_column_to_its_content(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    type_and_run(&workspace, "select 50", cx);
+    settle(cx);
+    let panel = workspace
+        .read_with(cx, |workspace, cx| {
+            let tab = workspace.state().read(cx).tabs.active()?;
+            workspace.result_panel(*tab.results.first()?, cx)
+        })
+        .expect("a result panel");
+    let table = panel
+        .read_with(cx, |panel, _| panel.table().cloned())
+        .expect("a grid");
+    let widths = |cx: &mut VisualTestContext| -> Vec<f32> {
+        table.read_with(cx, |table, cx| {
+            let count = table.delegate().columns_count(cx);
+            (0..count)
+                .map(|index| f32::from(table.col_width(index).expect("a width")))
+                .collect()
+        })
+    };
+    let before = widths(cx);
+    assert_eq!(
+        before[0], 100.0,
+        "the first column starts at its type guess"
+    );
+
+    run_from_palette(&workspace, "autosize all", cx);
+    let fitted = widths(cx);
+    assert_ne!(fitted, before);
+    assert!(fitted[0] < before[0], "two digits need less than 100 px");
+    assert!(fitted.iter().all(|width| *width >= 40.0));
+
+    run_from_palette(&workspace, "autosize all", cx);
+    assert_eq!(widths(cx), fitted, "fitting twice changes nothing");
+}
+
+#[gpui::test]
+fn autosize_is_unavailable_without_a_grid(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let palette = open_palette(&workspace, cx);
+    assert!(!palette.read_with(cx, |palette, _| {
+        palette.is_enabled(ActionId::AutosizeColumns)
+    }));
 }

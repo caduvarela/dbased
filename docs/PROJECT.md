@@ -2348,6 +2348,15 @@ primitives can replace either if a limit is hit.
   then fall to 30 fps). Profiling and reducing that cost is part of the grid
   milestone; if the Table's own per-cell overhead cannot be brought under the
   budget, that is the trigger for the custom element above.
+- **Autofit.** Double-clicking a column's resize handle (the Table's
+  `TableDelegate::fit_column` hook) or the palette's "Autosize all columns"
+  fits columns to `max(header, widest cell)`, shaped with the theme font through
+  GPUI's text system, clamped to 40-600 px of content (a floor that keeps the
+  column grabbable, a ceiling so one huge value cannot push the other columns
+  off screen) plus the Table's cell padding. Only rows in the window cache are
+  measured, and only the 64 longest strings among them, so the fit is instant
+  and can be off after scrolling loads longer values. It runs on the gesture,
+  never per frame.
 - Sorting is a delegate callback that sends a `Command` to the Core and reloads
   the windows; export and large copies are Core jobs (3.3), never the Table's
   `dump` / `dump_range`.
