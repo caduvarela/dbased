@@ -4,6 +4,13 @@ use dbased_commands::{ConnectionState, ConnectionSummary};
 
 use super::*;
 
+fn server(settings: &ConnectionSettings) -> &ServerEndpoint {
+    match &settings.endpoint {
+        Endpoint::Server(server) => server,
+        Endpoint::File(_) => panic!("expected a server endpoint"),
+    }
+}
+
 fn filled() -> ConnectionForm {
     let mut form = ConnectionForm::new();
     form.name = "Prod".to_string();
@@ -16,12 +23,14 @@ fn summary(password_saved: bool) -> ConnectionSummary {
         id: ConnectionId(7),
         settings: ConnectionSettings {
             name: "Staging".to_string(),
-            kind: DatabaseKind::MySql,
-            host: "db.example".to_string(),
-            port: 3307,
-            user: "root".to_string(),
-            database: "shop".to_string(),
-            tls: TlsMode::Prefer,
+            endpoint: Endpoint::Server(ServerEndpoint {
+                kind: ServerKind::MySql,
+                host: "db.example".to_string(),
+                port: 3307,
+                user: "root".to_string(),
+                database: "shop".to_string(),
+                tls: TlsMode::Prefer,
+            }),
         },
         password_saved,
         state: ConnectionState::Disconnected,
@@ -54,7 +63,7 @@ fn required_fields_are_reported_together() {
 fn the_database_is_optional() {
     let form = filled();
     let settings = form.settings().expect("valid");
-    assert_eq!(settings.database, "");
+    assert_eq!(server(&settings).database, "");
 }
 
 #[test]
@@ -78,14 +87,14 @@ fn settings_are_trimmed() {
     form.port = " 6543 ".to_string();
     let settings = form.settings().expect("valid");
     assert_eq!(settings.name, "Prod");
-    assert_eq!(settings.host, "db");
-    assert_eq!(settings.port, 6543);
+    assert_eq!(server(&settings).host, "db");
+    assert_eq!(server(&settings).port, 6543);
 }
 
 #[test]
 fn the_default_port_follows_the_driver() {
-    assert_eq!(default_port(DatabaseKind::Postgres), 5432);
-    assert_eq!(default_port(DatabaseKind::MySql), 3306);
+    assert_eq!(default_port(DatabaseKind::Postgres), Some(5432));
+    assert_eq!(default_port(DatabaseKind::MySql), Some(3306));
     let mut form = filled();
     form.set_kind(DatabaseKind::MySql);
     assert_eq!(form.port, "3306");
@@ -144,7 +153,7 @@ fn editing_starts_from_the_saved_settings() {
     assert_eq!(form.port, "3307");
     assert!(form.save_password);
     assert!(form.password_was_saved());
-    assert_eq!(form.settings().expect("valid").database, "shop");
+    assert_eq!(server(&form.settings().expect("valid")).database, "shop");
 }
 
 #[test]
@@ -160,4 +169,19 @@ fn only_encrypted_modes_have_no_warning() {
     assert!(tls_warning(TlsMode::Require).is_none());
     assert!(tls_warning(TlsMode::Prefer).is_some());
     assert!(tls_warning(TlsMode::Disable).is_some());
+}
+
+#[test]
+fn editing_a_sqlite_connection_keeps_its_file_and_sends_no_password() {
+    let endpoint = Endpoint::File(FileEndpoint {
+        path: "/data/shop.sqlite".into(),
+        read_only: true,
+    });
+    let mut existing = summary(false);
+    existing.settings.endpoint = endpoint.clone();
+    let mut form = ConnectionForm::from_summary(&existing);
+    form.password = SecretString::from("typed".to_string());
+    assert_eq!(form.settings().expect("valid").endpoint, endpoint);
+    assert!(matches!(form.password_update(), PasswordUpdate::Keep));
+    assert!(matches!(form.password_source(), PasswordSource::None));
 }

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use async_channel::{Receiver, Sender};
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
-    ErrorInfo, Event, ExecuteTarget, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource,
-    PasswordUpdate, RequestId, ResultId, TabId,
+    Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, MetadataItem, MetadataItemKind,
+    MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, TabId,
 };
 use secrecy::SecretString;
 use tokio::sync::oneshot;
@@ -317,6 +317,7 @@ impl Dispatcher {
             .connections
             .get(&id)
             .is_some_and(|entry| entry.password_saved);
+        let password = effective_password_update(&settings, password, previously_saved)?;
         let password_saved = match &password {
             PasswordUpdate::Keep => previously_saved,
             PasswordUpdate::Save(_) => true,
@@ -407,6 +408,9 @@ impl Dispatcher {
             return;
         }
         let removed = self.connections.remove(&id);
+        let has_secret_slot = removed
+            .as_ref()
+            .is_some_and(|entry| entry.settings.needs_password());
         let (driver, waiting, joined) = match removed {
             Some(entry) => (entry.driver, entry.waiting_executes, entry.joined_connects),
             None => (None, Vec::new(), Vec::new()),
@@ -420,7 +424,11 @@ impl Dispatcher {
         }
         let mut closing_tabs = self.cancel_exports_of(id);
         closing_tabs.extend(self.close_tabs_of(id));
-        let secret_result = self.delete_secret(id).await;
+        let secret_result = if has_secret_slot {
+            self.delete_secret(id).await
+        } else {
+            Ok(())
+        };
         self.emit_connections_changed().await;
 
         let close_reply = secret_result.is_ok().then_some(request);
@@ -578,7 +586,7 @@ impl Dispatcher {
         let Some(kind) = self
             .connections
             .get(&connection)
-            .map(|entry| entry.settings.kind)
+            .map(|entry| entry.settings.kind())
         else {
             self.fail(request, &CoreError::UnknownConnection).await;
             return;
@@ -701,8 +709,7 @@ impl Dispatcher {
         let events = self.events.clone();
         let task = async move {
             let outcome = async {
-                let password = resolve_password(secrets, id, password).await?;
-                let driver = connector.connect(&settings, password).await?;
+                let driver = open_driver(secrets, connector, id, &settings, password).await?;
                 driver.close().await;
                 Ok::<(), CoreError>(())
             }
@@ -752,11 +759,7 @@ impl Dispatcher {
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
         let task = async move {
-            let result = async {
-                let password = resolve_password(secrets, Some(id), password).await?;
-                connector.connect(&settings, password).await
-            }
-            .await;
+            let result = open_driver(secrets, connector, Some(id), &settings, password).await;
             Completion::Connected {
                 request,
                 id,
@@ -863,7 +866,7 @@ impl Dispatcher {
             sql,
             path,
             options,
-            dialect: dialect_of(entry.settings.kind),
+            dialect: dialect_of(entry.settings.kind()),
             token,
             events: self.events.clone(),
         };
@@ -1077,12 +1080,59 @@ fn validate_settings(settings: &ConnectionSettings) -> Result<(), CoreError> {
             "the connection needs a name".into(),
         ));
     }
-    if settings.host.trim().is_empty() {
-        return Err(CoreError::Configuration(
+    match &settings.endpoint {
+        Endpoint::Server(server) if server.host.trim().is_empty() => Err(CoreError::Configuration(
             "the connection needs a host".into(),
+        )),
+        Endpoint::Server(_) => Ok(()),
+        Endpoint::File(file) => check_file(file),
+    }
+}
+
+fn check_file(file: &FileEndpoint) -> Result<(), CoreError> {
+    file.check_path()
+        .map_err(|problem| CoreError::Configuration(problem.message().into()))
+}
+
+/// A file has no password: asking to save one can only be a UI bug, and the secret store is
+/// touched only to drop what a former server endpoint left behind.
+fn effective_password_update(
+    settings: &ConnectionSettings,
+    requested: PasswordUpdate,
+    previously_saved: bool,
+) -> Result<PasswordUpdate, CoreError> {
+    if settings.needs_password() {
+        return Ok(requested);
+    }
+    if matches!(requested, PasswordUpdate::Save(_)) {
+        return Err(CoreError::Configuration(
+            "a database file has no password to save".into(),
         ));
     }
-    Ok(())
+    if previously_saved {
+        Ok(PasswordUpdate::Forget)
+    } else {
+        Ok(PasswordUpdate::Keep)
+    }
+}
+
+/// Validates the endpoint, fetches the password it needs, if any, and connects.
+async fn open_driver(
+    secrets: Arc<dyn SecretStore>,
+    connector: Arc<dyn DriverConnector>,
+    id: Option<ConnectionId>,
+    settings: &ConnectionSettings,
+    source: PasswordSource,
+) -> Result<Arc<dyn Driver>, CoreError> {
+    if let Endpoint::File(file) = &settings.endpoint {
+        check_file(file)?;
+    }
+    let password = if settings.needs_password() {
+        resolve_password(secrets, id, source).await?
+    } else {
+        None
+    };
+    connector.connect(settings, password).await
 }
 
 fn terminal_event(request: RequestId, outcome: Result<(), CoreError>) -> Event {
@@ -1108,14 +1158,14 @@ async fn resolve_password(
     secrets: Arc<dyn SecretStore>,
     id: Option<ConnectionId>,
     source: PasswordSource,
-) -> Result<SecretString, CoreError> {
+) -> Result<Option<SecretString>, CoreError> {
     match source {
-        PasswordSource::Typed(password) => Ok(password),
-        PasswordSource::None => Ok(SecretString::from(String::new())),
+        PasswordSource::Typed(password) => Ok(Some(password)),
+        PasswordSource::None => Ok(None),
         PasswordSource::Saved => {
             let id = id.ok_or(CoreError::PasswordRequired)?;
             let saved = blocking(move || secrets.get(id)).await?;
-            saved.ok_or(CoreError::PasswordRequired)
+            saved.map(Some).ok_or(CoreError::PasswordRequired)
         }
     }
 }

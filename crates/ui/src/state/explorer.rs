@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use dbased_commands::{
-    Command, ConnectionId, ConnectionState, DatabaseKind, ErrorInfo, MetadataItem,
+    Command, ConnectionId, ConnectionState, DatabaseKind, Endpoint, ErrorInfo, MetadataItem,
     MetadataItemKind, MetadataNode, PasswordSource, RequestId,
 };
 
@@ -266,14 +266,11 @@ impl ExplorerModel {
                     key,
                     connection.settings.name.clone(),
                     NodeKind::Connection {
-                        database: connection.settings.kind,
+                        database: connection.settings.kind(),
                         state: connection.state,
                     },
                 );
-                node.detail = Some(format!(
-                    "{}:{}",
-                    connection.settings.host, connection.settings.port
-                ));
+                node.detail = Some(endpoint_detail(&connection.settings.endpoint));
                 node
             })
             .collect()
@@ -423,9 +420,22 @@ fn routine_node(
     }
 }
 
+/// The server address, or the file name of a SQLite database.
+fn endpoint_detail(endpoint: &Endpoint) -> String {
+    match endpoint {
+        Endpoint::Server(server) => format!("{}:{}", server.host, server.port),
+        Endpoint::File(file) => {
+            let name = file.path.file_name().unwrap_or(file.path.as_os_str());
+            name.to_string_lossy().into_owned()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use dbased_commands::{ConnectionSettings, ConnectionSummary, ErrorKind, TlsMode};
+    use dbased_commands::{
+        ConnectionSettings, ConnectionSummary, ErrorKind, ServerEndpoint, ServerKind, TlsMode,
+    };
 
     use super::*;
 
@@ -435,12 +445,14 @@ mod tests {
             id: ConnectionId(1),
             settings: ConnectionSettings {
                 name: "Local".to_string(),
-                kind: DatabaseKind::Postgres,
-                host: "127.0.0.1".to_string(),
-                port: 5432,
-                user: "u".to_string(),
-                database: "d".to_string(),
-                tls: TlsMode::Prefer,
+                endpoint: Endpoint::Server(ServerEndpoint {
+                    kind: ServerKind::Postgres,
+                    host: "127.0.0.1".to_string(),
+                    port: 5432,
+                    user: "u".to_string(),
+                    database: "d".to_string(),
+                    tls: TlsMode::Prefer,
+                }),
             },
             password_saved: true,
             state: ConnectionState::Disconnected,

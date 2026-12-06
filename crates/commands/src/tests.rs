@@ -7,12 +7,14 @@ use super::*;
 fn settings() -> ConnectionSettings {
     ConnectionSettings {
         name: "local".into(),
-        kind: DatabaseKind::Postgres,
-        host: "127.0.0.1".into(),
-        port: 5432,
-        user: "dbased".into(),
-        database: "dbased".into(),
-        tls: TlsMode::Prefer,
+        endpoint: Endpoint::Server(ServerEndpoint {
+            kind: ServerKind::Postgres,
+            host: "127.0.0.1".into(),
+            port: 5432,
+            user: "dbased".into(),
+            database: "dbased".into(),
+            tls: TlsMode::Prefer,
+        }),
     }
 }
 

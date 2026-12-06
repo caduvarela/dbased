@@ -1,11 +1,31 @@
+use std::path::PathBuf;
+
 use secrecy::SecretString;
 
 use crate::{ConnectionId, DatabaseError, ErrorInfo};
 
+/// Picks the SQL dialect and the labels of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatabaseKind {
     Postgres,
     MySql,
+    Sqlite,
+}
+
+/// The databases reached over the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerKind {
+    Postgres,
+    MySql,
+}
+
+impl From<ServerKind> for DatabaseKind {
+    fn from(kind: ServerKind) -> Self {
+        match kind {
+            ServerKind::Postgres => Self::Postgres,
+            ServerKind::MySql => Self::MySql,
+        }
+    }
 }
 
 /// The verify-* modes arrive with docs/PROJECT.md 5.3.
@@ -19,12 +39,89 @@ pub enum TlsMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionSettings {
     pub name: String,
-    pub kind: DatabaseKind,
+    pub endpoint: Endpoint,
+}
+
+/// Where a connection leads (docs/PROJECT.md 12.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Endpoint {
+    Server(ServerEndpoint),
+    File(FileEndpoint),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerEndpoint {
+    pub kind: ServerKind,
     pub host: String,
     pub port: u16,
     pub user: String,
     pub database: String,
     pub tls: TlsMode,
+}
+
+/// A SQLite database: the file is its whole identity.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileEndpoint {
+    pub path: PathBuf,
+    pub read_only: bool,
+}
+
+/// Why a path cannot name a SQLite database file (docs/PROJECT.md 12.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathProblem {
+    Empty,
+    NotUtf8,
+    InMemory,
+    Uri,
+    Relative,
+}
+
+impl PathProblem {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Empty => "the database file path is empty",
+            Self::NotUtf8 => "the database file path is not valid UTF-8",
+            Self::InMemory => "in-memory databases are not supported",
+            Self::Uri => "the database file path must not be a `file:` URI",
+            Self::Relative => "the database file path must be absolute",
+        }
+    }
+}
+
+impl FileEndpoint {
+    /// The checks the Core and the connection dialog share. Nothing is read from disk.
+    pub fn check_path(&self) -> Result<(), PathProblem> {
+        let Some(text) = self.path.to_str() else {
+            return Err(PathProblem::NotUtf8);
+        };
+        if text.is_empty() {
+            return Err(PathProblem::Empty);
+        }
+        if text == ":memory:" {
+            return Err(PathProblem::InMemory);
+        }
+        // @NOTE: the driver opens with URI filenames enabled, so this prefix changes the meaning.
+        if text.starts_with("file:") {
+            return Err(PathProblem::Uri);
+        }
+        if !self.path.is_absolute() {
+            return Err(PathProblem::Relative);
+        }
+        Ok(())
+    }
+}
+
+impl ConnectionSettings {
+    pub fn kind(&self) -> DatabaseKind {
+        match &self.endpoint {
+            Endpoint::Server(server) => server.kind.into(),
+            Endpoint::File(_) => DatabaseKind::Sqlite,
+        }
+    }
+
+    pub fn needs_password(&self) -> bool {
+        matches!(self.endpoint, Endpoint::Server(_))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +254,9 @@ pub struct ResultOutcome {
     pub partial: bool,
     pub error: Option<DatabaseError>,
     pub cancel_error: Option<String>,
+    /// The database ended the open transaction by itself while running the statement
+    /// (docs/PROJECT.md 12.5).
+    pub transaction_rolled_back: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

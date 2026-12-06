@@ -29,7 +29,7 @@ impl FakeCore {
                 "the connection is not open",
             )];
         }
-        let statements = resolve_statements(sql, ExecuteTarget::All, known.settings.kind);
+        let statements = resolve_statements(sql, ExecuteTarget::All, known.settings.kind());
         let [statement] = statements.as_slice() else {
             let failure = if statements.is_empty() {
                 failed(request, ErrorKind::EmptyScript, "nothing to execute")

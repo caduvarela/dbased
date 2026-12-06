@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, CsvOptions, DatabaseKind, ErrorKind, Event,
-    ExportStatus, PasswordSource, PasswordUpdate, RequestId, TlsMode, UiLink, bridge,
+    Command, ConnectionId, ConnectionSettings, CsvOptions, Endpoint, ErrorKind, Event,
+    ExportStatus, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TlsMode,
+    UiLink, bridge,
 };
 use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver, TlsMode as PostgresTls};
 use dbased_core::{
@@ -33,14 +34,22 @@ impl DriverConnector for CappedConnector {
     async fn connect(
         &self,
         settings: &ConnectionSettings,
-        password: SecretString,
+        password: Option<SecretString>,
     ) -> Result<Arc<dyn Driver>, CoreError> {
+        let Endpoint::Server(server) = &settings.endpoint else {
+            return Err(CoreError::Unsupported(
+                "this connector only reaches servers",
+            ));
+        };
+        let Some(password) = password else {
+            return Err(CoreError::PasswordRequired);
+        };
         let mut config = PostgresConfig::new(
-            settings.host.clone(),
-            settings.port,
-            settings.user.clone(),
+            server.host.clone(),
+            server.port,
+            server.user.clone(),
             password,
-            settings.database.clone(),
+            server.database.clone(),
         );
         config.tls = PostgresTls::Disable;
         config.limits = SessionLimits {
@@ -84,12 +93,14 @@ impl Service {
         ));
         let settings = ConnectionSettings {
             name: "export".into(),
-            kind: DatabaseKind::Postgres,
-            host: "127.0.0.1".into(),
-            port: database.server.port,
-            user: "postgres".into(),
-            database: database.name.clone(),
-            tls: TlsMode::Disable,
+            endpoint: Endpoint::Server(ServerEndpoint {
+                kind: ServerKind::Postgres,
+                host: "127.0.0.1".into(),
+                port: database.server.port,
+                user: "postgres".into(),
+                database: database.name.clone(),
+                tls: TlsMode::Disable,
+            }),
         };
         let request = service.request_id();
         service

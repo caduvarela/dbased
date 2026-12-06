@@ -127,9 +127,11 @@ pub struct StatementOutcome {
     pub server_error: Option<DatabaseErrorInfo>,
     /// Set when the side-connection cancel itself failed (3.2: reported, not swallowed).
     pub cancel_error: Option<String>,
-    /// The call carried more than one statement; only the first one's rows were
+    /// The call carried more than one statement; at most the first one's rows were
     /// streamed. Callers must split scripts first (1.2 rule 2).
     pub extra_statements_discarded: bool,
+    /// The database rolled back the user's open transaction on its own (12.5).
+    pub transaction_rolled_back: bool,
     pub session: SessionHealth,
 }
 

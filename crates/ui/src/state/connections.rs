@@ -50,5 +50,6 @@ pub fn kind_label(kind: DatabaseKind) -> &'static str {
     match kind {
         DatabaseKind::Postgres => "PostgreSQL",
         DatabaseKind::MySql => "MySQL",
+        DatabaseKind::Sqlite => "SQLite",
     }
 }

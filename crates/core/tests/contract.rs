@@ -17,8 +17,8 @@ use dbased_commands::fake::contract::{
     check_execution_order, check_one_terminal, collect_until_terminal, event_shape,
 };
 use dbased_commands::{
-    ColumnMeta, Command, ConnectionId, ConnectionSettings, DatabaseKind, Event, ExecuteTarget,
-    PasswordUpdate, RequestId, TabId, TlsMode, Value, bridge,
+    ColumnMeta, Command, ConnectionId, ConnectionSettings, Endpoint, Event, ExecuteTarget,
+    PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TabId, TlsMode, Value, bridge,
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, ConnectionStore, Core, CoreDependencies, CoreError,
@@ -83,7 +83,7 @@ impl DriverConnector for ScriptedConnector {
     async fn connect(
         &self,
         _settings: &ConnectionSettings,
-        _password: SecretString,
+        _password: Option<SecretString>,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         Ok(Arc::new(ScriptedDriver))
     }
@@ -143,6 +143,7 @@ fn outcome(status: StatementStatus, rows: u64) -> StatementOutcome {
         server_error: None,
         cancel_error: None,
         extra_statements_discarded: false,
+        transaction_rolled_back: false,
         session: SessionHealth::Healthy,
     }
 }
@@ -283,12 +284,14 @@ impl Rig {
     async fn scripted() -> Self {
         let settings = ConnectionSettings {
             name: "scripted".into(),
-            kind: DatabaseKind::Postgres,
-            host: "127.0.0.1".into(),
-            port: 5432,
-            user: "u".into(),
-            database: "d".into(),
-            tls: TlsMode::Disable,
+            endpoint: Endpoint::Server(ServerEndpoint {
+                kind: ServerKind::Postgres,
+                host: "127.0.0.1".into(),
+                port: 5432,
+                user: "u".into(),
+                database: "d".into(),
+                tls: TlsMode::Disable,
+            }),
         };
         Self::real(Flavor::Scripted, Arc::new(ScriptedConnector), settings).await
     }
@@ -538,12 +541,14 @@ async fn the_postgres_core_matches_the_fake() {
     let database = support::TestDatabase::create().await;
     let settings = ConnectionSettings {
         name: "contract".into(),
-        kind: DatabaseKind::Postgres,
-        host: "127.0.0.1".into(),
-        port: database.server.port,
-        user: "postgres".into(),
-        database: database.name.clone(),
-        tls: TlsMode::Disable,
+        endpoint: Endpoint::Server(ServerEndpoint {
+            kind: ServerKind::Postgres,
+            host: "127.0.0.1".into(),
+            port: database.server.port,
+            user: "postgres".into(),
+            database: database.name.clone(),
+            tls: TlsMode::Disable,
+        }),
     };
     let real = Rig::real(
         Flavor::Postgres,

@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, DatabaseKind, ErrorKind, Event, MetadataItem,
-    MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, RequestId, TlsMode, UiLink,
-    bridge,
+    Command, ConnectionId, ConnectionSettings, Endpoint, ErrorKind, Event, MetadataItem,
+    MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint,
+    ServerKind, TlsMode, UiLink, bridge,
 };
 use dbased_core::{ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore};
 use secrecy::SecretString;
@@ -72,12 +72,14 @@ impl Service {
     async fn save(&self, database: &TestDatabase, user: &str) -> ConnectionId {
         let settings = ConnectionSettings {
             name: "integration".into(),
-            kind: DatabaseKind::Postgres,
-            host: "127.0.0.1".into(),
-            port: database.server.port,
-            user: user.into(),
-            database: database.name.clone(),
-            tls: TlsMode::Disable,
+            endpoint: Endpoint::Server(ServerEndpoint {
+                kind: ServerKind::Postgres,
+                host: "127.0.0.1".into(),
+                port: database.server.port,
+                user: user.into(),
+                database: database.name.clone(),
+                tls: TlsMode::Disable,
+            }),
         };
         let event = self
             .request(
@@ -307,12 +309,14 @@ async fn test_connection_succeeds_and_leaves_nothing_open() {
     let service = Service::start().await;
     let settings = ConnectionSettings {
         name: "probe".into(),
-        kind: DatabaseKind::Postgres,
-        host: "127.0.0.1".into(),
-        port: database.server.port,
-        user: "postgres".into(),
-        database: database.name.clone(),
-        tls: TlsMode::Disable,
+        endpoint: Endpoint::Server(ServerEndpoint {
+            kind: ServerKind::Postgres,
+            host: "127.0.0.1".into(),
+            port: database.server.port,
+            user: "postgres".into(),
+            database: database.name.clone(),
+            tls: TlsMode::Disable,
+        }),
     };
     let event = service
         .request(

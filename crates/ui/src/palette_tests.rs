@@ -259,7 +259,13 @@ fn refresh_metadata_reloads_the_expanded_nodes(cx: &mut TestAppContext) {
     });
     assert_eq!(
         labels,
-        vec!["Local Postgres", "public", "sales", "Local MySQL"]
+        vec![
+            "Local Postgres",
+            "public",
+            "sales",
+            "Local MySQL",
+            "Local SQLite"
+        ]
     );
 }
 

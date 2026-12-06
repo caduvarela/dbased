@@ -14,8 +14,8 @@ use super::contract::{
 };
 use super::*;
 use crate::{
-    COMMAND_CAPACITY, ConnectionSettings, CsvOptions, DatabaseKind, EVENT_CAPACITY, ErrorKind,
-    ExportStatus, TlsMode, bridge,
+    COMMAND_CAPACITY, ConnectionSettings, CsvOptions, DatabaseKind, EVENT_CAPACITY, Endpoint,
+    ErrorKind, ExportStatus, FileEndpoint, ServerEndpoint, ServerKind, TlsMode, bridge,
 };
 
 const TAB: TabId = TabId(1);
@@ -145,12 +145,14 @@ fn every_request_ends_with_exactly_one_terminal_event() {
     let mut core = opened();
     let settings = ConnectionSettings {
         name: "new".into(),
-        kind: DatabaseKind::MySql,
-        host: "h".into(),
-        port: 1,
-        user: "u".into(),
-        database: "d".into(),
-        tls: TlsMode::Disable,
+        endpoint: Endpoint::Server(ServerEndpoint {
+            kind: ServerKind::MySql,
+            host: "h".into(),
+            port: 1,
+            user: "u".into(),
+            database: "d".into(),
+            tls: TlsMode::Disable,
+        }),
     };
     let requests: Vec<(u64, Command)> = vec![
         (
@@ -461,7 +463,7 @@ fn connection_crud_and_metadata() {
     let initial = core.initial_events();
     assert!(matches!(
         &initial[0],
-        Event::ConnectionsChanged { connections } if connections.len() == 2
+        Event::ConnectionsChanged { connections } if connections.len() == 3
     ));
 
     let settings = match &initial[0] {
@@ -477,14 +479,14 @@ fn connection_crud_and_metadata() {
     assert!(matches!(
         saved[1],
         Event::ConnectionSaved {
-            id: ConnectionId(3),
+            id: ConnectionId(4),
             ..
         }
     ));
 
     let password_required = core.handle(Command::Connect {
         request: RequestId(2),
-        id: ConnectionId(3),
+        id: ConnectionId(4),
         password: PasswordSource::Saved,
     });
     assert_eq!(
@@ -506,9 +508,102 @@ fn connection_crud_and_metadata() {
 
     let deleted = core.handle(Command::DeleteConnection {
         request: RequestId(4),
-        id: ConnectionId(3),
+        id: ConnectionId(4),
     });
     assert_eq!(shapes(&deleted), ["ConnectionsChanged", "RequestCompleted"]);
+}
+
+const SQLITE: ConnectionId = ConnectionId(3);
+
+#[test]
+fn the_sqlite_connection_splits_scripts_with_the_sqlite_dialect() {
+    // @NOTE: each script holds two statements for SQLite and more for the other dialects.
+    let scripts = [
+        "select 1 as [a;b]; select 2",
+        "create trigger t after insert on notes begin select 1; select 2; end; select 3",
+    ];
+    for script in scripts {
+        let mut core = FakeCore::new();
+        core.handle(Command::OpenTab {
+            tab: TAB,
+            connection: SQLITE,
+        });
+
+        let events = execute(&mut core, 1, script);
+
+        assert_eq!(
+            execution_shapes(&events)[0],
+            "ExecutionStarted(2)",
+            "script: {script}"
+        );
+    }
+}
+
+#[test]
+fn the_sqlite_connection_needs_no_password() {
+    let mut core = FakeCore::new();
+    let Event::ConnectionsChanged { connections } = core.initial_events().remove(0) else {
+        panic!("the first event is the connection list");
+    };
+    let sqlite = connections
+        .into_iter()
+        .find(|connection| connection.id == SQLITE)
+        .unwrap();
+    assert_eq!(sqlite.settings.kind(), DatabaseKind::Sqlite);
+    assert!(!sqlite.password_saved);
+
+    let tested = core.handle(Command::TestConnection {
+        request: RequestId(1),
+        id: Some(SQLITE),
+        settings: sqlite.settings.clone(),
+        password: PasswordSource::Saved,
+    });
+    assert_eq!(shapes(&tested), ["RequestCompleted"]);
+
+    let connected = core.handle(Command::Connect {
+        request: RequestId(2),
+        id: SQLITE,
+        password: PasswordSource::Saved,
+    });
+    assert_eq!(shapes(&connected).last().unwrap(), "RequestCompleted");
+
+    let saved = core.handle(Command::SaveConnection {
+        request: RequestId(3),
+        id: Some(SQLITE),
+        settings: sqlite.settings,
+        password: PasswordUpdate::Save(SecretString::from("pw")),
+    });
+    assert_eq!(shapes(&saved), ["RequestFailed(Configuration)"]);
+
+    let invalid = core.handle(Command::SaveConnection {
+        request: RequestId(4),
+        id: None,
+        settings: ConnectionSettings {
+            name: "scratch".into(),
+            endpoint: Endpoint::File(FileEndpoint {
+                path: ":memory:".into(),
+                read_only: false,
+            }),
+        },
+        password: PasswordUpdate::Keep,
+    });
+    assert_eq!(shapes(&invalid), ["RequestFailed(Configuration)"]);
+}
+
+#[test]
+fn the_sqlite_catalog_has_the_main_schema_only() {
+    let mut core = FakeCore::new();
+
+    let children = core.handle(Command::LoadChildren {
+        request: RequestId(1),
+        connection: SQLITE,
+        node: MetadataNode::Connection,
+    });
+
+    assert!(matches!(
+        &children[0],
+        Event::ChildrenLoaded { items, .. } if items.len() == 1 && items[0].name == "main"
+    ));
 }
 
 fn block_on<F: Future>(future: F) -> F::Output {
