@@ -83,7 +83,7 @@ impl DriverConnector for ScriptedConnector {
     async fn connect(
         &self,
         _settings: &ConnectionSettings,
-        _password: SecretString,
+        _password: Option<SecretString>,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         Ok(Arc::new(ScriptedDriver))
     }

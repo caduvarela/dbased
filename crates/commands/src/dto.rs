@@ -66,6 +66,51 @@ pub struct FileEndpoint {
     pub read_only: bool,
 }
 
+/// Why a path cannot name a SQLite database file (docs/PROJECT.md 12.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathProblem {
+    Empty,
+    NotUtf8,
+    InMemory,
+    Uri,
+    Relative,
+}
+
+impl PathProblem {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Empty => "the database file path is empty",
+            Self::NotUtf8 => "the database file path is not valid UTF-8",
+            Self::InMemory => "in-memory databases are not supported",
+            Self::Uri => "the database file path must not be a `file:` URI",
+            Self::Relative => "the database file path must be absolute",
+        }
+    }
+}
+
+impl FileEndpoint {
+    /// The checks the Core and the connection dialog share. Nothing is read from disk.
+    pub fn check_path(&self) -> Result<(), PathProblem> {
+        let Some(text) = self.path.to_str() else {
+            return Err(PathProblem::NotUtf8);
+        };
+        if text.is_empty() {
+            return Err(PathProblem::Empty);
+        }
+        if text == ":memory:" {
+            return Err(PathProblem::InMemory);
+        }
+        // @NOTE: the driver opens with URI filenames enabled, so this prefix changes the meaning.
+        if text.starts_with("file:") {
+            return Err(PathProblem::Uri);
+        }
+        if !self.path.is_absolute() {
+            return Err(PathProblem::Relative);
+        }
+        Ok(())
+    }
+}
+
 impl ConnectionSettings {
     pub fn kind(&self) -> DatabaseKind {
         match &self.endpoint {

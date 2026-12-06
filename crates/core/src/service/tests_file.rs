@@ -3,13 +3,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dbased_commands::{
-    ConnectionId, ConnectionSettings, Endpoint, FileEndpoint, ServerEndpoint, ServerKind, TlsMode,
+    Command, ConnectionId, ConnectionSettings, Endpoint, ErrorKind, Event, ExecuteTarget,
+    ExecutionStatus, FileEndpoint, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint,
+    ServerKind, TabId, TlsMode,
 };
+use secrecy::SecretString;
 
-use super::tests::settings;
-use super::{ConnectionStore, StoredConnection};
+use super::tests::{Harness, ScriptedConnector, settings};
+use super::{ConnectionStore, InMemorySecretStore, SecretStore, StoredConnection};
 use crate::CoreError;
 
 pub(super) fn file_settings(path: impl Into<PathBuf>) -> ConnectionSettings {
@@ -155,4 +160,259 @@ fn a_record_missing_a_field_of_its_kind_is_a_storage_error() {
 
         assert!(message.contains(&format!("`{missing}`")), "{message}");
     }
+}
+
+/// Counts every call; a file endpoint must cause none.
+#[derive(Default)]
+struct CountingSecretStore {
+    calls: AtomicUsize,
+}
+
+impl SecretStore for CountingSecretStore {
+    fn get(&self, _id: ConnectionId) -> Result<Option<SecretString>, CoreError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(None)
+    }
+
+    fn set(&self, _id: ConnectionId, _password: &SecretString) -> Result<(), CoreError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn delete(&self, _id: ConnectionId) -> Result<(), CoreError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+async fn counting_harness(config: &str) -> (Harness, Arc<CountingSecretStore>, tempfile::TempDir) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.toml");
+    std::fs::write(&path, config).unwrap();
+    let counting = Arc::new(CountingSecretStore::default());
+    let harness = Harness::start_over(
+        path,
+        Arc::new(InMemorySecretStore::default()),
+        counting.clone(),
+        Arc::new(ScriptedConnector::default()),
+        1024,
+    )
+    .await;
+    (harness, counting, directory)
+}
+
+async fn save(
+    harness: &Harness,
+    request: u64,
+    id: Option<ConnectionId>,
+    settings: ConnectionSettings,
+    password: PasswordUpdate,
+) -> Event {
+    let command = Command::SaveConnection {
+        request: RequestId(request),
+        id,
+        settings,
+        password,
+    };
+    let events = harness.request(command, RequestId(request)).await;
+    events.into_iter().last().unwrap()
+}
+
+fn saved_id(event: &Event) -> ConnectionId {
+    match event {
+        Event::ConnectionSaved { id, .. } => *id,
+        other => panic!("expected ConnectionSaved, got {other:?}"),
+    }
+}
+
+async fn test_connection(
+    harness: &Harness,
+    request: u64,
+    id: Option<ConnectionId>,
+    settings: ConnectionSettings,
+) -> Event {
+    let command = Command::TestConnection {
+        request: RequestId(request),
+        id,
+        settings,
+        password: PasswordSource::Saved,
+    };
+    let events = harness.request(command, RequestId(request)).await;
+    events.into_iter().last().unwrap()
+}
+
+fn assert_completed(event: &Event) {
+    assert!(
+        matches!(event, Event::RequestCompleted { .. }),
+        "expected RequestCompleted, got {event:?}"
+    );
+}
+
+fn assert_configuration_error(event: &Event) {
+    let Event::RequestFailed { error, .. } = event else {
+        panic!("expected RequestFailed, got {event:?}");
+    };
+    assert_eq!(error.kind, ErrorKind::Configuration, "{}", error.message);
+}
+
+#[tokio::test]
+async fn a_file_connection_never_touches_the_secret_store() {
+    let (harness, secrets, _directory) = counting_harness("").await;
+    let settings = file_settings("/data/shop.sqlite");
+    let id = saved_id(&save(&harness, 1, None, settings.clone(), PasswordUpdate::Keep).await);
+    save(
+        &harness,
+        2,
+        Some(id),
+        settings.clone(),
+        PasswordUpdate::Forget,
+    )
+    .await;
+
+    assert_completed(&test_connection(&harness, 3, Some(id), settings.clone()).await);
+    assert_completed(&test_connection(&harness, 4, None, settings).await);
+    assert_completed(&harness.connect(5, id, PasswordSource::Saved).await);
+    let disconnect = Command::Disconnect {
+        request: RequestId(6),
+        id,
+    };
+    harness.request(disconnect, RequestId(6)).await;
+
+    // @NOTE: running in a disconnected tab connects on its own (11.2).
+    let tab = TabId(1);
+    harness
+        .send(Command::OpenTab {
+            tab,
+            connection: id,
+        })
+        .await;
+    let execute = Command::Execute {
+        request: RequestId(7),
+        tab,
+        script: "rows 1".into(),
+        target: ExecuteTarget::All,
+    };
+    let executed = harness.request(execute, RequestId(7)).await;
+    assert!(matches!(
+        executed.last(),
+        Some(Event::ExecutionFinished {
+            status: ExecutionStatus::Completed,
+            ..
+        })
+    ));
+    let delete = Command::DeleteConnection {
+        request: RequestId(8),
+        id,
+    };
+    assert_completed(harness.request(delete, RequestId(8)).await.last().unwrap());
+
+    assert_eq!(secrets.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        *harness.connector.passwords_given.lock().unwrap(),
+        [false; 4]
+    );
+    harness.shut_down().await;
+}
+
+#[tokio::test]
+async fn saving_a_password_for_a_file_is_a_configuration_error() {
+    let (harness, secrets, _directory) = counting_harness("").await;
+    let settings = file_settings("/data/shop.sqlite");
+    let password = || PasswordUpdate::Save(SecretString::from("hunter2"));
+
+    assert_configuration_error(&save(&harness, 1, None, settings.clone(), password()).await);
+    let id = saved_id(&save(&harness, 2, None, settings.clone(), PasswordUpdate::Keep).await);
+    assert_configuration_error(&save(&harness, 3, Some(id), settings, password()).await);
+
+    assert_eq!(secrets.calls.load(Ordering::SeqCst), 0);
+    harness.shut_down().await;
+}
+
+#[tokio::test]
+async fn turning_a_server_connection_into_a_file_drops_its_secret() {
+    let harness = Harness::new().await;
+    let password = PasswordUpdate::Save(SecretString::from("hunter2"));
+    let id = saved_id(&save(&harness, 1, None, settings("db"), password).await);
+
+    let file = file_settings("/data/shop.sqlite");
+    let request = Command::SaveConnection {
+        request: RequestId(2),
+        id: Some(id),
+        settings: file,
+        password: PasswordUpdate::Keep,
+    };
+    let events = harness.request(request, RequestId(2)).await;
+
+    assert!(matches!(
+        &events[0],
+        Event::ConnectionsChanged { connections } if !connections[0].password_saved
+    ));
+    assert!(harness.secrets.get(id).unwrap().is_none());
+    harness.shut_down().await;
+}
+
+const INVALID_PATHS: [&str; 5] = [
+    "",
+    ":memory:",
+    "file:/data/shop.sqlite",
+    "data/shop.sqlite",
+    "~/shop.sqlite",
+];
+
+// @NOTE: building a path that is not UTF-8 is platform specific.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_invalid_path_cannot_be_saved_or_tested() {
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let (harness, secrets, _directory) = counting_harness("").await;
+    let not_utf8 = PathBuf::from(std::ffi::OsString::from_vec(b"/data/\xff.sqlite".to_vec()));
+    let paths = INVALID_PATHS
+        .into_iter()
+        .map(PathBuf::from)
+        .chain([not_utf8]);
+    let mut request = 0;
+    for path in paths {
+        let settings = file_settings(path);
+        request += 2;
+        let saved = save(
+            &harness,
+            request,
+            None,
+            settings.clone(),
+            PasswordUpdate::Keep,
+        )
+        .await;
+        assert_configuration_error(&saved);
+        assert_configuration_error(&test_connection(&harness, request + 1, None, settings).await);
+    }
+
+    assert_eq!(harness.connector.connects.load(Ordering::SeqCst), 0);
+    assert_eq!(secrets.calls.load(Ordering::SeqCst), 0);
+    harness.shut_down().await;
+}
+
+#[tokio::test]
+async fn an_invalid_path_in_the_config_file_fails_at_connect() {
+    let config: String = INVALID_PATHS
+        .iter()
+        .zip(1..)
+        .map(|(path, id)| {
+            format!(
+                "[[connections]]\nid = {id}\nname = \"db\"\nkind = \"sqlite\"\npath = \"{path}\"\n"
+            )
+        })
+        .collect();
+    let (harness, secrets, _directory) = counting_harness(&config).await;
+
+    for (_, id) in INVALID_PATHS.iter().zip(1..) {
+        let connected = harness
+            .connect(id, ConnectionId(id), PasswordSource::Saved)
+            .await;
+        assert_configuration_error(&connected);
+    }
+
+    assert_eq!(harness.connector.connects.load(Ordering::SeqCst), 0);
+    assert_eq!(secrets.calls.load(Ordering::SeqCst), 0);
+    harness.shut_down().await;
 }

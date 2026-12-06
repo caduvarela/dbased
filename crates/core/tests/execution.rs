@@ -33,12 +33,15 @@ impl DriverConnector for CappedConnector {
     async fn connect(
         &self,
         settings: &ConnectionSettings,
-        password: SecretString,
+        password: Option<SecretString>,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         let Endpoint::Server(server) = &settings.endpoint else {
             return Err(CoreError::Unsupported(
                 "this connector only reaches servers",
             ));
+        };
+        let Some(password) = password else {
+            return Err(CoreError::PasswordRequired);
         };
         let mut config = PostgresConfig::new(
             server.host.clone(),

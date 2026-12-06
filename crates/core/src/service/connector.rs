@@ -9,12 +9,13 @@ use crate::drivers::postgres::{PostgresConfig, PostgresDriver, TlsMode as Postgr
 use crate::{CoreError, Driver, DriverFactory};
 
 /// Builds a driver from stored settings. Injected so tests can script the database side.
+/// `password` is `None` for a file endpoint and when the user gave none.
 #[async_trait]
 pub trait DriverConnector: Send + Sync {
     async fn connect(
         &self,
         settings: &ConnectionSettings,
-        password: SecretString,
+        password: Option<SecretString>,
     ) -> Result<Arc<dyn Driver>, CoreError>;
 }
 
@@ -26,13 +27,15 @@ impl DriverConnector for DefaultConnector {
     async fn connect(
         &self,
         settings: &ConnectionSettings,
-        password: SecretString,
+        password: Option<SecretString>,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         let server = match &settings.endpoint {
             Endpoint::Server(server) => server,
             // @TODO: the SQLite driver is step 3 of docs/PROJECT.md 12.13.
             Endpoint::File(_) => return Err(CoreError::NotImplemented("the SQLite driver")),
         };
+        // @NOTE: a server may accept an empty password (trust authentication).
+        let password = password.unwrap_or_else(|| SecretString::from(String::new()));
         let driver = match server.kind {
             ServerKind::Postgres => {
                 PostgresDriver::connect(postgres_config(server, password)).await?

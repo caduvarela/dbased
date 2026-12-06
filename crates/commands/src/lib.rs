@@ -17,8 +17,8 @@ pub use command::Command;
 pub use dto::{
     ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions, DatabaseKind, Endpoint,
     ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, MetadataItem, MetadataItemKind,
-    MetadataNode, PasswordSource, PasswordUpdate, ResultOutcome, ResultStatus, ServerEndpoint,
-    ServerKind, SessionResetReason, SessionState, StatementSpan, TlsMode,
+    MetadataNode, PasswordSource, PasswordUpdate, PathProblem, ResultOutcome, ResultStatus,
+    ServerEndpoint, ServerKind, SessionResetReason, SessionState, StatementSpan, TlsMode,
 };
 pub use error::{DatabaseError, ErrorInfo, ErrorKind};
 pub use event::Event;

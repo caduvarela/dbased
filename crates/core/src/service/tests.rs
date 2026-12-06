@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
@@ -133,6 +133,8 @@ pub(super) struct ScriptedConnector {
     pub(super) connect_delay: Duration,
     pub(super) panic_on_connect: bool,
     pub(super) panic_on_close: bool,
+    /// One entry per connect: whether a password came with it.
+    pub(super) passwords_given: Mutex<Vec<bool>>,
 }
 
 #[async_trait]
@@ -140,13 +142,17 @@ impl DriverConnector for ScriptedConnector {
     async fn connect(
         &self,
         _settings: &ConnectionSettings,
-        password: SecretString,
+        password: Option<SecretString>,
     ) -> Result<Arc<dyn Driver>, CoreError> {
+        self.passwords_given
+            .lock()
+            .unwrap()
+            .push(password.is_some());
         self.connects.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(self.connect_delay).await;
         assert!(!self.panic_on_connect, "scripted panic on connect");
         if let Some(required) = self.required_password
-            && password.expose_secret() != required
+            && password.as_ref().map(ExposeSecret::expose_secret) != Some(required)
         {
             return Err(CoreError::Authentication("wrong password".into()));
         }
@@ -201,10 +207,29 @@ impl Harness {
         connector: Arc<ScriptedConnector>,
         event_capacity: usize,
     ) -> Self {
+        let secret_store = secrets.clone();
+        Self::start_over(
+            config_path,
+            secrets,
+            secret_store,
+            connector,
+            event_capacity,
+        )
+        .await
+    }
+
+    /// Like `start_sized`, with the Core reading and writing `secret_store` instead.
+    pub(super) async fn start_over(
+        config_path: PathBuf,
+        secrets: Arc<InMemorySecretStore>,
+        secret_store: Arc<dyn SecretStore>,
+        connector: Arc<ScriptedConnector>,
+        event_capacity: usize,
+    ) -> Self {
         let (ui, link) = bridge(256, event_capacity);
         let core = Core::new(CoreDependencies {
             connection_store: ConnectionStore::new(config_path.clone()),
-            secret_store: secrets.clone(),
+            secret_store,
             connector: connector.clone(),
         });
         let core = tokio::spawn(core.run(link));
