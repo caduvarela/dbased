@@ -9,12 +9,13 @@ use std::thread::{self, Thread};
 use secrecy::SecretString;
 
 use super::contract::{
-    check_execution_order, check_one_terminal, collect_until_terminal, event_shape,
+    check_execution_order, check_one_terminal, collect_until_terminal, event_shape, is_terminal,
     send_and_collect,
 };
 use super::*;
 use crate::{
-    COMMAND_CAPACITY, ConnectionSettings, DatabaseKind, EVENT_CAPACITY, ErrorKind, TlsMode, bridge,
+    COMMAND_CAPACITY, ConnectionSettings, CsvOptions, DatabaseKind, EVENT_CAPACITY, ErrorKind,
+    ExportStatus, TlsMode, bridge,
 };
 
 const TAB: TabId = TabId(1);
@@ -574,4 +575,71 @@ fn serve_answers_over_the_bridge_and_stops_when_the_ui_leaves() {
 
     drop(ui_link);
     server.join().unwrap();
+}
+
+fn export(core: &mut FakeCore, request: u64, sql: &str) -> Vec<Event> {
+    core.handle(Command::ExportCsv {
+        request: RequestId(request),
+        connection: POSTGRES,
+        sql: sql.to_string(),
+        path: "never-written.csv".into(),
+        options: CsvOptions::default(),
+    })
+}
+
+fn connect(core: &mut FakeCore) {
+    core.handle(Command::Connect {
+        request: RequestId(1),
+        id: POSTGRES,
+        password: PasswordSource::Typed(SecretString::from("secret".to_string())),
+    });
+}
+
+#[test]
+fn an_export_needs_an_open_connection_and_ends_once() {
+    let mut core = FakeCore::new();
+    let refused = export(&mut core, 2, "select 3");
+    assert_eq!(shapes(&refused), ["RequestFailed(Connection)"]);
+
+    connect(&mut core);
+    let finished = export(&mut core, 3, "select 3");
+    check_one_terminal(&finished, RequestId(3)).unwrap();
+    assert!(matches!(
+        finished.last(),
+        Some(Event::ExportFinished {
+            status: ExportStatus::Completed,
+            rows_written: 3,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_running_export_ends_cancelled_on_cancel_and_on_disconnect() {
+    let mut core = FakeCore::new();
+    connect(&mut core);
+
+    assert!(export(&mut core, 2, "sleep").is_empty());
+    let cancelled = core.handle(Command::CancelExport {
+        request: RequestId(2),
+    });
+    check_one_terminal(&cancelled, RequestId(2)).unwrap();
+    assert!(
+        core.handle(Command::CancelExport {
+            request: RequestId(2),
+        })
+        .is_empty()
+    );
+
+    assert!(export(&mut core, 3, "sleep").is_empty());
+    let disconnected = core.handle(Command::Disconnect {
+        request: RequestId(4),
+        id: POSTGRES,
+    });
+    let export_terminals = disconnected
+        .iter()
+        .filter(|event| is_terminal(event, RequestId(3)))
+        .count();
+    assert_eq!(export_terminals, 1);
+    check_one_terminal(&disconnected, RequestId(4)).unwrap();
 }

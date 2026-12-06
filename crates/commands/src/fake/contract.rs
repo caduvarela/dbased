@@ -13,7 +13,8 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::RequestFailed { request: other, .. }
         | Event::ConnectionSaved { request: other, .. }
         | Event::ChildrenLoaded { request: other, .. }
-        | Event::ExecutionFinished { request: other, .. } => *other == request,
+        | Event::ExecutionFinished { request: other, .. }
+        | Event::ExportFinished { request: other, .. } => *other == request,
         _ => false,
     }
 }
@@ -131,6 +132,8 @@ pub fn event_shape(event: &Event) -> String {
         Event::ResultFinished { outcome, .. } => format!("ResultFinished({:?})", outcome.status),
         Event::ExecutionFinished { status, .. } => format!("ExecutionFinished({status:?})"),
         Event::RowsWindow { .. } => "RowsWindow".to_string(),
+        Event::ExportProgress { .. } => "ExportProgress".to_string(),
+        Event::ExportFinished { status, .. } => format!("ExportFinished({status:?})"),
         Event::ChildrenLoaded { .. } => "ChildrenLoaded".to_string(),
         Event::Error { error } => format!("Error({:?})", error.kind),
     }

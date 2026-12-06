@@ -277,6 +277,8 @@ impl UiState {
                     .apply_children(request, connection, &node, items);
                 Vec::new()
             }
+            // @TODO: show export progress and results once the UI can start an export.
+            Event::ExportProgress { .. } | Event::ExportFinished { .. } => Vec::new(),
             Event::Error { error } => {
                 self.notice = Some(error.message);
                 Vec::new()
