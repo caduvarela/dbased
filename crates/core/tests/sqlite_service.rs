@@ -10,7 +10,7 @@ use std::time::Duration;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, CsvOptions, Endpoint, ErrorKind, Event,
     ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, MetadataItemKind, MetadataNode,
-    PasswordSource, PasswordUpdate, RequestId, TabId, UiLink, bridge,
+    PasswordSource, PasswordUpdate, RequestId, TabId, UiLink, Value, bridge,
 };
 use dbased_core::{ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore};
 use tempfile::TempDir;
@@ -238,6 +238,82 @@ async fn the_default_connector_serves_a_sqlite_file() {
         items
             .iter()
             .any(|item| item.kind == MetadataItemKind::Table && item.name == "t")
+    );
+    service.shutdown().await;
+}
+
+/// What the explorer sends when a disconnected connection is expanded.
+#[tokio::test]
+async fn expanding_a_disconnected_connection_connects_and_lists_its_schemas() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("database.db");
+    let mut service = Service::empty(directory, database.clone()).await;
+    let create = service.request_id();
+    let command = Command::CreateDatabaseFile {
+        request: create,
+        path: database.clone(),
+    };
+    let created = service.request(command, create).await;
+    assert_eq!(
+        created.last(),
+        Some(&Event::RequestCompleted { request: create })
+    );
+    service.connection = service.save(file_settings(&database)).await;
+    let connection = service.connection;
+    let connect = service.request_id();
+    let load = service.request_id();
+
+    service
+        .send(Command::Connect {
+            request: connect,
+            id: connection,
+            password: PasswordSource::None,
+        })
+        .await;
+    let events = service
+        .request(
+            Command::LoadChildren {
+                request: load,
+                connection,
+                node: MetadataNode::Connection,
+            },
+            load,
+        )
+        .await;
+
+    let Some(Event::ChildrenLoaded { items, .. }) = events.last() else {
+        panic!("expected the schemas: {events:?}");
+    };
+    assert!(items.iter().any(|item| item.name == "main"), "{items:?}");
+
+    service.open_tab(TabId(1)).await;
+    let script = "CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (7); SELECT a FROM t";
+    let ran = service.run(TabId(1), script).await;
+    assert_completed(&ran);
+    let result = ran
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            Event::ResultFinished { result, .. } => Some(*result),
+            _ => None,
+        })
+        .expect("a finished result");
+    service
+        .send(Command::FetchRows {
+            result,
+            start: 0,
+            count: 10,
+        })
+        .await;
+    let fetched = service
+        .until(|event| matches!(event, Event::RowsWindow { .. }))
+        .await;
+    assert!(
+        matches!(
+            fetched.last(),
+            Some(Event::RowsWindow { rows, .. }) if *rows == vec![vec![Value::Int(7)]]
+        ),
+        "{fetched:?}"
     );
     service.shutdown().await;
 }

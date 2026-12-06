@@ -4,7 +4,7 @@
 
 use async_channel::{Receiver, Sender};
 
-use crate::{Command, Event, RequestId, ResultId};
+use crate::{ApplyOutcome, ChangeRejection, Command, Event, RequestId, ResultId};
 
 /// True when `event` is the terminal event of `request` (docs/PROJECT.md 11.1).
 pub fn is_terminal(event: &Event, request: RequestId) -> bool {
@@ -14,7 +14,11 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::ConnectionSaved { request: other, .. }
         | Event::ChildrenLoaded { request: other, .. }
         | Event::ExecutionFinished { request: other, .. }
-        | Event::ExportFinished { request: other, .. } => *other == request,
+        | Event::ExportFinished { request: other, .. }
+        | Event::BrowseOpened { request: other, .. }
+        | Event::BrowseRows { request: other, .. }
+        | Event::ChangesPreview { request: other, .. }
+        | Event::ChangesApplied { request: other, .. } => *other == request,
         _ => false,
     }
 }
@@ -136,5 +140,18 @@ pub fn event_shape(event: &Event) -> String {
         Event::ExportFinished { status, .. } => format!("ExportFinished({status:?})"),
         Event::ChildrenLoaded { .. } => "ChildrenLoaded".to_string(),
         Event::Error { error } => format!("Error({:?})", error.kind),
+        Event::BrowseOpened { rows, .. } => format!("BrowseOpened({:?})", rows.end),
+        Event::BrowseRows { rows, .. } => format!("BrowseRows({:?})", rows.end),
+        Event::ChangesPreview { .. } => "ChangesPreview".to_string(),
+        Event::ChangesApplied { outcome, .. } => match outcome {
+            ApplyOutcome::Applied { .. } => "ChangesApplied(Applied)".to_string(),
+            ApplyOutcome::RolledBack { reason, .. } => match reason {
+                ChangeRejection::Conflict { matched } => {
+                    format!("ChangesApplied(Conflict({matched}))")
+                }
+                ChangeRejection::Database(_) => "ChangesApplied(Database)".to_string(),
+            },
+        },
+        Event::BrowseClosed { .. } => "BrowseClosed".to_string(),
     }
 }

@@ -1,5 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::VecDeque;
+
 use dbased_commands::{
     Command, ConnectionId, CsvOptions, ExecuteTarget, MetadataNode, ResultId, ResultStatus, TabId,
     fake::FakeCore,
@@ -34,8 +36,9 @@ impl Harness {
     }
 
     fn run(&mut self, commands: Vec<Command>) {
-        let mut queue = commands;
-        while let Some(command) = queue.pop() {
+        // @NOTE: first in, first out: the order the Core receives them in matters.
+        let mut queue = VecDeque::from(commands);
+        while let Some(command) = queue.pop_front() {
             for event in self.core.handle(command) {
                 queue.extend(self.state.apply(event));
             }

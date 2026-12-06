@@ -1,7 +1,7 @@
 use crate::{
-    ColumnMeta, ConnectionId, ConnectionState, ConnectionSummary, ErrorInfo, ExecutionStatus,
-    ExportStatus, MetadataItem, MetadataNode, RequestId, ResultId, ResultOutcome, SessionState,
-    StatementSpan, TabId, Value,
+    ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
+    ConnectionSummary, ErrorInfo, ExecutionStatus, ExportStatus, LoadedRows, MetadataItem,
+    MetadataNode, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId, Value,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -65,6 +65,35 @@ pub enum Event {
         connection: ConnectionId,
         node: MetadataNode,
         items: Vec<MetadataItem>,
+    },
+    // Table browse and row editing (docs/PROJECT.md 13.7).
+    BrowseOpened {
+        request: RequestId,
+        browse: BrowseId,
+        info: BrowseInfo,
+        rows: LoadedRows,
+    },
+    /// Terminal event of `BrowseMore`.
+    BrowseRows {
+        request: RequestId,
+        browse: BrowseId,
+        rows: LoadedRows,
+    },
+    ChangesPreview {
+        request: RequestId,
+        browse: BrowseId,
+        sql: String,
+    },
+    /// Also reports a conflict or a database error of the apply: those are not
+    /// `RequestFailed`.
+    ChangesApplied {
+        request: RequestId,
+        browse: BrowseId,
+        outcome: ApplyOutcome,
+    },
+    /// The Core closed the browse because its connection was deleted.
+    BrowseClosed {
+        browse: BrowseId,
     },
     /// Dropped when the event channel is full; `ExportFinished` carries the final counts.
     ExportProgress {
