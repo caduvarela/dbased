@@ -14,6 +14,7 @@ dbased-core = { path = "crates/core" }
 dbased-sql = { path = "crates/sql" }
 dbased-ui = { path = "crates/ui" }
 
+async-channel = "2"
 async-trait = "0.1"
 etcetera = "0.11"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -49,3 +50,10 @@ expect_used = "deny"
 # @TODO: remove once ui uses dbased-commands and app wires dbased-core (declared now to fix the dependency graph).
 [workspace.lints.cargo]
 unused_dependencies = "allow"
+
+# @NOTE: keep debug info for our crates only; dependency debug info dominates target/ size.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
