@@ -837,3 +837,54 @@ async fn metadata_lists_schemas_tables_views_and_columns() {
         Err(CoreError::NotImplemented(_))
     ));
 }
+
+#[tokio::test]
+async fn an_export_session_ignores_the_result_caps() {
+    let database = TestDatabase::create().await;
+    database.create_numbers(100).await;
+    let driver = MysqlDriver::connect(capped_config(&database, 10))
+        .await
+        .expect("connects");
+    let mut capped = driver.open_session().await.unwrap();
+    let mut uncapped = driver.open_export_session().await.unwrap();
+
+    let limited = run(&mut capped, "SELECT n FROM nums").await;
+    let complete = run(&mut uncapped, "SELECT n FROM nums").await;
+
+    assert_eq!(limited.outcome.status, StatementStatus::Truncated);
+    assert_eq!(complete.outcome.status, StatementStatus::Completed);
+    assert_eq!(complete.rows.len(), 100);
+    capped.close().await;
+    uncapped.close().await;
+    driver.close().await;
+}
+
+#[tokio::test]
+async fn a_closed_driver_refuses_pooled_work() {
+    let database = TestDatabase::create().await;
+    let driver = MysqlDriver::connect(database.config())
+        .await
+        .expect("connects");
+    driver.list_schemas().await.unwrap();
+
+    driver.close().await;
+
+    assert!(matches!(
+        driver.list_schemas().await,
+        Err(CoreError::Connection(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_connection_without_a_database_still_connects() {
+    let database = TestDatabase::create().await;
+    let mut config = database.config();
+    config.database = String::new();
+    let (driver, mut session) = open_with(config).await;
+
+    let result = run(&mut session, "SELECT DATABASE()").await;
+
+    assert_eq!(result.rows, vec![vec![Value::Null]]);
+    session.close().await;
+    driver.close().await;
+}

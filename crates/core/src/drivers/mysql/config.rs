@@ -63,16 +63,20 @@ impl MysqlConfig {
 
         // @NOTE: sqlx rewrites `sql_mode` and `time_zone` on connect by default. A SQL client must
         // show what the server would do for the user, so both are left alone.
-        MySqlConnectOptions::new()
+        let options = MySqlConnectOptions::new()
             .host(&self.host)
             .port(self.port)
             .username(&self.user)
             .password(self.password.expose_secret())
-            .database(&self.database)
             .ssl_mode(self.tls.into())
             .pipes_as_concat(false)
             .no_engine_substitution(false)
-            .timezone(None)
+            .timezone(None);
+        // @NOTE: the database is optional in a connection; naming an empty one is not "none".
+        if self.database.is_empty() {
+            return options;
+        }
+        options.database(&self.database)
     }
 }
 
