@@ -77,4 +77,11 @@ pub enum Command {
         connection: ConnectionId,
         node: MetadataNode,
     },
+    /// Creates an empty SQLite database file, only on the user's explicit request: connecting
+    /// never does (docs/PROJECT.md 12.2). An existing file is left untouched and fails the
+    /// request. The terminal event is `RequestCompleted` or `RequestFailed`.
+    CreateDatabaseFile {
+        request: RequestId,
+        path: PathBuf,
+    },
 }

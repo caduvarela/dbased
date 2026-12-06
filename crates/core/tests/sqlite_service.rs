@@ -367,3 +367,78 @@ async fn closing_a_tab_mid_statement_interrupts_and_closes_its_session() {
     assert_completed(&service.run(TabId(2), "INSERT INTO t VALUES (1)").await);
     service.shutdown().await;
 }
+
+#[tokio::test]
+async fn creating_a_database_file_gives_a_file_that_connects() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("new.db");
+    let mut service = Service::empty(directory, path.clone()).await;
+    let request = service.request_id();
+
+    let created = service
+        .request(
+            Command::CreateDatabaseFile {
+                request,
+                path: path.clone(),
+            },
+            request,
+        )
+        .await;
+
+    assert_eq!(created, vec![Event::RequestCompleted { request }]);
+    service.connection = service.save(file_settings(&path)).await;
+    service.open_tab(TabId(1)).await;
+    assert_completed(&service.run(TabId(1), "CREATE TABLE t (a)").await);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn creating_over_an_existing_file_fails_and_leaves_it_untouched() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("notes.txt");
+    std::fs::write(&path, "precious").unwrap();
+    let mut service = Service::empty(directory, path.clone()).await;
+    let request = service.request_id();
+
+    let events = service
+        .request(
+            Command::CreateDatabaseFile {
+                request,
+                path: path.clone(),
+            },
+            request,
+        )
+        .await;
+
+    let Some(Event::RequestFailed { error, .. }) = events.last() else {
+        panic!("expected a failure: {events:?}");
+    };
+    assert_eq!(error.kind, ErrorKind::Storage);
+    assert!(error.message.contains("left untouched"), "{error:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "precious");
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn creating_a_database_at_a_relative_path_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("unused.db");
+    let mut service = Service::empty(directory, path).await;
+    let request = service.request_id();
+
+    let events = service
+        .request(
+            Command::CreateDatabaseFile {
+                request,
+                path: "relative.db".into(),
+            },
+            request,
+        )
+        .await;
+
+    let Some(Event::RequestFailed { error, .. }) = events.last() else {
+        panic!("expected a failure: {events:?}");
+    };
+    assert_eq!(error.kind, ErrorKind::Configuration);
+    service.shutdown().await;
+}

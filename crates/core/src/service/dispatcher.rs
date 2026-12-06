@@ -21,6 +21,7 @@ use super::tab::{
     PendingExecute, RunningSlot, TabHandle, TabMessage, dialect_of, new_tab, plan_statements,
 };
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
+use crate::drivers::sqlite::create_database_file;
 use crate::{CoreError, Driver, Routine, RoutineKind, TableRef};
 
 struct ConnectionEntry {
@@ -220,6 +221,9 @@ impl Dispatcher {
                 count,
             } => self.fetch_rows(result, start, count).await,
             Command::ReleaseResult { result } => self.results.release(result),
+            Command::CreateDatabaseFile { request, path } => {
+                self.create_database(request, path);
+            }
         }
     }
 
@@ -791,6 +795,23 @@ impl Dispatcher {
         })
         .await;
         self.spawn_close(Some(driver), Some(request), released);
+    }
+
+    fn create_database(&mut self, request: RequestId, path: PathBuf) {
+        let events = self.events.clone();
+        let task = async move {
+            let file = FileEndpoint {
+                path,
+                read_only: false,
+            };
+            let outcome = match check_file(&file) {
+                Ok(()) => blocking(move || create_database_file(&file.path)).await,
+                Err(error) => Err(error),
+            };
+            events.send(terminal_event(request, outcome)).await.ok();
+            Completion::Done
+        };
+        self.spawn_task(TaskRole::Request(request), task);
     }
 
     async fn load_children(

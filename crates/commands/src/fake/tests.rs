@@ -738,3 +738,26 @@ fn a_running_export_ends_cancelled_on_cancel_and_on_disconnect() {
     assert_eq!(export_terminals, 1);
     check_one_terminal(&disconnected, RequestId(4)).unwrap();
 }
+
+#[test]
+fn creating_a_database_file_succeeds_once_and_never_overwrites() {
+    let mut core = FakeCore::new();
+    let mut create = |request: u64, path: &str| {
+        let events = core.handle(Command::CreateDatabaseFile {
+            request: RequestId(request),
+            path: path.into(),
+        });
+        match events.as_slice() {
+            [Event::RequestCompleted { .. }] => None,
+            [Event::RequestFailed { error, .. }] => Some(error.kind),
+            other => panic!("expected one terminal event: {other:?}"),
+        }
+    };
+    assert_eq!(create(1, "/data/new.sqlite"), None);
+    assert_eq!(create(2, "/data/new.sqlite"), Some(ErrorKind::Storage));
+    assert_eq!(
+        create(3, "/dbased-fake/local.sqlite"),
+        Some(ErrorKind::Storage)
+    );
+    assert_eq!(create(4, "relative.sqlite"), Some(ErrorKind::Configuration));
+}
