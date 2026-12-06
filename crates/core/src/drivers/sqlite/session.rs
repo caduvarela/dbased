@@ -446,7 +446,8 @@ async fn run_statement(
     let mut report = RunReport::default();
     let mut cancel = CancelState::default();
 
-    // @NOTE: preparing runs nothing, so headers always precede execution (12.8).
+    // @NOTE: preparing runs nothing, so headers always precede execution (12.8). The exception
+    // is a few pragmas, which SQLite applies while preparing them, even if stopped right after.
     let columns = prepare(context, connection, sql, &mut cancel, &mut report).await;
     let returns_rows = !columns.is_empty();
     let message = RowSinkMessage::Columns(columns.clone());
