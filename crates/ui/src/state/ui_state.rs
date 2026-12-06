@@ -7,9 +7,10 @@ use super::{
     connections::ConnectionsModel,
     error_marker::ErrorMarkers,
     explorer::{ExplorerModel, NodeKey},
+    export::{ExportsModel, ResultOrigin},
     ids::IdAllocator,
     results::ResultModel,
-    tabs::{Activity, LastRun, TabStatus, TabsModel},
+    tabs::{Activity, LastRun, TabModel, TabStatus, TabsModel},
 };
 
 /// Why a command could not be handed to the Core.
@@ -30,6 +31,7 @@ pub struct UiState {
     pub tabs: TabsModel,
     pub flow: ConnectionFlow,
     pub markers: ErrorMarkers,
+    pub exports: ExportsModel,
     results: HashMap<ResultId, ResultModel>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
@@ -79,6 +81,7 @@ impl UiState {
 
     pub fn core_stopped(&mut self) {
         self.core_stopped = true;
+        self.exports.fail_active("the Core stopped");
         self.notice = Some("The Core stopped.".to_string());
     }
 
@@ -295,8 +298,24 @@ impl UiState {
                     .apply_children(request, connection, &node, items);
                 Vec::new()
             }
-            // @TODO: show export progress and results once the UI can start an export.
-            Event::ExportProgress { .. } | Event::ExportFinished { .. } => Vec::new(),
+            Event::ExportProgress {
+                request,
+                rows_written,
+                bytes_written,
+            } => {
+                self.exports.progress(request, rows_written, bytes_written);
+                Vec::new()
+            }
+            Event::ExportFinished {
+                request,
+                status,
+                rows_written,
+                bytes_written,
+            } => {
+                self.exports
+                    .finished(request, status, rows_written, bytes_written);
+                Vec::new()
+            }
             Event::Error { error } => {
                 self.notice = Some(error.message);
                 Vec::new()
@@ -323,6 +342,9 @@ impl UiState {
     }
 
     fn request_failed(&mut self, request: RequestId, error: dbased_commands::ErrorInfo) {
+        if self.exports.failed(request, &error.message) {
+            return;
+        }
         match self.flow.failed(request, &error) {
             Some(Outcome::Notice(message)) => self.notice = Some(message),
             Some(_) => {}
@@ -389,14 +411,29 @@ impl UiState {
         let Some(tab) = self.tabs.by_request_mut(result.request) else {
             return;
         };
-        let tab_id = tab.id;
+        let mut model = ResultModel::new(result, tab.id, columns);
+        model.origin = result_origin(tab, &self.flow, result);
         tab.results.push(result);
-        self.results
-            .insert(result, ResultModel::new(result, tab_id, columns));
+        self.results.insert(result, model);
     }
 }
 
+/// The text of the statement behind `result`, cut from the script that was submitted.
+fn result_origin(tab: &TabModel, flow: &ConnectionFlow, result: ResultId) -> Option<ResultOrigin> {
+    let statement = tab
+        .statements
+        .iter()
+        .find(|statement| statement.index == result.statement)?;
+    let script = &flow.execution(result.request)?.script;
+    let sql = script.get(statement.start..statement.end)?;
+    Some(ResultOrigin {
+        connection: tab.connection,
+        sql: sql.to_string(),
+    })
+}
+
 mod connection_intents;
+mod export_intents;
 
 #[cfg(test)]
 mod tests;

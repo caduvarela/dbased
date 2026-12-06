@@ -6,6 +6,7 @@ mod command_palette;
 mod connection_dialog;
 mod editor_panel;
 mod explorer_panel;
+mod export_dialog;
 mod grid;
 mod password_dialog;
 mod registry;

@@ -28,6 +28,7 @@ use crate::{
     state::{ConnectionForm, UiState},
 };
 
+mod export_strip;
 mod palette_actions;
 
 const EXPLORER_WIDTH: f32 = 260.0;
@@ -669,6 +670,7 @@ impl Render for Workspace {
             WORKSPACE_CONTEXT.to_string()
         };
         let toolbar = self.render_toolbar(cx);
+        let export_strip = self.render_export_strip(cx);
         let status_bar = self.render_status_bar(cx);
         let root = v_flex()
             .id("workspace")
@@ -693,6 +695,7 @@ impl Render for Workspace {
         Self::register_palette_actions(root, cx)
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(self.dock.clone()))
+            .children(export_strip)
             .child(status_bar)
     }
 }

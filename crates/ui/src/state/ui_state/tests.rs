@@ -1,13 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use dbased_commands::{
-    Command, ConnectionId, ExecuteTarget, MetadataNode, ResultId, ResultStatus, TabId,
+    Command, ConnectionId, CsvOptions, ExecuteTarget, MetadataNode, ResultId, ResultStatus, TabId,
     fake::FakeCore,
 };
 
 use super::*;
 use crate::state::{
     NodeKey, TabStatus,
+    export::{ExportPhase, ResultOrigin},
     tabs::{Activity, LastRun},
 };
 
@@ -632,4 +633,80 @@ mod connections {
         );
         assert_eq!(harness.state.tabs.len(), 1);
     }
+}
+
+#[test]
+fn a_result_remembers_the_statement_that_produced_it() {
+    let mut harness = Harness::new();
+    let tab = harness.execute("select 2;\n  select 3");
+    let results = harness.state.tabs.get(tab).expect("tab").results.clone();
+    let origins: Vec<&str> = results
+        .iter()
+        .map(|result| {
+            let origin = harness.state.export_origin(*result).expect("exportable");
+            assert_eq!(origin.connection, ConnectionId(1));
+            origin.sql.as_str()
+        })
+        .collect();
+    assert_eq!(origins, ["select 2", "select 3"]);
+}
+
+#[test]
+fn an_export_runs_the_origin_again_and_finishes() {
+    let mut harness = Harness::new();
+    let tab = harness.execute("select 3");
+    let result = harness.state.tabs.get(tab).expect("tab").results[0];
+    let origin = harness.state.export_origin(result).expect("origin").clone();
+    let (_, command) =
+        harness
+            .state
+            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default());
+    assert!(matches!(&command, Command::ExportCsv { sql, .. } if sql == "select 3"));
+    harness.run(vec![command]);
+    let job = &harness.state.exports.jobs()[0];
+    assert_eq!(job.phase, ExportPhase::Completed);
+    assert_eq!(job.rows_written, 3);
+}
+
+#[test]
+fn a_running_export_can_be_cancelled() {
+    let mut harness = Harness::new();
+    harness.execute("select 1");
+    let origin = ResultOrigin {
+        connection: ConnectionId(1),
+        sql: "sleep".to_string(),
+    };
+    let (request, command) =
+        harness
+            .state
+            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default());
+    harness.run(vec![command]);
+    assert_eq!(harness.state.exports.jobs()[0].phase, ExportPhase::Running);
+    let commands = harness.state.cancel_export(request);
+    assert!(harness.state.cancel_export(request).is_empty());
+    harness.run(commands);
+    assert_eq!(
+        harness.state.exports.jobs()[0].phase,
+        ExportPhase::Cancelled
+    );
+}
+
+#[test]
+fn a_refused_export_fails_without_a_status_bar_notice() {
+    let mut harness = Harness::new();
+    // @NOTE: nothing ran, so the connection is still closed.
+    let origin = ResultOrigin {
+        connection: ConnectionId(1),
+        sql: "select 1".to_string(),
+    };
+    let (_, command) =
+        harness
+            .state
+            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default());
+    harness.run(vec![command]);
+    assert_eq!(
+        harness.state.exports.jobs()[0].phase,
+        ExportPhase::Failed("the connection is not open".to_string())
+    );
+    assert_eq!(harness.state.notice, None);
 }
