@@ -87,6 +87,14 @@ impl FakeCore {
         }
     }
 
+    /// A fake with no saved connections, for the first-run screen.
+    pub fn without_connections() -> Self {
+        Self {
+            connections: Vec::new(),
+            ..Self::new()
+        }
+    }
+
     /// What the real Core sends once its configuration is loaded.
     pub fn initial_events(&self) -> Vec<Event> {
         vec![self.connections_changed()]
