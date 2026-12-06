@@ -234,6 +234,21 @@ impl ExportDialog {
         });
     }
 
+    #[cfg(test)]
+    pub fn path_input(&self) -> &Entity<InputState> {
+        &self.path
+    }
+
+    #[cfg(test)]
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    #[cfg(test)]
+    pub fn risks(&self) -> &[&'static str] {
+        &self.risks
+    }
+
     fn render_row(&self, label: &'static str, content: AnyElement) -> AnyElement {
         h_flex()
             .gap_2()

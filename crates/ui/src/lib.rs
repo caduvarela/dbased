@@ -19,6 +19,8 @@ mod connection_tests;
 #[cfg(test)]
 mod error_underline_tests;
 #[cfg(test)]
+mod export_tests;
+#[cfg(test)]
 mod palette_tests;
 #[cfg(test)]
 mod tests;

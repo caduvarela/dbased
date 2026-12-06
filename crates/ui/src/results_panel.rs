@@ -81,6 +81,16 @@ impl ResultPanel {
         self.export_dialog = dialog.downgrade();
     }
 
+    #[cfg(test)]
+    pub fn export_context(&self) -> (Entity<UiState>, CommandSink) {
+        (self.state.clone(), self.sink.clone())
+    }
+
+    #[cfg(test)]
+    pub fn export_dialog(&self) -> Option<Entity<ExportDialog>> {
+        self.export_dialog.upgrade()
+    }
+
     /// Gives keyboard focus to the grid, or to the message when there is none.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         let handle = match &self.table {
