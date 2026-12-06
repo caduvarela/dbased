@@ -23,6 +23,8 @@ mod export_tests;
 #[cfg(test)]
 mod palette_tests;
 #[cfg(test)]
+mod sqlite_tests;
+#[cfg(test)]
 mod tests;
 
 use dbased_commands::UiLink;
