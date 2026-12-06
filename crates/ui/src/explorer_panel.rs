@@ -93,6 +93,10 @@ impl ExplorerPanel {
         &self.tree
     }
 
+    pub fn focus_tree(&self, window: &mut Window, cx: &mut App) {
+        self.tree.update(cx, |tree, cx| tree.focus(window, cx));
+    }
+
     /// The connection the selected row belongs to.
     pub fn selected_connection(&self, cx: &App) -> Option<ConnectionId> {
         let item = self.tree.read(cx).selected_item()?;

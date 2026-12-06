@@ -2,11 +2,13 @@
 
 mod actions;
 mod client;
+mod command_palette;
 mod connection_dialog;
 mod editor_panel;
 mod explorer_panel;
 mod grid;
 mod password_dialog;
+mod registry;
 mod results_panel;
 mod state;
 mod workspace;
@@ -15,6 +17,8 @@ mod workspace;
 mod connection_tests;
 #[cfg(test)]
 mod error_underline_tests;
+#[cfg(test)]
+mod palette_tests;
 #[cfg(test)]
 mod tests;
 

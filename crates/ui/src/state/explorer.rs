@@ -157,6 +157,32 @@ impl ExplorerModel {
         commands
     }
 
+    /// Reloads what is on screen under `connection` and drops the rest, which loads again
+    /// when it is next expanded (docs/PROJECT.md 4.2).
+    pub fn refresh(&mut self, connection: ConnectionId, ids: &mut IdAllocator) -> Vec<Command> {
+        self.loads.retain(|key, _| key.connection() != connection);
+        let mut expanded: Vec<NodeKey> = self
+            .expanded
+            .iter()
+            .filter(|key| key.connection() == connection)
+            .cloned()
+            .collect();
+        expanded.sort_by_key(NodeKey::tree_id);
+        expanded
+            .into_iter()
+            .map(|key| {
+                let request = ids.request();
+                let node = key.metadata_node();
+                self.loads.insert(key, LoadState::Loading(request));
+                Command::LoadChildren {
+                    request,
+                    connection,
+                    node,
+                }
+            })
+            .collect()
+    }
+
     /// Returns true when the event answered a pending load.
     pub fn apply_children(
         &mut self,

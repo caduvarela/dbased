@@ -203,6 +203,15 @@ impl UiState {
         self.explorer.toggle(key, &self.connections, &mut self.ids)
     }
 
+    /// Reloads the explorer's metadata of a connected connection.
+    pub fn refresh_metadata(&mut self, connection: ConnectionId) -> Vec<Command> {
+        let state = self.connections.state_of(Some(connection));
+        if state != Some(dbased_commands::ConnectionState::Connected) {
+            return Vec::new();
+        }
+        self.explorer.refresh(connection, &mut self.ids)
+    }
+
     // Core events.
 
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
