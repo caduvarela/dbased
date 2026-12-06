@@ -10,6 +10,8 @@ pub enum TestStatus {
     Testing,
     Success,
     Failed(String),
+    /// The server has no TLS; the dialog offers an explicit unencrypted retry (docs/PROJECT.md 5.3).
+    TlsUnsupported(String),
 }
 
 /// Where a `SaveConnection` from the connection dialog stands.
@@ -93,6 +95,8 @@ pub enum Pending {
         connection: ConnectionId,
         resume: Option<Resume>,
     },
+    /// The save that switches a connection to unencrypted, followed by a connect.
+    AllowUnencrypted(ConnectionId),
 }
 
 /// What the state must do after a request ended.
@@ -104,6 +108,11 @@ pub enum Outcome {
     /// Load the children of the connection the user expanded.
     Expand(ConnectionId),
     Notice(String),
+    /// A connect failed only because the server has no TLS: notify, and offer the retry.
+    UnencryptedOffer {
+        connection: ConnectionId,
+        message: String,
+    },
 }
 
 /// Requests of the connection features and their dialogs' progress (docs/PROJECT.md
@@ -128,7 +137,10 @@ impl ConnectionFlow {
 
     /// An edit makes the last test result stale; a test in flight is left alone.
     pub fn clear_test_result(&mut self) {
-        if matches!(self.test, TestStatus::Success | TestStatus::Failed(_)) {
+        if matches!(
+            self.test,
+            TestStatus::Success | TestStatus::Failed(_) | TestStatus::TlsUnsupported(_)
+        ) {
             self.test = TestStatus::Idle;
         }
     }
@@ -178,9 +190,20 @@ impl ConnectionFlow {
         self.executes.remove(&request)
     }
 
-    pub fn saved(&mut self, request: RequestId, id: ConnectionId) {
-        if let Some(Pending::Save) = self.pending.remove(&request) {
-            self.save = SaveStatus::Saved(id);
+    /// `Some` when the saved connection was switched to unencrypted by the user: connect it.
+    pub fn saved(&mut self, request: RequestId, id: ConnectionId) -> Option<ConnectionId> {
+        match self.pending.get(&request) {
+            Some(Pending::Save) => {
+                self.pending.remove(&request);
+                self.save = SaveStatus::Saved(id);
+                None
+            }
+            Some(Pending::AllowUnencrypted(connection)) => {
+                let connection = *connection;
+                self.pending.remove(&request);
+                Some(connection)
+            }
+            _ => None,
         }
     }
 
@@ -213,7 +236,11 @@ impl ConnectionFlow {
         let pending = self.pending.remove(&request)?;
         let outcome = match pending {
             Pending::Test => {
-                self.test = TestStatus::Failed(error.message.clone());
+                self.test = if error.kind == ErrorKind::TlsUnsupported {
+                    TestStatus::TlsUnsupported(error.message.clone())
+                } else {
+                    TestStatus::Failed(error.message.clone())
+                };
                 Outcome::None
             }
             Pending::Save => {
@@ -228,17 +255,21 @@ impl ConnectionFlow {
                 self.create_file = CreateFileStatus::Failed(error.message.clone());
                 Outcome::None
             }
-            Pending::Connect { connection, resume } => {
-                if error.kind == ErrorKind::PasswordRequired {
+            Pending::Connect { connection, resume } => match error.kind {
+                ErrorKind::PasswordRequired => {
                     self.ask_password(connection, resume);
                     Outcome::None
-                } else {
-                    Outcome::Notice(error.message.clone())
                 }
-            }
-            Pending::SilentSave | Pending::Delete | Pending::Disconnect => {
-                Outcome::Notice(error.message.clone())
-            }
+                ErrorKind::TlsUnsupported => Outcome::UnencryptedOffer {
+                    connection,
+                    message: error.message.clone(),
+                },
+                _ => Outcome::Notice(error.message.clone()),
+            },
+            Pending::SilentSave
+            | Pending::Delete
+            | Pending::Disconnect
+            | Pending::AllowUnencrypted(_) => Outcome::Notice(error.message.clone()),
         };
         Some(outcome)
     }

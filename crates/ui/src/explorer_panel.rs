@@ -288,6 +288,9 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
     };
     let badge = match node.kind {
         NodeKind::Connection {
+            unencrypted: true, ..
+        } => Some("unencrypted"),
+        NodeKind::Connection {
             read_only: true, ..
         } => Some("read-only"),
         _ => None,

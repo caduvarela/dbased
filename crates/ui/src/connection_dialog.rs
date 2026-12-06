@@ -23,6 +23,8 @@ use crate::{
     },
 };
 
+use crate::unencrypted_alert;
+
 mod file_endpoint;
 
 const DIALOG_WIDTH: f32 = 480.0;
@@ -332,9 +334,43 @@ impl ConnectionDialog {
         row.into_any_element()
     }
 
-    fn render_test_result(&self, cx: &App) -> AnyElement {
+    /// Switches this form (and so this connection only) to unencrypted and tests again.
+    fn allow_unencrypted(&mut self, cx: &mut Context<Self>) {
+        self.set_tls(TlsMode::Disable, cx);
+        self.test(cx);
+    }
+
+    fn confirm_unencrypted(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().to_string();
+        let dialog = cx.entity();
+        unencrypted_alert::open(
+            &name,
+            move |_, cx| dialog.update(cx, |dialog, cx| dialog.allow_unencrypted(cx)),
+            window,
+            cx,
+        );
+    }
+
+    fn render_test_result(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (text, color) = match &self.state.read(cx).flow.test {
+            TestStatus::TlsUnsupported(message) => {
+                let message = SharedString::from(message.clone());
+                let color = theme.danger;
+                return v_flex()
+                    .gap_1()
+                    .child(div().text_sm().text_color(color).child(message))
+                    .child(
+                        Button::new("connect-unencrypted")
+                            .label(unencrypted_alert::ACTION_LABEL)
+                            .outline()
+                            .small()
+                            .on_click(cx.listener(|dialog, _, window, cx| {
+                                dialog.confirm_unencrypted(window, cx);
+                            })),
+                    )
+                    .into_any_element();
+            }
             TestStatus::Idle => return div().into_any_element(),
             TestStatus::Testing => ("Testing...".to_string(), theme.muted_foreground),
             TestStatus::Success => ("Connection successful".to_string(), theme.success),

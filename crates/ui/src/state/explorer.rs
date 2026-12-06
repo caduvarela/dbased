@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionState, DatabaseKind, Endpoint, ErrorInfo, MetadataItem,
-    MetadataItemKind, MetadataNode, PasswordSource, RequestId,
+    MetadataItemKind, MetadataNode, PasswordSource, RequestId, TlsMode,
 };
 
 use super::{connections::ConnectionsModel, ids::IdAllocator};
@@ -98,6 +98,8 @@ pub enum NodeKind {
         state: ConnectionState,
         /// A database file opened without write access (docs/PROJECT.md 12.2).
         read_only: bool,
+        /// TLS is `prefer` or `disable`: shown as a warning badge (docs/PROJECT.md 5.3).
+        unencrypted: bool,
     },
     Schema,
     Table,
@@ -534,6 +536,7 @@ impl ExplorerModel {
                         database: connection.settings.kind(),
                         state: connection.state,
                         read_only: is_read_only(&connection.settings.endpoint),
+                        unencrypted: is_unencrypted(&connection.settings.endpoint),
                     },
                 );
                 node.detail = Some(endpoint_detail(&connection.settings.endpoint));
@@ -701,6 +704,10 @@ fn routine_node(
         activity: NodeActivity::Idle,
         children: Vec::new(),
     }
+}
+
+fn is_unencrypted(endpoint: &Endpoint) -> bool {
+    matches!(endpoint, Endpoint::Server(server) if server.tls != TlsMode::Require)
 }
 
 fn is_read_only(endpoint: &Endpoint) -> bool {

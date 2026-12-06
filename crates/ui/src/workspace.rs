@@ -26,6 +26,7 @@ use crate::{
     password_dialog::{self, PasswordDialog},
     results_panel::{ResultPanel, ResultsPlaceholder},
     state::{ConnectionForm, UiState},
+    unencrypted_alert,
 };
 
 mod export_strip;
@@ -480,6 +481,30 @@ impl Workspace {
         });
     }
 
+    /// Asks before retrying a connection without TLS; confirming changes only that connection.
+    pub fn confirm_unencrypted(
+        &mut self,
+        connection: ConnectionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.state.read(cx).connections.name(connection);
+        let state = self.state.clone();
+        let sink = self.sink.clone();
+        unencrypted_alert::open(
+            &name,
+            move |_, cx| {
+                let commands = state.update(cx, |state, cx| {
+                    cx.notify();
+                    state.connect_unencrypted(connection)
+                });
+                client::dispatch(&sink, &state, commands, cx);
+            },
+            window,
+            cx,
+        );
+    }
+
     pub fn connect(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
@@ -618,6 +643,7 @@ impl Workspace {
             })
             .unwrap_or_else(|| "No open tab".to_string());
         let notice = state.notice.clone();
+        let offer = state.notice_offer;
         let danger = cx.theme().danger;
         let muted = cx.theme().muted_foreground;
         h_flex()
@@ -643,6 +669,15 @@ impl Workspace {
                             state.dismiss_notice();
                             cx.notify();
                         });
+                    }))
+            }))
+            .children(offer.map(|connection| {
+                Button::new("connect-unencrypted")
+                    .label(unencrypted_alert::ACTION_LABEL)
+                    .outline()
+                    .xsmall()
+                    .on_click(cx.listener(move |workspace, _, window, cx| {
+                        workspace.confirm_unencrypted(connection, window, cx);
                     }))
             }))
             .into_any_element()

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use dbased_commands::{Command, ConnectionId, PasswordSource, PasswordUpdate};
+use dbased_commands::{Command, ConnectionId, Endpoint, PasswordSource, PasswordUpdate, TlsMode};
 use secrecy::SecretString;
 
 use super::UiState;
@@ -79,6 +79,33 @@ impl UiState {
             request,
             id: connection,
             password: PasswordSource::Saved,
+        }]
+    }
+
+    /// The user confirmed "Connect without encryption (this connection only)": switches
+    /// this connection's TLS mode to `disable`, saves it, and connects once the save is
+    /// confirmed. Nothing else changes, least of all the default for new connections.
+    // @NOTE: `disable`, not `prefer`: the server has no TLS at all, so `prefer` would only add a
+    // silent downgrade path for the day the certificate breaks.
+    pub fn connect_unencrypted(&mut self, connection: ConnectionId) -> Vec<Command> {
+        self.notice_offer = None;
+        let Some(summary) = self.connections.get(connection) else {
+            return Vec::new();
+        };
+        let mut settings = summary.settings.clone();
+        let Endpoint::Server(server) = &mut settings.endpoint else {
+            return Vec::new();
+        };
+        server.tls = TlsMode::Disable;
+        self.notice = None;
+        let request = self.ids.request();
+        self.flow
+            .track(request, Pending::AllowUnencrypted(connection));
+        vec![Command::SaveConnection {
+            request,
+            id: Some(connection),
+            settings,
+            password: PasswordUpdate::Keep,
         }]
     }
 
@@ -183,7 +210,14 @@ impl UiState {
             Outcome::Replay(execute) => self.execute(execute.tab, execute.script, execute.target),
             Outcome::Expand(connection) => self.explorer.connected(connection, &mut self.ids),
             Outcome::Notice(message) => {
-                self.notice = Some(message);
+                self.show_notice(message);
+                Vec::new()
+            }
+            Outcome::UnencryptedOffer {
+                connection,
+                message,
+            } => {
+                self.offer_unencrypted(connection, message);
                 Vec::new()
             }
             Outcome::None => Vec::new(),
