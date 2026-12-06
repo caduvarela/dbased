@@ -104,8 +104,8 @@ reasoning kept, rather than deleted.
   - A pure `FakeCore` behind a `commands` feature for UI work and tests; a
     five-step implementation plan; product calls listed in Open decisions.
 - **2026-12 — SQLite joins the MVP.** Product decision: SQLite becomes a
-  target database alongside PostgreSQL and MySQL, implemented after the
-  pending integration (csv-export and mysql-driver merged into the app). It
+  target database alongside PostgreSQL and MySQL, implemented after
+  csv-export and mysql-driver were merged into the app (done 2026-12). It
   stays separate from the internal history store (5.2). Sections touched are
   marked **(revised 2026-12)**; the design is the new Part 12:
   - MVP Scope, Quick reference, Technology Stack, 1.2, 1.3, 2.1, 2.5, 2.7,
@@ -1910,7 +1910,7 @@ service-layer deviations found by the execution review are in 11.2):
   on `close()`; callers must always call `close()`.
 - **Unsupported for now:** COPY via `raw_sql` (closes the session), session
   idle timeout and reconnect, connect timeouts, parameterized/extended
-  protocol, `list_routines`.
+  protocol. (`list_routines` is implemented since 2026-12, see 4.1.)
 - **Decided (2026-11), Core-initiated cancel inside a user transaction:** a
   row cap or a gone consumer must not abort the user's `BEGIN` block. While a
   transaction is open the driver drains and discards the remaining rows
@@ -2947,8 +2947,13 @@ pub enum ExecuteTarget {
 pub struct StatementSpan { pub index: u32, pub start: usize, pub end: usize } // bytes into `script`
 
 pub enum MetadataNode { Connection, Schema { schema: String },
-                        Table { schema: String, name: String } }
-pub enum MetadataItemKind { Schema, Table, View, Column { type_name: String, nullable: bool } }
+                        Table { schema: String, name: String },
+                        Functions { schema: String },              // a schema's functions folder (4.1)
+                        Procedures { schema: String } }
+pub enum MetadataItemKind { Schema, Table, View,
+                            Function { arguments: String, return_type: String }, // arguments without parentheses;
+                            Procedure { arguments: String },                    // overloads differ here
+                            Column { type_name: String, nullable: bool } }
 pub struct MetadataItem { pub kind: MetadataItemKind, pub name: String }
 
 pub enum SessionState { NotOpen, Open, TransactionAborted, Reset { reason: SessionResetReason } }
@@ -2961,6 +2966,9 @@ pub struct ResultOutcome {
 }
 pub enum ExecutionStatus { Completed, StoppedOnError { statement: u32 },
                            Cancelled { statement: u32 }, Aborted { statement: u32, error: ErrorInfo } }
+
+pub struct CsvOptions { pub delimiter: char, pub header: bool, pub bom: bool }  // default: ',', header, no BOM (3.3)
+pub enum ExportStatus { Completed, Cancelled }       // a cancelled export removes its partial file
 
 pub struct DatabaseError { pub sqlstate: String, pub message: String, pub detail: Option<String>,
                            pub hint: Option<String>, pub position: Option<u32> }
@@ -2989,6 +2997,9 @@ pub enum Command {
     Cancel      { tab: TabId, request: RequestId },        // the Execute request to stop
     FetchRows   { result: ResultId, start: u64, count: u32 },
     ReleaseResult { result: ResultId },
+    // Export (3.3): a fresh run of ONE statement streamed to `path`
+    ExportCsv    { request: RequestId, connection: ConnectionId, sql: String, path: PathBuf, options: CsvOptions },
+    CancelExport { request: RequestId },                   // the ExportCsv request; no-op when not running
     // Metadata
     LoadChildren { request: RequestId, connection: ConnectionId, node: MetadataNode },
 }
@@ -3012,6 +3023,8 @@ pub enum Event {
     ExecutionFinished { request: RequestId, status: ExecutionStatus },
     RowsWindow        { result: ResultId, start: u64, rows: Vec<Vec<Value>> },
     ChildrenLoaded    { request: RequestId, connection: ConnectionId, node: MetadataNode, items: Vec<MetadataItem> },
+    ExportProgress    { request: RequestId, rows_written: u64, bytes_written: u64 },   // dropped when the channel is full
+    ExportFinished    { request: RequestId, status: ExportStatus, rows_written: u64, bytes_written: u64 },
     Error             { error: ErrorInfo },                         // not tied to a request (startup, config file)
 }
 ```
@@ -3372,16 +3385,16 @@ Steps 2 and 3 can run in parallel with the UI shell once step 1 is merged.
    a script, quits cleanly (sessions gone from `pg_stat_activity`).
 
 Then, outside this plan: metadata cache and DDL invalidation (4.2), session
-idle timeout (2.2), the MySQL driver, history, and *(revised 2026-12)* the
-SQLite driver (Part 12).
+idle timeout (2.2), the MySQL driver (done, 2026-12), history, and
+*(revised 2026-12)* the SQLite driver (Part 12).
 
 ---
 
 ## Part 12 — SQLite driver *(new 2026-12)*
 
 **Product decision (2026-12).** SQLite is an MVP target database alongside
-PostgreSQL and MySQL. It is built after the pending integration (csv-export
-and mysql-driver merged into the app). It is unrelated to the internal
+PostgreSQL and MySQL. It is built after csv-export and mysql-driver were
+merged into the app, which is done (2026-12). It is unrelated to the internal
 history store (5.2), which keeps its own module and options.
 
 Everything not named here carries over unchanged: the `Driver`, `Session`
@@ -3796,13 +3809,13 @@ busy timeout, then fail with the 12.6 message.
 
 ### 12.13 Implementation plan
 
-Precondition: HANDOFF steps 1 to 3 are done (csv-export and mysql-driver
-merged into the app branch, MySQL wired). Then one pull request per step,
-each with its acceptance tests:
+Precondition, met (2026-12): csv-export and mysql-driver are merged into
+the app and MySQL is wired. One pull request per step, each with its
+acceptance tests:
 
-1. **Scanner dialect** (`dbased-sql`). *Tests:* table-driven splits for
-   every rule of 12.9 (`[a;b]`, backticks, `--x` as a comment, non-nesting
-   comments, no backslash escapes, `$a$` not a quote, `?NNN` / `@a` / `$a`
+1. **Scanner dialect** (`dbased-sql`). *Done (2026-12).* *Tests:*
+   table-driven splits for every rule of 12.9 (`[a;b]`, backticks, `--x`
+   as a comment, non-nesting comments, no backslash escapes, `$a$` not a quote, `?NNN` / `@a` / `$a`
    as parameters, trigger bodies with `CASE ... END` and columns named
    `begin` / `end`, `CREATE TEMP TRIGGER IF NOT EXISTS`, bare `BEGIN;` and
    `END TRANSACTION;`); `statement_at` on a trigger body.
