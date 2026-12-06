@@ -7,6 +7,8 @@
 mod encoder;
 #[cfg(test)]
 mod encoder_tests;
+#[cfg(test)]
+mod write_failure_tests;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -15,7 +17,7 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use dbased_commands::{ColumnMeta, CsvOptions, Event, ExportStatus, RequestId, Value};
-use dbased_sql::{Dialect, split_statements};
+use dbased_sql::{Dialect, is_clearly_read_only, split_statements};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -164,7 +166,11 @@ async fn stream_to_file(
     // the only thing that means "cancelled by the user".
     let stop = job.token.child_token();
     let (sink, mut receiver) = RowSink::channel(SINK_CAPACITY);
-    let mut streamer = Streamer::new(job, encoder, writer, stop.clone());
+    // @NOTE: a write failure must not undo what a writing statement did, so only a plain read
+    // is cancelled for it; anything else is read to its end while its rows are discarded.
+    let cancellable = is_clearly_read_only(statement.as_str(), job.dialect);
+    let on_write_failure = cancellable.then(|| stop.clone());
+    let mut streamer = Streamer::new(job, encoder, writer, on_write_failure);
     // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
     let (executed, ()) = tokio::join!(
         session.execute(statement, sink, stop),
@@ -223,7 +229,8 @@ struct Streamer {
     encoder: CsvEncoder,
     options: CsvOptions,
     writer: FileWriter,
-    stop: CancellationToken,
+    /// Cancels the statement when the file cannot be written; absent when it may write data.
+    on_write_failure: Option<CancellationToken>,
     pending: Vec<u8>,
     rows: u64,
     bytes: u64,
@@ -237,7 +244,7 @@ impl Streamer {
         job: &ExportJob,
         encoder: CsvEncoder,
         writer: FileWriter,
-        stop: CancellationToken,
+        on_write_failure: Option<CancellationToken>,
     ) -> Self {
         Self {
             request: job.request,
@@ -245,7 +252,7 @@ impl Streamer {
             encoder,
             options: job.options,
             writer,
-            stop,
+            on_write_failure,
             pending: Vec::with_capacity(CHUNK_BYTES * 2),
             rows: 0,
             bytes: 0,
@@ -256,7 +263,7 @@ impl Streamer {
     }
 
     /// Reads until the outcome. After a write failure it keeps reading and discarding, so the
-    /// driver is never blocked on a full sink while it drains the cancelled statement.
+    /// driver is never blocked on a full sink while the statement drains.
     async fn run(&mut self, receiver: &mut mpsc::Receiver<RowSinkMessage>) {
         while let Some(message) = receiver.recv().await {
             match message {
@@ -304,7 +311,9 @@ impl Streamer {
         }
         // @NOTE: the writer stopped on an I/O error; its error surfaces in `finish`.
         self.write_failed = true;
-        self.stop.cancel();
+        if let Some(stop) = &self.on_write_failure {
+            stop.cancel();
+        }
     }
 
     /// First rows at once, then at most every 100 ms; dropped when the event channel is full.

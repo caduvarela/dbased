@@ -1575,9 +1575,10 @@ in-memory buffer inside the Core, then frees the session. The UI paginates
 against that Core buffer. The buffer has **two caps, whichever is reached first**:
 a maximum row count and a maximum memory budget. Both are **user-configurable**
 (defaults: 200,000 rows / 512 MB, treated as starting points to tune). When
-either cap is reached, the Core stops buffering, cancels the statement and
-drains the session (3.2; simply dropping the stream would let the server keep
-producing and stall the next run), marks the result `truncated`, and tells the
+either cap is reached, the Core stops buffering, cancels the statement if it is
+clearly read-only (3.2.4) and drains the session (3.2; simply dropping the
+stream would let the server keep producing and stall the next run), marks the
+result `truncated`, and tells the
 UI to suggest refining the query or exporting (export streams to disk without
 buffering, see 3.3). sqlx's stream does not buffer client side (memory stayed
 flat over 2M rows), so the caps are the only buffer.
@@ -1923,6 +1924,42 @@ service-layer deviations found by the execution review are in 11.2):
   a transaction (a false "inside" only costs time). Trade-off: a discard has
   no drain timeout, so a huge result inside a transaction is read to the end
   unless the user cancels.
+- **Decided (2026-12), caps and gone consumers on writing statements (all
+  three drivers):** a stop the user did not ask for (row cap, memory cap, gone
+  consumer) cancels a statement only when it is **clearly read-only** and no
+  user transaction is open. Otherwise the driver reads to the end and discards
+  the rows, so the statement finishes as written. An explicit user cancel
+  still cancels. If a discarded statement then fails, its result is `Failed`
+  with the server's error, never `Truncated` or `Cancelled`. A consumer
+  already gone before the statement was sent still means it is not run.
+  - *Clearly read-only* is one shared textual rule,
+    `dbased_sql::is_clearly_read_only`: exactly one statement, starting with
+    `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`, `DESCRIBE`, `DESC` or
+    `EXPLAIN`, with no writing word anywhere outside strings, comments and
+    quoted identifiers (`INSERT`, `UPDATE`, `DELETE`, `INTO`, `CALL`,
+    `EXECUTE`, `NEXTVAL` and the like), and no MySQL executable comment.
+    Everything else counts as a possible write.
+  - *Evidence.* With a cancel on the cap, an autocommit
+    `INSERT ... RETURNING` into a table with a deferred foreign key lost every
+    row on Postgres while reporting `Truncated`. Plain `INSERT`, `UPDATE` and
+    `DELETE ... RETURNING` and a data-modifying CTE happened to commit,
+    because the server finishes the changes before sending rows; DBased does
+    not rely on that. On MySQL a capped or abandoned `CALL` never ran the
+    statements that followed its result set.
+  - **Limit.** The text cannot tell what a function does:
+    `SELECT writes_something(x) FROM t` passes as read-only, a cap cancels it
+    and the server rolls its writes back (MySQL: on transactional tables).
+    SQLite is not exposed to this: DBased registers no functions and loads no
+    extensions. A safer mechanism, **not implemented and not verified**, would
+    ask the server from the side connection, just before cancelling, whether
+    the running transaction has written (Postgres
+    `pg_stat_activity.backend_xid`, MySQL
+    `information_schema.innodb_trx.trx_rows_modified`). It would not cover a
+    first write made after the check, or effects outside the transaction. The
+    only complete alternative is to never cancel on a cap.
+  - *Trade-off.* A discard has no drain timeout, and the rule errs on the side
+    of reading: `SELECT ... FOR UPDATE`, `PRAGMA` or `SHOW CREATE TABLE` are
+    read to the end when capped.
 - **Decided (2026-11), canceller API:** cancellation goes through a handle tied
   to a live session, never a bare `SessionId`, so a cancel can only reach the
   backend while the Core still holds that connection (no PID-reuse hazard).
@@ -1940,6 +1977,14 @@ emits UTF-8 and offers an optional BOM for spreadsheet compatibility. JSON and
 NDJSON are cheap follow-ups through `serde_json`; Parquet is a later milestone.
 Export and large copy-to-clipboard are always Core jobs, never driven through
 the grid widget (its `dump` helpers call the delegate for every row, see 6.3).
+
+*(Revised 2026-12.)* An export runs the statement again, so the UI **asks for
+confirmation** before exporting a statement that is not clearly read-only, or
+onto a file that already exists. The UI applies its own cautious textual check,
+since it depends only on `commands`. If the file cannot be written, the Core
+cancels only a clearly read-only statement; any other one is read to the end
+with its rows discarded (3.2.4), and the export then fails with the storage
+error although the statement's changes were applied.
 
 **Why.** Export is the one operation that legitimately touches the full result
 set; it must not inherit the row cap. Streaming to disk keeps memory flat for
@@ -3584,6 +3629,9 @@ the interrupt follows 3.2: keep reading until the terminal result, record
 - An interrupted write inside an explicit transaction makes SQLite roll back
   the whole transaction; an interrupted read-only statement leaves it
   intact (`sqlite3VdbeHalt`). 12.5 handles the consequence.
+- A cancel that arrives late in a short write may find no further callback:
+  the result is `Cancelled` with no error and **the write may have taken
+  effect** (3.2 item 5).
 
 **Why.** Real cancellation without `unsafe` and without dropping futures.
 Serves Performance, UX and the code rules.
@@ -3617,8 +3665,9 @@ ROLLBACK`). It costs two in-process calls.
 Uses:
 
 1. The 3.2.4 policy applies unchanged: a Core-initiated stop (row or memory
-   cap, consumer gone) inside a transaction drains and discards instead of
-   interrupting; an explicit user cancel interrupts.
+   cap, consumer gone) inside a transaction, or on a statement that is not
+   clearly read-only, drains and discards instead of interrupting; an
+   explicit user cancel interrupts.
 2. **Implicit rollback is reported.** When the state was InTransaction
    before a statement and Idle after it, and the statement was not
    `COMMIT`, `END`, `ROLLBACK` or `RELEASE`, the outcome carries
@@ -3629,6 +3678,11 @@ Uses:
 
 SQLite has no aborted-transaction state, so `TransactionAborted` never
 appears for it.
+
+**Limit (found by the driver, 2026-12).** A `COMMIT` that fails and makes
+SQLite roll the transaction back (a full disk, an I/O error) is not flagged
+as an implicit rollback, because ending keywords are excluded from the rule.
+The statement still reports its own error.
 
 **Why.** A user cancel that silently discards a whole transaction is the
 worst kind of magic; SQLite does it by design, so DBased must say so.
@@ -3718,6 +3772,14 @@ statement's error and the statement is not run. Execution then uses
 `raw_sql` with `fetch_many` as on the other drivers. `raw_sql` on SQLite
 also runs every statement in a string, so splitting in the Core (11.2)
 remains the guard; the dialect is `Dialect::Sqlite`.
+
+Found while building the driver (2026-12):
+
+- Preparing is not entirely free of effects: SQLite applies some `PRAGMA`
+  statements while preparing them, so such a pragma takes effect even if the
+  run is stopped right after.
+- A statement containing a NUL byte is refused before it reaches SQLite, which
+  would stop parsing there without consuming it, and sqlx would retry forever.
 
 **Why.** Prepare is local and cheap here, so the Postgres compromise
 (headers early only outside a transaction, 3.2.4) is not needed.

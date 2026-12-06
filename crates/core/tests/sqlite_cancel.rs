@@ -26,6 +26,8 @@ const ENDLESS_ROWS: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x 
 /// Long enough for the progress handler to run many times, short enough to finish.
 const BUSY_WORK: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c \
                          LIMIT 100000) SELECT count(*) FROM c";
+const THOUSAND_ROWS: &str = "INSERT INTO t WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL \
+                             SELECT x + 1 FROM c LIMIT 1000) SELECT x FROM c";
 /// The statement must be running when the cancel arrives.
 const RUNNING_FOR: Duration = Duration::from_millis(100);
 const CANCEL_BOUND: Duration = Duration::from_millis(100);
@@ -201,6 +203,75 @@ async fn a_cap_never_undoes_a_data_change_that_returns_rows() {
 
     let total = run(&mut session, "SELECT count(*) FROM t").await;
     assert_eq!(total.rows, vec![vec![Value::Int(10_000)]]);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_cap_never_undoes_an_update_or_a_delete_that_returns_rows() {
+    let database = Database::create().await;
+    let limits = SessionLimits {
+        max_bytes: 64,
+        ..SessionLimits::default()
+    };
+    let mut session = capped(&database, limits).await;
+    succeed(&mut session, "CREATE TABLE t (a)").await;
+    succeed(&mut session, THOUSAND_ROWS).await;
+
+    let updated = run(&mut session, "UPDATE t SET a = 0 RETURNING a").await;
+    assert_eq!(updated.outcome.status, StatementStatus::Truncated);
+    assert_eq!(updated.outcome.server_error, None);
+    let zeroed = run(&mut session, "SELECT count(*) FROM t WHERE a = 0").await;
+    assert_eq!(zeroed.rows, vec![vec![Value::Int(1000)]]);
+
+    let deleted = run(&mut session, "DELETE FROM t RETURNING a").await;
+    assert_eq!(deleted.outcome.status, StatementStatus::Truncated);
+    assert_eq!(count(&mut session, "t").await, 0);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_gone_consumer_never_undoes_a_data_change() {
+    let database = Database::create().await;
+    let driver = database.driver().await;
+    let mut session = driver.open_session().await.unwrap();
+    succeed(&mut session, "CREATE TABLE t (a)").await;
+    let (sink, mut receiver) = RowSink::channel(1);
+    let consume_a_little = async move {
+        for _ in 0..3 {
+            receiver.recv().await.unwrap();
+        }
+    };
+    let insert = UserSql::new(format!("{THOUSAND_ROWS} RETURNING a"));
+
+    let (executed, ()) = tokio::join!(
+        session.execute(insert, sink, CancellationToken::new()),
+        consume_a_little
+    );
+
+    let outcome = executed.unwrap();
+    assert_eq!(outcome.status, StatementStatus::Cancelled);
+    assert_eq!(outcome.server_error, None);
+    assert_eq!(count(&mut session, "t").await, 1000);
+    session.close().await;
+    driver.close().await;
+}
+
+#[tokio::test]
+async fn a_write_that_fails_to_commit_after_the_cap_is_reported_as_failed() {
+    let database = Database::create().await;
+    let mut session = capped(&database, row_limit(10)).await;
+    succeed(&mut session, "CREATE TABLE parent (id INTEGER PRIMARY KEY)").await;
+    succeed(
+        &mut session,
+        "CREATE TABLE t (a REFERENCES parent DEFERRABLE INITIALLY DEFERRED)",
+    )
+    .await;
+
+    let result = run(&mut session, &format!("{THOUSAND_ROWS} RETURNING a")).await;
+
+    assert_eq!(result.outcome.status, StatementStatus::Failed);
+    assert_eq!(error_code(&result), Some("787"));
+    assert_eq!(count(&mut session, "t").await, 0);
     session.close().await;
 }
 
