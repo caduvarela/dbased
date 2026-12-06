@@ -220,6 +220,16 @@ impl Dispatcher {
                 count,
             } => self.fetch_rows(result, start, count).await,
             Command::ReleaseResult { result } => self.results.release(result),
+            // @TODO: table browse and row editing (docs/PROJECT.md 13.11, steps 2 to 4).
+            Command::OpenBrowse { request, .. }
+            | Command::BrowseMore { request, .. }
+            | Command::PreviewChanges { request, .. }
+            | Command::ApplyChanges { request, .. } => {
+                let error = CoreError::NotImplemented("table browse and row editing");
+                self.fail(request, &error).await;
+            }
+            // @NOTE: no browse can exist yet, and closing an unknown one is a no-op.
+            Command::CloseBrowse { .. } => {}
         }
     }
 

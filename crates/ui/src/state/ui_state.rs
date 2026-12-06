@@ -286,6 +286,12 @@ impl UiState {
                 }
                 Vec::new()
             }
+            // @TODO: the browse panel consumes these (docs/PROJECT.md 13.9).
+            Event::BrowseOpened { .. }
+            | Event::BrowseRows { .. }
+            | Event::ChangesPreview { .. }
+            | Event::ChangesApplied { .. }
+            | Event::BrowseClosed { .. } => Vec::new(),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => Vec::new(),
             Event::ChildrenLoaded {
