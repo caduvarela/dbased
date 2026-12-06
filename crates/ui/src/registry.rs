@@ -5,10 +5,10 @@
 use gpui::{Action, KeyBinding, Keystroke};
 
 use crate::actions::{
-    CancelExecution, CloseActiveTab, ConnectSelected, DeleteSelectedConnection, DisconnectSelected,
-    EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
-    NewTab, OpenCommandPalette, RUNNING_CONTEXT, RefreshMetadata, RunAll, RunCurrent, ToggleTheme,
-    WORKSPACE_CONTEXT,
+    AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected, DeleteSelectedConnection,
+    DisconnectSelected, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
+    FocusResults, NewConnection, NewTab, OpenCommandPalette, RUNNING_CONTEXT, RefreshMetadata,
+    RunAll, RunCurrent, ToggleTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +20,7 @@ pub enum ActionId {
     RunAll,
     Cancel,
     ExportCsv,
+    AutosizeColumns,
     NewConnection,
     EditConnection,
     DeleteConnection,
@@ -152,6 +153,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     ),
     spec::<CancelExecution>(ActionId::Cancel, "Cancel", bound("escape", WHILE_RUNNING)),
     spec::<ExportCsv>(ActionId::ExportCsv, "Export CSV", None),
+    spec::<AutosizeColumns>(ActionId::AutosizeColumns, "Autosize all columns", None),
     spec::<NewConnection>(ActionId::NewConnection, "New connection", None),
     spec::<EditSelectedConnection>(ActionId::EditConnection, "Edit selected connection", None),
     spec::<DeleteSelectedConnection>(

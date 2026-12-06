@@ -7,9 +7,9 @@ use gpui_component::{ActiveTheme as _, Theme, ThemeMode};
 use super::Workspace;
 use crate::{
     actions::{
-        ConnectSelected, DeleteSelectedConnection, DisconnectSelected, EditSelectedConnection,
-        ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection, OpenCommandPalette,
-        RefreshMetadata, ToggleTheme,
+        AutosizeColumns, ConnectSelected, DeleteSelectedConnection, DisconnectSelected,
+        EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
+        OpenCommandPalette, RefreshMetadata, ToggleTheme,
     },
     command_palette,
     registry::ActionId,
@@ -60,6 +60,11 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &ExportCsv, window, cx| {
                 if let Some(panel) = workspace.shown_result(cx) {
                     panel.update(cx, |panel, cx| panel.open_export(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &AutosizeColumns, window, cx| {
+                if let Some(panel) = workspace.shown_result(cx) {
+                    panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
                 }
             }))
             .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| toggle_theme(window, cx)))
@@ -117,6 +122,9 @@ impl Workspace {
                 state.connections.state_of(target) == Some(ConnectionState::Connected)
             }
             ActionId::FocusResults => !self.results.is_empty(),
+            ActionId::AutosizeColumns => self
+                .shown_result(cx)
+                .is_some_and(|panel| panel.read(cx).has_grid()),
             ActionId::ExportCsv => self
                 .shown_result(cx)
                 .is_some_and(|panel| panel.read(cx).can_export(cx)),

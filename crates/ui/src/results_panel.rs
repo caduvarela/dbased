@@ -9,7 +9,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
-    table::{DataTable, TableState},
+    table::{DataTable, TableDelegate as _, TableState},
     v_flex,
 };
 
@@ -64,6 +64,23 @@ impl ResultPanel {
 
     pub fn is_shown(&self) -> bool {
         self.shown
+    }
+
+    pub fn has_grid(&self) -> bool {
+        self.table.is_some()
+    }
+
+    /// Fits every column to its content, as a double-click on each resize handle would.
+    pub fn autosize_columns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = &self.table else {
+            return;
+        };
+        table.update(cx, |table, cx| {
+            let column_count = table.delegate().columns_count(cx);
+            for column_index in 0..column_count {
+                table.fit_col(column_index, window, cx);
+            }
+        });
     }
 
     pub fn can_export(&self, cx: &App) -> bool {

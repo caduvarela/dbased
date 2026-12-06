@@ -103,6 +103,15 @@ impl WindowCache {
         }
     }
 
+    /// The text of `column` in every cached row.
+    pub fn column_texts(&self, column: usize) -> impl Iterator<Item = &str> {
+        self.windows
+            .values()
+            .flatten()
+            .filter_map(move |cells| cells.get(column))
+            .map(|cell| cell.text.as_str())
+    }
+
     fn window_indexes_around(&self, range: &Range<u64>) -> Range<u64> {
         let first = (range.start / WINDOW_ROWS).saturating_sub(1);
         let last_row = range.end.saturating_sub(1).max(range.start);
