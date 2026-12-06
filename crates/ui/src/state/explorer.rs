@@ -1294,4 +1294,28 @@ mod tests {
             }
         ));
     }
+
+    #[test]
+    fn only_connections_that_are_not_required_to_encrypt_get_the_unencrypted_flag() {
+        let explorer = ExplorerModel::default();
+        let flag = |nodes: &[ExplorerNode]| {
+            matches!(
+                nodes[0].kind,
+                NodeKind::Connection {
+                    unencrypted: true,
+                    ..
+                }
+            )
+        };
+        // @NOTE: the fixture connection uses `prefer`.
+        assert!(flag(&explorer.nodes(&connections())));
+        let mut required = connections();
+        let mut summaries = required.items().to_vec();
+        if let Endpoint::Server(server) = &mut summaries[0].settings.endpoint {
+            server.tls = TlsMode::Require;
+        }
+        required.replace(summaries);
+        assert!(!flag(&explorer.nodes(&required)));
+        assert!(!flag(&explorer.nodes(&sqlite_connections())));
+    }
 }

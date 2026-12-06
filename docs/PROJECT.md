@@ -2230,6 +2230,33 @@ without TLS. Verification against native roots or a real CA bundle is
 **not yet tested** (the spike only had a self-signed certificate); this must
 be verified before the verify modes ship.
 
+**A server without TLS (2026-12).** The default stays `require`; `prefer` and `disable`
+stay explicit opt-ins, never an automatic fallback. When a connect or test fails only
+because the server answers the TLS request with "no TLS here" (sqlx reports the same
+message for Postgres and MySQL), the drivers map it to the dedicated
+`CoreError::TlsUnsupported` / `ErrorKind::TlsUnsupported` (stable kind
+`tls_unsupported`) instead of the generic `Tls`, so the UI never matches on message
+text. Other TLS failures (bad certificate, handshake errors) stay `Tls` and offer no
+shortcut. For `TlsUnsupported` the UI offers the explicit action "Connect without
+encryption (this connection only)" in two places: the connection dialog's test result
+and the notice shown when a connect or run fails. It opens a confirmation whose text
+says the password and all data travel unencrypted, and on confirmation sets that one
+connection's mode to `disable` and retries (the dialog changes its form and tests
+again; the notice saves the connection with `PasswordUpdate::Keep` and then connects).
+`disable`, not `prefer`: the server is known to have no TLS, and `prefer` would leave a
+silent downgrade path if its certificate later breaks. The default for new connections
+never changes, and nothing is downgraded without the confirmation. The explorer shows a
+warning badge ("unencrypted") on every server connection whose mode is not `require`.
+FakeCore simulates the failure: `require` against the host `fake::NO_TLS_HOST`
+(`no-tls.test`) fails with `TlsUnsupported`.
+
+**Dev servers.** `compose.yaml` runs the dev Postgres with `ssl=on` and a self-signed
+certificate generated inside the container on first start into the `postgres_tls`
+volume (nothing committed; the entrypoint wrapper fixes the key's owner and mode 0600,
+which Postgres insists on). MySQL 8.4 generates its own certificates. Both accept
+`require` from the app; see `dev/README.md`. Integration tests keep their own
+no-TLS containers (a stock Postgres and MySQL started with `--tls-version=`).
+
 SSH tunneling is a **post-MVP** feature. When built it uses `russh` (pure Rust,
 tokio-native, pre-1.0 so pinned) to open a local forwarded port that sqlx
 connects to (sqlx cannot accept a custom stream). Host-key verification is

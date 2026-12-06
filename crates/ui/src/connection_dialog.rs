@@ -340,7 +340,7 @@ impl ConnectionDialog {
         self.test(cx);
     }
 
-    fn confirm_unencrypted(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn confirm_unencrypted(&self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().to_string();
         let dialog = cx.entity();
         unencrypted_alert::open(
