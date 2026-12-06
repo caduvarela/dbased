@@ -2,7 +2,7 @@ use crate::*;
 use Dialect::{MySql, Postgres};
 use TokenKind as K;
 
-fn significant(source: &str, dialect: Dialect) -> Vec<(TokenKind, String)> {
+pub(crate) fn significant(source: &str, dialect: Dialect) -> Vec<(TokenKind, String)> {
     tokenize(source, dialect)
         .into_iter()
         .filter(|t| t.kind != K::Whitespace)
@@ -10,28 +10,28 @@ fn significant(source: &str, dialect: Dialect) -> Vec<(TokenKind, String)> {
         .collect()
 }
 
-fn kinds(source: &str, dialect: Dialect) -> Vec<TokenKind> {
+pub(crate) fn kinds(source: &str, dialect: Dialect) -> Vec<TokenKind> {
     significant(source, dialect)
         .into_iter()
         .map(|(k, _)| k)
         .collect()
 }
 
-fn split(source: &str, dialect: Dialect) -> Vec<&str> {
+pub(crate) fn split(source: &str, dialect: Dialect) -> Vec<&str> {
     split_statements(source, dialect)
         .iter()
         .map(|s| s.text(source))
         .collect()
 }
 
-fn params(source: &str, dialect: Dialect) -> Vec<String> {
+pub(crate) fn params(source: &str, dialect: Dialect) -> Vec<String> {
     find_parameters(source, dialect)
         .iter()
         .map(|p| p.text(source).to_string())
         .collect()
 }
 
-fn assert_round_trip(source: &str, dialect: Dialect) {
+pub(crate) fn assert_round_trip(source: &str, dialect: Dialect) {
     let tokens = tokenize(source, dialect);
     let rebuilt: String = tokens.iter().map(|t| t.text(source)).collect();
     assert_eq!(rebuilt, source, "{dialect:?}");

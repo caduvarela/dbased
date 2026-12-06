@@ -76,6 +76,7 @@ impl BlockTracker {
             match self.dialect {
                 Dialect::MySql => self.depth += 1,
                 Dialect::Postgres => self.pending = Pending::Begin,
+                Dialect::Sqlite => {}
             }
         } else if word.eq_ignore_ascii_case("CASE") {
             self.depth += 1;

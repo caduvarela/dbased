@@ -3,6 +3,7 @@
 pub enum Dialect {
     Postgres,
     MySql,
+    Sqlite,
 }
 
 /// Half-open byte range into the scanned text.
@@ -35,9 +36,9 @@ impl Span {
 pub enum ParameterKind {
     /// `?`
     Anonymous,
-    /// `$1` (Postgres native placeholder)
+    /// `$1` (Postgres) or `?1` (SQLite)
     Numbered,
-    /// `:name`
+    /// `:name`, and on SQLite also `@name` and `$name`
     Named,
 }
 
@@ -49,11 +50,11 @@ pub enum TokenKind {
     BlockComment,
     /// MySQL `/*! ... */`: a comment for splitting, but the server executes its body.
     ExecutableComment,
-    /// Single-quoted string, MySQL double-quoted string, Postgres `E'...'`.
+    /// Single-quoted string, MySQL double-quoted string, Postgres `E'...'`, SQLite `X'..'` blob.
     String,
     /// Postgres `$tag$ ... $tag$`.
     DollarString,
-    /// Postgres `"..."` and MySQL `` `...` ``.
+    /// Postgres `"..."`, MySQL `` `...` ``; SQLite accepts both and `[...]`.
     QuotedIdentifier,
     Number,
     /// Keyword or unquoted identifier; the scanner keeps no keyword table.
