@@ -1,18 +1,19 @@
 //! What the workspace does for the actions that arrived with the command palette.
 
 use dbased_commands::{ConnectionId, ConnectionState};
-use gpui::{App, Context, InteractiveElement, Window};
+use gpui::{App, Context, Entity, InteractiveElement, Window};
 use gpui_component::{ActiveTheme as _, Theme, ThemeMode};
 
 use super::Workspace;
 use crate::{
     actions::{
         ConnectSelected, DeleteSelectedConnection, DisconnectSelected, EditSelectedConnection,
-        FocusEditor, FocusExplorer, FocusResults, NewConnection, OpenCommandPalette,
+        ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection, OpenCommandPalette,
         RefreshMetadata, ToggleTheme,
     },
     command_palette,
     registry::ActionId,
+    results_panel::ResultPanel,
 };
 
 impl Workspace {
@@ -55,6 +56,11 @@ impl Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &RefreshMetadata, _, cx| {
                 workspace.refresh_metadata(cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ExportCsv, window, cx| {
+                if let Some(panel) = workspace.shown_result(cx) {
+                    panel.update(cx, |panel, cx| panel.open_export(window, cx));
+                }
             }))
             .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| toggle_theme(window, cx)))
             .on_action(cx.listener(|workspace, _: &FocusExplorer, window, cx| {
@@ -111,6 +117,9 @@ impl Workspace {
                 state.connections.state_of(target) == Some(ConnectionState::Connected)
             }
             ActionId::FocusResults => !self.results.is_empty(),
+            ActionId::ExportCsv => self
+                .shown_result(cx)
+                .is_some_and(|panel| panel.read(cx).can_export(cx)),
         }
     }
 
@@ -135,15 +144,17 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    /// Focuses the result tab on screen.
-    fn focus_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self
-            .results
+    /// The result tab on screen.
+    fn shown_result(&self, cx: &App) -> Option<Entity<ResultPanel>> {
+        self.results
             .iter()
             .find(|panel| panel.read(cx).is_shown())
             .or_else(|| self.results.last())
-            .cloned();
-        if let Some(panel) = shown {
+            .cloned()
+    }
+
+    fn focus_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(panel) = self.shown_result(cx) {
             panel.update(cx, |panel, cx| panel.focus(window, cx));
         }
     }

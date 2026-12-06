@@ -6,8 +6,8 @@ use gpui::{Action, KeyBinding, Keystroke};
 
 use crate::actions::{
     CancelExecution, CloseActiveTab, ConnectSelected, DeleteSelectedConnection, DisconnectSelected,
-    EditSelectedConnection, FocusEditor, FocusExplorer, FocusResults, NewConnection, NewTab,
-    OpenCommandPalette, RUNNING_CONTEXT, RefreshMetadata, RunAll, RunCurrent, ToggleTheme,
+    EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
+    NewTab, OpenCommandPalette, RUNNING_CONTEXT, RefreshMetadata, RunAll, RunCurrent, ToggleTheme,
     WORKSPACE_CONTEXT,
 };
 
@@ -19,6 +19,7 @@ pub enum ActionId {
     RunCurrent,
     RunAll,
     Cancel,
+    ExportCsv,
     NewConnection,
     EditConnection,
     DeleteConnection,
@@ -150,6 +151,7 @@ pub const ACTIONS: &[ActionSpec] = &[
         bound(secondary!("shift-enter"), EDITOR_AND_WORKSPACE),
     ),
     spec::<CancelExecution>(ActionId::Cancel, "Cancel", bound("escape", WHILE_RUNNING)),
+    spec::<ExportCsv>(ActionId::ExportCsv, "Export CSV", None),
     spec::<NewConnection>(ActionId::NewConnection, "New connection", None),
     spec::<EditSelectedConnection>(ActionId::EditConnection, "Edit selected connection", None),
     spec::<DeleteSelectedConnection>(

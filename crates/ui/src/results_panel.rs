@@ -66,6 +66,10 @@ impl ResultPanel {
         self.shown
     }
 
+    pub fn can_export(&self, cx: &App) -> bool {
+        self.state.read(cx).export_origin(self.result).is_some()
+    }
+
     /// Opens the export dialog for the statement behind this result, if it can be exported.
     pub fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(origin) = self.state.read(cx).export_origin(self.result).cloned() else {
