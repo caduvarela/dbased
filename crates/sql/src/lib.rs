@@ -1,10 +1,11 @@
 //! Pure SQL text handling for Postgres, MySQL and SQLite: a lossless tolerant scanner, statement
-//! splitting, parameter marker detection and read-only recognition. No I/O, no async, no UI.
+//! splitting, parameter marker detection, read-only and schema change recognition. No I/O, no async, no UI.
 
 mod block;
 mod params;
 mod read_only;
 mod scanner;
+mod schema_effect;
 mod split;
 mod token;
 mod trigger;
@@ -12,11 +13,14 @@ mod trigger;
 pub use params::{Parameter, find_parameters};
 pub use read_only::is_clearly_read_only;
 pub use scanner::{Scanner, tokenize};
+pub use schema_effect::{SchemaChangeTracker, SchemaEffect, schema_effect};
 pub use split::{Statement, split_statements, statement_at};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
 
 #[cfg(test)]
 mod read_only_tests;
+#[cfg(test)]
+mod schema_effect_tests;
 #[cfg(test)]
 mod sqlite_tests;
 #[cfg(test)]
