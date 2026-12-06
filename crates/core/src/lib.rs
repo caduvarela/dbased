@@ -1,5 +1,6 @@
 //! Database logic. Must never depend on any UI crate.
 
+pub mod browse;
 mod driver;
 pub mod drivers;
 mod error;

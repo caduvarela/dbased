@@ -5,6 +5,7 @@ use dbased_commands::{ColumnMeta, Value};
 use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 
+use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{CoreError, DatabaseErrorInfo, UserSql};
 
 /// Backend identifier captured when a session opens (`pg_backend_pid()` /
@@ -179,6 +180,40 @@ pub trait Driver: Send + Sync {
     async fn list_columns(&self, table: &TableRef) -> Result<Vec<Column>, CoreError>;
     async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError>;
     async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError>;
+
+    /// The shape of a table or view for a browse: columns, row identity, what is read-only
+    /// (docs/PROJECT.md 13.2). Runs on the pool.
+    async fn describe_table(&self, _table: &TableRef) -> Result<TableShape, CoreError> {
+        Err(CoreError::NotImplemented("describe_table"))
+    }
+
+    /// One portion of a browse: up to `limit` rows after `cursor`, values decoded like an
+    /// ad-hoc `SELECT *` (13.1). Runs on the pool.
+    async fn fetch_browse_page(
+        &self,
+        _shape: &TableShape,
+        _cursor: &PageCursor,
+        _limit: u64,
+    ) -> Result<BrowsePage, CoreError> {
+        Err(CoreError::NotImplemented("fetch_browse_page"))
+    }
+
+    /// Runs the whole plan in one transaction, all or nothing (13.6 steps 2 to 4). The only
+    /// method that writes. Statement failures come back as `RolledBack`; `Err` is for
+    /// everything before the transaction starts.
+    async fn apply_edits(&self, _plan: &EditPlan) -> Result<ApplyReport, CoreError> {
+        Err(CoreError::NotImplemented("apply_edits"))
+    }
+
+    /// The pure SQL forms of this driver; `None` when it cannot browse.
+    fn edit_dialect(&self) -> Option<&'static dyn EditDialect> {
+        None
+    }
+
+    /// The caps that bound a browse buffer too (2.3, 13.1).
+    fn session_limits(&self) -> SessionLimits {
+        SessionLimits::default()
+    }
 
     /// Closes the pool. Callers close every session first: cancels use the pool (2.2).
     async fn close(&self);

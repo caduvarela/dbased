@@ -45,6 +45,10 @@ impl SessionSettings {
         }
     }
 
+    pub(super) fn limits(&self) -> SessionLimits {
+        self.limits
+    }
+
     pub(super) fn from_config(config: &PostgresConfig) -> Self {
         Self {
             limits: config.limits,
