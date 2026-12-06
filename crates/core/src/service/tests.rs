@@ -1009,6 +1009,7 @@ fn every_core_error_maps_to_its_error_kind() {
             ErrorKind::Authentication,
         ),
         (CoreError::Tls("x".into()), ErrorKind::Tls),
+        (CoreError::TlsUnsupported, ErrorKind::TlsUnsupported),
         (CoreError::Timeout("x"), ErrorKind::Timeout),
         (
             CoreError::Configuration("x".into()),

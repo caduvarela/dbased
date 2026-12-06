@@ -23,11 +23,15 @@ use crate::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
     DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
     ExecutionStatus, FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, PathProblem,
-    RequestId, ResultId, ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, Value,
+    RequestId, ResultId, ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, TlsMode,
+    Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
 pub use rows::MAX_ROWS;
+
+/// A server at this host has no TLS: `require` against it fails with `TlsUnsupported`.
+pub const NO_TLS_HOST: &str = "no-tls.test";
 use rows::{select_columns, select_row};
 use script::{Cue, ScriptStatement, dialect_of, parse_cue, resolve_statements};
 
@@ -290,6 +294,9 @@ impl FakeCore {
         if let Some(message) = file_problem(settings) {
             return vec![failed(request, ErrorKind::Configuration, message)];
         }
+        if let Some(event) = tls_unsupported(settings, request) {
+            return vec![event];
+        }
         let reads_saved = settings.needs_password() && matches!(password, PasswordSource::Saved);
         if reads_saved && !self.has_saved_password(id) {
             return vec![password_required(request)];
@@ -316,6 +323,9 @@ impl FakeCore {
         else {
             return vec![unknown_connection(request)];
         };
+        if let Some(event) = tls_unsupported(&known.settings, request) {
+            return vec![event];
+        }
         let reads_saved =
             known.settings.needs_password() && matches!(password, PasswordSource::Saved);
         if reads_saved && !known.password_saved {
@@ -714,6 +724,17 @@ fn cancelled_events(running: Running) -> Vec<Event> {
             },
         },
     ]
+}
+
+fn tls_unsupported(settings: &ConnectionSettings, request: RequestId) -> Option<Event> {
+    let Endpoint::Server(server) = &settings.endpoint else {
+        return None;
+    };
+    if server.host != NO_TLS_HOST || server.tls != TlsMode::Require {
+        return None;
+    }
+    let message = "the server does not support TLS, so an encrypted connection could not be made";
+    Some(failed(request, ErrorKind::TlsUnsupported, message))
 }
 
 fn file_problem(settings: &ConnectionSettings) -> Option<&'static str> {

@@ -12,6 +12,7 @@ mod password_dialog;
 mod registry;
 mod results_panel;
 mod state;
+mod unencrypted_alert;
 mod workspace;
 
 #[cfg(test)]

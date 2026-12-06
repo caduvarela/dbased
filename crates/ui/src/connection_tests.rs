@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, Endpoint, TlsMode};
+use dbased_commands::{
+    ConnectionId, ConnectionState, DatabaseKind, Endpoint, TlsMode, fake::NO_TLS_HOST,
+};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::WindowExt as _;
 
@@ -385,4 +387,123 @@ fn escape_dismisses_the_prompt_without_connecting(cx: &mut TestAppContext) {
     });
     assert!(!prompting);
     assert_eq!(state, Some(ConnectionState::Disconnected));
+}
+
+fn test_status(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> TestStatus {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace.state().read(cx).flow.test.clone()
+    })
+}
+
+fn tls_of_form(dialog: &Entity<ConnectionDialog>, cx: &mut VisualTestContext) -> TlsMode {
+    dialog.read_with(cx, |dialog, cx| dialog.collect(cx).tls)
+}
+
+fn tested_against_the_no_tls_host(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Entity<ConnectionDialog> {
+    let dialog = open_dialog(workspace, None, cx);
+    fill_required(&dialog, cx);
+    set_text(&dialog, Field::Host, NO_TLS_HOST, cx);
+    dialog.update(cx, |dialog, cx| dialog.test(cx));
+    cx.run_until_parked();
+    dialog
+}
+
+#[gpui::test]
+fn a_test_against_a_server_without_tls_offers_the_unencrypted_retry(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let dialog = tested_against_the_no_tls_host(&workspace, cx);
+    assert!(matches!(
+        test_status(&workspace, cx),
+        TestStatus::TlsUnsupported(_)
+    ));
+
+    dialog.update_in(cx, |dialog, window, cx| {
+        dialog.confirm_unencrypted(window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        tls_of_form(&dialog, cx),
+        TlsMode::Require,
+        "nothing changes before the user confirms"
+    );
+
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(tls_of_form(&dialog, cx), TlsMode::Disable);
+    assert_eq!(test_status(&workspace, cx), TestStatus::Success);
+    assert_eq!(
+        connection_count(&workspace, cx),
+        3,
+        "testing does not save anything"
+    );
+}
+
+#[gpui::test]
+fn declining_the_unencrypted_retry_keeps_tls_required(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let dialog = tested_against_the_no_tls_host(&workspace, cx);
+    dialog.update_in(cx, |dialog, window, cx| {
+        dialog.confirm_unencrypted(window, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    assert_eq!(tls_of_form(&dialog, cx), TlsMode::Require);
+    assert!(matches!(
+        test_status(&workspace, cx),
+        TestStatus::TlsUnsupported(_)
+    ));
+}
+
+#[gpui::test]
+fn a_connect_failure_notice_offers_the_retry_and_confirming_connects(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let dialog = open_dialog(&workspace, None, cx);
+    fill_required(&dialog, cx);
+    set_text(&dialog, Field::Host, NO_TLS_HOST, cx);
+    dialog.update_in(cx, |dialog, window, cx| dialog.submit(window, cx));
+    cx.run_until_parked();
+    let legacy = ConnectionId(4);
+
+    workspace.update(cx, |workspace, cx| workspace.connect(legacy, cx));
+    cx.run_until_parked();
+    let (offer, notice) = workspace.read_with(cx, |workspace, cx| {
+        let state = workspace.state().read(cx);
+        (state.notice_offer, state.notice.clone())
+    });
+    assert_eq!(offer, Some(legacy));
+    assert!(notice.is_some());
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.confirm_unencrypted(legacy, window, cx);
+    });
+    cx.run_until_parked();
+    let tls = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            let summary = workspace.state().read(cx).connections.get(legacy).cloned();
+            match summary.expect("saved").settings.endpoint {
+                Endpoint::Server(server) => server.tls,
+                Endpoint::File(_) => panic!("a server"),
+            }
+        })
+    };
+    assert_eq!(tls(&workspace, cx), TlsMode::Require, "still asking");
+
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(tls(&workspace, cx), TlsMode::Disable);
+    let connected = workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .state()
+            .read(cx)
+            .connections
+            .state_of(Some(legacy))
+    });
+    assert_eq!(connected, Some(ConnectionState::Connected));
+    let notice = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).notice_offer);
+    assert_eq!(notice, None);
 }

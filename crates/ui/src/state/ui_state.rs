@@ -35,6 +35,9 @@ pub struct UiState {
     results: HashMap<ResultId, ResultModel>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
+    /// The connection whose TLS failure the notice reports: the notice offers to retry it
+    /// unencrypted (docs/PROJECT.md 5.3).
+    pub notice_offer: Option<ConnectionId>,
     /// False once the Core's event channel closed.
     pub core_stopped: bool,
     ids: IdAllocator,
@@ -89,10 +92,22 @@ impl UiState {
 
     pub fn dismiss_notice(&mut self) {
         self.notice = None;
+        self.notice_offer = None;
+    }
+
+    /// Replaces the notice; any retry offer belonged to the old one.
+    pub(super) fn show_notice(&mut self, message: String) {
+        self.notice = Some(message);
+        self.notice_offer = None;
+    }
+
+    pub(super) fn offer_unencrypted(&mut self, connection: ConnectionId, message: String) {
+        self.notice = Some(message);
+        self.notice_offer = Some(connection);
     }
 
     pub fn send_failed(&mut self, failure: SendFailure) {
-        self.notice = Some(match failure {
+        self.show_notice(match failure {
             SendFailure::Full => "The Core is not responding.".to_string(),
             SendFailure::Closed => "The Core is not available.".to_string(),
         });
@@ -101,7 +116,7 @@ impl UiState {
     pub fn core_stopped(&mut self) {
         self.core_stopped = true;
         self.exports.fail_active("the Core stopped");
-        self.notice = Some("The Core stopped.".to_string());
+        self.show_notice("The Core stopped.".to_string());
     }
 
     // User intents.
@@ -260,10 +275,10 @@ impl UiState {
                 }
                 Vec::new()
             }
-            Event::ConnectionSaved { request, id } => {
-                self.flow.saved(request, id);
-                Vec::new()
-            }
+            Event::ConnectionSaved { request, id } => match self.flow.saved(request, id) {
+                Some(connection) => self.connect(connection),
+                None => Vec::new(),
+            },
             Event::RequestCompleted { request } => self.connection_request_completed(request),
             Event::RequestFailed { request, error } => {
                 self.request_failed(request, error);
@@ -366,7 +381,7 @@ impl UiState {
             }
             Event::MetadataInvalidated { connection } => self.refresh_metadata(connection),
             Event::Error { error } => {
-                self.notice = Some(error.message);
+                self.show_notice(error.message);
                 Vec::new()
             }
         }
@@ -400,7 +415,11 @@ impl UiState {
             self.explorer.forget_connection(connection);
         }
         match self.flow.failed(request, &error) {
-            Some(Outcome::Notice(message)) => self.notice = Some(message),
+            Some(Outcome::Notice(message)) => self.show_notice(message),
+            Some(Outcome::UnencryptedOffer {
+                connection,
+                message,
+            }) => self.offer_unencrypted(connection, message),
             Some(_) => {}
             None => self.execution_request_failed(request, error),
         }
@@ -420,17 +439,21 @@ impl UiState {
                 return;
             }
             model.activity = Activity::Idle;
+            let connection = model.connection;
             model.last_run = Some(LastRun::Failed {
-                message: error.message,
+                message: error.message.clone(),
             });
+            if error.kind == dbased_commands::ErrorKind::TlsUnsupported {
+                self.offer_unencrypted(connection, error.message);
+            }
             return;
         }
         match self.explorer.apply_failure(request, &error) {
             Some(LoadFailure::RefreshFailed) => {
-                self.notice = Some(format!("Could not refresh the explorer: {}", error.message));
+                self.show_notice(format!("Could not refresh the explorer: {}", error.message));
             }
             Some(_) => {}
-            None => self.notice = Some(error.message),
+            None => self.show_notice(error.message),
         }
     }
 

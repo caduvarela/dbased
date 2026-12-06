@@ -10,10 +10,28 @@ services:
       POSTGRES_USER: dbased
       POSTGRES_PASSWORD: dbased
       POSTGRES_DB: dbased_dev
+    # @NOTE: the self-signed certificate is generated inside the container, once, into its own
+    # volume (never committed). Postgres refuses a key not owned by the server user with mode
+    # 0600, hence the chown and chmod before the stock entrypoint takes over.
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -f /var/lib/postgresql-tls/server.key ]; then
+          openssl req -new -x509 -days 3650 -nodes -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+            -keyout /var/lib/postgresql-tls/server.key -out /var/lib/postgresql-tls/server.crt
+        fi
+        chown postgres:postgres /var/lib/postgresql-tls/server.key /var/lib/postgresql-tls/server.crt
+        chmod 600 /var/lib/postgresql-tls/server.key
+        exec docker-entrypoint.sh postgres -c ssl=on \
+          -c ssl_cert_file=/var/lib/postgresql-tls/server.crt \
+          -c ssl_key_file=/var/lib/postgresql-tls/server.key
     ports:
       - "127.0.0.1:${POSTGRES_HOST_PORT}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - postgres_tls:/var/lib/postgresql-tls
       - ./dev/seed/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dbased -d dbased_dev"]
@@ -41,4 +59,5 @@ services:
 
 volumes:
   postgres_data:
+  postgres_tls:
   mysql_data:

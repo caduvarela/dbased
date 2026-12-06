@@ -4,6 +4,8 @@ pub enum ErrorKind {
     Connection,
     Authentication,
     Tls,
+    /// The server has no TLS at all; the UI offers an explicit unencrypted retry (docs/PROJECT.md 5.3).
+    TlsUnsupported,
     Timeout,
     Configuration,
     Database,
