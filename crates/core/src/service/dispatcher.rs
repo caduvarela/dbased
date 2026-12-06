@@ -442,32 +442,23 @@ impl Dispatcher {
     }
 
     async fn delete_connection(&mut self, request: RequestId, id: ConnectionId) {
-        if !self.connections.contains_key(&id) {
+        let Some(entry) = self.connections.remove(&id) else {
             self.fail(request, &CoreError::UnknownConnection).await;
             return;
-        }
-        let remaining = self
-            .stored_connections()
-            .into_iter()
-            .filter(|connection| connection.id != id)
-            .collect();
-        if let Err(error) = self.persist(remaining).await {
+        };
+        if let Err(error) = self.persist(self.stored_connections()).await {
+            self.connections.insert(id, entry);
             self.fail(request, &error).await;
             return;
         }
-        let removed = self.connections.remove(&id);
-        let has_secret_slot = removed
-            .as_ref()
-            .is_some_and(|entry| entry.settings.needs_password());
-        let (driver, waiting, joined, children) = match removed {
-            Some(entry) => (
-                entry.driver,
-                entry.waiting_executes,
-                entry.joined_connects,
-                entry.waiting_children,
-            ),
-            None => (None, Vec::new(), Vec::new(), Vec::new()),
-        };
+        let has_secret_slot = entry.settings.needs_password();
+        let ConnectionEntry {
+            driver,
+            waiting_executes: waiting,
+            joined_connects: joined,
+            waiting_children: children,
+            ..
+        } = entry;
         for pending in waiting {
             self.fail(pending.request, &CoreError::UnknownConnection)
                 .await;
@@ -635,46 +626,37 @@ impl Dispatcher {
         script: String,
         target: ExecuteTarget,
     ) {
-        let Some(handle) = self.tabs.get(&tab) else {
-            self.fail(request, &CoreError::UnknownTab).await;
-            return;
-        };
+        if let Err(error) = self.try_execute(request, tab, script, target).await {
+            self.fail(request, &error).await;
+        }
+    }
+
+    async fn try_execute(
+        &mut self,
+        request: RequestId,
+        tab: TabId,
+        script: String,
+        target: ExecuteTarget,
+    ) -> Result<(), CoreError> {
+        let handle = self.tabs.get(&tab).ok_or(CoreError::UnknownTab)?;
         let connection = handle.connection;
-        let Some(kind) = self
+        let entry = self
             .connections
-            .get(&connection)
-            .map(|entry| entry.settings.kind())
-        else {
-            self.fail(request, &CoreError::UnknownConnection).await;
-            return;
-        };
+            .get_mut(&connection)
+            .ok_or(CoreError::UnknownConnection)?;
+        let dialect = dialect_of(entry.settings.kind());
         // @NOTE: planned before the slot is claimed or any connect starts, so an empty script
         // or a bad selection costs nothing.
-        let plan = match plan_statements(&script, target, dialect_of(kind)) {
-            Ok(plan) => plan,
-            Err(error) => {
-                self.fail(request, &error).await;
-                return;
-            }
-        };
+        let plan = plan_statements(&script, target, dialect)?;
         let token = CancellationToken::new();
-        if let Err(error) = handle.running.begin(request, token.clone()) {
-            self.fail(request, &error).await;
-            return;
-        }
-        let running = handle.running.clone();
+        handle.running.begin(request, token.clone())?;
         let pending = PendingExecute {
             request,
             tab,
             script,
             plan,
-            dialect: dialect_of(kind),
+            dialect,
             token,
-        };
-        let Some(entry) = self.connections.get_mut(&connection) else {
-            running.finish();
-            self.fail(request, &CoreError::UnknownConnection).await;
-            return;
         };
         let connected = match (&entry.driver, entry.state) {
             (Some(driver), ConnectionState::Connected) => Some(driver.clone()),
@@ -688,9 +670,10 @@ impl Dispatcher {
                 self.begin_connect(connection, None, PasswordSource::Saved)
                     .await;
             }
-            return;
+            return Ok(());
         };
         self.forward(pending, driver).await;
+        Ok(())
     }
 
     /// A request still waiting for its connection never reached the tab actor, so the
