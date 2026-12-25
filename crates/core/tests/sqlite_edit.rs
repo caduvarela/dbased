@@ -422,11 +422,11 @@ async fn the_preview_is_valid_sql_with_escaped_literals() {
          DELETE FROM \"main\".\"items\" WHERE \"id\" IS 2;\n\
          \n\
          -- expects 1 row\n\
-         UPDATE \"main\".\"items\" SET \"name\" = 'uno', \"qty\" = '1.5' WHERE \"id\" IS 1 \
+         UPDATE OR ABORT \"main\".\"items\" SET \"name\" = 'uno', \"qty\" = '1.5' WHERE \"id\" IS 1 \
          AND \"name\" IS 'one' AND \"qty\" IS 10;\n\
          \n\
          -- expects 1 row\n\
-         INSERT INTO \"main\".\"items\" (\"id\", \"name\") VALUES ('9', 'o''neil\\x\nnext');\n\
+         INSERT OR ABORT INTO \"main\".\"items\" (\"id\", \"name\") VALUES ('9', 'o''neil\\x\nnext');\n\
          \n\
          COMMIT;"
     );
@@ -1249,6 +1249,47 @@ async fn typed_numbers_reach_a_column_as_its_affinity_reads_them() {
     assert_eq!(
         scalar(&database, "SELECT typeof(free) || free FROM codes").await,
         "text007"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn an_edit_never_replaces_another_row() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, \
+             email TEXT UNIQUE ON CONFLICT REPLACE, note TEXT)",
+            "INSERT INTO users VALUES (1, 'a', 'keep me'), (2, 'b', 'two')",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "users").await;
+
+    let updated = rig
+        .apply_outcome(1, identity(vec![update(1, &[(1, "a")])]))
+        .await;
+    let inserted = rig
+        .apply_outcome(1, identity(vec![insert(&[(1, "a")])]))
+        .await;
+
+    for outcome in [updated, inserted] {
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Database(_),
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(
+        scalar(&database, "SELECT group_concat(id || note) FROM users").await,
+        "1keep me,2two"
     );
     rig.close().await;
 }

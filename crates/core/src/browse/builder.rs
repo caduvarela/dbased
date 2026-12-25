@@ -180,7 +180,7 @@ fn update(
     matched: Template,
 ) -> Result<Template, CoreError> {
     let mut out = Template::default();
-    out.sql("UPDATE ").sql(table).sql(" SET ");
+    out.sql(dialect.update_verb()).sql(table).sql(" SET ");
     for (position, cell) in cells.iter().enumerate() {
         let column = column_of(shape, cell.column)?;
         if position > 0 {
@@ -209,7 +209,7 @@ fn insert(
         out.sql(&dialect.default_values_insert(table));
         return Ok(out);
     }
-    out.sql("INSERT INTO ").sql(table).sql(" (");
+    out.sql(dialect.insert_verb()).sql(table).sql(" (");
     let mut columns = Vec::with_capacity(named.len());
     for cell in &named {
         columns.push(dialect.quote_identifier(&column_of(shape, cell.column)?.name));

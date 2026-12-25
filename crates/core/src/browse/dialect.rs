@@ -100,6 +100,14 @@ pub trait EditDialect: Send + Sync {
     /// The conflict check: the stored rendering still equals the loaded one (13.3).
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value);
 
+    /// What opens an `UPDATE`, up to the table name.
+    fn update_verb(&self) -> &'static str {
+        "UPDATE "
+    }
+    /// What opens an `INSERT`, up to the table name.
+    fn insert_verb(&self) -> &'static str {
+        "INSERT INTO "
+    }
     fn default_values_insert(&self, table_sql: &str) -> String {
         format!("INSERT INTO {table_sql} DEFAULT VALUES")
     }

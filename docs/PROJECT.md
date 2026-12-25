@@ -4398,6 +4398,10 @@ SQLite `rowid` identity or the all-columns opt-in it is the value match of
 **every** column (plus `rowid` for SQLite). The extra value match of the
 edited columns on `UPDATE` is the conflict check of 13.6 (OPEN-15).
 
+SQLite writes `UPDATE OR ABORT` and `INSERT OR ABORT`: a constraint declared
+`ON CONFLICT REPLACE` would otherwise delete another row without a word.
+*(2026-12.)*
+
 **Execution order** is deletes, then updates, then inserts, each group in
 change-set order, so "delete the row with key 5, insert a new row with key
 5" works. Change indexes in events refer to positions in the change set as

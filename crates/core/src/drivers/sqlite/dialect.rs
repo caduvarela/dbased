@@ -106,6 +106,20 @@ impl EditDialect for SqliteDialect {
         out.bind(bind_of(value));
     }
 
+    // @NOTE: a constraint declared `ON CONFLICT REPLACE` would delete another row to make room,
+    // and `IGNORE` or `ROLLBACK` would change what the row count means.
+    fn update_verb(&self) -> &'static str {
+        "UPDATE OR ABORT "
+    }
+
+    fn insert_verb(&self) -> &'static str {
+        "INSERT OR ABORT INTO "
+    }
+
+    fn default_values_insert(&self, table_sql: &str) -> String {
+        format!("INSERT OR ABORT INTO {table_sql} DEFAULT VALUES")
+    }
+
     fn blob_cells_are_read_only(&self) -> bool {
         true
     }
