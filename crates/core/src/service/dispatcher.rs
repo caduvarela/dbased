@@ -226,6 +226,10 @@ impl Dispatcher {
                 connection,
                 node,
             } => self.load_children(request, connection, node).await,
+            Command::LoadObjectNames { request, .. } => {
+                self.fail(request, &CoreError::NotImplemented("object_names"))
+                    .await;
+            }
             Command::OpenTab { tab, connection } => self.open_tab(tab, connection).await,
             Command::CloseTab { tab } => self.close_tab(tab).await,
             Command::Execute {

@@ -1,7 +1,8 @@
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
     ConnectionSummary, ErrorInfo, ExecutionStatus, ExportStatus, LoadedRows, MetadataItem,
-    MetadataNode, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId, Value,
+    MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan,
+    TabId, Value,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -65,6 +66,12 @@ pub enum Event {
         connection: ConnectionId,
         node: MetadataNode,
         items: Vec<MetadataItem>,
+    },
+    /// Terminal event of a `LoadObjectNames` that did not fail.
+    ObjectNamesLoaded {
+        request: RequestId,
+        connection: ConnectionId,
+        names: ObjectNames,
     },
     BrowseOpened {
         request: RequestId,

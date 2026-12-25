@@ -13,6 +13,7 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::RequestFailed { request: other, .. }
         | Event::ConnectionSaved { request: other, .. }
         | Event::ChildrenLoaded { request: other, .. }
+        | Event::ObjectNamesLoaded { request: other, .. }
         | Event::ExecutionFinished { request: other, .. }
         | Event::ExportFinished { request: other, .. }
         | Event::BrowseOpened { request: other, .. }
@@ -140,6 +141,11 @@ pub fn event_shape(event: &Event) -> String {
         Event::ExportFinished { status, .. } => format!("ExportFinished({status:?})"),
         Event::ChildrenLoaded { .. } => "ChildrenLoaded".to_string(),
         Event::MetadataInvalidated { .. } => "MetadataInvalidated".to_string(),
+        Event::ObjectNamesLoaded { names, .. } => format!(
+            "ObjectNamesLoaded(truncated: {}, routines failed: {})",
+            names.truncated,
+            names.routines_error.is_some()
+        ),
         Event::Error { error } => format!("Error({:?})", error.kind),
         Event::BrowseOpened { rows, .. } => format!("BrowseOpened({:?})", rows.end),
         Event::BrowseRows { rows, .. } => format!("BrowseRows({:?})", rows.end),

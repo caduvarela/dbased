@@ -102,6 +102,12 @@ pub enum Command {
         connection: ConnectionId,
         node: MetadataNode,
     },
+    /// The names of every object of a connected connection. The terminal event is
+    /// `ObjectNamesLoaded` or `RequestFailed`.
+    LoadObjectNames {
+        request: RequestId,
+        connection: ConnectionId,
+    },
     /// Creates an empty SQLite database file, only on the user's explicit request: connecting
     /// never does (docs/PROJECT.md 12.2). An existing file is left untouched and fails the
     /// request. The terminal event is `RequestCompleted` or `RequestFailed`.

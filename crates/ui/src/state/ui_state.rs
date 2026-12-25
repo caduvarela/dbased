@@ -428,6 +428,8 @@ impl UiState {
             }
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => Vec::new(),
+            // @TODO: the search box will keep these (docs/PROJECT.md 14.3).
+            Event::ObjectNamesLoaded { .. } => Vec::new(),
             Event::ChildrenLoaded {
                 request,
                 connection,
