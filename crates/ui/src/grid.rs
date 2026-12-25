@@ -176,20 +176,15 @@ impl GridDelegate {
     }
 
     fn fetch(&mut self, requests: Vec<FetchRequest>, cx: &mut App) {
-        for request in requests {
-            let command = Command::FetchRows {
+        let commands = requests
+            .into_iter()
+            .map(|request| Command::FetchRows {
                 result: self.result,
                 start: request.start,
                 count: request.count,
-            };
-            if let Err(failure) = self.sink.send(command) {
-                self.state.update(cx, |state, cx| {
-                    state.send_failed(failure);
-                    cx.notify();
-                });
-                return;
-            }
-        }
+            })
+            .collect();
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 }
 

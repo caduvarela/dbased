@@ -21,7 +21,7 @@ use gpui_kit_assets::IconName;
 
 use crate::{
     actions::{EXPLORER_CONTEXT, OpenSelectedTable, RefreshMetadata},
-    client::CommandSink,
+    client::{self, CommandSink},
     registry::{self, ActionId},
     state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label},
     toolbar,
@@ -290,15 +290,7 @@ impl ExplorerPanel {
             cx.notify();
             state.toggle_node(&key)
         });
-        for command in commands {
-            if let Err(failure) = self.sink.send(command) {
-                self.state.update(cx, |state, cx| {
-                    state.send_failed(failure);
-                    cx.notify();
-                });
-                break;
-            }
-        }
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 }
 

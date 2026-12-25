@@ -17,7 +17,7 @@ use gpui_kit_assets::IconName;
 
 use crate::{
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
-    client::CommandSink,
+    client::{self, CommandSink},
     registry::ActionId,
     state::{TabStatus, UiState, kind_label},
     toolbar,
@@ -353,11 +353,7 @@ impl BasePanel for EditorPanel {
             cx.notify();
             state.close_tab(tab)
         });
-        for command in commands {
-            if let Err(failure) = self.sink.send(command) {
-                self.state.update(cx, |state, _| state.send_failed(failure));
-            }
-        }
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 }
 

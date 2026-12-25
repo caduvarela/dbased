@@ -14,7 +14,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use crate::{
-    client::CommandSink,
+    client::{self, CommandSink},
     export_dialog::{self, ExportDialog},
     grid::GridDelegate,
     registry::{self, ActionId},
@@ -248,11 +248,7 @@ impl BasePanel for ResultPanel {
         let commands = self
             .state
             .update(cx, |state, _| state.release_result(self.result));
-        for command in commands {
-            if let Err(failure) = self.sink.send(command) {
-                self.state.update(cx, |state, _| state.send_failed(failure));
-            }
-        }
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 }
 
