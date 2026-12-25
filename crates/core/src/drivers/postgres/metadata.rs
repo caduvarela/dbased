@@ -1,5 +1,7 @@
+use dbased_commands::{ObjectKind, ObjectName, ObjectNames};
 use sqlx::postgres::PgPool;
 
+use super::super::object_names::{NameCollector, NameRow};
 use super::errors::map_sqlx_error;
 use crate::{Column, CoreError, Routine, RoutineKind, Schema, TableRef, ViewRef};
 
@@ -108,6 +110,69 @@ pub(super) async fn list_routines(pool: &PgPool, schema: &str) -> Result<Vec<Rou
                 arguments,
                 kind,
             }
+        })
+        .collect())
+}
+
+pub(super) async fn object_names(pool: &PgPool, limit: usize) -> Result<ObjectNames, CoreError> {
+    let mut collector = NameCollector::new(list_schemas(pool).await?, limit);
+    collector.add(relation_names(pool, collector.query_limit()).await?);
+    collector
+        .add_routines(|query_limit| routine_names(pool, query_limit))
+        .await;
+    Ok(collector.finish())
+}
+
+async fn relation_names(pool: &PgPool, limit: i64) -> Result<Vec<NameRow>, CoreError> {
+    let rows = sqlx::query_as::<_, (String, String, bool)>(
+        "SELECT n.nspname, c.relname, c.relkind IN ('v', 'm') \
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE c.relkind IN ('r', 'p', 'v', 'm') \
+         AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%' \
+         LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|(schema, name, is_view)| {
+            let kind = if is_view {
+                ObjectKind::View
+            } else {
+                ObjectKind::Table
+            };
+            (schema, ObjectName { kind, name })
+        })
+        .collect())
+}
+
+// @NOTE: `DISTINCT` makes overloads one name; the hidden routines are those of `list_routines`.
+async fn routine_names(pool: &PgPool, limit: i64) -> Result<Vec<NameRow>, CoreError> {
+    let rows = sqlx::query_as::<_, (String, String, bool)>(
+        "SELECT DISTINCT n.nspname, p.proname, p.prokind = 'p' \
+         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace \
+         WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%' \
+         AND NOT EXISTS ( \
+             SELECT 1 FROM pg_depend d \
+             WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid \
+             AND d.deptype IN ('e', 'i')) \
+         LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|(schema, name, is_procedure)| {
+            let kind = if is_procedure {
+                ObjectKind::Procedure
+            } else {
+                ObjectKind::Function
+            };
+            (schema, ObjectName { kind, name })
         })
         .collect())
 }

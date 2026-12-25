@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use dbased_commands::{
     ConnectionId, ConnectionState, ErrorInfo, Event, MetadataItem, MetadataItemKind, MetadataNode,
-    RequestId,
+    OBJECT_NAME_LIMIT, RequestId,
 };
 
 use super::{Completion, Dispatcher, TaskRole};
@@ -65,6 +65,39 @@ impl Dispatcher {
                 },
             };
             // @NOTE: sent even after a disconnect; the UI drops it by request id (3.2.4).
+            events.send(event).await.ok();
+            Completion::Done
+        };
+        self.spawn_task(TaskRole::Request(request), task);
+    }
+
+    /// Unlike `load_children`, never waits for a connect: the UI asks only about connected
+    /// connections (docs/PROJECT.md 14.6).
+    pub(super) async fn load_object_names(&mut self, request: RequestId, connection: ConnectionId) {
+        let Some(entry) = self.connections.get(&connection) else {
+            self.fail(request, &CoreError::UnknownConnection).await;
+            return;
+        };
+        let driver = match entry.open_driver() {
+            Ok(driver) => driver,
+            Err(error) => {
+                self.fail(request, &error).await;
+                return;
+            }
+        };
+        let events = self.events.clone();
+        let task = async move {
+            let event = match driver.object_names(OBJECT_NAME_LIMIT).await {
+                Ok(names) => Event::ObjectNamesLoaded {
+                    request,
+                    connection,
+                    names,
+                },
+                Err(error) => Event::RequestFailed {
+                    request,
+                    error: error_info(&error),
+                },
+            };
             events.send(event).await.ok();
             Completion::Done
         };

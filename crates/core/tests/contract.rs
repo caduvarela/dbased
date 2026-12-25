@@ -15,8 +15,8 @@ use dbased_commands::fake::FakeCore;
 use dbased_commands::fake::contract::{check_execution_order, check_one_terminal, event_shape};
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionSettings, Endpoint, Event, ExecuteTarget,
-    FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint,
-    ServerKind, TabId, TlsMode, Value, bridge,
+    FileEndpoint, MetadataNode, ObjectNames, PasswordSource, PasswordUpdate, RequestId,
+    ServerEndpoint, ServerKind, TabId, TlsMode, Value, bridge,
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, CoreError, DatabaseErrorInfo, Driver, DriverConnector,
@@ -128,6 +128,9 @@ impl Driver for ScriptedDriver {
     }
     async fn list_routines(&self, _schema: &str) -> Result<Vec<Routine>, CoreError> {
         Ok(Vec::new())
+    }
+    async fn object_names(&self, _limit: usize) -> Result<ObjectNames, CoreError> {
+        Ok(ObjectNames::default())
     }
     async fn close(&self) {}
 }
@@ -345,6 +348,18 @@ impl Harness {
         self.until_terminal(request).await
     }
 
+    async fn load_names(&mut self, connection: ConnectionId) -> Vec<Event> {
+        let request = self.request_id();
+        self.send(Command::LoadObjectNames {
+            request,
+            connection,
+        })
+        .await;
+        let events = self.until_terminal(request).await;
+        check_one_terminal(&events, request).unwrap();
+        events
+    }
+
     async fn open_tab(&self) {
         self.send(Command::OpenTab {
             tab: TAB,
@@ -432,9 +447,10 @@ enum Scenario {
     ConnectOnExecute,
     ExpandDisconnected,
     Transaction,
+    ObjectNames,
 }
 
-const SCENARIOS: [Scenario; 8] = [
+const SCENARIOS: [Scenario; 9] = [
     Scenario::SelectRows,
     Scenario::SelectNothing,
     Scenario::Fail,
@@ -443,6 +459,8 @@ const SCENARIOS: [Scenario; 8] = [
     Scenario::ConnectOnExecute,
     Scenario::ExpandDisconnected,
     Scenario::Transaction,
+    // @NOTE: after `Transaction`, which leaves the connection closed.
+    Scenario::ObjectNames,
 ];
 
 async fn play(rig: &mut Harness, scenario: Scenario) -> Vec<String> {
@@ -513,6 +531,23 @@ async fn play(rig: &mut Harness, scenario: Scenario) -> Vec<String> {
             })
             .await;
             all.extend(shapes(&rig.until_terminal(request).await));
+            all
+        }
+        Scenario::ObjectNames => {
+            let connection = rig.connection;
+            let mut all = shapes(&rig.load_names(connection).await);
+            all.push("--".to_owned());
+            all.extend(shapes(&rig.load_names(ConnectionId(99)).await));
+            let request = rig.request_id();
+            rig.send(Command::Connect {
+                request,
+                id: connection,
+                password: PasswordSource::Saved,
+            })
+            .await;
+            rig.until_terminal(request).await;
+            all.push("--".to_owned());
+            all.extend(shapes(&rig.load_names(connection).await));
             all
         }
     }

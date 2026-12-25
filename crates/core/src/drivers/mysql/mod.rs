@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use dbased_commands::ObjectNames;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
 use sqlx::{Connection, MySqlConnection};
 
@@ -130,6 +131,10 @@ impl Driver for MysqlDriver {
 
     async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError> {
         metadata::list_routines(&self.pool, schema).await
+    }
+
+    async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
+        metadata::object_names(&self.pool, limit).await
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dbased_commands::{ColumnMeta, Value};
+use dbased_commands::{ColumnMeta, ObjectNames, Value};
 use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -186,6 +186,12 @@ pub trait Driver: Send + Sync {
     async fn list_columns(&self, table: &TableRef) -> Result<Vec<Column>, CoreError>;
     async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError>;
     async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError>;
+
+    /// The names of at most `limit` tables, views and routines, outside the system schemas,
+    /// and every such schema (docs/PROJECT.md 14.6). Runs on the pool, one query at a time.
+    async fn object_names(&self, _limit: usize) -> Result<ObjectNames, CoreError> {
+        Err(CoreError::NotImplemented("object_names"))
+    }
 
     /// The shape of a table or view for a browse: columns, row identity, what is read-only
     /// (docs/PROJECT.md 13.2). Runs on the pool.

@@ -23,6 +23,8 @@ mod invalidation_tests;
 #[cfg(test)]
 mod metadata_tests;
 #[cfg(test)]
+mod object_names_tests;
+#[cfg(test)]
 mod scripted_session;
 #[cfg(test)]
 mod test_support;
