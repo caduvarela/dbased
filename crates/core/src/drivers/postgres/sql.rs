@@ -1,13 +1,4 @@
 use dbased_sql::{Dialect, first_keyword};
-use sqlx::AssertSqlSafe;
-
-use crate::UserSql;
-
-/// The single place user SQL becomes executable text. SQL assembled by DBased
-/// must never pass through here.
-pub(super) fn assert_user_sql(sql: &UserSql) -> AssertSqlSafe<String> {
-    AssertSqlSafe(sql.as_str().to_owned())
-}
 
 /// Cheap guess whether a statement returns rows, used only to decide if a
 /// prepare is worth it to get headers for an empty result (docs/PROJECT.md 2.3).
@@ -20,18 +11,7 @@ pub(super) fn looks_row_returning(sql: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use sqlx::SqlSafeStr;
-
     use super::*;
-
-    #[test]
-    fn conversion_keeps_the_text_exactly() {
-        let sql = UserSql::new("select 'a'; -- tail");
-        assert_eq!(
-            assert_user_sql(&sql).into_sql_str().as_str(),
-            "select 'a'; -- tail"
-        );
-    }
 
     #[test]
     fn detects_row_returning_statements() {

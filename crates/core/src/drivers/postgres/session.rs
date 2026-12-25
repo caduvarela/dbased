@@ -17,13 +17,14 @@ use super::errors::{
     QUERY_CANCELED, TRANSACTION_ABORTED, database_error_info, map_sqlx_error,
     sqlstate_means_session_lost,
 };
-use super::sql::{assert_user_sql, looks_row_returning};
+use super::sql::looks_row_returning;
 use super::transaction::{TransactionState, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
     send_best_effort, send_or_cancel,
 };
+use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
     Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,

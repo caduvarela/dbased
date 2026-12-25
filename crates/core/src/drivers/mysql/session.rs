@@ -15,13 +15,14 @@ use tokio_util::sync::CancellationToken;
 use super::errors::{
     database_error_info, error_means_session_lost, error_number, is_interruption, map_sqlx_error,
 };
-use super::sql::{assert_user_sql, looks_row_returning, may_return_several_results};
+use super::sql::{looks_row_returning, may_return_several_results};
 use super::transaction::{TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
     send_best_effort, send_or_cancel,
 };
+use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
     Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,

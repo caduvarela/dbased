@@ -1,13 +1,4 @@
 use dbased_sql::{Dialect, first_keyword, split_statements};
-use sqlx::AssertSqlSafe;
-
-use crate::UserSql;
-
-/// The single place user SQL becomes executable text. SQL assembled by DBased
-/// must never pass through here.
-pub(super) fn assert_user_sql(sql: &UserSql) -> AssertSqlSafe<String> {
-    AssertSqlSafe(sql.as_str().to_owned())
-}
 
 /// Why a text must never reach SQLite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,18 +40,7 @@ pub(super) fn reports_rows_affected(sql: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use sqlx::SqlSafeStr;
-
     use super::*;
-
-    #[test]
-    fn conversion_keeps_the_text_exactly() {
-        let sql = UserSql::new("select 'a'; -- tail");
-        assert_eq!(
-            assert_user_sql(&sql).into_sql_str().as_str(),
-            "select 'a'; -- tail"
-        );
-    }
 
     #[test]
     fn refuses_scripts_and_nul_bytes() {

@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::errors::{database_error_info, is_interruption, map_sqlx_error, needs_health_check};
 use super::interrupt::Interrupt;
-use super::sql::{Refusal, assert_user_sql, refusal, reports_rows_affected};
+use super::sql::{Refusal, refusal, reports_rows_affected};
 use super::transaction::{
     TransactionState, can_change_state, probe_transaction_state, rolled_back_implicitly,
 };
@@ -23,6 +23,7 @@ use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
     send_best_effort, send_or_cancel,
 };
+use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
     Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
