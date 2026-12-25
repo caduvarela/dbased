@@ -8,8 +8,8 @@ use super::dialect::DIALECT;
 use super::errors::{database_error_info, map_sqlx_error};
 use super::values::convert_row;
 use crate::browse::{
-    ApplyReport, BrowsePage, BrowseRow, ChangeKind, EditDialect as _, EditPlan, PageCursor,
-    ShapeColumn, ShapeIdentity, TableKind, TableShape, choose_identity, finish_page, page_template,
+    ApplyReport, BrowsePage, BrowseRow, EditDialect as _, EditPlan, PageCursor, ShapeColumn,
+    ShapeIdentity, TableKind, TableShape, choose_identity, finish_page, page_template,
 };
 use crate::drivers::binding::query_builder;
 use crate::service::database_error;
@@ -71,16 +71,13 @@ pub(super) async fn describe_table(
 
 fn missing_table(table: &TableRef) -> CoreError {
     // @NOTE: SQLite has no SQLSTATE; the field carries the generic result code (12.7).
-    CoreError::Database(DatabaseErrorInfo {
-        sqlstate: "1".to_owned(),
-        message: format!(
+    CoreError::Database(DatabaseErrorInfo::new(
+        "1",
+        format!(
             "the table \"{}\".\"{}\" does not exist",
             table.schema, table.name
         ),
-        detail: None,
-        hint: None,
-        position: None,
-    })
+    ))
 }
 
 async fn column_records(
@@ -321,11 +318,7 @@ async fn run_transaction(
                 reason: ChangeRejection::Conflict { matched: affected },
             });
         }
-        match statement.kind {
-            ChangeKind::Delete => counts.deleted += 1,
-            ChangeKind::Update => counts.updated += 1,
-            ChangeKind::Insert => counts.inserted += 1,
-        }
+        counts.record(statement.kind);
     }
     match sqlx::raw_sql("COMMIT").execute(&mut *connection).await {
         Ok(_) => Ok(ApplyReport::Committed(counts)),

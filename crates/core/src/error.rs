@@ -13,6 +13,18 @@ pub struct DatabaseErrorInfo {
     pub position: Option<u32>,
 }
 
+impl DatabaseErrorInfo {
+    pub fn new(sqlstate: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            sqlstate: sqlstate.into(),
+            message: message.into(),
+            detail: None,
+            hint: None,
+            position: None,
+        }
+    }
+}
+
 const SERVER_WITHOUT_TLS: &str = "server does not support TLS";
 
 #[derive(Debug, Error)]

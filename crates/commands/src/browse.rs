@@ -131,6 +131,23 @@ pub struct ChangeCounts {
     pub deleted: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Delete,
+    Update,
+    Insert,
+}
+
+impl ChangeCounts {
+    pub fn record(&mut self, kind: ChangeKind) {
+        match kind {
+            ChangeKind::Delete => self.deleted += 1,
+            ChangeKind::Update => self.updated += 1,
+            ChangeKind::Insert => self.inserted += 1,
+        }
+    }
+}
+
 /// How an apply that reached its transaction ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApplyOutcome {

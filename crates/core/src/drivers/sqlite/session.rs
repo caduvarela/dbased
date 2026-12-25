@@ -288,13 +288,7 @@ struct RunReport {
 impl RunReport {
     fn refused(refusal: Refusal) -> Self {
         Self {
-            server_error: Some(DatabaseErrorInfo {
-                sqlstate: String::new(),
-                message: refusal.message().to_owned(),
-                detail: None,
-                hint: None,
-                position: None,
-            }),
+            server_error: Some(DatabaseErrorInfo::new("", refusal.message())),
             // @NOTE: reaching the driver with a script is a splitter bug the Core reports.
             extra_statements: refusal == Refusal::SeveralStatements,
             ..Self::default()

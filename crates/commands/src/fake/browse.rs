@@ -6,9 +6,10 @@ use std::collections::{HashMap, HashSet};
 use super::browse_tables::{FakeTable, KeyedRow, Shape, TableData};
 use super::{FakeCore, error_info, failed, unknown_connection};
 use crate::{
-    ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts, ChangeRejection,
-    ChangeSet, ConnectionId, ConnectionState, DatabaseError, EditValue, ErrorInfo, ErrorKind,
-    Event, KeyMode, LoadedRows, RequestId, ResultId, RowChange, RowIdentity, TableName, Value,
+    ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts, ChangeKind,
+    ChangeRejection, ChangeSet, ConnectionId, ConnectionState, DatabaseError, EditValue, ErrorInfo,
+    ErrorKind, Event, KeyMode, LoadedRows, RequestId, ResultId, RowChange, RowIdentity, TableName,
+    Value,
 };
 
 /// Rows per portion (docs/PROJECT.md 2.4).
@@ -368,18 +369,18 @@ fn apply(browse: &mut Browse, data: &mut TableData, changes: &ChangeSet) -> Appl
             RowChange::Delete { row } => {
                 if let Some(key) = key_of(browse, *row) {
                     data.delete(key);
-                    counts.deleted += 1;
+                    counts.record(ChangeKind::Delete);
                 }
             }
             RowChange::Update { row, cells } => {
                 if let Some(key) = key_of(browse, *row) {
                     data.update(key, &assignments(cells));
-                    counts.updated += 1;
+                    counts.record(ChangeKind::Update);
                 }
             }
             RowChange::Insert { cells } => {
                 data.insert(&assignments(cells));
-                counts.inserted += 1;
+                counts.record(ChangeKind::Insert);
             }
         }
     }

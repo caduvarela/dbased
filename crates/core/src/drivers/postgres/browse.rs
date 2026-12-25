@@ -8,8 +8,8 @@ use super::dialect::DIALECT;
 use super::errors::{database_error_info, map_sqlx_error};
 use super::values::value_from_browse_text;
 use crate::browse::{
-    ApplyReport, BrowsePage, BrowseRow, ChangeKind, EditPlan, LOCK_TIMEOUT_HINT, PageCursor,
-    ShapeColumn, TableKind, TableShape, choose_identity, finish_page, page_template,
+    ApplyReport, BrowsePage, BrowseRow, EditPlan, LOCK_TIMEOUT_HINT, PageCursor, ShapeColumn,
+    TableKind, TableShape, choose_identity, finish_page, page_template,
 };
 use crate::drivers::binding::query_builder;
 use crate::service::database_error;
@@ -94,16 +94,13 @@ pub(super) async fn describe_table(
 }
 
 fn missing_table(table: &TableRef) -> CoreError {
-    CoreError::Database(DatabaseErrorInfo {
-        sqlstate: UNDEFINED_TABLE.to_owned(),
-        message: format!(
+    CoreError::Database(DatabaseErrorInfo::new(
+        UNDEFINED_TABLE,
+        format!(
             "the table \"{}\".\"{}\" does not exist",
             table.schema, table.name
         ),
-        detail: None,
-        hint: None,
-        position: None,
-    })
+    ))
 }
 
 async fn shape_column(pool: &PgPool, record: ColumnRecord) -> Result<ShapeColumn, CoreError> {
@@ -334,11 +331,7 @@ pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyR
                 reason: ChangeRejection::Conflict { matched: affected },
             });
         }
-        match statement.kind {
-            ChangeKind::Delete => counts.deleted += 1,
-            ChangeKind::Update => counts.updated += 1,
-            ChangeKind::Insert => counts.inserted += 1,
-        }
+        counts.record(statement.kind);
     }
     match sqlx::raw_sql("COMMIT").execute(&mut *connection).await {
         Ok(_) => Ok(ApplyReport::Committed(counts)),
