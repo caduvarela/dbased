@@ -1,23 +1,23 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! The Core service over real SQLite files through the default connector: connect, export and
 //! closing a busy tab (docs/PROJECT.md 12.11, 12.13 step 5). No container is needed.
 
+mod support;
+
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, CsvOptions, Endpoint, ErrorKind, Event,
     ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, MetadataItemKind, MetadataNode,
-    PasswordSource, PasswordUpdate, RequestId, TabId, UiLink, Value, bridge,
+    PasswordSource, PasswordUpdate, RequestId, TabId, Value,
 };
-use dbased_core::{ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore};
+use support::rig::Rig;
 use tempfile::TempDir;
-use tokio::task::JoinHandle;
 
 const ROW_COUNT: u64 = 200_000;
-const EVENT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Produces rows until it is stopped.
 const ENDLESS_ROWS: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) \
                             SELECT x FROM c";
@@ -26,13 +26,24 @@ const ENDLESS: &str = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 F
                        SELECT max(x) FROM c";
 
 struct Service {
-    link: UiLink,
-    core: JoinHandle<()>,
+    rig: Rig,
     connection: ConnectionId,
-    next_request: u64,
     database: PathBuf,
     directory: TempDir,
-    _config: TempDir,
+}
+
+impl Deref for Service {
+    type Target = Rig;
+
+    fn deref(&self) -> &Rig {
+        &self.rig
+    }
+}
+
+impl DerefMut for Service {
+    fn deref_mut(&mut self) -> &mut Rig {
+        &mut self.rig
+    }
 }
 
 impl Service {
@@ -43,97 +54,32 @@ impl Service {
         std::fs::File::create(&database).unwrap();
         let mut service = Self::empty(directory, database.clone()).await;
         service.connection = service.save(file_settings(&database)).await;
-        let request = service.request_id();
+        let connection = service.connection;
         let connected = service
-            .request(
-                Command::Connect {
-                    request,
-                    id: service.connection,
-                    password: PasswordSource::Saved,
-                },
+            .ask(|request| Command::Connect {
                 request,
-            )
+                id: connection,
+                password: PasswordSource::Saved,
+            })
             .await;
-        assert_eq!(connected.last(), Some(&Event::RequestCompleted { request }));
+        assert!(
+            matches!(connected.last(), Some(Event::RequestCompleted { .. })),
+            "{connected:?}"
+        );
         service
     }
 
     async fn empty(directory: TempDir, database: PathBuf) -> Self {
-        let config = tempfile::tempdir().unwrap();
-        let (link, core_link) = bridge(256, 1024);
-        let core = Core::new(CoreDependencies {
-            connection_store: ConnectionStore::new(config.path().join("config.toml")),
-            secret_store: Arc::new(InMemorySecretStore::default()),
-            connector: Arc::new(DefaultConnector),
-        });
-        let service = Self {
-            link,
-            core: tokio::spawn(core.run(core_link)),
+        Self {
+            rig: Rig::start().await,
             connection: ConnectionId(0),
-            next_request: 100,
             database,
             directory,
-            _config: config,
-        };
-        assert!(matches!(
-            service.next_event().await,
-            Event::ConnectionsChanged { .. }
-        ));
-        service
-    }
-
-    async fn save(&mut self, settings: ConnectionSettings) -> ConnectionId {
-        let request = self.request_id();
-        let saved = self
-            .request(
-                Command::SaveConnection {
-                    request,
-                    id: None,
-                    settings,
-                    password: PasswordUpdate::Keep,
-                },
-                request,
-            )
-            .await;
-        let Some(Event::ConnectionSaved { id, .. }) = saved.last() else {
-            panic!("the connection was not saved: {saved:?}");
-        };
-        *id
-    }
-
-    fn request_id(&mut self) -> RequestId {
-        self.next_request += 1;
-        RequestId(self.next_request)
-    }
-
-    async fn send(&self, command: Command) {
-        self.link.commands.send(command).await.unwrap();
-    }
-
-    async fn next_event(&self) -> Event {
-        tokio::time::timeout(EVENT_TIMEOUT, self.link.events.recv())
-            .await
-            .expect("an event arrives in time")
-            .expect("the event channel is open")
-    }
-
-    /// The events up to and including the first one that matches.
-    async fn until(&self, matches: impl Fn(&Event) -> bool) -> Vec<Event> {
-        let mut seen = Vec::new();
-        loop {
-            let event = self.next_event().await;
-            let done = matches(&event);
-            seen.push(event);
-            if done {
-                return seen;
-            }
         }
     }
 
-    async fn request(&self, command: Command, request: RequestId) -> Vec<Event> {
-        self.send(command).await;
-        self.until(|event| dbased_commands::fake::contract::is_terminal(event, request))
-            .await
+    async fn save(&mut self, settings: ConnectionSettings) -> ConnectionId {
+        self.rig.save(settings, PasswordUpdate::Keep).await
     }
 
     async fn open_tab(&self, tab: TabId) {
@@ -171,11 +117,7 @@ impl Service {
     }
 
     async fn shutdown(self) {
-        drop(self.link);
-        tokio::time::timeout(Duration::from_secs(20), self.core)
-            .await
-            .expect("the Core stops")
-            .unwrap();
+        self.rig.close().await;
     }
 }
 

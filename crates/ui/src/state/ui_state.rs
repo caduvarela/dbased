@@ -121,8 +121,6 @@ impl UiState {
         self.show_notice("The Core stopped.".to_string());
     }
 
-    // User intents.
-
     /// Opens a tab bound to `connection`.
     pub fn open_tab(&mut self, connection: ConnectionId) -> Option<(TabId, Vec<Command>)> {
         self.connections.get(connection)?;
@@ -264,8 +262,6 @@ impl UiState {
         }
         self.explorer.invalidate(connection, &mut self.ids)
     }
-
-    // Core events.
 
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
         match event {

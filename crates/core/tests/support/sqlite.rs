@@ -1,8 +1,5 @@
 //! Shared by the SQLite test binaries.
 
-// @NOTE: each test binary uses its own part of these helpers.
-#![allow(dead_code)]
-
 use std::path::PathBuf;
 
 use dbased_commands::{ColumnMeta, Value};

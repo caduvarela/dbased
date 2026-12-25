@@ -505,8 +505,6 @@ impl Workspace {
         }
     }
 
-    // User intents.
-
     /// Opens the connection dialog: a new connection, or `editing`'s settings.
     pub fn open_connection_dialog(
         &mut self,

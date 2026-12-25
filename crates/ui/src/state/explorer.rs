@@ -726,7 +726,6 @@ fn endpoint_detail(endpoint: &Endpoint) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use dbased_commands::{
         ConnectionSettings, ConnectionSummary, ErrorKind, ServerEndpoint, ServerKind, TlsMode,

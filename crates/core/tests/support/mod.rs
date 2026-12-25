@@ -2,8 +2,13 @@
 //! The images come from the repo-root `.env` so versions never drift (docs/PROJECT.md Part 7).
 // @NOTE: each test binary uses a different part of this shared module.
 #![allow(dead_code)]
+// @NOTE: clippy.toml only exempts test functions, not the helpers they call.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod browse;
 pub mod mysql;
+pub mod rig;
+pub mod sqlite;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
@@ -78,7 +83,7 @@ fn start_server() -> Arc<Server> {
                 .await
                 .expect("mapped port");
             port_sender.send(port).ok();
-            // Blocks until every test dropped its handle (the sender is dropped).
+            // @NOTE: blocks until every test dropped its handle (the sender is dropped).
             shutdown_receiver.recv().ok();
             container.rm().await.ok();
         });
@@ -165,7 +170,7 @@ async fn connect_admin(server: &Server) -> PgConnection {
         .password(PASSWORD)
         .database("postgres")
         .ssl_mode(sqlx::postgres::PgSslMode::Disable);
-    // The readiness log line also appears for the init-time server, so retry.
+    // @NOTE: the readiness log line also appears for the init-time server, so retry.
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         match PgConnection::connect_with(&options).await {

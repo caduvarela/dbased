@@ -1,29 +1,17 @@
-//! A Core behind a bridge, driven the way the UI drives it, for the browse and apply tests
-//! of every driver (docs/PROJECT.md Part 13).
-
-// @NOTE: each test binary uses a different part of this shared module.
-#![allow(dead_code)]
+//! Browse and apply helpers over the shared rig, for the tests of every driver
+//! (docs/PROJECT.md Part 13).
 
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 
 use dbased_commands::{
     ApplyOutcome, BrowseId, BrowseInfo, CellEdit, ChangeSet, Command, ConnectionId,
     ConnectionSettings, EditValue, Endpoint, ErrorInfo, ErrorKind, Event, FileEndpoint, KeyMode,
-    LoadedRows, PasswordSource, PasswordUpdate, RequestId, ResultId, RowChange, ServerEndpoint,
-    ServerKind, TableName, TlsMode, UiLink, Value, bridge,
+    LoadedRows, PasswordSource, PasswordUpdate, ResultId, RowChange, ServerEndpoint, ServerKind,
+    TableName, TlsMode, Value,
 };
-use dbased_core::{ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore};
 use secrecy::SecretString;
-use tokio::task::JoinHandle;
 
-pub struct Rig {
-    pub link: UiLink,
-    core: JoinHandle<()>,
-    _directory: tempfile::TempDir,
-    next_request: u64,
-}
+use super::rig::Rig;
 
 pub struct Opened {
     pub info: BrowseInfo,
@@ -31,88 +19,13 @@ pub struct Opened {
 }
 
 impl Rig {
-    pub async fn start() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let (link, core_link) = bridge(256, 1024);
-        let core = Core::new(CoreDependencies {
-            connection_store: ConnectionStore::new(directory.path().join("config.toml")),
-            secret_store: Arc::new(InMemorySecretStore::default()),
-            connector: Arc::new(DefaultConnector),
-        });
-        let core = tokio::spawn(core.run(core_link));
-        let rig = Self {
-            link,
-            core,
-            _directory: directory,
-            next_request: 0,
-        };
-        let first = rig.next_event().await;
-        assert!(
-            matches!(first, Event::ConnectionsChanged { .. }),
-            "{first:?}"
-        );
-        rig
-    }
-
-    pub async fn next_event(&self) -> Event {
-        tokio::time::timeout(Duration::from_secs(60), self.link.events.recv())
-            .await
-            .expect("an event arrives in time")
-            .expect("the event channel is open")
-    }
-
-    pub fn request_id(&mut self) -> RequestId {
-        self.next_request += 1;
-        RequestId(self.next_request)
-    }
-
-    /// Sends the command built for a fresh request id and returns the events up to its
-    /// terminal one.
-    pub async fn ask(&mut self, build: impl FnOnce(RequestId) -> Command) -> Vec<Event> {
-        let request = self.request_id();
-        self.link.commands.send(build(request)).await.unwrap();
-        self.until_terminal(request).await
-    }
-
-    pub async fn until_terminal(&self, request: RequestId) -> Vec<Event> {
-        let mut seen = Vec::new();
-        loop {
-            let event = self.next_event().await;
-            let done = match &event {
-                Event::ConnectionSaved { request: found, .. }
-                | Event::RequestCompleted { request: found }
-                | Event::RequestFailed { request: found, .. }
-                | Event::BrowseOpened { request: found, .. }
-                | Event::BrowseRows { request: found, .. }
-                | Event::ChangesPreview { request: found, .. }
-                | Event::ChangesApplied { request: found, .. } => *found == request,
-                _ => false,
-            };
-            seen.push(event);
-            if done {
-                return seen;
-            }
-        }
-    }
-
     pub async fn connect(&mut self, settings: ConnectionSettings, password: &str) -> ConnectionId {
         let password = if settings.needs_password() {
             PasswordUpdate::Save(SecretString::from(password))
         } else {
             PasswordUpdate::Keep
         };
-        let events = self
-            .ask(|request| Command::SaveConnection {
-                request,
-                id: None,
-                settings,
-                password,
-            })
-            .await;
-        let Some(Event::ConnectionSaved { id, .. }) = events.last() else {
-            panic!("the connection was not saved: {events:?}");
-        };
-        let id = *id;
+        let id = self.save(settings, password).await;
         let events = self
             .ask(|request| Command::Connect {
                 request,
@@ -292,12 +205,6 @@ impl Rig {
             rows.extend(window);
         }
         rows
-    }
-
-    pub async fn close(self) {
-        let Self { link, core, .. } = self;
-        drop(link);
-        core.await.unwrap();
     }
 }
 

@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use dbased_commands::{ColumnMeta, CsvOptions, Value};
 
 use super::encoder::CsvEncoder;

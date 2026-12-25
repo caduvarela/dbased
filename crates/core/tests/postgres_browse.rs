@@ -1,5 +1,5 @@
 #![cfg(feature = "integration")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Describing and paging tables on Postgres (docs/PROJECT.md 13.2, 13.11 step 2).
 
@@ -79,7 +79,7 @@ async fn identity_prefers_the_primary_key_then_the_smallest_unique_index() {
         identity("pk_only").await,
         ShapeIdentity::PrimaryKey { columns: vec![0] }
     );
-    // The key order of the constraint, not the table order.
+    // @NOTE: the key order of the constraint, not the table order.
     assert_eq!(
         identity("composite").await,
         ShapeIdentity::PrimaryKey {
@@ -107,7 +107,7 @@ async fn identity_prefers_the_primary_key_then_the_smallest_unique_index() {
     for name in ["nullable_unique", "partial", "expression", "keyless"] {
         assert_eq!(identity(name).await, ShapeIdentity::None, "{name}");
     }
-    // An INCLUDE column is payload, not part of the key.
+    // @NOTE: an INCLUDE column is payload, not part of the key.
     assert_eq!(
         identity("covering").await,
         ShapeIdentity::UniqueIndex {
@@ -245,7 +245,7 @@ async fn a_portion_reports_whether_the_table_goes_on() {
         .unwrap();
 
     assert_eq!((first.rows.len(), first.more), (3, true));
-    // Exactly at the end: the extra row tells there is nothing more.
+    // @NOTE: exactly at the end: the extra row tells there is nothing more.
     assert_eq!((second.rows.len(), second.more), (3, false));
     assert_eq!((third.rows.len(), third.more), (0, false));
 }

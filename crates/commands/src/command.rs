@@ -59,7 +59,6 @@ pub enum Command {
     ReleaseResult {
         result: ResultId,
     },
-    // Table browse and row editing (docs/PROJECT.md 13.7).
     /// Reusing a live `browse` id replaces it.
     OpenBrowse {
         request: RequestId,

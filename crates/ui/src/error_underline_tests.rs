@@ -1,7 +1,5 @@
 //! Interaction tests for the editor's error underline (docs/PROJECT.md 7.1, layer 2).
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use crate::{editor_panel::EditorPanel, tests::launch, workspace::Workspace};

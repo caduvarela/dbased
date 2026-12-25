@@ -1,8 +1,8 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Cancellation and result caps of the SQLite driver (docs/PROJECT.md 12.4, 12.13).
 
-mod sqlite_support;
+mod support;
 
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use dbased_core::{
     CancelOutcome, CloseReason, CoreError, DriverFactory, RowSink, RowSinkMessage, Session,
     SessionHealth, SessionLimits, StatementStatus, UserSql,
 };
-use sqlite_support::{Database, Run, count, run, run_with, succeed};
+use support::sqlite::{Database, Run, count, run, run_with, succeed};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
@@ -124,7 +124,7 @@ async fn the_cancel_handle_only_reaches_the_running_statement() {
     let mut session = driver.open_session().await.unwrap();
     let handle = session.cancel_handle();
 
-    // A cancel while idle never hits the next statement.
+    // @NOTE: a cancel while idle never hits the next statement.
     assert_eq!(handle.cancel().await.unwrap(), CancelOutcome::Sent);
     succeed(&mut session, BUSY_WORK).await;
 
@@ -135,7 +135,7 @@ async fn the_cancel_handle_only_reaches_the_running_statement() {
     });
     let result = run(&mut session, ENDLESS).await;
     cancelling.await.unwrap().unwrap();
-    // The token was never cancelled, so the Core did not record a cancel.
+    // @NOTE: the token was never cancelled, so the Core did not record a cancel.
     assert_eq!(result.outcome.status, StatementStatus::Failed);
     assert_eq!(error_code(&result), Some("9"));
 
@@ -367,7 +367,7 @@ async fn a_dropped_execution_closes_the_session_and_stops_the_statement() {
         Err(CoreError::SessionClosed(CloseReason::FutureDropped))
     ));
     session.close().await;
-    // The write lock of the abandoned session is gone, so its thread did stop.
+    // @NOTE: the write lock of the abandoned session is gone, so its thread did stop.
     let mut other = driver.open_session().await.unwrap();
     succeed(&mut other, "BEGIN IMMEDIATE").await;
     other.close().await;

@@ -1,18 +1,18 @@
 #![cfg(feature = "integration")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Table browse and row editing on Postgres through the Core service (docs/PROJECT.md 13.11
 //! steps 2 to 4).
 
-mod browse_support;
 mod support;
 
-use browse_support::{Rig, all_columns, delete, failure_kind, identity, insert, text, update};
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseReadOnly, CellEdit, ChangeCounts, ChangeRejection,
     Command, ConnectionId, ErrorKind, Event, RowChange, RowIdentity, ServerKind, TlsMode, Value,
 };
 use sqlx::Connection as _;
+use support::browse::{all_columns, delete, failure_kind, identity, insert, text, update};
+use support::rig::Rig;
 use support::{PASSWORD, TestDatabase};
 
 async fn rig_for(database: &TestDatabase) -> (Rig, ConnectionId) {
@@ -102,7 +102,7 @@ async fn open_more_and_close_serve_a_table_in_portions() {
     assert_eq!((second.count, second.end), (400, BrowseEnd::MoreAvailable));
     let third = rig.more_ok(1).await;
     assert_eq!((third.count, third.end), (450, BrowseEnd::EndOfTable));
-    // At the end, asking for more is not an error and loads nothing.
+    // @NOTE: at the end, asking for more is not an error and loads nothing.
     let again = rig.more_ok(1).await;
     assert_eq!((again.count, again.end), (450, BrowseEnd::EndOfTable));
     let last = rig.rows(opened.info.result, 449, 10).await;
@@ -119,7 +119,7 @@ async fn open_more_and_close_serve_a_table_in_portions() {
         .await
         .unwrap();
     assert_eq!(failure_kind(&rig.more(1).await), ErrorKind::UnknownBrowse);
-    // Closing an unknown browse is a no-op.
+    // @NOTE: closing an unknown browse is a no-op.
     rig.link
         .commands
         .send(Command::CloseBrowse {
@@ -185,7 +185,7 @@ async fn requests_fail_while_a_load_is_in_flight() {
     .await;
     let (mut rig, connection) = rig_for(&database).await;
     rig.open_ok(1, connection, "public", "big").await;
-    // A lock held by someone else keeps the next portion waiting.
+    // @NOTE: a lock held by someone else keeps the next portion waiting.
     let mut blocker = database.connection().await;
     sqlx::raw_sql("BEGIN; LOCK TABLE big IN ACCESS EXCLUSIVE MODE")
         .execute(&mut blocker)
@@ -352,7 +352,7 @@ async fn the_preview_is_valid_sql_in_execution_order() {
          \n\
          COMMIT;"
     );
-    // The previewed text runs as it is and does what the apply would do.
+    // @NOTE: the previewed text runs as it is and does what the apply would do.
     let mut connection = database.connection().await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
         .execute(&mut connection)
@@ -381,7 +381,7 @@ async fn a_row_deleted_elsewhere_rolls_everything_back() {
 
     let outcome = rig.apply_outcome(1, changes).await;
 
-    // The delete runs first, so it is the change that fails; its index is the one sent.
+    // @NOTE: the delete runs first, so it is the change that fails; its index is the one sent.
     assert_eq!(
         outcome,
         ApplyOutcome::RolledBack {
@@ -411,7 +411,7 @@ async fn an_edited_column_changed_elsewhere_is_a_conflict() {
     let stale = rig
         .apply_outcome(1, identity(vec![update(0, &[(1, "mine")])]))
         .await;
-    // A column the user did not edit may change without a conflict.
+    // @NOTE: a column the user did not edit may change without a conflict.
     let other_column = rig
         .apply_outcome(1, identity(vec![update(0, &[(2, "99")])]))
         .await;
@@ -448,7 +448,7 @@ async fn the_all_columns_key_refuses_rows_that_cannot_be_told_apart() {
     let (mut rig, connection) = rig_for(&database).await;
     let opened = rig.open_ok(1, connection, "public", "twins").await;
     assert_eq!(opened.info.identity, RowIdentity::None);
-    // Tier 2: nothing is accepted until the all-columns key is chosen.
+    // @NOTE: Tier 2: nothing is accepted until the all-columns key is chosen.
     assert_eq!(
         failure_kind(&rig.apply(1, identity(vec![delete(0)])).await),
         ErrorKind::InvalidChange
@@ -496,7 +496,7 @@ async fn a_constraint_violation_reports_its_change() {
         other => panic!("expected a database rejection, got {other:?}"),
     };
 
-    // Executed after the update, so its index (1) differs from its position in the run.
+    // @NOTE: executed after the update, so its index (1) differs from its position in the run.
     let duplicate = rig
         .apply_outcome(
             1,
@@ -521,7 +521,7 @@ async fn a_constraint_violation_reports_its_change() {
 
     assert_eq!(sqlstate(duplicate), (Some(1), "23505".to_owned()));
     assert_eq!(sqlstate(check), (Some(0), "23514".to_owned()));
-    // The assignment rules of varchar(10) still apply: the value is refused, not cut.
+    // @NOTE: the assignment rules of varchar(10) still apply: the value is refused, not cut.
     assert_eq!(sqlstate(too_long), (Some(0), "22001".to_owned()));
     assert_eq!(sqlstate(not_null), (Some(0), "23502".to_owned()));
     assert_eq!(sqlstate(bad_number), (Some(0), "22P02".to_owned()));
@@ -567,7 +567,7 @@ async fn a_locked_row_fails_after_the_lock_timeout_with_a_hint() {
         elapsed.as_secs() >= 4 && elapsed.as_secs() < 15,
         "{elapsed:?}"
     );
-    // The browse is usable again, and the pool connection was not left in a transaction.
+    // @NOTE: the browse is usable again, and the pool connection was not left in a transaction.
     let retry = rig
         .apply_outcome(1, identity(vec![update(0, &[(1, "free")])]))
         .await;
@@ -640,7 +640,7 @@ async fn editing_every_type_to_its_own_text_leaves_the_stored_value_unchanged() 
     )
     .await;
 
-    // Each row, every column set to the text the server rendered for it.
+    // @NOTE: each row, every column set to the text the server rendered for it.
     for (row, id) in [1, 2, 3].into_iter().enumerate() {
         let mut cells = Vec::new();
         for column in &editable {
@@ -753,7 +753,7 @@ async fn a_disconnect_keeps_loaded_rows_and_fails_further_requests() {
         failure_kind(&rig.apply(1, identity(vec![delete(0)])).await),
         ErrorKind::Connection
     );
-    // Preview needs no connection.
+    // @NOTE: preview needs no connection.
     assert!(
         rig.preview_sql(1, identity(vec![delete(0)]))
             .await

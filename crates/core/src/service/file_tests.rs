@@ -1,7 +1,5 @@
 //! File endpoints (docs/PROJECT.md 12.2).
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

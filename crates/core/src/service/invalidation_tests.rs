@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! `MetadataInvalidated` after executions that may have changed the schema (docs/PROJECT.md 4.2).
 
 use dbased_commands::{Command, ConnectionId, Event, ExecuteTarget, RequestId};

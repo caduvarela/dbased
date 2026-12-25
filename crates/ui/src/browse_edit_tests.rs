@@ -1,8 +1,6 @@
 //! Interaction tests of editing in a browse tab (docs/PROJECT.md 13.9, 13.11 step 6, 7.1
 //! layer 2): the real UI over `FakeCore`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use dbased_commands::{BrowseId, EditValue};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{WindowExt as _, table::TableDelegate as _};

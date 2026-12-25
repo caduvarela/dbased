@@ -1,8 +1,6 @@
 //! Interaction tests for SQLite connections (docs/PROJECT.md 12.13 step 6, 7.1 layer 2) over
 //! `FakeCore`, which never touches a file.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::time::Duration;
 
 use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, Endpoint, Event, FileEndpoint};

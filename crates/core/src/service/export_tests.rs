@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! CSV export through the Core service with a scripted session (docs/PROJECT.md 3.3).
 
 use std::path::{Path, PathBuf};

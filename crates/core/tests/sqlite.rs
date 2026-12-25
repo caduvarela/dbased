@@ -1,16 +1,14 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! SQLite driver acceptance tests (docs/PROJECT.md 12.13). No container is needed: every test
 //! works on its own file in a temporary directory.
 
-mod sqlite_support;
+mod support;
 
 use std::path::Path;
 
 use dbased_commands::Value;
 use dbased_core::drivers::sqlite::{SqliteConfig, SqliteDriver};
 use dbased_core::{CoreError, DriverFactory, SessionHealth, StatementStatus, TableRef};
-use sqlite_support::{Database, count, run, succeed};
+use support::sqlite::{Database, count, run, succeed};
 
 async fn connect_error(path: &Path) -> CoreError {
     match SqliteDriver::connect(SqliteConfig::new(path)).await {
@@ -119,7 +117,7 @@ async fn metadata_lists_tables_views_and_exact_declared_types() {
     assert_eq!(schemas.len(), 1);
     assert_eq!(schemas[0].name, "main");
 
-    // `sqlite_sequence` (from AUTOINCREMENT), `sqlite_schema` and the FTS5 shadow tables are
+    // @NOTE: `sqlite_sequence` (from AUTOINCREMENT), `sqlite_schema` and the FTS5 shadow tables are
     // not listed.
     let tables = driver.list_tables("main").await.unwrap();
     let names: Vec<&str> = tables.iter().map(|table| table.name.as_str()).collect();
@@ -152,7 +150,7 @@ async fn metadata_lists_tables_views_and_exact_declared_types() {
         ]
     );
 
-    // The hidden columns of a virtual table are not columns of the user's.
+    // @NOTE: the hidden columns of a virtual table are not columns of the user's.
     let search = TableRef {
         schema: "main".into(),
         name: "search".into(),
@@ -191,7 +189,7 @@ async fn the_storage_class_of_each_cell_picks_the_value() {
             Value::Float(1.5),
             Value::Text("text".into()),
             Value::Bytes(vec![0x00, 0xff]),
-            // Invalid UTF-8 stored as TEXT keeps its exact bytes.
+            // @NOTE: invalid UTF-8 stored as TEXT keeps its exact bytes.
             Value::Bytes(vec![0xff, 0x41]),
             Value::Int(i64::MAX),
             Value::Int(i64::MIN),
@@ -288,7 +286,7 @@ async fn rows_affected_belongs_only_to_data_changes() {
     let inserted = succeed(&mut session, "INSERT INTO t VALUES (1), (2), (3)").await;
     assert_eq!(inserted.outcome.rows_affected, Some(3));
 
-    // SQLite still remembers the three rows here; DBased must not repeat them.
+    // @NOTE: SQLite still remembers the three rows here; DBased must not repeat them.
     let altered = succeed(&mut session, "ALTER TABLE t ADD COLUMN name TEXT").await;
     assert_eq!(altered.outcome.rows_affected, None);
     let began = succeed(&mut session, "BEGIN").await;
@@ -351,13 +349,13 @@ async fn errors_carry_the_extended_result_code() {
     assert_eq!(violation.outcome.rows_affected, None);
     assert_eq!(violation.outcome.session, SessionHealth::Healthy);
 
-    // A statement that cannot be prepared fails without running, and still sends columns.
+    // @NOTE: a statement that cannot be prepared fails without running, and still sends columns.
     let missing = run(&mut session, "SELECT * FROM nowhere").await;
     assert_eq!(missing.outcome.status, StatementStatus::Failed);
     assert!(missing.error_message().contains("nowhere"));
     assert!(missing.columns.is_empty());
 
-    // A failure while stepping, after the headers.
+    // @NOTE: a failure while stepping, after the headers.
     let overflow = run(&mut session, "SELECT abs(-9223372036854775808) AS a").await;
     assert_eq!(overflow.outcome.status, StatementStatus::Failed);
     assert_eq!(overflow.column_names(), ["a"]);

@@ -1,8 +1,8 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Transaction state and implicit rollback of the SQLite driver (docs/PROJECT.md 12.5, 12.13).
 
-mod sqlite_support;
+mod support;
 
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use dbased_core::drivers::sqlite::SqliteDriver;
 use dbased_core::{
     DriverFactory, RowSink, Session, SessionHealth, SessionLimits, StatementStatus, UserSql,
 };
-use sqlite_support::{Database, Run, count, run, run_with, succeed};
+use support::sqlite::{Database, Run, count, run, run_with, succeed};
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -114,10 +114,10 @@ async fn a_user_cancel_ends_a_drain_inside_a_transaction() {
     succeed(&mut session, "BEGIN").await;
     succeed(&mut session, "INSERT INTO t VALUES (1)").await;
 
-    // The cap is hit at once and the endless rest is discarded until the user cancels.
+    // @NOTE: the cap is hit at once and the endless rest is discarded until the user cancels.
     let result = cancelled_while_running(&mut session, ENDLESS_ROWS).await;
 
-    // Interrupting a read leaves the transaction alone.
+    // @NOTE: interrupting a read leaves the transaction alone.
     assert!(!result.outcome.transaction_rolled_back);
     succeed(&mut session, "COMMIT").await;
     assert_eq!(count(&mut session, "t").await, 1);
@@ -173,7 +173,7 @@ async fn a_gone_consumer_inside_a_transaction_discards_the_rest() {
     let (sink, receiver) = RowSink::channel(4);
     drop(receiver);
 
-    // The consumer is gone before the headers, so the statement never starts.
+    // @NOTE: the consumer is gone before the headers, so the statement never starts.
     let outcome = session
         .execute(UserSql::new(MANY_ROWS), sink, CancellationToken::new())
         .await
@@ -189,7 +189,7 @@ async fn a_gone_consumer_inside_a_transaction_discards_the_rest() {
 async fn the_state_probe_leaves_the_change_counters_alone() {
     let (_database, mut session) = session().await;
     succeed(&mut session, "INSERT INTO t VALUES (7), (8), (9)").await;
-    // A failure and a transaction statement both make the driver probe.
+    // @NOTE: a failure and a transaction statement both make the driver probe.
     run(&mut session, "SELECT * FROM nowhere").await;
     succeed(&mut session, "SAVEPOINT s").await;
     succeed(&mut session, "RELEASE s").await;

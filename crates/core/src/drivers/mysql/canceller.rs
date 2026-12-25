@@ -44,7 +44,8 @@ impl MysqlCanceller {
             Err(pool_error) => {
                 // @NOTE: a pool connection that ended abnormally is never returned to the pool.
                 connection.detach().close_hard().await.ok();
-                // A broken pooled connection must not decide the outcome: retry on a fresh one.
+                // @NOTE: a broken pooled connection must not decide the outcome: retry on a fresh
+                // one.
                 self.cancel_through_one_off_connection(connection_id)
                     .await
                     .map_err(|_| pool_error)
