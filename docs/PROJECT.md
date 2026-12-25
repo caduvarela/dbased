@@ -4141,6 +4141,9 @@ event per request (11.1), the dispatcher that never awaits database I/O
 - **Shape first.** The Core describes the table (columns in table order,
   declared types, nullability, defaults, generated and identity columns, the
   row identity of 13.2) on the pool, then loads the first portion.
+- **MySQL pool connections set `autocommit = 1`**, so a server configured
+  without it cannot serve a browse or the explorer from an old snapshot. Tab
+  sessions keep the server's setting. *(2026-12.)*
 - **Loading.** Keyset pagination on the row identity, as 2.4 decides:
   `ORDER BY` the key columns, `WHERE (k1, k2, …) > (…)` from the last loaded
   row, `LIMIT portion + 1` (the extra row only tells whether more exist).

@@ -54,6 +54,16 @@ impl DriverFactory for MysqlDriver {
         let pool = MySqlPoolOptions::new()
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))
+            // @NOTE: on a server with `autocommit = 0` a pooled connection would keep reading
+            // the snapshot of its first statement. Tab sessions keep the server's setting.
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    sqlx::raw_sql("SET autocommit = 1")
+                        .execute(connection)
+                        .await?;
+                    Ok(())
+                })
+            })
             .connect_lazy_with(options.clone());
         let canceller = Arc::new(MysqlCanceller::new(
             pool.clone(),
