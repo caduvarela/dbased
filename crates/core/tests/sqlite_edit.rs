@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Table browse and row editing on SQLite (docs/PROJECT.md 13.11 steps 2 to 4). No Docker.
 

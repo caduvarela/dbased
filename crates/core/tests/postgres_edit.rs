@@ -1,5 +1,5 @@
 #![cfg(feature = "integration")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Table browse and row editing on Postgres through the Core service (docs/PROJECT.md 13.11
 //! steps 2 to 4).

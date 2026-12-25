@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! SQLite driver acceptance tests (docs/PROJECT.md 12.13). No container is needed: every test
 //! works on its own file in a temporary directory.
 

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Transaction state and implicit rollback of the SQLite driver (docs/PROJECT.md 12.5, 12.13).
 

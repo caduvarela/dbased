@@ -1,8 +1,6 @@
 //! Interaction tests (docs/PROJECT.md 7.1, layer 2): the real UI over `FakeCore`, driven
 //! with simulated keystrokes, no display and no GPU.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use dbased_commands::{COMMAND_CAPACITY, EVENT_CAPACITY, ResultId, TabId, bridge, fake::FakeCore};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use gpui_component::{Root, table::TableDelegate as _};

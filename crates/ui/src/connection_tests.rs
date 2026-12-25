@@ -1,8 +1,6 @@
 //! Interaction tests for connection management (docs/PROJECT.md 7.1, layer 2): the
 //! dialogs and the explorer toolbar over `FakeCore`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use dbased_commands::{
     ConnectionId, ConnectionState, DatabaseKind, Endpoint, TlsMode, fake::NO_TLS_HOST,
 };

@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! Metadata requested while a connection is still opening (docs/PROJECT.md 11.2).
 
 use std::time::Duration;

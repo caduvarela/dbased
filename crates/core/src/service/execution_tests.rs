@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! Execution through the Core service with a scripted session (docs/PROJECT.md 11.5 step 4).
 
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! The Core service over real SQLite files through the default connector: connect, export and
 //! closing a busy tab (docs/PROJECT.md 12.11, 12.13 step 5). No container is needed.

@@ -1,5 +1,4 @@
 #![cfg(feature = "integration")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! The Core service over a real MySQL server through the default connector.
 

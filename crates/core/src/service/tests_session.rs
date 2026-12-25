@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! A scripted `Session`: the statement text picks the behavior, like the fake Core of 11.4.
 
 use std::sync::Arc;

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Lock waits between connections on one file (docs/PROJECT.md 12.6, 12.13).
 

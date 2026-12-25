@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use dbased_commands::{
     BrowseEnd, BrowseId, Command, ConnectionId, ErrorInfo, ErrorKind, Event, RequestId, TableName,
 };

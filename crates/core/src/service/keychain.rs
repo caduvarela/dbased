@@ -120,7 +120,6 @@ fn map_error(error: &KeyringError) -> CoreError {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use keyring_core::mock;
 

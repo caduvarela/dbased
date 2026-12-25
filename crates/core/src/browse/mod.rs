@@ -12,7 +12,6 @@ mod validate;
 #[cfg(test)]
 pub(crate) mod fixtures;
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests;
 
 pub use builder::{ApplyReport, ChangeKind, EditPlan, LoadedRow, PlannedStatement, plan_changes};

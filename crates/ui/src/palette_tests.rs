@@ -1,8 +1,6 @@
 //! Interaction tests for the command palette and its actions (docs/PROJECT.md 7.1,
 //! layer 2), driven through the real keymap.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::time::Duration;
 
 use dbased_commands::{ConnectionId, ConnectionState};

@@ -1,8 +1,6 @@
 //! Interaction tests of the read-only table browse (docs/PROJECT.md 13.1, 13.11 step 5,
 //! 7.1 layer 2): the real UI over `FakeCore`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use dbased_commands::{BrowseEnd, BrowseId, ConnectionId, TableName};
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,

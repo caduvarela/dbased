@@ -1,8 +1,6 @@
 //! Interaction tests for the explorer's automatic refresh (docs/PROJECT.md 4.2, 7.1,
 //! layer 2): the real UI over `FakeCore`.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::WindowExt as _;

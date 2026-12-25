@@ -1,5 +1,5 @@
 #![cfg(feature = "integration")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Describing and paging tables on Postgres (docs/PROJECT.md 13.2, 13.11 step 2).
 

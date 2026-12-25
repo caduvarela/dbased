@@ -2,6 +2,8 @@
 //! The images come from the repo-root `.env` so versions never drift (docs/PROJECT.md Part 7).
 // @NOTE: each test binary uses a different part of this shared module.
 #![allow(dead_code)]
+// @NOTE: clippy.toml only exempts test functions, not the helpers they call.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 pub mod browse;
 pub mod mysql;

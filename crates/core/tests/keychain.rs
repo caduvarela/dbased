@@ -1,7 +1,6 @@
 //! Real-keychain round trip. Needs a running Secret Service, so it is Linux-only, behind the
 //! `integration` feature, and skips (does not fail) when none is available.
 #![cfg(all(feature = "integration", target_os = "linux"))]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use dbased_commands::ConnectionId;
 use dbased_core::{KeychainSecretStore, SecretStore};

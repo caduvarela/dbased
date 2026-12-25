@@ -84,7 +84,6 @@ async fn begin_and_undo(connection: &mut SqliteConnection) -> Result<Transaction
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use sqlx::sqlite::SqliteConnectOptions;
     use sqlx::{AssertSqlSafe, Connection as _};

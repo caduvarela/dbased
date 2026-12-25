@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! Cancellation and result caps of the SQLite driver (docs/PROJECT.md 12.4, 12.13).
 

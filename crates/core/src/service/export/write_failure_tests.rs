@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use dbased_commands::{ColumnMeta, CsvOptions, RequestId, Value};
 use dbased_sql::Dialect;
 use tokio_util::sync::CancellationToken;

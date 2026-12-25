@@ -1,8 +1,6 @@
 //! Interaction tests for CSV export (docs/PROJECT.md 3.3, 7.1, layer 2) over `FakeCore`,
 //! which never writes a file.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::{path::PathBuf, time::Duration};
 
 use dbased_commands::{ConnectionId, Event, RequestId};
