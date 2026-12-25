@@ -406,3 +406,19 @@ fn the_toolbar_run_matches_the_shortcut(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(result_ids(&workspace, cx).len(), 1);
 }
+
+#[gpui::test]
+fn a_script_without_a_statement_is_a_neutral_hint(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let tab = first_tab(&workspace, cx);
+    type_script(&workspace, "-- only a comment", cx);
+
+    cx.simulate_keystrokes("ctrl-shift-enter");
+    cx.run_until_parked();
+
+    workspace.read_with(cx, |workspace, cx| {
+        let state = workspace.state().read(cx);
+        let tab = state.tabs.get(tab).unwrap();
+        assert_eq!(tab.last_run.as_ref().unwrap().label(), "Nothing to run");
+    });
+}

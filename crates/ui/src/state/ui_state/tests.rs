@@ -200,9 +200,7 @@ fn a_rejected_request_frees_the_tab_and_says_why() {
     let tab = harness.execute("   ");
     let model = harness.state.tabs.get(tab).expect("tab");
     assert_eq!(model.activity, Activity::Idle);
-    assert!(
-        matches!(&model.last_run, Some(LastRun::Failed { message }) if message == "nothing to execute")
-    );
+    assert_eq!(model.last_run, Some(LastRun::NothingToRun));
 }
 
 #[test]

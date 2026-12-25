@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
-    dock::{DockArea, DockPlacement, DockSkin, PanelStyle, panel_handle},
+    dock::{DockArea, DockPlacement, DockSkin, PanelId, PanelStyle, panel_handle},
     h_flex, v_flex,
 };
 
@@ -163,6 +163,19 @@ impl Workspace {
     }
 
     #[cfg(test)]
+    pub fn center_tab_count(&self, cx: &App) -> usize {
+        self.dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .map_or(0, |tree| tree.panels().count())
+    }
+
+    #[cfg(test)]
+    pub fn bottom_dock_open(&self, cx: &App) -> bool {
+        self.dock.read(cx).is_dock_open(DockPlacement::Bottom)
+    }
+
+    #[cfg(test)]
     pub fn placeholder_shown(&self) -> bool {
         self.placeholder_shown
     }
@@ -298,6 +311,17 @@ impl Workspace {
         self.sync_editors(window, cx);
         self.sync_browses(window, cx);
         self.sync_results(window, cx);
+        self.sync_bottom_dock(window, cx);
+    }
+
+    /// A browse tab has no results, so it gets the whole center.
+    fn sync_bottom_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self.state.read(cx).browses.active().is_none();
+        self.dock.update(cx, |dock, cx| {
+            if dock.is_dock_open(DockPlacement::Bottom) != wanted {
+                dock.toggle_dock(DockPlacement::Bottom, window, cx);
+            }
+        });
     }
 
     fn sync_browses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -326,16 +350,6 @@ impl Workspace {
         let sink = self.sink.clone();
         let panel = cx.new(|cx| BrowsePanel::new(browse, state, sink, window, cx));
         self.browses.push(panel.clone());
-        self.show_browse(&panel, window, cx);
-    }
-
-    /// Brings a browse tab to the front of the center dock and gives it the keyboard.
-    fn show_browse(
-        &mut self,
-        panel: &Entity<BrowsePanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         self.dock.update(cx, |dock, cx| {
             dock.add_panel_view(
                 panel_handle(panel.clone()),
@@ -345,6 +359,19 @@ impl Workspace {
                 cx,
             );
         });
+        panel.update(cx, |panel, cx| panel.focus(window, cx));
+    }
+
+    /// Brings an open browse tab to the front of the center dock and gives it the keyboard.
+    fn show_browse(
+        &mut self,
+        panel: &Entity<BrowsePanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = PanelId::from(panel.entity_id());
+        self.dock
+            .update(cx, |dock, cx| dock.select_panel(id, window, cx));
         panel.update(cx, |panel, cx| panel.focus(window, cx));
     }
 
@@ -621,6 +648,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let already_open = self.state.read(cx).browses.find(connection, &table);
         let opened = self.state.update(cx, |state, cx| {
             cx.notify();
             state.open_browse(connection, table)
@@ -630,7 +658,10 @@ impl Workspace {
         };
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
-        if let Some(panel) = self.browse_panel(browse, cx) {
+        // @NOTE: a new tab is already on top; adding it to the dock again would double it.
+        if already_open.is_some()
+            && let Some(panel) = self.browse_panel(browse, cx)
+        {
             self.show_browse(&panel, window, cx);
         }
     }
@@ -788,18 +819,7 @@ impl Workspace {
 
     fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        let tab_text = state
-            .tabs
-            .active()
-            .and_then(|tab| {
-                let status = state.tab_status(tab.id)?;
-                Some(format!(
-                    "{} · {}",
-                    state.connections.name(tab.connection),
-                    status.label()
-                ))
-            })
-            .unwrap_or_else(|| "No open tab".to_string());
+        let tab_text = state.status_text();
         let notice = state.notice.clone();
         let offer = state.notice_offer;
         let danger = cx.theme().danger;
