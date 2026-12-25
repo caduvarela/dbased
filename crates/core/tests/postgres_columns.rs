@@ -8,9 +8,10 @@ mod support;
 use std::time::Duration;
 
 use dbased_core::drivers::postgres::PostgresDriver;
-use dbased_core::{Column, Driver, DriverFactory, TableRef};
+use dbased_core::{Column, Driver, DriverFactory, Session, StatementStatus, TableRef};
 use sqlx::Connection as _;
-use support::TestDatabase;
+use support::{TestDatabase, run_with};
+use tokio_util::sync::CancellationToken;
 
 fn table(schema: &str, name: &str) -> TableRef {
     TableRef {
@@ -107,5 +108,58 @@ async fn an_open_alter_table_elsewhere_does_not_block() {
 
     assert_eq!(columns_of(&found, &users).len(), 2);
     other.close().await.unwrap();
+    driver.close().await;
+}
+
+/// Runs one statement that must succeed.
+async fn run(session: &mut Box<dyn Session>, sql: &str) {
+    let outcome = run_with(session, sql, CancellationToken::new()).await;
+    assert_eq!(
+        outcome.outcome.status,
+        StatementStatus::Completed,
+        "{sql}: {:?}",
+        outcome.outcome.server_error
+    );
+}
+
+async fn path(session: &mut Box<dyn Session>) -> Vec<String> {
+    session.search_path().await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn a_session_reports_the_path_it_is_on() {
+    let (_database, driver) = prepared().await;
+    let mut session = driver.open_session().await.unwrap();
+
+    assert_eq!(path(&mut session).await, ["postgres", "public"]);
+
+    run(
+        &mut session,
+        "set search_path to Sales, \"Odd, name\", public",
+    )
+    .await;
+    assert_eq!(path(&mut session).await, ["sales", "Odd, name", "public"]);
+
+    run(&mut session, "begin").await;
+    run(&mut session, "set local search_path to pg_catalog").await;
+    assert_eq!(path(&mut session).await, ["pg_catalog"]);
+    run(&mut session, "rollback").await;
+    assert_eq!(path(&mut session).await, ["sales", "Odd, name", "public"]);
+
+    run(&mut session, "create role reporter").await;
+    run(&mut session, "set search_path to \"$user\"").await;
+    run(&mut session, "set role reporter").await;
+    assert_eq!(path(&mut session).await, ["reporter"]);
+    session.close().await;
+    driver.close().await;
+}
+
+#[tokio::test]
+async fn the_names_carry_the_default_path() {
+    let (_database, driver) = prepared().await;
+
+    let names = driver.object_names(10).await.unwrap();
+
+    assert_eq!(names.search_path, ["public"]);
     driver.close().await;
 }

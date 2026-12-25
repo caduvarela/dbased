@@ -162,7 +162,16 @@ pub(super) async fn object_names(pool: &PgPool, limit: usize) -> Result<ObjectNa
     collector
         .add_routines(|query_limit| routine_names(pool, query_limit))
         .await;
-    Ok(collector.finish())
+    let mut names = collector.finish();
+    names.search_path = default_search_path(pool).await?;
+    Ok(names)
+}
+
+async fn default_search_path(pool: &PgPool) -> Result<Vec<String>, CoreError> {
+    sqlx::query_scalar::<_, Vec<String>>("SELECT current_schemas(false)::text[]")
+        .fetch_one(pool)
+        .await
+        .map_err(map_sqlx_error)
 }
 
 async fn relation_names(pool: &PgPool, limit: i64) -> Result<Vec<NameRow>, CoreError> {

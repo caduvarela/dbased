@@ -57,7 +57,9 @@ pub(super) async fn object_names(
         .map(|object| (MAIN_SCHEMA.to_owned(), object))
         .collect();
     collector.add(rows);
-    Ok(collector.finish())
+    let mut names = collector.finish();
+    names.search_path = vec![MAIN_SCHEMA.to_owned()];
+    Ok(names)
 }
 
 async fn sorted_names(

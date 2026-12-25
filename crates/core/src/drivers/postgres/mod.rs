@@ -6,6 +6,7 @@ mod config;
 mod dialect;
 mod errors;
 mod metadata;
+mod search_path;
 mod session;
 mod sql;
 mod transaction;

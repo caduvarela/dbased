@@ -17,6 +17,7 @@ use super::errors::{
     QUERY_CANCELED, TRANSACTION_ABORTED, database_error_info, map_sqlx_error,
     sqlstate_means_session_lost,
 };
+use super::search_path;
 use super::sql::looks_row_returning;
 use super::transaction::{TransactionState, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
@@ -223,6 +224,31 @@ impl Session for PostgresSession {
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
+    }
+
+    async fn search_path(&mut self) -> Result<Option<Vec<String>>, CoreError> {
+        self.ensure_open().await?;
+        self.lifecycle = Lifecycle::Busy;
+        let Some(connection) = self.connection.as_mut() else {
+            self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let limit = self.settings.health_check_timeout;
+        let reason = match timeout(limit, search_path::read(connection)).await {
+            Ok(Ok(schemas)) => {
+                self.finish_operation();
+                return Ok(Some(schemas));
+            }
+            // @NOTE: the server answered, so the session is fine and only the path is unknown.
+            Ok(Err(sqlx::Error::Database(_))) => {
+                self.finish_operation();
+                return Ok(None);
+            }
+            Ok(Err(_)) => CloseReason::ConnectionError,
+            Err(_) => CloseReason::HealthCheckFailed,
+        };
+        self.release_connection(reason).await;
+        Err(CoreError::SessionClosed(reason))
     }
 
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError> {

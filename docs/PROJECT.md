@@ -5546,9 +5546,13 @@ them change.
   per execution and before `ExecutionFinished`, and sends `SearchPathChanged`.
 - It must be `SHOW`: verified, a `SELECT current_schemas(false)` inside the user's transaction makes a
   later `SET TRANSACTION ISOLATION LEVEL` fail, and `SHOW` does not. `"$user"` is replaced by the
-  connection's user. In an aborted transaction it is skipped until the `ROLLBACK`.
-- A session that closes or resets goes back to the default. `set_config()` inside other SQL is missed
-  unless its text names `search_path`; then ranking and qualification are off, not the names.
+  current role (`SHOW role`, or `SHOW session_authorization` when that is `none`), which is what the
+  server resolves it to after `SET ROLE`. In an aborted transaction it is skipped until the
+  `ROLLBACK`. *@FIXME:* the transaction probe of 3.2 is itself a `SELECT`, sent after `BEGIN`, so
+  `SET TRANSACTION ISOLATION LEVEL` as a second statement already fails, with or without this.
+- A session that closes or resets goes back to the default, with no `SearchPathChanged`: the UI
+  drops the tab's path on `SessionState::NotOpen` or `Reset`. `set_config()` inside other SQL is
+  missed unless its text names `search_path`; then ranking and qualification are off, not the names.
 
 *Temporary tables* live in the tab's session, invisible to the pool, and are not offered: asking
 the session would mean queries inside the user's transaction or waiting for a running one. Aliases

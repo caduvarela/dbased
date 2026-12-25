@@ -274,6 +274,13 @@ pub trait Session: Send {
         token: CancellationToken,
     ) -> Result<StatementOutcome, CoreError>;
 
+    /// The schemas the session looks unqualified names up in, in order, asked without
+    /// disturbing its transaction (docs/PROJECT.md 15.3). `None` when the driver cannot say;
+    /// `Err` means the session is closed.
+    async fn search_path(&mut self) -> Result<Option<Vec<String>>, CoreError> {
+        Ok(None)
+    }
+
     /// Cheap liveness probe (`SELECT 1`) used after a cancel (3.2).
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError>;
 

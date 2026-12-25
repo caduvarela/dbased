@@ -72,3 +72,14 @@ async fn answers_the_tables_and_views_that_exist_in_the_order_asked() {
     assert!(described(driver.as_ref(), &[]).await.is_empty());
     driver.close().await;
 }
+
+#[tokio::test]
+async fn the_names_carry_main_as_the_path() {
+    let database = Database::create().await;
+    let driver = database.driver().await;
+
+    let names = driver.object_names(10).await.unwrap();
+
+    assert_eq!(names.search_path, ["main"]);
+    driver.close().await;
+}

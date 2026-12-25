@@ -122,3 +122,14 @@ async fn an_alter_waiting_for_a_lock_does_not_block() {
     alter.await.unwrap().unwrap();
     driver.close().await;
 }
+
+#[tokio::test]
+async fn the_names_carry_the_current_database() {
+    let database = TestDatabase::create().await;
+    let driver = MysqlDriver::connect(database.config()).await.unwrap();
+
+    let names = driver.object_names(10).await.unwrap();
+
+    assert_eq!(names.search_path, [database.name.as_str()]);
+    driver.close().await;
+}

@@ -44,6 +44,7 @@ enum Step {
     Commit,
     Rollback,
     CreateTable,
+    SetSearchPath,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -55,6 +56,12 @@ enum Flavor {
     Postgres,
 }
 
+impl Flavor {
+    fn has_search_path(self) -> bool {
+        !matches!(self, Flavor::Fake | Flavor::Sqlite)
+    }
+}
+
 fn render(steps: &[Step], flavor: Flavor) -> String {
     let statements: Vec<String> = steps
         .iter()
@@ -63,6 +70,7 @@ fn render(steps: &[Step], flavor: Flavor) -> String {
             (Step::Commit, _) => "commit".to_owned(),
             (Step::CreateTable, _) => "create table contract_table (id integer)".to_owned(),
             (Step::Rollback, _) => "rollback".to_owned(),
+            (Step::SetSearchPath, _) => "set search_path to public".to_owned(),
             (Step::Select(rows), Flavor::Fake | Flavor::Scripted) => format!("select {rows}"),
             (Step::Fail, Flavor::Fake | Flavor::Scripted) => "fail".to_owned(),
             (Step::Sleep, Flavor::Fake | Flavor::Scripted) => "sleep".to_owned(),
@@ -226,7 +234,7 @@ impl Session for ScriptedSession {
                 });
                 failed
             }
-            "begin" | "commit" | "rollback" | "create" => {
+            "begin" | "commit" | "rollback" | "create" | "set" => {
                 self.in_transaction = text.starts_with("begin");
                 sink.send(RowSinkMessage::Columns(Vec::new()))
                     .await
@@ -251,6 +259,10 @@ impl Session for ScriptedSession {
             .await
             .unwrap();
         Ok(result)
+    }
+
+    async fn search_path(&mut self) -> Result<Option<Vec<String>>, CoreError> {
+        Ok(Some(vec!["public".to_owned()]))
     }
 
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError> {
@@ -652,6 +664,16 @@ async fn compare(real_flavor: Flavor, mut real: Harness, mut fake: Harness) {
     }
     let fake_window = fetch_window(&mut fake).await;
     let real_window = fetch_window(&mut real).await;
+    // @NOTE: only these flavors have a search path to set; SQLite rejects the statement.
+    if real_flavor.has_search_path() {
+        let fake_path = shapes(&fake.run(&[Step::SetSearchPath]).await);
+        let real_path = shapes(&real.run(&[Step::SetSearchPath]).await);
+        if fake_path != real_path {
+            failures.push(format!(
+                "SearchPath\n  fake: {fake_path:#?}\n  real: {real_path:#?}"
+            ));
+        }
+    }
     if fake_window != real_window {
         failures.push(format!(
             "FetchRows window\n  fake: {fake_window:?}\n  real: {real_window:?}"

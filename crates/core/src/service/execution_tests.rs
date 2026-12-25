@@ -56,6 +56,10 @@ impl Fixture {
         }
     }
 
+    pub(super) fn log(&self) -> &SessionLog {
+        &self.log
+    }
+
     pub(super) async fn connected() -> Self {
         let fixture = Self::disconnected().await;
         fixture
