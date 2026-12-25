@@ -34,3 +34,7 @@ The sample databases are described in [dev/README.md](dev/README.md).
 
 - [docs/PROJECT.md](docs/PROJECT.md): principles, architecture and the reasons behind them.
 - [AGENTS.md](AGENTS.md): workspace layout, commands and code rules.
+
+## License
+
+DBased is free software under the [GNU General Public License v3.0](LICENSE).
