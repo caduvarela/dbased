@@ -12,7 +12,7 @@ use gpui_component::ThemeMode;
 
 use super::Workspace;
 use crate::{
-    actions::{ApplyChanges, ExportCsv, NewConnection, OpenCommandPalette},
+    actions::{ApplyChanges, CloseActiveTab, ExportCsv, NewConnection, OpenCommandPalette},
     editor_panel::RunMode,
     theme,
 };
@@ -43,6 +43,8 @@ pub enum Scenario {
     ExportDialog,
     ConnectedIdle,
     ConnectionPicker,
+    InTransaction,
+    CloseInTransaction,
     RunTooltip,
     BrowseMenu,
     ExplorerMenu,
@@ -62,6 +64,8 @@ impl Scenario {
         "export-dialog",
         "connected-idle",
         "connection-picker",
+        "in-transaction",
+        "close-in-transaction",
         "run-tooltip",
         "browse-menu",
         "explorer-menu",
@@ -81,6 +85,8 @@ impl Scenario {
             "export-dialog" => Self::ExportDialog,
             "connected-idle" => Self::ConnectedIdle,
             "connection-picker" => Self::ConnectionPicker,
+            "in-transaction" => Self::InTransaction,
+            "close-in-transaction" => Self::CloseInTransaction,
             "run-tooltip" => Self::RunTooltip,
             "browse-menu" => Self::BrowseMenu,
             "explorer-menu" => Self::ExplorerMenu,
@@ -143,6 +149,18 @@ impl Scenario {
             ],
             Self::ConnectedIdle => vec![Connect, ExpandPublic, Sql("select * from users")],
             Self::ConnectionPicker => vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)],
+            Self::InTransaction => vec![
+                Connect,
+                Sql("begin;\nselect 3"),
+                RunAll,
+                Hover(CONNECTION_SELECTOR),
+            ],
+            Self::CloseInTransaction => vec![
+                Connect,
+                Sql("begin;\nselect 3"),
+                RunAll,
+                Do(|window, cx| window.dispatch_action(CloseActiveTab.boxed_clone(), cx)),
+            ],
             Self::RunTooltip => vec![Connect, Sql("select 1"), Hover(RUN_BUTTON)],
             Self::BrowseMenu => vec![Connect, ExpandPublic, OpenUsers, Click(BROWSE_OVERFLOW)],
             Self::ExplorerMenu => vec![Connect, ExpandPublic, Click(EXPLORER_OVERFLOW)],

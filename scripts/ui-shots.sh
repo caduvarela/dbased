@@ -7,7 +7,7 @@
 # Env:   THEMES="dark light"  SHOT_TIMEOUT=40  SKIP_BUILD=1
 set -euo pipefail
 
-ALL_SCENARIOS="empty connected editor-result browse browse-editing dialog-connection palette error-underline export-dialog connected-idle connection-picker run-tooltip browse-menu explorer-menu tree-columns"
+ALL_SCENARIOS="empty connected editor-result browse browse-editing dialog-connection palette error-underline export-dialog connected-idle connection-picker in-transaction close-in-transaction run-tooltip browse-menu explorer-menu tree-columns"
 THEMES="${THEMES:-dark light}"
 SHOT_TIMEOUT="${SHOT_TIMEOUT:-40}"
 READY_MARKER="DBASED_SHOT_READY"
