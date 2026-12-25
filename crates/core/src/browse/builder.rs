@@ -1,5 +1,5 @@
 use dbased_commands::{
-    ChangeCounts, ChangeRejection, ChangeSet, EditValue, KeyMode, RowChange, Value,
+    ChangeCounts, ChangeKind, ChangeRejection, ChangeSet, EditValue, KeyMode, RowChange, Value,
 };
 
 use super::dialect::{EditDialect, Part, Template};
@@ -12,13 +12,6 @@ use crate::CoreError;
 pub struct LoadedRow {
     pub values: Vec<Value>,
     pub rowid: Option<i64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChangeKind {
-    Delete,
-    Update,
-    Insert,
 }
 
 #[derive(Debug, Clone, PartialEq)]

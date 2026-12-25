@@ -14,7 +14,7 @@ use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, CsvOptions, Endpoint, ErrorKind, Event,
     ExportStatus, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TlsMode,
 };
-use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver, TlsMode as PostgresTls};
+use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver};
 use dbased_core::{CoreError, Driver, DriverConnector, DriverFactory, SessionLimits};
 use secrecy::SecretString;
 use support::rig::Rig;
@@ -47,7 +47,7 @@ impl DriverConnector for CappedConnector {
             password,
             server.database.clone(),
         );
-        config.tls = PostgresTls::Disable;
+        config.tls = TlsMode::Disable;
         config.limits = SessionLimits {
             max_rows: 1_000,
             max_bytes: 64 * 1024,

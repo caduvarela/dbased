@@ -20,8 +20,8 @@ use dbased_commands::{
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, CoreError, DatabaseErrorInfo, Driver, DriverConnector,
-    PageRequest, Routine, RowSink, RowSinkMessage, Schema, Session, SessionHealth, SessionId,
-    StatementOutcome, StatementStatus, TableRef, UserSql, ViewRef,
+    Routine, RowSink, RowSinkMessage, Schema, Session, SessionHealth, SessionId, StatementOutcome,
+    StatementStatus, TableRef, UserSql, ViewRef,
 };
 use secrecy::SecretString;
 use tokio_util::sync::CancellationToken;
@@ -124,12 +124,6 @@ impl Driver for ScriptedDriver {
         Ok(Vec::new())
     }
     async fn close(&self) {}
-    fn quote_identifier(&self, identifier: &str) -> String {
-        format!("\"{identifier}\"")
-    }
-    fn paginate(&self, base_sql: &str, _page: PageRequest) -> String {
-        base_sql.to_owned()
-    }
 }
 
 struct NoCancel;

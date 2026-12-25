@@ -1,5 +1,6 @@
 //! Whether a statement may have changed what a schema browser shows (docs/PROJECT.md 4.2).
 
+use crate::keyword::statement_tokens;
 use crate::scanner::tokenize;
 use crate::split::split_statements;
 use crate::token::{Dialect, Token, TokenKind};
@@ -72,9 +73,7 @@ pub fn schema_effect(statement: &str, dialect: Dialect) -> SchemaEffect {
         .iter()
         .filter(|token| !token.kind.is_trivia())
         .collect();
-    let mut leading = significant
-        .iter()
-        .skip_while(|token| matches!(token.text(statement), "(" | ";"));
+    let mut leading = statement_tokens(statement, &tokens);
     let Some(first) = leading.next() else {
         return SchemaEffect::Unchanged;
     };

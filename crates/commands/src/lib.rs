@@ -16,8 +16,8 @@ pub mod fake;
 pub use bridge::{CoreLink, UiLink, bridge};
 pub use browse::{
     ApplyOutcome, BrowseColumn, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, CellEdit,
-    ChangeCounts, ChangeRejection, ChangeSet, ColumnReadOnly, EditValue, KeyMode, LoadedRows,
-    RowChange, RowIdentity, TableName,
+    ChangeCounts, ChangeKind, ChangeRejection, ChangeSet, ColumnReadOnly, EditValue, KeyMode,
+    LoadedRows, RowChange, RowIdentity, TableName,
 };
 pub use command::Command;
 pub use dto::{

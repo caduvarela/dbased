@@ -1,13 +1,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dbased_commands::{
-    ConnectionSettings, Endpoint, FileEndpoint, ServerEndpoint, ServerKind, TlsMode,
-};
+use dbased_commands::{ConnectionSettings, Endpoint, FileEndpoint, ServerEndpoint, ServerKind};
 use secrecy::SecretString;
 
-use crate::drivers::mysql::{MysqlConfig, MysqlDriver, TlsMode as MysqlTlsMode};
-use crate::drivers::postgres::{PostgresConfig, PostgresDriver, TlsMode as PostgresTlsMode};
+use crate::drivers::mysql::{MysqlConfig, MysqlDriver};
+use crate::drivers::postgres::{PostgresConfig, PostgresDriver};
 use crate::drivers::sqlite::{SqliteConfig, SqliteDriver};
 use crate::{CoreError, Driver, DriverFactory};
 
@@ -66,11 +64,7 @@ fn postgres_config(server: &ServerEndpoint, password: SecretString) -> PostgresC
         password,
         server.database.clone(),
     );
-    config.tls = match server.tls {
-        TlsMode::Disable => PostgresTlsMode::Disable,
-        TlsMode::Prefer => PostgresTlsMode::Prefer,
-        TlsMode::Require => PostgresTlsMode::Require,
-    };
+    config.tls = server.tls;
     config
 }
 
@@ -82,10 +76,6 @@ fn mysql_config(server: &ServerEndpoint, password: SecretString) -> MysqlConfig 
         password,
         server.database.clone(),
     );
-    config.tls = match server.tls {
-        TlsMode::Disable => MysqlTlsMode::Disable,
-        TlsMode::Prefer => MysqlTlsMode::Prefer,
-        TlsMode::Require => MysqlTlsMode::Require,
-    };
+    config.tls = server.tls;
     config
 }

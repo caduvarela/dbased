@@ -13,7 +13,7 @@ use dbased_commands::{
     PasswordUpdate, RequestId, ResultId, ResultOutcome, ResultStatus, ServerEndpoint, ServerKind,
     SessionState, StatementSpan, TabId, TlsMode, Value,
 };
-use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver, TlsMode as PostgresTls};
+use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver};
 use dbased_core::{
     CoreError, DefaultConnector, Driver, DriverConnector, DriverFactory, SessionLimits,
 };
@@ -50,7 +50,7 @@ impl DriverConnector for CappedConnector {
             password,
             server.database.clone(),
         );
-        config.tls = PostgresTls::Disable;
+        config.tls = TlsMode::Disable;
         config.limits = self.limits;
         let driver = PostgresDriver::connect(config).await?;
         Ok(Arc::from(driver))

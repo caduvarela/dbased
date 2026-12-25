@@ -2,6 +2,7 @@
 //! splitting, parameter marker detection, read-only and schema change recognition. No I/O, no async, no UI.
 
 mod block;
+mod keyword;
 mod params;
 mod read_only;
 mod scanner;
@@ -10,6 +11,7 @@ mod split;
 mod token;
 mod trigger;
 
+pub use keyword::first_keyword;
 pub use params::{Parameter, find_parameters};
 pub use read_only::is_clearly_read_only;
 pub use scanner::{Scanner, tokenize};
@@ -17,6 +19,8 @@ pub use schema_effect::{SchemaChangeTracker, SchemaEffect, schema_effect};
 pub use split::{Statement, split_statements, statement_at};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
 
+#[cfg(test)]
+mod keyword_tests;
 #[cfg(test)]
 mod read_only_tests;
 #[cfg(test)]

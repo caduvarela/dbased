@@ -5,8 +5,8 @@ mod support;
 
 use std::time::Duration;
 
-use dbased_commands::Value;
-use dbased_core::drivers::postgres::{PostgresDriver, TlsMode};
+use dbased_commands::{TlsMode, Value};
+use dbased_core::drivers::postgres::PostgresDriver;
 use dbased_core::{
     CancelOutcome, CloseReason, CoreError, Driver, DriverFactory, Routine, RoutineKind, RowSink,
     Session, SessionHealth, SessionLimits, StatementStatus, TableRef, UserSql,

@@ -1,5 +1,7 @@
 use std::fmt;
 
+use sqlx::AssertSqlSafe;
+
 /// SQL text typed by the user. It is the only SQL a driver may execute as-is
 /// (docs/PROJECT.md 1.2); statements DBased assembles never become `UserSql`.
 #[derive(Clone, PartialEq, Eq)]
@@ -22,8 +24,16 @@ impl fmt::Debug for UserSql {
     }
 }
 
+/// The single place user SQL becomes executable text. SQL assembled by DBased
+/// must never pass through here.
+pub(crate) fn assert_user_sql(sql: &UserSql) -> AssertSqlSafe<String> {
+    AssertSqlSafe(sql.as_str().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    use sqlx::SqlSafeStr;
+
     use super::*;
 
     #[test]
@@ -36,5 +46,14 @@ mod tests {
     fn keeps_the_text_untouched() {
         let sql = UserSql::new("  select 1 ;  ");
         assert_eq!(sql.as_str(), "  select 1 ;  ");
+    }
+
+    #[test]
+    fn conversion_keeps_the_text_exactly() {
+        let sql = UserSql::new("select 'a'; -- tail");
+        assert_eq!(
+            assert_user_sql(&sql).into_sql_str().as_str(),
+            "select 'a'; -- tail"
+        );
     }
 }

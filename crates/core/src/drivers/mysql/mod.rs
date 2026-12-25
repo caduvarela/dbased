@@ -20,14 +20,15 @@ use sqlx::{Connection, MySqlConnection};
 
 use self::canceller::MysqlCanceller;
 use self::errors::map_sqlx_error;
-use self::session::{MysqlSession, SessionSettings};
+use self::session::MysqlSession;
+use super::session_support::SessionSettings;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
-    CancelHandle, Column, CoreError, Driver, DriverFactory, PageRequest, Routine, Schema, Session,
-    SessionId, SessionLimits, TableRef, ViewRef,
+    CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
+    SessionLimits, TableRef, ViewRef,
 };
 
-pub use self::config::{MysqlConfig, TlsMode};
+pub use self::config::MysqlConfig;
 
 /// @NOTE: must never derive `Debug`; `MySqlConnectOptions` holds the password (guarded by a test).
 pub struct MysqlDriver {
@@ -63,7 +64,11 @@ impl DriverFactory for MysqlDriver {
             options,
             pool,
             canceller,
-            settings: SessionSettings::from_config(&config),
+            settings: SessionSettings {
+                limits: config.limits,
+                drain_timeout: config.drain_timeout,
+                health_check_timeout: config.health_check_timeout,
+            },
         }))
     }
 }
@@ -149,32 +154,16 @@ impl Driver for MysqlDriver {
     }
 
     fn session_limits(&self) -> SessionLimits {
-        self.settings.limits()
+        self.settings.limits
     }
 
     async fn close(&self) {
         self.pool.close().await;
     }
-
-    fn quote_identifier(&self, identifier: &str) -> String {
-        quote_identifier(identifier)
-    }
-
-    fn paginate(&self, base_sql: &str, page: PageRequest) -> String {
-        paginate(base_sql, page)
-    }
 }
 
 fn quote_identifier(identifier: &str) -> String {
     format!("`{}`", identifier.replace('`', "``"))
-}
-
-fn paginate(base_sql: &str, page: PageRequest) -> String {
-    let base = base_sql.trim_end().trim_end_matches(';');
-    format!(
-        "SELECT * FROM ({base}) AS dbased_page LIMIT {} OFFSET {}",
-        page.limit, page.offset
-    )
 }
 
 #[cfg(test)]
@@ -203,17 +192,5 @@ mod tests {
     fn quotes_identifiers_and_doubles_embedded_backticks() {
         assert_eq!(quote_identifier("users"), "`users`");
         assert_eq!(quote_identifier("we`ird"), "`we``ird`");
-    }
-
-    #[test]
-    fn paginate_wraps_the_query() {
-        let page = PageRequest {
-            limit: 200,
-            offset: 400,
-        };
-        assert_eq!(
-            paginate("select * from t;\n", page),
-            "SELECT * FROM (select * from t) AS dbased_page LIMIT 200 OFFSET 400"
-        );
     }
 }

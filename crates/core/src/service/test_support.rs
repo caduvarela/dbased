@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! The harness the service tests share: a scripted driver and connector, and a running Core.
 
 use std::path::PathBuf;
@@ -21,7 +19,7 @@ use super::{
     ConnectionStore, Core, CoreDependencies, DriverConnector, InMemorySecretStore, SecretStore,
 };
 use crate::{
-    Column, CoreError, DatabaseErrorInfo, Driver, PageRequest, Routine, RoutineKind, Schema,
+    Column, CoreError, DatabaseErrorInfo, Driver, Routine, RoutineKind, Schema,
     Session, TableRef, ViewRef,
 };
 
@@ -111,14 +109,6 @@ impl Driver for ScriptedDriver {
         assert!(!self.panic_on_close, "scripted panic on driver close");
         self.sessions.order.lock().unwrap().push("driver_close");
         self.closes.fetch_add(1, Ordering::SeqCst);
-    }
-
-    fn quote_identifier(&self, identifier: &str) -> String {
-        format!("\"{identifier}\"")
-    }
-
-    fn paginate(&self, base_sql: &str, _page: PageRequest) -> String {
-        base_sql.to_owned()
     }
 }
 
