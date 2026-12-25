@@ -14,7 +14,7 @@ use secrecy::SecretString;
 
 use super::InMemorySecretStore;
 use super::scripted_session::SessionLog;
-use super::tests::{Harness, ScriptedConnector, failed_kind, settings, terminal_request};
+use super::test_support::{Harness, ScriptedConnector, failed_kind, settings, terminal_request};
 
 pub(super) const TAB: TabId = TabId(1);
 

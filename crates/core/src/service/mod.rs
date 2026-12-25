@@ -25,6 +25,8 @@ mod metadata_tests;
 #[cfg(test)]
 mod scripted_session;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
 
 use std::sync::Arc;
