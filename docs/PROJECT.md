@@ -4134,6 +4134,10 @@ event per request (11.1), the dispatcher that never awaits database I/O
   editor tab: it has no session (2.2) and runs nothing typed by the user.
   Opening a table that already has a browse tab on that connection focuses
   it. Browse tabs are not persisted in the workspace in the MVP.
+- **MySQL `ENUM` and `SET` keys** sort by their number but compare with a
+  string as text, so the keyset condition compares `column + 0` with the
+  number of the last value. That condition cannot seek in the index.
+  *(2026-12.)*
 - **Shape first.** The Core describes the table (columns in table order,
   declared types, nullability, defaults, generated and identity columns, the
   row identity of 13.2) on the pool, then loads the first portion.

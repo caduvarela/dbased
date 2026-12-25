@@ -1054,3 +1054,29 @@ async fn a_lost_commit_answer_is_an_unknown_outcome_and_cannot_be_retried() {
     assert_eq!(scalar(&database, "SELECT COUNT(*) FROM orders").await, "1");
     rig.close().await;
 }
+
+#[tokio::test]
+async fn enum_and_set_keys_page_every_row_once() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE kinds (kind ENUM('z','m','a','q''x') NOT NULL, n INT NOT NULL, \
+             PRIMARY KEY (kind, n))",
+            "INSERT INTO kinds WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s \
+             WHERE i < 150) SELECT k.k, i FROM s, (SELECT 'z' k UNION SELECT 'm' \
+             UNION SELECT 'a' UNION SELECT 'q''x') k",
+            "CREATE TABLE flags (flags SET('z','m','a') NOT NULL PRIMARY KEY)",
+            "INSERT INTO flags VALUES (''), ('z'), ('m'), ('z,m'), ('a'), ('z,a'), ('m,a'), \
+             ('z,m,a')",
+        ])
+        .await;
+    let driver = MysqlDriver::connect(database.config()).await.unwrap();
+
+    for (name, order, rows) in [("kinds", "kind, n", 600), ("flags", "flags", 8)] {
+        let shape = describe(driver.as_ref(), &database, name).await;
+        let paged = browse_all(driver.as_ref(), &shape, 7).await;
+        let sql = format!("SELECT * FROM {name} ORDER BY {order}");
+        assert_eq!(paged.len(), rows, "{name}");
+        assert_eq!(paged, adhoc_rows(driver.as_ref(), &sql).await, "{name}");
+    }
+}

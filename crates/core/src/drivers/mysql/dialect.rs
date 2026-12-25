@@ -46,6 +46,45 @@ fn bind_of(value: &Value) -> Bind {
     Bind::Text(text)
 }
 
+/// `ENUM` and `SET` sort by their number, but compare with a string as text.
+fn sorts_by_number(column: &ShapeColumn) -> bool {
+    matches!(column.decode_type.as_str(), "ENUM" | "SET")
+}
+
+/// The member names of a catalog type such as `enum('a','it''s')`, in declaration order.
+fn members(column_type: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut current: Option<String> = None;
+    let mut characters = column_type.chars().peekable();
+    while let Some(character) = characters.next() {
+        match (&mut current, character) {
+            (None, '\'') => current = Some(String::new()),
+            (None, _) => {}
+            (Some(name), '\\') => name.extend(characters.next()),
+            (Some(name), '\'') if characters.peek() == Some(&'\'') => {
+                name.push('\'');
+                characters.next();
+            }
+            (Some(_), '\'') => found.extend(current.take()),
+            (Some(name), other) => name.push(other),
+        }
+    }
+    found
+}
+
+/// The number the server sorts an `ENUM` or `SET` value by: the position of the member, or
+/// one bit per member. Zero is the empty value of both.
+fn member_number(column: &ShapeColumn, text: &str) -> u64 {
+    let names = members(&column.declared_type);
+    let position = |wanted: &str| names.iter().position(|name| name == wanted);
+    if column.decode_type == "ENUM" {
+        return position(text).map_or(0, |found| found as u64 + 1);
+    }
+    text.split(',').filter_map(position).fold(0, |bits, found| {
+        bits | 1_u64.checked_shl(found as u32).unwrap_or(0)
+    })
+}
+
 /// `CAST(? AS ct)`, or a bare `?` for strings and binary values.
 fn operand(out: &mut Template, column: &ShapeColumn, value: &Value) {
     match (&column.assign_type, is_binary(column)) {
@@ -86,6 +125,26 @@ impl EditDialect for MysqlDialect {
     // @NOTE: no cast, so a string key compares under the column's own collation.
     fn assigned(&self, out: &mut Template, _column: &ShapeColumn, text: &str) {
         out.bind(Bind::Text(text.to_owned()));
+    }
+
+    fn after_term(&self, qualified: String, column: &ShapeColumn) -> String {
+        if sorts_by_number(column) {
+            format!("{qualified} + 0")
+        } else {
+            qualified
+        }
+    }
+
+    fn after_operand(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
+        match value {
+            Value::Text(text) if sorts_by_number(column) => {
+                let number = member_number(column, text);
+                out.sql("CAST(")
+                    .bind(Bind::Text(number.to_string()))
+                    .sql(" AS DECIMAL(20,0))");
+            }
+            _ => operand(out, column, value),
+        }
     }
 
     fn key_operand(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
@@ -147,4 +206,15 @@ fn quoted(text: &str) -> String {
     }
     literal.push('\'');
     literal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn member_names_are_read_from_the_catalog_type() {
+        assert_eq!(members("enum('a','it''s','b\\\\c')"), ["a", "it's", "b\\c"]);
+        assert_eq!(members("set('X','y')"), ["X", "y"]);
+    }
 }

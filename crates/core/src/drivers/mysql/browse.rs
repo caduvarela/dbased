@@ -141,6 +141,8 @@ fn missing_table(table: &TableRef) -> CoreError {
 fn shape_column(record: ColumnRecord) -> ShapeColumn {
     let (name, data_type, column_type, nullable, default, extra) = record;
     let data_type = data_type.to_ascii_lowercase();
+    // @NOTE: the member names of `ENUM` and `SET` keep their case: paging looks them up.
+    let shown_type = column_type.clone();
     let column_type = column_type.to_ascii_lowercase();
     let extra = extra.to_ascii_lowercase();
     let generated = extra.contains("generated") && !extra.contains("default_generated");
@@ -158,7 +160,7 @@ fn shape_column(record: ColumnRecord) -> ShapeColumn {
     };
     ShapeColumn {
         name,
-        declared_type: column_type.clone(),
+        declared_type: shown_type,
         nullable: nullable == "YES",
         has_default,
         read_only,

@@ -93,6 +93,14 @@ pub trait EditDialect: Send + Sync {
     fn order_term(&self, qualified: String, _column: &ShapeColumn) -> String {
         qualified
     }
+    /// The left-hand side of the keyset condition, which must order like `order_term`.
+    fn after_term(&self, qualified: String, column: &ShapeColumn) -> String {
+        self.order_term(qualified, column)
+    }
+    /// The right-hand side of the keyset condition for one key column.
+    fn after_operand(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
+        self.key_operand(out, column, value);
+    }
     /// The right-hand side of a key comparison and of a keyset cursor.
     fn key_operand(&self, out: &mut Template, column: &ShapeColumn, value: &Value);
 
