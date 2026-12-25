@@ -19,7 +19,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use crate::{
-    actions::{EXPLORER_CONTEXT, NewTab, OpenSelectedTable, RefreshMetadata},
+    actions::{EXPLORER_CONTEXT, OpenSelectedTable, RefreshMetadata},
     client::CommandSink,
     registry::{self, ActionId},
     state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label},
@@ -192,6 +192,7 @@ impl ExplorerPanel {
             .tooltip("More actions")
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.action_context(menu_focus.clone());
+                let menu = toolbar::menu_entry(menu, ActionId::NewTab, has_connections);
                 let menu = toolbar::menu_entry(menu, ActionId::OpenTable, has_table);
                 let menu = toolbar::menu_entry(menu, ActionId::EditConnection, has_selection);
                 let menu = toolbar::menu_entry(menu, ActionId::DeleteConnection, has_selection);
@@ -205,11 +206,6 @@ impl ExplorerPanel {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ExplorerEvent::NewConnection))),
             )
             .child(connection_toggle.disabled(!has_selection))
-            .child(
-                toolbar::icon_button("explorer-new-tab", IconName::FilePlus, ActionId::NewTab)
-                    .disabled(!has_connections)
-                    .on_click(|_, window, cx| window.dispatch_action(NewTab.boxed_clone(), cx)),
-            )
             .child(
                 toolbar::icon_button(
                     "refresh-metadata",
