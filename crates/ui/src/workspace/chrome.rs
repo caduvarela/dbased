@@ -12,7 +12,10 @@ use gpui_component::{
 };
 
 use super::Workspace;
-use crate::{client, connection_dialog, password_dialog, state::ConnectionForm, unencrypted_alert};
+use crate::{
+    client, connection_dialog, icons::with_hint, password_dialog, state::ConnectionForm,
+    unencrypted_alert,
+};
 
 impl Workspace {
     /// Opens the dialog the Core's events asked for. One password prompt at a time.
@@ -130,7 +133,11 @@ impl Workspace {
                     .gap_2()
                     .text_color(danger)
                     .child(SharedString::from(message))
-                    .child(div().cursor_pointer().child("×"))
+                    .child(with_hint(
+                        "dismiss-notice",
+                        "Dismiss",
+                        div().cursor_pointer().child("×"),
+                    ))
                     .on_click(cx.listener(|workspace, _, _, cx| {
                         workspace.state.update(cx, |state, cx| {
                             state.dismiss_notice();

@@ -13,7 +13,6 @@ use gpui_component::{
     h_flex,
     list::ListItem,
     menu::DropdownMenu as _,
-    tooltip::Tooltip,
     tree::{TreeEvent, TreeItem, TreeState, tree},
     v_flex,
 };
@@ -22,6 +21,7 @@ use gpui_kit_assets::IconName;
 use crate::{
     actions::{EXPLORER_CONTEXT, OpenSelectedTable, RefreshMetadata},
     client::{self, CommandSink},
+    icons::with_hint,
     registry::{self, ActionId},
     state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label},
     toolbar,
@@ -31,6 +31,8 @@ use crate::{
 #[derive(Clone)]
 struct RowInfo {
     icon: Option<IconName>,
+    /// What the icon stands for, shown on hover.
+    hint: SharedString,
     detail: Option<String>,
     badge: Option<&'static str>,
     muted: bool,
@@ -49,6 +51,7 @@ pub enum ExplorerEvent {
 const UNENCRYPTED: &str = "unencrypted";
 const UNENCRYPTED_EXPLANATION: &str =
     "Unencrypted: TLS is not required, so data may travel in plain text";
+const READ_ONLY_EXPLANATION: &str = "Read-only: this connection does not change data";
 
 type RowTable = Rc<RefCell<HashMap<SharedString, RowInfo>>>;
 
@@ -303,14 +306,44 @@ fn chevron(expandable: bool, expanded: bool, color: Hsla) -> Div {
         .children(expandable.then(|| Icon::new(icon).small().text_color(color)))
 }
 
+fn node_icon(
+    row_index: usize,
+    icon: IconName,
+    color: Hsla,
+    hint: SharedString,
+) -> impl IntoElement {
+    with_hint(
+        ("node-icon", row_index),
+        hint.clone(),
+        Icon::new(icon).small().text_color(color),
+    )
+    .debug_selector(move || format!("node-icon-{row_index}"))
+    .flex_shrink_0()
+    .role(Role::Image)
+    .aria_label(hint)
+}
+
 fn unencrypted_mark(row_index: usize, color: Hsla) -> impl IntoElement {
-    div()
-        .id(("unencrypted", row_index))
-        .flex_shrink_0()
-        .role(Role::Image)
-        .aria_label(UNENCRYPTED_EXPLANATION)
-        .tooltip(|window, cx| Tooltip::new(UNENCRYPTED_EXPLANATION).build(window, cx))
-        .child(Icon::new(IconName::LockOpen).small().text_color(color))
+    with_hint(
+        ("unencrypted", row_index),
+        UNENCRYPTED_EXPLANATION,
+        Icon::new(IconName::LockOpen).small().text_color(color),
+    )
+    .flex_shrink_0()
+    .role(Role::Image)
+    .aria_label(UNENCRYPTED_EXPLANATION)
+}
+
+fn read_only_badge(row_index: usize, badge: &'static str, color: Hsla) -> impl IntoElement {
+    let label = div()
+        .px_1()
+        .rounded_sm()
+        .border_1()
+        .border_color(color)
+        .text_xs()
+        .text_color(color)
+        .child(badge);
+    with_hint(("read-only", row_index), READ_ONLY_EXPLANATION, label).flex_shrink_0()
 }
 
 fn row_info(node: &ExplorerNode) -> RowInfo {
@@ -350,6 +383,7 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
     };
     RowInfo {
         icon,
+        hint: node.description().unwrap_or_default().into(),
         detail,
         badge,
         muted,
@@ -432,6 +466,7 @@ impl Render for ExplorerPanel {
                 let info = rows.borrow().get(&entry.item().id).cloned();
                 let info = info.unwrap_or(RowInfo {
                     icon: None,
+                    hint: SharedString::default(),
                     detail: None,
                     badge: None,
                     muted: true,
@@ -460,7 +495,7 @@ impl Render for ExplorerPanel {
                     ))
                     .children(
                         info.icon
-                            .map(|icon| Icon::new(icon).small().text_color(icon_color)),
+                            .map(|icon| node_icon(index, icon, icon_color, info.hint)),
                     )
                     .child(
                         div()
@@ -499,17 +534,9 @@ impl Render for ExplorerPanel {
                             .child(unencrypted_mark(index, warning));
                     }
                     Some(badge) => {
-                        line = line.child(div().flex_1()).child(
-                            div()
-                                .flex_shrink_0()
-                                .px_1()
-                                .rounded_sm()
-                                .border_1()
-                                .border_color(warning)
-                                .text_xs()
-                                .text_color(warning)
-                                .child(badge),
-                        );
+                        line = line
+                            .child(div().flex_1())
+                            .child(read_only_badge(index, badge, warning));
                     }
                     None => {}
                 }

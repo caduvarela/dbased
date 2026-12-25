@@ -13,6 +13,7 @@ use gpui_component::{
 
 use crate::{
     client::{self, CommandSink},
+    icons::with_hint,
     state::{
         CellLookup, FetchRequest, MEASURED_CELLS, RowRef, UiState, WindowCache, display_edit_value,
         fit_content_width, is_numeric_type, longest_texts,
@@ -29,6 +30,7 @@ pub struct GridDelegate {
     state: Entity<UiState>,
     /// Set for a table browse: scrolling near the end loads the next portion.
     browse: Option<BrowseId>,
+    key_columns: Vec<usize>,
     /// The cell being edited: the grid row, the column and its text field.
     editor: Option<(usize, usize, Entity<TextareaState>)>,
     /// An edit is in progress, from the fetch of its row until its field closes.
@@ -61,6 +63,7 @@ impl GridDelegate {
             sink,
             state,
             browse: None,
+            key_columns: Vec::new(),
             editor: None,
             editing: false,
         }
@@ -70,8 +73,9 @@ impl GridDelegate {
     /// mark in their header and the end of the loaded rows asks for more.
     pub fn with_browse(mut self, browse: BrowseId, key_columns: &[u32]) -> Self {
         self.browse = Some(browse);
-        for index in key_columns {
-            let Some(column) = self.columns.get_mut(*index as usize) else {
+        self.key_columns = key_columns.iter().map(|index| *index as usize).collect();
+        for index in &self.key_columns {
+            let Some(column) = self.columns.get_mut(*index) else {
                 continue;
             };
             column.name = format!("{KEY_MARK}{}", column.name).into();
@@ -222,6 +226,27 @@ impl TableDelegate for GridDelegate {
 
     fn column(&self, column_index: usize, _cx: &App) -> Column {
         self.columns[column_index].clone()
+    }
+
+    fn render_th(
+        &mut self,
+        column_index: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let name = self.columns[column_index].name.clone();
+        let key_label = self
+            .browse
+            .filter(|_| self.key_columns.contains(&column_index))
+            .and_then(|id| self.state.read(cx).browse(id)?.key_label());
+        let header = div().w_full().child(name);
+        let Some(key_label) = key_label else {
+            return header.into_any_element();
+        };
+        with_hint(("key-column", column_index), key_label, header)
+            .debug_selector(move || format!("key-column-{column_index}"))
+            .w_full()
+            .into_any_element()
     }
 
     fn fit_column(

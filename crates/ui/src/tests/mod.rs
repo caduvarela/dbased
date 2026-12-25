@@ -7,6 +7,7 @@ mod connection;
 mod editor_keys;
 mod error_underline;
 mod export;
+mod hints;
 mod metadata;
 mod palette;
 mod sqlite;

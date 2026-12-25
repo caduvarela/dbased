@@ -2,7 +2,11 @@
 
 use std::borrow::Cow;
 
-use gpui::{AssetSource, SharedString};
+use gpui::{
+    AssetSource, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Stateful, StatefulInteractiveElement as _, div,
+};
+use gpui_component::tooltip::Tooltip;
 
 gpui_kit_assets::icon_assets!(
     ExtraIcons,
@@ -27,6 +31,27 @@ gpui_kit_assets::icon_assets!(
         Unplug,
     ]
 );
+
+/// Wraps a mark that has no text of its own, so that hovering it says what it means.
+pub fn with_hint(
+    id: impl Into<ElementId>,
+    hint: impl Into<SharedString>,
+    mark: impl IntoElement,
+) -> Stateful<Div> {
+    let hint = hint.into();
+    div()
+        .id(id)
+        .tooltip(move |window, cx| {
+            let hint = hint.clone();
+            Tooltip::element(move |_, _| {
+                div()
+                    .debug_selector(|| "hint".to_string())
+                    .child(hint.clone())
+            })
+            .build(window, cx)
+        })
+        .child(mark)
+}
 
 pub struct AppAssets;
 

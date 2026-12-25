@@ -588,3 +588,44 @@ fn only_connections_that_are_not_required_to_encrypt_get_the_unencrypted_flag() 
     assert!(!flag(&explorer.nodes(&required)));
     assert!(!flag(&explorer.nodes(&sqlite_connections())));
 }
+
+#[test]
+fn every_row_with_an_icon_describes_it() {
+    let describe = |kind: NodeKind, label: &str, detail: Option<&str>| {
+        let node = ExplorerNode {
+            id: String::new(),
+            key: None,
+            label: label.to_string(),
+            detail: detail.map(str::to_string),
+            kind,
+            expanded: false,
+            activity: NodeActivity::Idle,
+            children: Vec::new(),
+        };
+        node.description()
+    };
+    let connection = NodeKind::Connection {
+        database: DatabaseKind::Postgres,
+        state: ConnectionState::Disconnected,
+        read_only: false,
+        unencrypted: false,
+    };
+    assert_eq!(
+        describe(connection, "Local", None).as_deref(),
+        Some("Connection · PostgreSQL · Not connected")
+    );
+    assert_eq!(
+        describe(NodeKind::View, "active_users", None).as_deref(),
+        Some("View")
+    );
+    assert_eq!(
+        describe(NodeKind::RoutineGroup, "Functions", None).as_deref(),
+        Some("Folder of functions")
+    );
+    let column = NodeKind::Column { nullable: false };
+    assert_eq!(
+        describe(column, "id", Some("bigint")).as_deref(),
+        Some("Column · bigint · not null")
+    );
+    assert_eq!(describe(NodeKind::Placeholder, "(empty)", None), None);
+}

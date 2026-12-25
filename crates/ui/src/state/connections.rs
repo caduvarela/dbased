@@ -46,6 +46,14 @@ impl ConnectionsModel {
     }
 }
 
+pub fn state_label(state: ConnectionState) -> &'static str {
+    match state {
+        ConnectionState::Disconnected => "Not connected",
+        ConnectionState::Connecting => "Connecting...",
+        ConnectionState::Connected => "Connected",
+    }
+}
+
 pub fn kind_label(kind: DatabaseKind) -> &'static str {
     match kind {
         DatabaseKind::Postgres => "PostgreSQL",

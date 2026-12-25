@@ -5,7 +5,10 @@ use dbased_commands::{
     MetadataItemKind, MetadataNode, PasswordSource, RequestId, TlsMode,
 };
 
-use super::{connections::ConnectionsModel, ids::IdAllocator};
+use super::{
+    connections::{ConnectionsModel, kind_label, state_label},
+    ids::IdAllocator,
+};
 
 const SQLITE_MAIN_SCHEMA: &str = "main";
 
@@ -127,6 +130,34 @@ pub struct ExplorerNode {
     pub expanded: bool,
     pub activity: NodeActivity,
     pub children: Vec<ExplorerNode>,
+}
+
+impl ExplorerNode {
+    /// What the row's icon stands for; `None` for a row that has no icon.
+    pub fn description(&self) -> Option<String> {
+        let description = match &self.kind {
+            NodeKind::Connection {
+                database, state, ..
+            } => format!(
+                "Connection · {} · {}",
+                kind_label(*database),
+                state_label(*state)
+            ),
+            NodeKind::Schema => "Schema".to_string(),
+            NodeKind::Table => "Table".to_string(),
+            NodeKind::View => "View".to_string(),
+            NodeKind::RoutineGroup => format!("Folder of {}", self.label.to_lowercase()),
+            NodeKind::Function => "Function".to_string(),
+            NodeKind::Procedure => "Procedure".to_string(),
+            NodeKind::Column { nullable } => {
+                let type_name = self.detail.as_deref().unwrap_or("unknown type");
+                let nullability = if *nullable { "nullable" } else { "not null" };
+                format!("Column · {type_name} · {nullability}")
+            }
+            NodeKind::Placeholder => return None,
+        };
+        Some(description)
+    }
 }
 
 /// What the tree shows for one node's children (docs/PROJECT.md 4.1, 4.2).

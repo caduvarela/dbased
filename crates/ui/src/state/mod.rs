@@ -20,7 +20,7 @@ mod window_cache;
 pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
 pub use connection_flow::{CreateFileStatus, SaveStatus, TestStatus, rollback_consequence};
 pub use connection_form::{ConnectionForm, FormErrors, tls_label, tls_warning};
-pub use connections::kind_label;
+pub use connections::{kind_label, state_label};
 pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind};
 pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
 pub use format::{display_edit_value, is_numeric_type};

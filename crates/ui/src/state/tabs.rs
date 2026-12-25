@@ -3,6 +3,8 @@ use dbased_commands::{
     SessionResetReason, SessionState, StatementSpan, TabId,
 };
 
+use super::connections::state_label;
+
 /// Where a tab is in its run cycle. The request is the `Execute` being served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
@@ -105,9 +107,9 @@ impl TabStatus {
 
     pub fn label(&self) -> &'static str {
         match self {
-            TabStatus::NotConnected => "Not connected",
-            TabStatus::Connecting => "Connecting...",
-            TabStatus::Connected => "Connected",
+            TabStatus::NotConnected => state_label(ConnectionState::Disconnected),
+            TabStatus::Connecting => state_label(ConnectionState::Connecting),
+            TabStatus::Connected => state_label(ConnectionState::Connected),
             TabStatus::Running => "Running...",
             TabStatus::Cancelling => "Cancelling...",
             TabStatus::InTransaction => "In transaction",

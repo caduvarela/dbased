@@ -22,6 +22,8 @@ const RUN_BUTTON: (f32, f32) = (299.0, 49.0);
 const CONNECTION_SELECTOR: (f32, f32) = (465.0, 49.0);
 const BROWSE_OVERFLOW: (f32, f32) = (1423.0, 49.0);
 const EXPLORER_OVERFLOW: (f32, f32) = (263.0, 49.0);
+const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 162.0);
+const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 109.0);
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 const STEP_PAUSE: Duration = Duration::from_millis(350);
@@ -49,6 +51,8 @@ pub enum Scenario {
     BrowseMenu,
     ExplorerMenu,
     TreeColumns,
+    IconTooltip,
+    KeyTooltip,
 }
 
 impl Scenario {
@@ -70,6 +74,8 @@ impl Scenario {
         "browse-menu",
         "explorer-menu",
         "tree-columns",
+        "icon-tooltip",
+        "key-tooltip",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -91,6 +97,8 @@ impl Scenario {
             "browse-menu" => Self::BrowseMenu,
             "explorer-menu" => Self::ExplorerMenu,
             "tree-columns" => Self::TreeColumns,
+            "icon-tooltip" => Self::IconTooltip,
+            "key-tooltip" => Self::KeyTooltip,
             _ => return None,
         };
         Some(scenario)
@@ -164,18 +172,29 @@ impl Scenario {
             Self::RunTooltip => vec![Connect, Sql("select 1"), Hover(RUN_BUTTON)],
             Self::BrowseMenu => vec![Connect, ExpandPublic, OpenUsers, Click(BROWSE_OVERFLOW)],
             Self::ExplorerMenu => vec![Connect, ExpandPublic, Click(EXPLORER_OVERFLOW)],
-            // @NOTE: one key per step, so each level has loaded before the next key.
-            Self::TreeColumns => vec![
-                Connect,
-                ExpandPublic,
-                Key("right"),
-                Key("down"),
-                Key("right"),
-                Key("down"),
-                Key("right"),
-            ],
+            Self::TreeColumns => tree_columns(),
+            Self::IconTooltip => {
+                let mut steps = tree_columns();
+                steps.push(Hover(FIRST_COLUMN_ICON));
+                steps
+            }
+            Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
         }
     }
+}
+
+// @NOTE: one key per step, so each level has loaded before the next key.
+fn tree_columns() -> Vec<Step> {
+    use Step::*;
+    vec![
+        Connect,
+        ExpandPublic,
+        Key("right"),
+        Key("down"),
+        Key("right"),
+        Key("down"),
+        Key("right"),
+    ]
 }
 
 enum Step {

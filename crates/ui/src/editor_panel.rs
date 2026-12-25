@@ -18,8 +18,9 @@ use gpui_kit_assets::IconName;
 use crate::{
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::{self, CommandSink},
+    icons::with_hint,
     registry::ActionId,
-    state::{TabStatus, UiState, kind_label},
+    state::{TabStatus, UiState, kind_label, state_label},
     toolbar,
 };
 
@@ -47,7 +48,11 @@ impl ConnectionRow {
         h_flex()
             .gap_2()
             .items_center()
-            .child(div().size(px(8.0)).rounded_full().bg(dot))
+            .child(with_hint(
+                ("connection-dot", self.id.0),
+                state_label(self.state),
+                div().size(px(8.0)).rounded_full().bg(dot),
+            ))
             .child(SharedString::from(self.name.clone()))
             .child(
                 div()
@@ -384,6 +389,7 @@ impl Panel for EditorPanel {
                     .icon(IconName::Close)
                     .xsmall()
                     .ghost()
+                    .tooltip("Close tab")
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.stop_propagation();
                         cx.emit(EditorPanelEvent::CloseRequested);
