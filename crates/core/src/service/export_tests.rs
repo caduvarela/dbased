@@ -12,8 +12,8 @@ use dbased_commands::{
 };
 use tempfile::TempDir;
 
-use super::tests::{Harness, failed_kind};
-use super::tests_session::SessionLog;
+use super::scripted_session::SessionLog;
+use super::test_support::{Harness, failed_kind};
 
 struct Fixture {
     harness: Harness,

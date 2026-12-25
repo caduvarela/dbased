@@ -17,15 +17,17 @@ mod execution_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
+mod file_tests;
+#[cfg(test)]
+mod invalidation_tests;
+#[cfg(test)]
+mod metadata_tests;
+#[cfg(test)]
+mod scripted_session;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tests_file;
-#[cfg(test)]
-mod tests_invalidation;
-#[cfg(test)]
-mod tests_metadata;
-#[cfg(test)]
-mod tests_session;
 
 use std::sync::Arc;
 

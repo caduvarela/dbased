@@ -13,8 +13,8 @@ use dbased_commands::{
 use secrecy::SecretString;
 
 use super::InMemorySecretStore;
-use super::tests::{Harness, ScriptedConnector, failed_kind, settings, terminal_request};
-use super::tests_session::SessionLog;
+use super::scripted_session::SessionLog;
+use super::test_support::{Harness, ScriptedConnector, failed_kind, settings, terminal_request};
 
 pub(super) const TAB: TabId = TabId(1);
 
@@ -163,7 +163,7 @@ fn shape(events: &[Event]) -> Vec<String> {
             Event::RequestCompleted { .. } => Some("completed".to_owned()),
             Event::ResultProgress { .. } | Event::RowsWindow { .. } => None,
             // @NOTE: the scripted session's commands are unknown SQL, so they count as changes;
-            // `tests_invalidation` covers the event itself.
+            // `invalidation_tests` covers the event itself.
             Event::MetadataInvalidated { .. } => None,
             other => Some(format!("{other:?}")),
         })

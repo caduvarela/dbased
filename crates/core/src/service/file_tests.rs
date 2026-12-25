@@ -13,7 +13,7 @@ use dbased_commands::{
 };
 use secrecy::SecretString;
 
-use super::tests::{Harness, ScriptedConnector, settings};
+use super::test_support::{Harness, ScriptedConnector, settings};
 use super::{ConnectionStore, InMemorySecretStore, SecretStore, StoredConnection};
 use crate::CoreError;
 

@@ -11,7 +11,7 @@ use dbased_commands::{
 use secrecy::SecretString;
 
 use super::SecretStore;
-use super::tests::{Harness, ScriptedConnector, failed_kind, terminal_request};
+use super::test_support::{Harness, ScriptedConnector, failed_kind, terminal_request};
 
 const CONNECT_DELAY: Duration = Duration::from_millis(200);
 

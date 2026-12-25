@@ -233,15 +233,11 @@ async fn apply_and_reload(
 }
 
 impl Dispatcher {
-    fn open_driver_of(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
-        let entry = self
-            .connections
+    fn driver_of(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
+        self.connections
             .get(&connection)
-            .ok_or(CoreError::UnknownConnection)?;
-        entry
-            .driver
-            .clone()
-            .ok_or_else(|| CoreError::Connection("the connection is not open".to_owned()))
+            .ok_or(CoreError::UnknownConnection)?
+            .open_driver()
     }
 
     pub(super) async fn open_browse(
@@ -251,7 +247,7 @@ impl Dispatcher {
         connection: ConnectionId,
         table: TableName,
     ) {
-        let driver = match self.open_driver_of(connection) {
+        let driver = match self.driver_of(connection) {
             Ok(driver) => driver,
             Err(error) => {
                 self.fail(request, &error).await;
@@ -301,7 +297,7 @@ impl Dispatcher {
             return;
         }
         let connection = entry.connection;
-        let driver = match self.open_driver_of(connection) {
+        let driver = match self.driver_of(connection) {
             Ok(driver) => driver,
             Err(error) => {
                 self.fail(request, &error).await;
@@ -429,7 +425,7 @@ impl Dispatcher {
             self.fail(request, &CoreError::BrowseBusy).await;
             return;
         }
-        let driver = match self.open_driver_of(entry.connection) {
+        let driver = match self.driver_of(entry.connection) {
             Ok(driver) => driver,
             Err(error) => {
                 self.fail(request, &error).await;
