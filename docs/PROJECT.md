@@ -1488,8 +1488,6 @@ pub trait Driver: Send + Sync {
     async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError>;
 
     // Dialect helpers, kept tiny and pure.
-    fn quote_identifier(&self, ident: &str) -> String;
-    fn paginate(&self, base_sql: &str, page: PageRequest) -> String;
     fn rewrite_parameters(&self, tokens: &[Token]) -> RewrittenSql;
 }
 
@@ -3940,8 +3938,8 @@ yet. 4.2 will use the same `sqlparser` dialect when it lands.
 
 The explorer keeps the uniform connection → schema → table shape, with the
 single `main` node expanded automatically. Indexes and triggers are not in
-the MVP explorer. `quote_identifier` doubles `"` as on Postgres, and
-`paginate` uses `LIMIT` / `OFFSET`. For table browse and editing (2.4, 2.6,
+the MVP explorer. Identifiers are quoted with `"`, doubled when embedded, as on
+Postgres. For table browse and editing (2.4, 2.6,
 not built yet for any driver), rowid tables raise OPEN-13.
 
 ### 12.11 CSV export

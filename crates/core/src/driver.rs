@@ -52,12 +52,6 @@ pub struct Column {
     pub nullable: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PageRequest {
-    pub limit: u64,
-    pub offset: u64,
-}
-
 /// The two result caps of docs/PROJECT.md 2.3; whichever is reached first wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionLimits {
@@ -217,10 +211,6 @@ pub trait Driver: Send + Sync {
 
     /// Closes the pool. Callers close every session first: cancels use the pool (2.2).
     async fn close(&self);
-
-    fn quote_identifier(&self, identifier: &str) -> String;
-    fn paginate(&self, base_sql: &str, page: PageRequest) -> String;
-    // @TODO: `rewrite_parameters` (2.1) arrives with the tokenizer and parameters (2.7, 9.3).
 }
 
 /// Free constructor kept off `Driver` so `dyn Driver` stays usable.
