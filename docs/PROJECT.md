@@ -4216,6 +4216,13 @@ all-columns opt-in) when not.
 
 Rules:
 
+- **MySQL `TIMESTAMP` identifies a row only in a fixed time zone.** It is an
+  instant shown as local time, so two rows an hour apart read the same when
+  the clock goes back, and an edit would hit the wrong one. Unless the
+  session time zone is a fixed offset or UTC, keys with a `TIMESTAMP` column
+  are not identities, and a table with a `TIMESTAMP` column and no other
+  identity is read-only. Named zones are not trusted even if they have no
+  daylight saving today. *(2026-12.)*
 - **Nullable unique indexes are not identities**: several rows may hold
   `NULL` there, so a match could not be exact.
 - **SQLite `rowid`** is selected as a hidden column (whichever of `rowid`,
@@ -4495,7 +4502,7 @@ pub enum RowIdentity {
     RowId,                                      // SQLite, 13.2
     None,                                       // tier 2; AllColumns may be chosen
 }
-pub enum BrowseReadOnly { View, VirtualTable, ForeignTable, ReadOnlyConnection }
+pub enum BrowseReadOnly { View, VirtualTable, ForeignTable, ReadOnlyConnection, InexactKey }
 pub enum ColumnReadOnly { Generated, IdentityAlways, Binary, Unsupported }
 
 pub struct LoadedRows { pub count: u64, pub end: BrowseEnd }

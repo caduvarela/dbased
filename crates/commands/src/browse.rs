@@ -54,6 +54,9 @@ pub enum BrowseReadOnly {
     VirtualTable,
     ForeignTable,
     ReadOnlyConnection,
+    /// The server can show two different key values as the same text, so no row can be
+    /// matched exactly.
+    InexactKey,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

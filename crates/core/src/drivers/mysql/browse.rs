@@ -53,14 +53,25 @@ pub(super) async fn describe_table(
     .await
     .map_err(map_sqlx_error)?;
     let columns: Vec<ShapeColumn> = records.into_iter().map(shape_column).collect();
+    let timestamps_repeat = kind == TableKind::Table
+        && columns.iter().any(is_timestamp)
+        && !timestamps_are_exact(pool).await?;
     let identity = match kind {
         TableKind::Table => {
-            let (primary, unique) = identity_candidates(pool, table, &columns).await?;
+            let (mut primary, mut unique) = identity_candidates(pool, table, &columns).await?;
+            if timestamps_repeat {
+                primary = primary.filter(|key| !has_timestamp(key, &columns));
+                unique.retain(|(_, key)| !has_timestamp(key, &columns));
+            }
             choose_identity(primary, unique, &columns)
         }
         _ => ShapeIdentity::None,
     };
     let read_only = match kind {
+        // @NOTE: matching every column would compare the same ambiguous text.
+        TableKind::Table if timestamps_repeat && identity == ShapeIdentity::None => {
+            Some(BrowseReadOnly::InexactKey)
+        }
         TableKind::Table => None,
         _ => Some(BrowseReadOnly::View),
     };
@@ -71,6 +82,40 @@ pub(super) async fn describe_table(
         identity,
         read_only,
     })
+}
+
+fn is_timestamp(column: &ShapeColumn) -> bool {
+    column.decode_type == "TIMESTAMP"
+}
+
+fn has_timestamp(key: &[u32], columns: &[ShapeColumn]) -> bool {
+    key.iter()
+        .any(|position| columns.get(*position as usize).is_some_and(is_timestamp))
+}
+
+/// A `TIMESTAMP` is an instant shown in the session's time zone, so it identifies a row only
+/// where no wall clock time happens twice. Pool sessions run in the server's global zone.
+async fn timestamps_are_exact(pool: &MySqlPool) -> Result<bool, CoreError> {
+    let (zone, system_zone) = sqlx::query_as::<_, (String, String)>(
+        "SELECT CAST(@@session.time_zone AS CHAR), CAST(@@system_time_zone AS CHAR)",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(zone_is_fixed(&zone, &system_zone))
+}
+
+/// Whether a zone is an offset from UTC that never changes. A named zone is not trusted.
+fn zone_is_fixed(zone: &str, system_zone: &str) -> bool {
+    let zone = if zone.eq_ignore_ascii_case("SYSTEM") {
+        system_zone
+    } else {
+        zone
+    };
+    let is_utc = ["UTC", "GMT", "Etc/UTC"]
+        .iter()
+        .any(|name| zone.eq_ignore_ascii_case(name));
+    is_utc || zone.starts_with(['+', '-'])
 }
 
 fn missing_table(table: &TableRef) -> CoreError {
@@ -341,4 +386,19 @@ fn with_hint(mut info: DatabaseErrorInfo) -> DatabaseErrorInfo {
 // @NOTE: the connection is closed right after, which rolls back whatever is left open.
 async fn rollback(connection: &mut MySqlConnection) {
     sqlx::raw_sql("ROLLBACK").execute(connection).await.ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_zones_without_clock_changes_are_fixed() {
+        assert!(zone_is_fixed("+00:00", "CET"));
+        assert!(zone_is_fixed("-03:00", "CET"));
+        assert!(zone_is_fixed("SYSTEM", "UTC"));
+        assert!(zone_is_fixed("UTC", "CET"));
+        assert!(!zone_is_fixed("SYSTEM", "CET"));
+        assert!(!zone_is_fixed("America/New_York", "UTC"));
+    }
 }
