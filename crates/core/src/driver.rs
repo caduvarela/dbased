@@ -18,7 +18,7 @@ pub struct Schema {
     pub name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TableRef {
     pub schema: String,
     pub name: String,
@@ -186,6 +186,22 @@ pub trait Driver: Send + Sync {
     async fn list_columns(&self, table: &TableRef) -> Result<Vec<Column>, CoreError>;
     async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError>;
     async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError>;
+
+    /// The columns of the tables and views that exist among `tables`, which are spelled as
+    /// asked for (docs/PROJECT.md 15.3). Runs on the pool. Callers pass each table once.
+    async fn columns_of(
+        &self,
+        tables: &[TableRef],
+    ) -> Result<Vec<(TableRef, Vec<Column>)>, CoreError> {
+        let mut found = Vec::new();
+        for table in tables {
+            let columns = self.list_columns(table).await?;
+            if !columns.is_empty() {
+                found.push((table.clone(), columns));
+            }
+        }
+        Ok(found)
+    }
 
     /// The names of at most `limit` tables, views and routines, outside the system schemas,
     /// and every such schema (docs/PROJECT.md 14.6). Runs on the pool, one query at a time.

@@ -1,6 +1,8 @@
 //! The columns of the fake, from the same catalog and overlay as `LoadChildren`
 //! (docs/PROJECT.md 15.6).
 
+use std::collections::HashSet;
+
 use super::{FakeCore, failed, unknown_connection};
 use crate::{
     ColumnInfo, ConnectionId, ConnectionState, DatabaseKind, ErrorKind, Event, MetadataItem,
@@ -34,8 +36,10 @@ impl FakeCore {
             return vec![failed(request, ErrorKind::Database, message)];
         }
         let kind = known.settings.kind();
+        let mut seen = HashSet::new();
         let tables = tables
             .into_iter()
+            .filter(|table| seen.insert((table.schema.clone(), table.name.clone())))
             .filter_map(|table| self.columns_of(connection, kind, table))
             .collect();
         vec![Event::ColumnsLoaded {

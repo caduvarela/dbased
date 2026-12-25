@@ -1,6 +1,7 @@
 use dbased_commands::{ObjectKind, ObjectName, ObjectNames};
 use sqlx::postgres::PgPool;
 
+use super::super::column_rows::{ColumnRow, group_by_table};
 use super::super::object_names::{NameCollector, NameRow};
 use super::errors::map_sqlx_error;
 use crate::{Column, CoreError, Routine, RoutineKind, Schema, TableRef, ViewRef};
@@ -78,6 +79,47 @@ pub(super) async fn list_columns(
             nullable,
         })
         .collect())
+}
+
+pub(super) async fn columns_of(
+    pool: &PgPool,
+    tables: &[TableRef],
+) -> Result<Vec<(TableRef, Vec<Column>)>, CoreError> {
+    let schemas: Vec<&str> = tables.iter().map(|table| table.schema.as_str()).collect();
+    let names: Vec<&str> = tables.iter().map(|table| table.name.as_str()).collect();
+    let rows = sqlx::query_as::<_, (String, String, String, String, bool)>(
+        "SELECT wanted.schema_name, wanted.table_name, a.attname, \
+             format_type(a.atttypid, a.atttypmod), NOT a.attnotnull \
+         FROM unnest($1::text[], $2::text[]) AS wanted(schema_name, table_name) \
+         JOIN pg_namespace n ON n.nspname = wanted.schema_name \
+         JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = wanted.table_name \
+         JOIN pg_attribute a ON a.attrelid = c.oid \
+         WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 AND NOT a.attisdropped \
+         ORDER BY c.oid, a.attnum",
+    )
+    .bind(schemas)
+    .bind(names)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    let rows: Vec<ColumnRow> = rows
+        .into_iter()
+        .map(|(schema, table, name, data_type, nullable)| {
+            let column = Column {
+                name,
+                data_type,
+                nullable,
+            };
+            (
+                TableRef {
+                    schema,
+                    name: table,
+                },
+                column,
+            )
+        })
+        .collect();
+    Ok(group_by_table(rows))
 }
 
 pub(super) async fn list_routines(pool: &PgPool, schema: &str) -> Result<Vec<Routine>, CoreError> {

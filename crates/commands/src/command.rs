@@ -109,7 +109,7 @@ pub enum Command {
         connection: ConnectionId,
     },
     /// The columns of the named tables and views of a connected connection. A table that does
-    /// not exist, or is not visible, is left out of the answer. The terminal event is
+    /// not exist, or is not visible, is left out, and one named twice is answered once. The terminal event is
     /// `ColumnsLoaded` or `RequestFailed`.
     LoadColumns {
         request: RequestId,

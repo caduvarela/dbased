@@ -1,16 +1,18 @@
 //! Metadata browsing in the dispatcher: the children of a tree node, loaded from the driver
 //! (docs/PROJECT.md 3.2).
 
+use std::collections::HashSet;
+use std::future::Future;
 use std::sync::Arc;
 
 use dbased_commands::{
-    ConnectionId, ConnectionState, ErrorInfo, Event, MetadataItem, MetadataItemKind, MetadataNode,
-    OBJECT_NAME_LIMIT, RequestId,
+    ColumnInfo, ConnectionId, ConnectionState, ErrorInfo, Event, MetadataItem, MetadataItemKind,
+    MetadataNode, OBJECT_NAME_LIMIT, RequestId, TableColumns, TableName,
 };
 
 use super::{Completion, Dispatcher, TaskRole};
 use crate::service::error_info::error_info;
-use crate::{CoreError, Driver, Routine, RoutineKind, TableRef};
+use crate::{Column, CoreError, Driver, Routine, RoutineKind, TableRef};
 
 pub(super) struct PendingChildren {
     request: RequestId,
@@ -50,54 +52,86 @@ impl Dispatcher {
         driver: Arc<dyn Driver>,
     ) {
         let PendingChildren { request, node } = pending;
-        let events = self.events.clone();
-        let task = async move {
-            let event = match children_of(driver.as_ref(), &node).await {
-                Ok(items) => Event::ChildrenLoaded {
-                    request,
-                    connection,
-                    node,
-                    items,
-                },
-                Err(error) => Event::RequestFailed {
-                    request,
-                    error: error_info(&error),
-                },
-            };
-            // @NOTE: sent even after a disconnect; the UI drops it by request id (3.2.4).
-            events.send(event).await.ok();
-            Completion::Done
+        let answer = async move {
+            let items = children_of(driver.as_ref(), &node).await?;
+            Ok(Event::ChildrenLoaded {
+                request,
+                connection,
+                node,
+                items,
+            })
         };
-        self.spawn_task(TaskRole::Request(request), task);
+        self.spawn_answer(request, answer);
     }
 
     /// Unlike `load_children`, never waits for a connect: the UI asks only about connected
     /// connections (docs/PROJECT.md 14.6).
     pub(super) async fn load_object_names(&mut self, request: RequestId, connection: ConnectionId) {
-        let Some(entry) = self.connections.get(&connection) else {
-            self.fail(request, &CoreError::UnknownConnection).await;
-            return;
-        };
-        let driver = match entry.open_driver() {
+        let driver = match self.connected_driver(connection) {
             Ok(driver) => driver,
             Err(error) => {
                 self.fail(request, &error).await;
                 return;
             }
         };
+        let answer = async move {
+            let names = driver.object_names(OBJECT_NAME_LIMIT).await?;
+            Ok(Event::ObjectNamesLoaded {
+                request,
+                connection,
+                names,
+            })
+        };
+        self.spawn_answer(request, answer);
+    }
+
+    /// Never waits for a connect, like `load_object_names`.
+    pub(super) async fn load_columns(
+        &mut self,
+        request: RequestId,
+        connection: ConnectionId,
+        tables: Vec<TableName>,
+    ) {
+        let driver = match self.connected_driver(connection) {
+            Ok(driver) => driver,
+            Err(error) => {
+                self.fail(request, &error).await;
+                return;
+            }
+        };
+        let wanted = each_once(tables);
+        let answer = async move {
+            let found = driver.columns_of(&wanted).await?;
+            Ok(Event::ColumnsLoaded {
+                request,
+                connection,
+                tables: found.into_iter().map(table_columns).collect(),
+            })
+        };
+        self.spawn_answer(request, answer);
+    }
+
+    fn connected_driver(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
+        let entry = self
+            .connections
+            .get(&connection)
+            .ok_or(CoreError::UnknownConnection)?;
+        entry.open_driver()
+    }
+
+    /// Runs a request on its own task and sends its terminal event.
+    fn spawn_answer(
+        &mut self,
+        request: RequestId,
+        answer: impl Future<Output = Result<Event, CoreError>> + Send + 'static,
+    ) {
         let events = self.events.clone();
         let task = async move {
-            let event = match driver.object_names(OBJECT_NAME_LIMIT).await {
-                Ok(names) => Event::ObjectNamesLoaded {
-                    request,
-                    connection,
-                    names,
-                },
-                Err(error) => Event::RequestFailed {
-                    request,
-                    error: error_info(&error),
-                },
-            };
+            let event = answer.await.unwrap_or_else(|error| Event::RequestFailed {
+                request,
+                error: error_info(&error),
+            });
+            // @NOTE: sent even after a disconnect; the UI drops it by request id (3.2.4).
             events.send(event).await.ok();
             Completion::Done
         };
@@ -108,6 +142,37 @@ impl Dispatcher {
         for pending in waiting {
             self.fail_with(pending.request, error.clone()).await;
         }
+    }
+}
+
+/// Each asked table once, in the order first asked.
+fn each_once(tables: Vec<TableName>) -> Vec<TableRef> {
+    let mut seen = HashSet::new();
+    tables
+        .into_iter()
+        .map(|table| TableRef {
+            schema: table.schema,
+            name: table.name,
+        })
+        .filter(|table| seen.insert(table.clone()))
+        .collect()
+}
+
+fn table_columns((table, columns): (TableRef, Vec<Column>)) -> TableColumns {
+    let columns = columns
+        .into_iter()
+        .map(|column| ColumnInfo {
+            name: column.name,
+            type_name: column.data_type,
+            nullable: column.nullable,
+        })
+        .collect();
+    TableColumns {
+        table: TableName {
+            schema: table.schema,
+            name: table.name,
+        },
+        columns,
     }
 }
 

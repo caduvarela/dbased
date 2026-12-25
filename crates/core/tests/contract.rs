@@ -16,7 +16,7 @@ use dbased_commands::fake::contract::{check_execution_order, check_one_terminal,
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionSettings, Endpoint, Event, ExecuteTarget,
     FileEndpoint, MetadataNode, ObjectNames, PasswordSource, PasswordUpdate, RequestId,
-    ServerEndpoint, ServerKind, TabId, TlsMode, Value, bridge,
+    ServerEndpoint, ServerKind, TabId, TableName, TlsMode, Value, bridge,
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, CoreError, DatabaseErrorInfo, Driver, DriverConnector,
@@ -43,6 +43,7 @@ enum Step {
     Begin,
     Commit,
     Rollback,
+    CreateTable,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -60,6 +61,7 @@ fn render(steps: &[Step], flavor: Flavor) -> String {
         .map(|step| match (step, flavor) {
             (Step::Begin, _) => "begin".to_owned(),
             (Step::Commit, _) => "commit".to_owned(),
+            (Step::CreateTable, _) => "create table contract_table (id integer)".to_owned(),
             (Step::Rollback, _) => "rollback".to_owned(),
             (Step::Select(rows), Flavor::Fake | Flavor::Scripted) => format!("select {rows}"),
             (Step::Fail, Flavor::Fake | Flavor::Scripted) => "fail".to_owned(),
@@ -91,6 +93,8 @@ fn render(steps: &[Step], flavor: Flavor) -> String {
 
 // @NOTE: the scripted driver picks its behavior from the statement text, like the fake's cues.
 
+const CONTRACT_TABLE: &str = "contract_table";
+
 struct ScriptedConnector;
 
 #[async_trait]
@@ -120,8 +124,15 @@ impl Driver for ScriptedDriver {
     async fn list_tables(&self, _schema: &str) -> Result<Vec<TableRef>, CoreError> {
         Ok(Vec::new())
     }
-    async fn list_columns(&self, _table: &TableRef) -> Result<Vec<Column>, CoreError> {
-        Ok(Vec::new())
+    async fn list_columns(&self, table: &TableRef) -> Result<Vec<Column>, CoreError> {
+        if table.name != CONTRACT_TABLE {
+            return Ok(Vec::new());
+        }
+        Ok(vec![Column {
+            name: "id".into(),
+            data_type: "integer".into(),
+            nullable: true,
+        }])
     }
     async fn list_views(&self, _schema: &str) -> Result<Vec<ViewRef>, CoreError> {
         Ok(Vec::new())
@@ -215,7 +226,7 @@ impl Session for ScriptedSession {
                 });
                 failed
             }
-            "begin" | "commit" | "rollback" => {
+            "begin" | "commit" | "rollback" | "create" => {
                 self.in_transaction = text.starts_with("begin");
                 sink.send(RowSinkMessage::Columns(Vec::new()))
                     .await
@@ -360,6 +371,36 @@ impl Harness {
         events
     }
 
+    async fn load_columns(&mut self, connection: ConnectionId, names: &[&str]) -> Vec<Event> {
+        let schema = match self.flavor {
+            Flavor::Sqlite => "main",
+            _ => "public",
+        };
+        // @NOTE: the fake's SQLite connection calls its schema `main` too.
+        let schema = if connection == FAKE_SQLITE {
+            "main"
+        } else {
+            schema
+        };
+        let tables = names
+            .iter()
+            .map(|name| TableName {
+                schema: schema.to_owned(),
+                name: (*name).to_owned(),
+            })
+            .collect();
+        let request = self.request_id();
+        self.send(Command::LoadColumns {
+            request,
+            connection,
+            tables,
+        })
+        .await;
+        let events = self.until_terminal(request).await;
+        check_one_terminal(&events, request).unwrap();
+        events
+    }
+
     async fn open_tab(&self) {
         self.send(Command::OpenTab {
             tab: TAB,
@@ -448,9 +489,10 @@ enum Scenario {
     ExpandDisconnected,
     Transaction,
     ObjectNames,
+    Columns,
 }
 
-const SCENARIOS: [Scenario; 9] = [
+const SCENARIOS: [Scenario; 10] = [
     Scenario::SelectRows,
     Scenario::SelectNothing,
     Scenario::Fail,
@@ -461,6 +503,8 @@ const SCENARIOS: [Scenario; 9] = [
     Scenario::Transaction,
     // @NOTE: after `Transaction`, which leaves the connection closed.
     Scenario::ObjectNames,
+    // @NOTE: needs the connection `ObjectNames` leaves open.
+    Scenario::Columns,
 ];
 
 async fn play(rig: &mut Harness, scenario: Scenario) -> Vec<String> {
@@ -548,6 +592,16 @@ async fn play(rig: &mut Harness, scenario: Scenario) -> Vec<String> {
             rig.until_terminal(request).await;
             all.push("--".to_owned());
             all.extend(shapes(&rig.load_names(connection).await));
+            all
+        }
+        Scenario::Columns => {
+            let connection = rig.connection;
+            let mut all = shapes(&rig.run(&[Step::CreateTable]).await);
+            all.push("--".to_owned());
+            let asked = [CONTRACT_TABLE, "no_such_table", CONTRACT_TABLE];
+            all.extend(shapes(&rig.load_columns(connection, &asked).await));
+            all.extend(shapes(&rig.load_columns(connection, &[]).await));
+            all.extend(shapes(&rig.load_columns(ConnectionId(99), &asked).await));
             all
         }
     }

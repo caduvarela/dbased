@@ -5576,12 +5576,18 @@ ORDER BY c.oid, a.attnum;
 -- MySQL 8.0+; the parameter is a JSON array of [schema, table] pairs
 SELECT CAST(c.TABLE_SCHEMA AS CHAR), CAST(c.TABLE_NAME AS CHAR), CAST(c.COLUMN_NAME AS CHAR),
        CAST(c.COLUMN_TYPE AS CHAR), c.IS_NULLABLE = 'YES'
-FROM JSON_TABLE(?, '$[*]' COLUMNS (s VARCHAR(64) PATH '$[0]', t VARCHAR(64) PATH '$[1]')) wanted
+FROM JSON_TABLE(?, '$[*]' COLUMNS (s VARCHAR(64) CHARACTER SET utf8mb3 PATH '$[0]',
+                                  t VARCHAR(64) CHARACTER SET utf8mb3 PATH '$[1]')) wanted
 JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = wanted.s AND c.TABLE_NAME = wanted.t
 ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION;
 ```
 
-SQLite runs the driver's existing `list_columns` once per table (50 took 3 ms, in process).
+SQLite runs the driver's existing `list_columns` once per table (50 took 3 ms, in process); a
+table it cannot read, such as a view over a dropped table, is left out like a missing one.
+
+The Core asks each table once. The MySQL query answers with the asked spelling, and its `wanted`
+columns take the catalog's character set: with the default `utf8mb4` the comparison ignored case,
+and `Users` was answered with the columns of `users`.
 
 ### 15.4 Candidates and ranking
 
