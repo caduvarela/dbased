@@ -418,12 +418,7 @@ impl BrowsePanel {
         if !editable {
             return bar.child(div().flex_1()).child(overflow);
         }
-        let summary = (pending > 0).then(|| {
-            format!(
-                "{pending} pending: {} updated, {} inserted, {} deleted",
-                counts.updated, counts.inserted, counts.deleted
-            )
-        });
+        let summary = (pending > 0).then(|| counts.summary());
         bar.child(toolbar::divider(cx))
             .child(
                 toolbar::icon_button("browse-add-row", IconName::ListPlus, ActionId::AddRow)
