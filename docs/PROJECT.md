@@ -2417,10 +2417,10 @@ is stored in `<config dir>/dbased/theme` until the Core contract carries
 settings, when it moves into the TOML config (5.2).
 
 There is no window-wide toolbar. Each toolbar belongs to what it acts on: the
-editor tab (run, run all, cancel, connection selector, session status, new
-tab), the browse tab (reload, add and delete row, preview, apply), the result
+editor tab (run, run all, cancel, connection selector, session status when it
+needs attention, new tab), the browse tab (reload, add and delete row, preview, apply), the result
 tab (autosize, export) and the explorer (new connection, connect or
-disconnect, new tab, refresh). Universal actions are icon buttons whose
+disconnect, refresh). Universal actions are icon buttons whose
 tooltip names the action and its shortcut; rarer ones sit in an overflow menu
 of the same toolbar. A tab cannot change connection while it runs or after a
 failed transaction.
