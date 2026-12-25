@@ -57,4 +57,4 @@ scripts/ui-shots.sh connected browse-editing
 THEMES=dark SKIP_BUILD=1 scripts/ui-shots.sh palette
 ```
 
-Scenarios: `empty`, `connected`, `editor-result`, `browse`, `browse-editing`, `dialog-connection`, `palette`, `error-underline`, `export-dialog`. Run one by hand (needs a display) with `cargo run -p dbased-app --features fake-core -- --scenario browse --theme light`; it prints `DBASED_SHOT_READY` on stderr when the state is on screen. The scenario code exists only with the `fake-core` feature.
+Scenarios: `empty`, `connected`, `editor-result`, `browse`, `browse-editing`, `dialog-connection`, `palette`, `error-underline`, `export-dialog`, `connected-idle`, `connection-picker`, `run-tooltip`, `browse-menu`. Run one by hand (needs a display) with `cargo run -p dbased-app --features fake-core -- --scenario browse --theme light`; it prints `DBASED_SHOT_READY` on stderr when the state is on screen. The scenario code exists only with the `fake-core` feature.
