@@ -164,6 +164,7 @@ fn shape_column(record: ColumnRecord) -> ShapeColumn {
         read_only,
         decode_type: decode_type(&data_type, &column_type),
         assign_type: cast_target(&data_type, &column_type),
+        collation: None,
     }
 }
 

@@ -88,6 +88,11 @@ pub trait EditDialect: Send + Sync {
     /// An assigned value: `SET c = <this>` and `VALUES (<this>)`.
     fn assigned(&self, out: &mut Template, column: &ShapeColumn, text: &str);
 
+    /// A key column as `ORDER BY` and the keyset condition name it; `qualified` is its quoted
+    /// `table.column` name.
+    fn order_term(&self, qualified: String, _column: &ShapeColumn) -> String {
+        qualified
+    }
     /// The right-hand side of a key comparison and of a keyset cursor.
     fn key_operand(&self, out: &mut Template, column: &ShapeColumn, value: &Value);
 

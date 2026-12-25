@@ -95,6 +95,12 @@ impl EditDialect for MysqlDialect {
     fn key_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
         out.sql(&self.quote_identifier(&column.name)).sql(" = ");
         operand(out, column, value);
+        // @NOTE: a string key compares under its column's collation, which may call different
+        // texts equal; the exact term tells them apart.
+        if column.assign_type.is_none() && !is_binary(column) {
+            out.sql(" AND ");
+            self.value_match(out, column, value);
+        }
     }
 
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {

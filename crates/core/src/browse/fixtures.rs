@@ -14,6 +14,7 @@ pub(crate) fn column(name: &str, decode_type: &str, assign_type: Option<&str>) -
         read_only: None,
         decode_type: decode_type.to_owned(),
         assign_type: assign_type.map(str::to_owned),
+        collation: None,
     }
 }
 

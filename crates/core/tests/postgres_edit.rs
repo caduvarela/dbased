@@ -341,11 +341,11 @@ async fn the_preview_is_valid_sql_in_execution_order() {
         "BEGIN;\n\
          \n\
          -- expects 1 row\n\
-         DELETE FROM \"public\".\"items\" WHERE \"id\" = CAST('2' AS integer);\n\
+         DELETE FROM \"public\".\"items\" WHERE \"id\" = CAST('2' AS integer) AND CAST(\"id\" AS text) COLLATE \"C\" IS NOT DISTINCT FROM CAST(CAST('2' AS integer) AS text);\n\
          \n\
          -- expects 1 row\n\
-         UPDATE \"public\".\"items\" SET \"name\" = CAST('uno' AS text) WHERE \"id\" = CAST('1' AS integer) \
-         AND CAST(\"name\" AS text) IS NOT DISTINCT FROM CAST(CAST('one' AS text) AS text);\n\
+         UPDATE \"public\".\"items\" SET \"name\" = CAST('uno' AS text) WHERE \"id\" = CAST('1' AS integer) AND CAST(\"id\" AS text) COLLATE \"C\" IS NOT DISTINCT FROM CAST(CAST('1' AS integer) AS text) \
+         AND CAST(\"name\" AS text) COLLATE \"C\" IS NOT DISTINCT FROM CAST(CAST('one' AS text) AS text);\n\
          \n\
          -- expects 1 row\n\
          INSERT INTO \"public\".\"items\" (\"id\", \"name\") VALUES (CAST('9' AS integer), CAST('o''neil\\x' AS text));\n\
@@ -868,6 +868,58 @@ async fn a_value_too_long_for_a_domain_is_refused_not_cut() {
     assert_eq!(
         scalar(&database, "SELECT concat_ws('|', a, b, c, e) FROM d").await,
         "x|fits|x  |011"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn matches_ignore_a_nondeterministic_collation() {
+    let database = TestDatabase::create().await;
+    exec(
+        &database,
+        &[
+            "CREATE COLLATION ci (provider = icu, locale = 'und-u-ks-level2', \
+             deterministic = false)",
+            "CREATE TABLE names (id int PRIMARY KEY, name text COLLATE ci)",
+            "INSERT INTO names VALUES (1, 'bob')",
+            "CREATE TABLE logins (login text COLLATE ci PRIMARY KEY, v text)",
+            "INSERT INTO logins VALUES ('ann', 'old')",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    rig.open_ok(1, connection, "public", "names").await;
+    rig.open_ok(2, connection, "public", "logins").await;
+    exec(
+        &database,
+        &[
+            "UPDATE names SET name = 'BOB'",
+            "DELETE FROM logins",
+            "INSERT INTO logins VALUES ('ANN', 'someone else')",
+        ],
+    )
+    .await;
+
+    let value = rig
+        .apply_outcome(1, identity(vec![update(0, &[(1, "alice")])]))
+        .await;
+    let key = rig.apply_outcome(2, identity(vec![delete(0)])).await;
+
+    for outcome in [value, key] {
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Conflict { matched: 0 },
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(
+        scalar(&database, "SELECT v FROM logins").await,
+        "someone else"
     );
     rig.close().await;
 }

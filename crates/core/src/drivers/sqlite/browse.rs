@@ -48,12 +48,13 @@ pub(super) async fn describe_table(
     };
     let records = column_records(pool, table).await?;
     let rowid_table = kind == TableKind::Table && without_rowid == 0;
-    let columns = shape_columns(&records, rowid_table, kind == TableKind::Table);
+    let mut columns = shape_columns(&records, rowid_table, kind == TableKind::Table);
     let identity = if kind == TableKind::Table {
         identity_of(pool, table, &records, &columns, rowid_table).await?
     } else {
         ShapeIdentity::None
     };
+    record_key_collations(pool, table, &identity, &mut columns).await?;
     let read_only = match kind {
         TableKind::View => Some(BrowseReadOnly::View),
         TableKind::VirtualTable => Some(BrowseReadOnly::VirtualTable),
@@ -138,6 +139,7 @@ fn shape_columns(records: &[ColumnRecord], rowid_table: bool, is_table: bool) ->
                 read_only: generated.then_some(ColumnReadOnly::Generated),
                 decode_type: record.declared_type.clone(),
                 assign_type: None,
+                collation: None,
             }
         })
         .collect()
@@ -173,6 +175,46 @@ async fn identity_of(
         Some(alias) => ShapeIdentity::RowId { alias },
         None => ShapeIdentity::None,
     })
+}
+
+/// Reads how the index behind the identity collates its columns: it can differ from the
+/// column's own collation, and only the index's one keeps the keys distinct.
+async fn record_key_collations(
+    pool: &SqlitePool,
+    table: &TableRef,
+    identity: &ShapeIdentity,
+    columns: &mut [ShapeColumn],
+) -> Result<(), CoreError> {
+    let index = match identity {
+        ShapeIdentity::UniqueIndex { name, .. } => Some(name.clone()),
+        // @NOTE: an `INTEGER PRIMARY KEY` is the rowid and has no index.
+        ShapeIdentity::PrimaryKey { .. } => sqlx::query_scalar::<_, String>(
+            "SELECT name FROM pragma_index_list(?, ?) WHERE origin = 'pk'",
+        )
+        .bind(&table.name)
+        .bind(&table.schema)
+        .fetch_optional(pool)
+        .await
+        .map_err(map_sqlx_error)?,
+        ShapeIdentity::RowId { .. } | ShapeIdentity::None => None,
+    };
+    let Some(index) = index else {
+        return Ok(());
+    };
+    let parts = sqlx::query_as::<_, (String, String)>(
+        "SELECT name, coll FROM pragma_index_xinfo(?, ?) WHERE key = 1 AND name IS NOT NULL",
+    )
+    .bind(&index)
+    .bind(&table.schema)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    for (name, collation) in parts {
+        if let Some(column) = columns.iter_mut().find(|column| column.name == name) {
+            column.collation = Some(collation);
+        }
+    }
+    Ok(())
 }
 
 fn position_of(columns: &[ShapeColumn], name: &str) -> Option<u32> {

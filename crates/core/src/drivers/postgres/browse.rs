@@ -140,6 +140,7 @@ async fn shape_column(pool: &PgPool, record: ColumnRecord) -> Result<ShapeColumn
         read_only,
         decode_type,
         assign_type: Some(cast_target(assign_type)),
+        collation: None,
     })
 }
 

@@ -92,6 +92,13 @@ impl EditDialect for SqliteDialect {
         }
     }
 
+    fn order_term(&self, qualified: String, column: &ShapeColumn) -> String {
+        match &column.collation {
+            Some(collation) => format!("{qualified} COLLATE {}", self.quote_identifier(collation)),
+            None => qualified,
+        }
+    }
+
     fn key_operand(&self, out: &mut Template, _column: &ShapeColumn, value: &Value) {
         out.bind(bind_of(value));
     }
@@ -99,11 +106,20 @@ impl EditDialect for SqliteDialect {
     fn key_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
         out.sql(&self.quote_identifier(&column.name)).sql(" IS ");
         self.key_operand(out, column, value);
+        // @NOTE: the plain term above can use the index; this one tells apart texts the
+        // column's collation calls equal.
+        if matches!(bind_of(value), Bind::Text(_)) {
+            out.sql(" AND ");
+            self.value_match(out, column, value);
+        }
     }
 
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
         out.sql(&self.quote_identifier(&column.name)).sql(" IS ");
         out.bind(bind_of(value));
+        if matches!(bind_of(value), Bind::Text(_)) {
+            out.sql(" COLLATE BINARY");
+        }
     }
 
     // @NOTE: a constraint declared `ON CONFLICT REPLACE` would delete another row to make room,

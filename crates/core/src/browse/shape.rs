@@ -26,6 +26,9 @@ pub struct ShapeColumn {
     /// What a bound text is converted to: the Postgres type without its modifier, or the MySQL
     /// `CAST` target; `None` when the driver binds the text as is (13.3).
     pub assign_type: Option<String>,
+    /// SQLite key columns: the collation of the index that makes them unique, which is the one
+    /// paging must order and compare by.
+    pub collation: Option<String>,
 }
 
 /// Which row identity a table has (docs/PROJECT.md 13.2). Columns are indexes into the shape.

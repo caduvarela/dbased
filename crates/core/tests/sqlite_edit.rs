@@ -423,7 +423,7 @@ async fn the_preview_is_valid_sql_with_escaped_literals() {
          \n\
          -- expects 1 row\n\
          UPDATE OR ABORT \"main\".\"items\" SET \"name\" = 'uno', \"qty\" = '1.5' WHERE \"id\" IS 1 \
-         AND \"name\" IS 'one' AND \"qty\" IS 10;\n\
+         AND \"name\" IS 'one' COLLATE BINARY AND \"qty\" IS 10;\n\
          \n\
          -- expects 1 row\n\
          INSERT OR ABORT INTO \"main\".\"items\" (\"id\", \"name\") VALUES ('9', 'o''neil\\x\nnext');\n\
@@ -1291,5 +1291,61 @@ async fn an_edit_never_replaces_another_row() {
         scalar(&database, "SELECT group_concat(id || note) FROM users").await,
         "1keep me,2two"
     );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn matches_ignore_the_collation_that_would_call_different_texts_equal() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, \
+             tag TEXT COLLATE RTRIM)",
+            "INSERT INTO people VALUES (1, 'bob', 'x')",
+            "CREATE TABLE codes (code TEXT COLLATE NOCASE NOT NULL, v TEXT)",
+            "CREATE UNIQUE INDEX codes_code ON codes (code COLLATE BINARY)",
+            "INSERT INTO codes VALUES ('abc', 'lower'), ('ABC', 'upper'), ('Abc', 'mixed')",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+
+    rig.open_ok(1, connection, "main", "people").await;
+    setup(&database, &["UPDATE people SET name = 'BOB'"]).await;
+    let name = rig
+        .apply_outcome(1, identity(vec![update(0, &[(1, "alice")])]))
+        .await;
+    setup(&database, &["UPDATE people SET name = 'bob', tag = 'x  '"]).await;
+    let tag = rig
+        .apply_outcome(1, identity(vec![update(0, &[(2, "y")])]))
+        .await;
+    for outcome in [name, tag] {
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Conflict { matched: 0 },
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+    }
+
+    let driver = database.driver().await;
+    let shape = describe(driver.as_ref(), "codes").await;
+    let paged = browse_all(driver.as_ref(), &shape, 1).await;
+    assert_eq!(paged.len(), 3, "{paged:?}");
+    let codes = rig.open_ok(2, connection, "main", "codes").await;
+    let rows = rig.all_rows(codes.info.result, codes.rows).await;
+    let lower = rows
+        .iter()
+        .position(|row| row[0] == Value::Text("abc".into()))
+        .unwrap() as u64;
+    setup(&database, &["DELETE FROM codes WHERE v = 'lower'"]).await;
+    let gone = rig.apply_outcome(2, identity(vec![delete(lower)])).await;
+    assert!(matches!(gone, ApplyOutcome::RolledBack { .. }), "{gone:?}");
+    assert_eq!(scalar(&database, "SELECT count(*) FROM codes").await, "2");
     rig.close().await;
 }

@@ -98,7 +98,10 @@ fn qualified_names(
 ) -> Vec<String> {
     let table = dialect.quote_identifier(&shape.table.name);
     keys.iter()
-        .map(|column| format!("{table}.{}", dialect.quote_identifier(&column.name)))
+        .map(|column| {
+            let qualified = format!("{table}.{}", dialect.quote_identifier(&column.name));
+            dialect.order_term(qualified, column)
+        })
         .collect()
 }
 
@@ -123,6 +126,7 @@ pub(super) fn rowid_column(alias: &str) -> ShapeColumn {
         read_only: None,
         decode_type: "INTEGER".to_owned(),
         assign_type: None,
+        collation: None,
     }
 }
 

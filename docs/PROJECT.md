@@ -4338,6 +4338,14 @@ text keeps its value; a column that holds the text `'7'` becomes the integer
 `7` when its cell is set to `7`, a known limit of binding without the cell's
 stored class. *(Revised 2026-12.)*
 
+**Exact matching under collations.** A key match keeps the plain term, so
+the index is used, and adds the exact one: `COLLATE BINARY` on SQLite,
+`COLLATE "C"` on the text rendering on Postgres (which also covers
+nondeterministic collations) and `utf8mb4_0900_bin` on MySQL string keys.
+Value matches are exact in the same way. SQLite keyset paging orders and
+compares each key column under the collation of the index that makes it
+unique, which can be stricter than the column's own. *(2026-12.)*
+
 **Why.** The text the server renders is the text it parses back, so typing
 over it is lossless without DBased knowing every type, and errors come from
 the server with its own message. Serves Simplicity and No Magic.
