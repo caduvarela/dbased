@@ -1,7 +1,8 @@
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
     ConnectionSummary, ErrorInfo, ExecutionStatus, ExportStatus, LoadedRows, MetadataItem,
-    MetadataNode, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId, Value,
+    MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan,
+    TabId, Value,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -66,6 +67,12 @@ pub enum Event {
         node: MetadataNode,
         items: Vec<MetadataItem>,
     },
+    /// Terminal event of a `LoadObjectNames` that did not fail.
+    ObjectNamesLoaded {
+        request: RequestId,
+        connection: ConnectionId,
+        names: ObjectNames,
+    },
     BrowseOpened {
         request: RequestId,
         browse: BrowseId,
@@ -89,6 +96,11 @@ pub enum Event {
         request: RequestId,
         browse: BrowseId,
         outcome: ApplyOutcome,
+    },
+    /// The browse no longer reflects what its connection points to: its rows stay readable,
+    /// and it takes nothing but a new `OpenBrowse` or a close.
+    BrowseStale {
+        browse: BrowseId,
     },
     /// The Core closed the browse because its connection was deleted.
     BrowseClosed {

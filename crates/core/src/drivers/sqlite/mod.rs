@@ -8,6 +8,7 @@ mod errors;
 mod interrupt;
 mod metadata;
 mod session;
+mod shadow;
 mod sql;
 mod transaction;
 mod values;
@@ -16,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use dbased_commands::ObjectNames;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection as _, SqliteConnection};
 
@@ -121,6 +123,10 @@ impl Driver for SqliteDriver {
     async fn list_routines(&self, _schema: &str) -> Result<Vec<Routine>, CoreError> {
         // @NOTE: SQLite has no stored functions or procedures.
         Ok(Vec::new())
+    }
+
+    async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
+        metadata::object_names(&self.pool, limit).await
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {

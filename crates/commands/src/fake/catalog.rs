@@ -182,6 +182,28 @@ impl Overlay {
         }
     }
 
+    /// Adds the created tables to the catalog's children of `node` and removes the dropped ones.
+    pub fn apply_to(&self, node: &MetadataNode, items: &mut Vec<MetadataItem>) {
+        match node {
+            MetadataNode::Schema { schema } => {
+                items.retain(|item| {
+                    let is_table =
+                        matches!(item.kind, MetadataItemKind::Table | MetadataItemKind::View);
+                    !(is_table && self.is_dropped(schema, &item.name))
+                });
+                for name in self.tables_of(schema) {
+                    if !items.iter().any(|item| item.name == name) {
+                        items.push(item(MetadataItemKind::Table, name));
+                    }
+                }
+            }
+            MetadataNode::Table { schema, name } if self.tables_of(schema).any(|n| n == name) => {
+                *items = vec![column("id", "integer", false)];
+            }
+            _ => {}
+        }
+    }
+
     fn tables_of(&self, schema: &str) -> impl Iterator<Item = &str> {
         self.created
             .iter()
@@ -213,32 +235,4 @@ fn default_schema(kind: DatabaseKind) -> &'static str {
         DatabaseKind::Sqlite => "main",
         DatabaseKind::Postgres | DatabaseKind::MySql => "public",
     }
-}
-
-/// The fixed catalog with the overlay's tables added and dropped ones removed.
-pub fn children_with(
-    kind: DatabaseKind,
-    node: &MetadataNode,
-    overlay: &Overlay,
-) -> Vec<MetadataItem> {
-    let mut items = children(kind, node);
-    match node {
-        MetadataNode::Schema { schema } => {
-            items.retain(|item| {
-                let is_table =
-                    matches!(item.kind, MetadataItemKind::Table | MetadataItemKind::View);
-                !(is_table && overlay.is_dropped(schema, &item.name))
-            });
-            for name in overlay.tables_of(schema) {
-                if !items.iter().any(|item| item.name == name) {
-                    items.push(item(MetadataItemKind::Table, name));
-                }
-            }
-        }
-        MetadataNode::Table { schema, name } if overlay.tables_of(schema).any(|n| n == name) => {
-            items = vec![column("id", "integer", false)];
-        }
-        _ => {}
-    }
-    items
 }

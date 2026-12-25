@@ -88,6 +88,19 @@ pub trait EditDialect: Send + Sync {
     /// An assigned value: `SET c = <this>` and `VALUES (<this>)`.
     fn assigned(&self, out: &mut Template, column: &ShapeColumn, text: &str);
 
+    /// A key column as `ORDER BY` and the keyset condition name it; `qualified` is its quoted
+    /// `table.column` name.
+    fn order_term(&self, qualified: String, _column: &ShapeColumn) -> String {
+        qualified
+    }
+    /// The left-hand side of the keyset condition, which must order like `order_term`.
+    fn after_term(&self, qualified: String, column: &ShapeColumn) -> String {
+        self.order_term(qualified, column)
+    }
+    /// The right-hand side of the keyset condition for one key column.
+    fn after_operand(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
+        self.key_operand(out, column, value);
+    }
     /// The right-hand side of a key comparison and of a keyset cursor.
     fn key_operand(&self, out: &mut Template, column: &ShapeColumn, value: &Value);
 
@@ -100,6 +113,20 @@ pub trait EditDialect: Send + Sync {
     /// The conflict check: the stored rendering still equals the loaded one (13.3).
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value);
 
+    /// A comment the preview needs before `sql` can be trusted to run elsewhere.
+    fn preview_note(&self, _sql: &str) -> Option<&'static str> {
+        None
+    }
+    /// What opens an `UPDATE`, up to the table name.
+    fn update_verb(&self) -> &'static str {
+        "UPDATE "
+    }
+    /// What opens an `INSERT`, up to the table name.
+    fn insert_verb(&self) -> &'static str {
+        "INSERT INTO "
+    }
+    /// Restricts a match to the table a row was loaded from, for `rows_from_children`.
+    fn origin_match(&self, _out: &mut Template, _origin: i64) {}
     fn default_values_insert(&self, table_sql: &str) -> String {
         format!("INSERT INTO {table_sql} DEFAULT VALUES")
     }

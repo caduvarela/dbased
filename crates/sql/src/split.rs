@@ -1,3 +1,4 @@
+use crate::blank_line::{StatementShape, is_blank_line};
 use crate::block::BlockTracker;
 use crate::scanner::Scanner;
 use crate::token::{Dialect, Span, Token, TokenKind};
@@ -7,7 +8,8 @@ use crate::token::{Dialect, Span, Token, TokenKind};
 pub struct Statement {
     /// Trimmed range without the terminator; leading and inner comments are kept.
     pub span: Span,
-    /// The `;` (or custom delimiter) that ended it; `None` for a trailing statement.
+    /// The `;` (or custom delimiter) that ended it; `None` for a trailing statement and for one
+    /// ended by a blank line.
     pub terminator: Option<Span>,
 }
 
@@ -17,15 +19,29 @@ impl Statement {
     }
 }
 
-/// Splits a script on top-level terminators, skipping statements that hold only
-/// whitespace or comments. Works on half-typed SQL: an unterminated string swallows the rest.
+/// Splits a script on top-level terminators, and on a blank line that clearly separates two
+/// statements (docs/PROJECT.md 9.4.1), skipping statements that hold only whitespace or comments. Works on half-typed SQL: an unterminated string swallows the rest.
 pub fn split_statements(source: &str, dialect: Dialect) -> Vec<Statement> {
     let mut scanner = Scanner::new(source, dialect);
     let mut statements = Vec::new();
     let mut current = Current::new(dialect);
     while let Some(token) = scanner.next() {
         if token.kind == TokenKind::Whitespace {
+            if is_blank_line(&token, source) {
+                current.note_blank_line();
+            }
             continue;
+        }
+        // @NOTE: a custom delimiter says exactly where statements end.
+        if !token.kind.is_trivia()
+            && !scanner.has_custom_delimiter()
+            && let Some(blank) = current.blank_line.take()
+            && current.may_end_before(&token, source)
+        {
+            let next = Current::starting_at(dialect, blank.next_start);
+            // @NOTE: a line comment keeps the `\r` of a CRLF break.
+            let end = source[..blank.end].trim_end_matches('\r').len();
+            statements.extend(std::mem::replace(&mut current, next).finish_at(end));
         }
         let directive = (dialect == Dialect::MySql && current.is_blank())
             .then(|| delimiter_directive(source, &token))
@@ -72,6 +88,17 @@ struct Current {
     end: usize,
     significant: bool,
     tracker: BlockTracker,
+    shape: StatementShape,
+    /// The first blank line since the last significant token.
+    blank_line: Option<BlankLine>,
+}
+
+#[derive(Clone, Copy)]
+struct BlankLine {
+    /// Where the statement above ends if the blank line separates.
+    end: usize,
+    /// The first comment below it, which then belongs to the statement below.
+    next_start: Option<usize>,
 }
 
 impl Current {
@@ -81,7 +108,29 @@ impl Current {
             end: 0,
             significant: false,
             tracker: BlockTracker::new(dialect),
+            shape: StatementShape::new(dialect),
+            blank_line: None,
         }
+    }
+
+    fn starting_at(dialect: Dialect, start: Option<usize>) -> Self {
+        Self {
+            start,
+            ..Self::new(dialect)
+        }
+    }
+
+    fn note_blank_line(&mut self) {
+        if self.significant {
+            self.blank_line.get_or_insert(BlankLine {
+                end: self.end,
+                next_start: None,
+            });
+        }
+    }
+
+    fn may_end_before(&self, next: &Token, source: &str) -> bool {
+        !self.tracker.in_block() && self.shape.may_end_before(next, source)
     }
 
     fn is_blank(&self) -> bool {
@@ -91,10 +140,19 @@ impl Current {
     fn push(&mut self, token: &Token, source: &str) {
         self.start.get_or_insert(token.span.start);
         self.end = token.span.end;
+        self.shape.feed(token, source);
+        if let Some(blank) = &mut self.blank_line {
+            blank.next_start.get_or_insert(token.span.start);
+        }
         if !token.kind.is_trivia() {
             self.significant = true;
             self.tracker.feed(token, source);
         }
+    }
+
+    fn finish_at(mut self, end: usize) -> Option<Statement> {
+        self.end = end;
+        self.finish(None)
     }
 
     fn finish(self, terminator: Option<Span>) -> Option<Statement> {

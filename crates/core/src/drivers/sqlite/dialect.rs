@@ -27,6 +27,20 @@ fn bind_of(value: &Value) -> Bind {
     }
 }
 
+/// Whether a column has no type affinity, so what is bound is stored as it is: no declared
+/// type, `BLOB`, or `ANY` (which a `STRICT` table keeps untouched).
+// @NOTE: the order of SQLite's own rules: `INT`, then the text names, then `BLOB`.
+fn has_no_affinity(declared_type: &str) -> bool {
+    let declared = declared_type.to_ascii_uppercase();
+    if declared.is_empty() || declared == "ANY" {
+        return true;
+    }
+    let converts_first = ["INT", "CHAR", "CLOB", "TEXT"]
+        .iter()
+        .any(|name| declared.contains(name));
+    !converts_first && declared.contains("BLOB")
+}
+
 /// The text a person typed, as the storage class an SQL literal of the same spelling would
 /// have. Only the canonical spelling of a number counts, so `007` and `1e3` stay text and an
 /// untouched cell keeps its value.
@@ -50,17 +64,16 @@ impl EditDialect for SqliteDialect {
         super::quote_identifier(identifier)
     }
 
+    // @NOTE: qualified, because SQLite reads an unknown bare "name" as a string: a column
+    // renamed while browsing would fill the rows with its old name.
     fn select_list(&self, shape: &TableShape) -> String {
+        let table = self.quote_identifier(&shape.table.name);
+        let qualified = |name: &str| format!("{table}.{}", self.quote_identifier(name));
         let mut items = Vec::with_capacity(shape.columns.len() + 1);
         if let ShapeIdentity::RowId { alias } = &shape.identity {
-            items.push(self.quote_identifier(alias));
+            items.push(qualified(alias));
         }
-        items.extend(
-            shape
-                .columns
-                .iter()
-                .map(|column| self.quote_identifier(&column.name)),
-        );
+        items.extend(shape.columns.iter().map(|column| qualified(&column.name)));
         items.join(", ")
     }
 
@@ -68,8 +81,21 @@ impl EditDialect for SqliteDialect {
         usize::from(matches!(shape.identity, ShapeIdentity::RowId { .. }))
     }
 
-    fn assigned(&self, out: &mut Template, _column: &ShapeColumn, text: &str) {
-        out.bind(typed_bind(text));
+    // @NOTE: a column with an affinity converts text itself, exactly as it would a literal;
+    // guessing for it would respell numbers typed into text.
+    fn assigned(&self, out: &mut Template, column: &ShapeColumn, text: &str) {
+        if has_no_affinity(&column.declared_type) {
+            out.bind(typed_bind(text));
+        } else {
+            out.bind(Bind::Text(text.to_owned()));
+        }
+    }
+
+    fn order_term(&self, qualified: String, column: &ShapeColumn) -> String {
+        match &column.collation {
+            Some(collation) => format!("{qualified} COLLATE {}", self.quote_identifier(collation)),
+            None => qualified,
+        }
     }
 
     fn key_operand(&self, out: &mut Template, _column: &ShapeColumn, value: &Value) {
@@ -79,11 +105,42 @@ impl EditDialect for SqliteDialect {
     fn key_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
         out.sql(&self.quote_identifier(&column.name)).sql(" IS ");
         self.key_operand(out, column, value);
+        // @NOTE: the plain term above can use the index; this one tells apart texts the
+        // column's collation calls equal.
+        if matches!(bind_of(value), Bind::Text(_)) {
+            out.sql(" AND ");
+            self.value_match(out, column, value);
+        }
     }
 
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
-        out.sql(&self.quote_identifier(&column.name)).sql(" IS ");
+        let name = self.quote_identifier(&column.name);
+        // @NOTE: text that is not valid UTF-8 is loaded as its bytes, and a blob never equals
+        // a text.
+        if matches!(value, Value::Bytes(_)) {
+            out.sql("CAST(").sql(&name).sql(" AS BLOB) IS ");
+            out.bind(bind_of(value));
+            return;
+        }
+        out.sql(&name).sql(" IS ");
         out.bind(bind_of(value));
+        if matches!(bind_of(value), Bind::Text(_)) {
+            out.sql(" COLLATE BINARY");
+        }
+    }
+
+    // @NOTE: a constraint declared `ON CONFLICT REPLACE` would delete another row to make room,
+    // and `IGNORE` or `ROLLBACK` would change what the row count means.
+    fn update_verb(&self) -> &'static str {
+        "UPDATE OR ABORT "
+    }
+
+    fn insert_verb(&self) -> &'static str {
+        "INSERT OR ABORT INTO "
+    }
+
+    fn default_values_insert(&self, table_sql: &str) -> String {
+        format!("INSERT OR ABORT INTO {table_sql} DEFAULT VALUES")
     }
 
     fn blob_cells_are_read_only(&self) -> bool {

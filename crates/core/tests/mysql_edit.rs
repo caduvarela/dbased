@@ -395,6 +395,14 @@ async fn browse_values_equal_ad_hoc_values_over_the_type_matrix() {
     assert_eq!(browsed.len(), adhoc.len());
     for (row, (browsed, expected)) in browsed.iter().zip(&adhoc).enumerate() {
         for (column, (found, wanted)) in browsed.iter().zip(expected).enumerate() {
+            // @NOTE: a browse reads a `FLOAT` widened to `DOUBLE`, so it shows more digits of
+            // the same single precision number.
+            if shape.columns[column].decode_type == "FLOAT"
+                && let (Value::Float(found), Value::Float(wanted)) = (found, wanted)
+            {
+                assert_eq!(*found as f32, *wanted as f32, "row {row}");
+                continue;
+            }
             assert_eq!(
                 found, wanted,
                 "row {row}, column {} ({})",
@@ -487,10 +495,11 @@ async fn the_preview_is_valid_sql_with_escaped_literals() {
     assert_eq!(
         sql,
         format!(
-            "BEGIN;\n\
+            "-- literals assume default backslash escapes (no NO_BACKSLASH_ESCAPES)\n\
+         BEGIN;\n\
              \n\
              -- expects 1 row\n\
-             DELETE FROM `{schema}`.`items` WHERE `id` = CAST('2' AS SIGNED);\n\
+             DELETE FROM `{schema}`.`items` WHERE `id` = CAST('2' AS SIGNED) AND CAST(`name` AS CHAR) COLLATE utf8mb4_0900_bin <=> CAST('two' AS CHAR) AND CAST(`qty` AS CHAR) COLLATE utf8mb4_0900_bin <=> CAST(CAST('20' AS SIGNED) AS CHAR);\n\
              \n\
              -- expects 1 row\n\
              UPDATE `{schema}`.`items` SET `name` = 'uno' WHERE `id` = CAST('1' AS SIGNED) \
@@ -920,5 +929,305 @@ async fn a_disconnect_keeps_loaded_rows_and_fails_further_requests() {
 
     assert_eq!(rig.rows(opened.info.result, 0, 10).await.len(), 3);
     assert_eq!(failure_kind(&rig.more(1).await), ErrorKind::Connection);
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn tables_that_cannot_roll_back_are_read_only() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE plain (id INT PRIMARY KEY, v VARCHAR(20) NOT NULL UNIQUE) ENGINE=MyISAM",
+            "INSERT INTO plain VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+            "CREATE TABLE part (id INT) ENGINE=MyISAM",
+            "CREATE TABLE merged (id INT) ENGINE=MERGE UNION=(part)",
+            "CREATE TABLE split (id INT PRIMARY KEY) PARTITION BY HASH (id) PARTITIONS 2",
+        ])
+        .await;
+    let (mut rig, connection) = rig_for(&database).await;
+
+    let merged = rig.open_ok(2, connection, &database.name, "merged").await;
+    let split = rig.open_ok(3, connection, &database.name, "split").await;
+    let opened = rig.open_ok(1, connection, &database.name, "plain").await;
+    let refused = rig
+        .apply(1, identity(vec![delete(0), update(1, &[(1, "c")])]))
+        .await;
+
+    assert_eq!(
+        opened.info.read_only,
+        Some(BrowseReadOnly::NonTransactional)
+    );
+    assert_eq!(
+        merged.info.read_only,
+        Some(BrowseReadOnly::NonTransactional)
+    );
+    assert_eq!(split.info.read_only, None, "partitioned InnoDB rolls back");
+    assert_eq!(failure_kind(&refused), ErrorKind::InvalidChange);
+    assert_eq!(scalar(&database, "SELECT COUNT(*) FROM plain").await, "3");
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn float_keys_and_conflicts_compare_every_digit() {
+    let database = TestDatabase::create().await;
+    let (mut rig, connection) = rig_for(&database).await;
+    let cases = [
+        ("FLOAT", "16777216", "16777200"),
+        ("FLOAT", "1.2345678", "1.2345700"),
+        ("FLOAT(9,5)", "123.45678", "123.45679"),
+    ];
+    for (number, (column_type, target, neighbour)) in cases.iter().enumerate() {
+        let table = format!("float_key_{number}");
+        database
+            .setup(&[
+                &format!("CREATE TABLE {table} (k {column_type} PRIMARY KEY, v VARCHAR(9))"),
+                &format!("INSERT INTO {table} VALUES ({target}, 'target'), ({neighbour}, 'other')"),
+            ])
+            .await;
+        let opened = rig.open_ok(1, connection, &database.name, &table).await;
+        let rows = rig.all_rows(opened.info.result, opened.rows).await;
+        let target = rows
+            .iter()
+            .position(|row| row[1] == Value::Text("target".into()))
+            .unwrap() as u64;
+
+        let outcome = rig.apply_outcome(1, identity(vec![delete(target)])).await;
+
+        assert!(
+            matches!(outcome, ApplyOutcome::Applied { .. }),
+            "{column_type}: {outcome:?}"
+        );
+        let left = scalar(&database, &format!("SELECT GROUP_CONCAT(v) FROM {table}")).await;
+        assert_eq!(left, "other", "{column_type}");
+    }
+
+    database
+        .setup(&[
+            "CREATE TABLE measures (id INT PRIMARY KEY, f FLOAT)",
+            "INSERT INTO measures VALUES (1, 16777216)",
+        ])
+        .await;
+    rig.open_ok(2, connection, &database.name, "measures").await;
+    database.setup(&["UPDATE measures SET f = 16777223"]).await;
+    let outcome = rig
+        .apply_outcome(2, identity(vec![update(0, &[(1, "5")])]))
+        .await;
+    assert_eq!(
+        outcome,
+        ApplyOutcome::RolledBack {
+            change: Some(0),
+            reason: ChangeRejection::Conflict { matched: 0 }
+        }
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn a_lost_commit_answer_is_an_unknown_outcome_and_cannot_be_retried() {
+    // @NOTE: without TLS, so the proxy can see the `COMMIT`.
+    let database = TestDatabase::create_without_tls().await;
+    database
+        .setup(&["CREATE TABLE orders (id INT AUTO_INCREMENT PRIMARY KEY, item VARCHAR(20))"])
+        .await;
+    let port = support::commit_swallowing_proxy(database.server.port).await;
+    let mut rig = Rig::start().await;
+    let connection = rig
+        .connect_server(
+            ServerKind::MySql,
+            port,
+            "root",
+            &database.name,
+            PASSWORD,
+            TlsMode::Disable,
+        )
+        .await;
+    rig.open_ok(1, connection, &database.name, "orders").await;
+    let change = identity(vec![insert(&[(1, "order A")])]);
+
+    let outcome = rig.apply_outcome(1, change.clone()).await;
+    let retry = rig.apply(1, change).await;
+
+    assert!(
+        matches!(outcome, ApplyOutcome::Unknown { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(failure_kind(&retry), ErrorKind::StaleBrowse);
+    assert_eq!(scalar(&database, "SELECT COUNT(*) FROM orders").await, "1");
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn enum_and_set_keys_page_every_row_once() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE kinds (kind ENUM('z','m','a','q''x') NOT NULL, n INT NOT NULL, \
+             PRIMARY KEY (kind, n))",
+            "INSERT INTO kinds WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s \
+             WHERE i < 150) SELECT k.k, i FROM s, (SELECT 'z' k UNION SELECT 'm' \
+             UNION SELECT 'a' UNION SELECT 'q''x') k",
+            "CREATE TABLE flags (flags SET('z','m','a') NOT NULL PRIMARY KEY)",
+            "INSERT INTO flags VALUES (''), ('z'), ('m'), ('z,m'), ('a'), ('z,a'), ('m,a'), \
+             ('z,m,a')",
+        ])
+        .await;
+    let driver = MysqlDriver::connect(database.config()).await.unwrap();
+
+    for (name, order, rows) in [("kinds", "kind, n", 600), ("flags", "flags", 8)] {
+        let shape = describe(driver.as_ref(), &database, name).await;
+        let paged = browse_all(driver.as_ref(), &shape, 7).await;
+        let sql = format!("SELECT * FROM {name} ORDER BY {order}");
+        assert_eq!(paged.len(), rows, "{name}");
+        assert_eq!(paged, adhoc_rows(driver.as_ref(), &sql).await, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn zerofill_bit_and_boolean_columns_match_what_was_loaded() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE odd (id INT PRIMARY KEY, z INT(6) ZEROFILL, \
+             d DECIMAL(8,2) ZEROFILL, flag TINYINT(1))",
+            "INSERT INTO odd VALUES (1, 7, 1.5, 1)",
+            "CREATE TABLE bits (k BIT(8) PRIMARY KEY, v VARCHAR(9))",
+            "INSERT INTO bits VALUES (b'101', 'five'), (49, 'ascii one'), (1, 'one')",
+            "CREATE TABLE wide (k BIT(64) PRIMARY KEY, v VARCHAR(9))",
+            "INSERT INTO wide VALUES (18446744073709551615, 'all'), (1, 'one')",
+            "CREATE TABLE keyless (flag BIT(1), v VARCHAR(9))",
+            "INSERT INTO keyless VALUES (b'1', 'one'), (b'0', 'zero')",
+        ])
+        .await;
+    let (mut rig, connection) = rig_for(&database).await;
+
+    rig.open_ok(1, connection, &database.name, "odd").await;
+    for changes in [
+        update(0, &[(1, "9"), (2, "2.25"), (3, "false")]),
+        update(0, &[(1, "10"), (2, "3"), (3, "TRUE")]),
+    ] {
+        let outcome = rig.apply_outcome(1, identity(vec![changes])).await;
+        assert!(
+            matches!(outcome, ApplyOutcome::Applied { .. }),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(
+        scalar(
+            &database,
+            "SELECT CONCAT_WS('|', z + 0, d + 0, flag) FROM odd"
+        )
+        .await,
+        "10|3.00|1"
+    );
+
+    for (browse, table, column) in [(2, "bits", "five"), (3, "wide", "all")] {
+        let opened = rig.open_ok(browse, connection, &database.name, table).await;
+        let rows = rig.all_rows(opened.info.result, opened.rows).await;
+        let target = rows
+            .iter()
+            .position(|row| row[1] == Value::Text(column.into()))
+            .unwrap() as u64;
+        let outcome = rig
+            .apply_outcome(browse, identity(vec![delete(target)]))
+            .await;
+        assert!(
+            matches!(outcome, ApplyOutcome::Applied { .. }),
+            "{table}: {outcome:?}"
+        );
+        let left = format!("SELECT COUNT(*) FROM {table} WHERE v = '{column}'");
+        assert_eq!(scalar(&database, &left).await, "0");
+    }
+
+    let opened = rig.open_ok(4, connection, &database.name, "keyless").await;
+    let rows = rig.all_rows(opened.info.result, opened.rows).await;
+    let target = rows
+        .iter()
+        .position(|row| row[1] == Value::Text("one".into()))
+        .unwrap() as u64;
+    let outcome = rig
+        .apply_outcome(4, all_columns(vec![update(target, &[(1, "uno")])]))
+        .await;
+    assert!(
+        matches!(outcome, ApplyOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn a_delete_is_refused_when_any_loaded_value_changed() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE notes (id INT PRIMARY KEY, title VARCHAR(20), ratio FLOAT, flag BIT(1))",
+            "INSERT INTO notes VALUES (1, 'a', 1.000001, b'1'), (2, 'b', NULL, NULL), \
+             (3, 'c', 1, b'0')",
+        ])
+        .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    rig.open_ok(1, connection, &database.name, "notes").await;
+    database
+        .setup(&[
+            "UPDATE notes SET ratio = 1.000002 WHERE id = 1",
+            "UPDATE notes SET flag = b'0' WHERE id = 2",
+            "UPDATE notes SET title = 'C' WHERE id = 3",
+        ])
+        .await;
+
+    for row in [0, 1, 2] {
+        let outcome = rig.apply_outcome(1, identity(vec![delete(row)])).await;
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Conflict { matched: 0 },
+                    ..
+                }
+            ),
+            "{row}: {outcome:?}"
+        );
+    }
+    assert_eq!(scalar(&database, "SELECT COUNT(*) FROM notes").await, "3");
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn an_unchanged_row_of_every_type_deletes() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE every (id INT PRIMARY KEY, a TINYINT, b TINYINT(1), c SMALLINT UNSIGNED, \
+             d MEDIUMINT, e BIGINT UNSIGNED, f DECIMAL(30,10), g FLOAT, h DOUBLE, i CHAR(5), \
+             j VARCHAR(20), k TEXT, l LONGTEXT, m BINARY(4), n VARBINARY(9), o BLOB, p BIT(10), \
+             q DATE, r DATETIME(6), s TIMESTAMP(3) NULL, t TIME(6), u YEAR, \
+             v ENUM('x','Y'), w SET('a','b'), x JSON, y GEOMETRY, z POINT, \
+             aa VARCHAR(9) CHARACTER SET latin1, ab INT(8) ZEROFILL, ac FLOAT ZEROFILL, \
+             ad INT AS (id * 2) STORED, ae DECIMAL(8,3) UNSIGNED)",
+            "INSERT INTO every (id, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, \
+             u, v, w, x, y, z, aa, ab, ac, ae) VALUES (1, -128, 5, 65535, -8388608, \
+             18446744073709551615, 12345.0000000001, 0.1, 1e300, 'ab', 'x ', 'q''\\\\z', \
+             REPEAT('long ', 500000), 'a', X'00FF', X'DEADBEEF', b'1010101010', '2026-01-02', \
+             '2026-01-02 03:04:05.123456', '2026-01-02 03:04:05.5', '-838:59:59', 1901, 'Y', \
+             'a,b', '{\"b\": 2, \"a\": [1.5, \"x\", null]}', \
+             ST_GeomFromText('LINESTRING(0 0,1 1)'), ST_GeomFromText('POINT(1 2)', 4326), \
+             'é', 7, 1.5, 2.5)",
+            "INSERT INTO every (id) VALUES (2)",
+            "SET SESSION sql_mode = ''",
+            "INSERT INTO every (id, q, r, u) VALUES (3, '0000-00-00', '0000-00-00 00:00:00', 0)",
+            "INSERT INTO every (id, q, r) VALUES (4, '2026-00-10', '2026-01-00 10:00:00')",
+        ])
+        .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    rig.open_ok(1, connection, &database.name, "every").await;
+
+    for row in 0..4 {
+        // Each apply reloads, so the next row is the first one.
+        let outcome = rig.apply_outcome(1, identity(vec![delete(0)])).await;
+        assert!(
+            matches!(outcome, ApplyOutcome::Applied { .. }),
+            "row {row}: {outcome:?}"
+        );
+    }
+    assert_eq!(scalar(&database, "SELECT COUNT(*) FROM every").await, "0");
     rig.close().await;
 }

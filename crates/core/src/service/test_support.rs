@@ -9,7 +9,8 @@ use async_channel::{Receiver, Sender};
 use async_trait::async_trait;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionSummary, Endpoint, ErrorKind, Event,
-    PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TlsMode, bridge,
+    ObjectNames, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TlsMode,
+    bridge,
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::task::JoinHandle;
@@ -25,7 +26,16 @@ use crate::{
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// What the scripted driver answers to `object_names`.
+#[derive(Debug, Clone, Default)]
+pub(super) struct ScriptedNames {
+    pub(super) fail: bool,
+    pub(super) answer: ObjectNames,
+    pub(super) limits_asked: Arc<Mutex<Vec<usize>>>,
+}
+
 struct ScriptedDriver {
+    names: ScriptedNames,
     panic_on_close: bool,
     closes: Arc<AtomicUsize>,
     sessions: Arc<SessionLog>,
@@ -105,6 +115,14 @@ impl Driver for ScriptedDriver {
         ])
     }
 
+    async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
+        self.names.limits_asked.lock().unwrap().push(limit);
+        if self.names.fail {
+            return Err(CoreError::Connection("the catalog is gone".into()));
+        }
+        Ok(self.names.answer.clone())
+    }
+
     async fn close(&self) {
         assert!(!self.panic_on_close, "scripted panic on driver close");
         self.sessions.order.lock().unwrap().push("driver_close");
@@ -121,6 +139,7 @@ pub(super) struct ScriptedConnector {
     pub(super) connect_delay: Duration,
     pub(super) panic_on_connect: bool,
     pub(super) panic_on_close: bool,
+    pub(super) names: ScriptedNames,
     /// One entry per connect: whether a password came with it.
     pub(super) passwords_given: Mutex<Vec<bool>>,
 }
@@ -145,6 +164,7 @@ impl DriverConnector for ScriptedConnector {
             return Err(CoreError::Authentication("wrong password".into()));
         }
         Ok(Arc::new(ScriptedDriver {
+            names: self.names.clone(),
             panic_on_close: self.panic_on_close,
             closes: self.closes.clone(),
             sessions: self.sessions.clone(),
@@ -344,6 +364,7 @@ pub(super) fn terminal_request(event: &Event) -> Option<RequestId> {
         | Event::RequestCompleted { request }
         | Event::RequestFailed { request, .. }
         | Event::ChildrenLoaded { request, .. }
+        | Event::ObjectNamesLoaded { request, .. }
         | Event::ExecutionFinished { request, .. }
         | Event::ExportFinished { request, .. } => Some(*request),
         _ => None,

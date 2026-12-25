@@ -227,7 +227,7 @@ fn statements_run_deletes_then_updates_then_inserts() {
         "BEGIN;\n\
          \n\
          -- expects 1 row\n\
-         DELETE FROM \"public\".\"items\" WHERE \"id\" = 'Int(2)';\n\
+         DELETE FROM \"public\".\"items\" WHERE \"id\" = 'Int(2)' AND \"name\" IS 'Text(\"two\")' AND \"qty\" IS 'Int(20)' AND \"total\" IS 'Int(40)';\n\
          \n\
          -- expects 1 row\n\
          UPDATE \"public\".\"items\" SET \"name\" = 'uno', \"qty\" = '11' WHERE \"id\" = 'Int(1)' \

@@ -6,11 +6,14 @@ mod browse_tables;
 mod catalog;
 pub mod contract;
 mod export;
+mod object_names;
 mod rows;
 mod script;
 
 #[cfg(test)]
 mod browse_tests;
+#[cfg(test)]
+mod object_names_tests;
 #[cfg(test)]
 mod tests;
 
@@ -67,6 +70,8 @@ pub struct FakeCore {
     browsing: BrowseStore,
     // @NOTE: what scripts created or dropped, per connection.
     overlays: HashMap<ConnectionId, catalog::Overlay>,
+    generated_tables: usize,
+    failing_object_names: Option<ConnectionId>,
 }
 
 impl Default for FakeCore {
@@ -85,6 +90,8 @@ impl FakeCore {
             created_files: HashSet::new(),
             browsing: BrowseStore::default(),
             overlays: HashMap::new(),
+            generated_tables: 0,
+            failing_object_names: None,
         }
     }
 
@@ -187,6 +194,10 @@ impl FakeCore {
                 connection,
                 node,
             } => self.load_children(request, connection, node),
+            Command::LoadObjectNames {
+                request,
+                connection,
+            } => self.load_object_names(request, connection),
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database_file(request, path)
             }
@@ -239,6 +250,7 @@ impl FakeCore {
             let message = "a database file has no password to save";
             return vec![failed(request, ErrorKind::Configuration, message)];
         }
+        let mut invalidated = Vec::new();
         let saved_id = match id {
             Some(id) => {
                 let Some(existing) = self.connection_mut(id) else {
@@ -248,8 +260,16 @@ impl FakeCore {
                         "unknown connection",
                     )];
                 };
+                let repointed = !existing.settings.same_target(&settings);
+                let connected = existing.state == ConnectionState::Connected;
                 existing.settings = settings;
                 apply_password_update(existing, &password);
+                if repointed {
+                    if connected {
+                        invalidated = self.close_connection(id);
+                    }
+                    invalidated.extend(self.invalidate_browses_of(id));
+                }
                 id
             }
             None => {
@@ -271,13 +291,14 @@ impl FakeCore {
                 ConnectionId(next)
             }
         };
-        vec![
+        invalidated.extend([
             self.connections_changed(),
             Event::ConnectionSaved {
                 request,
                 id: saved_id,
             },
-        ]
+        ]);
+        invalidated
     }
 
     fn delete_connection(&mut self, request: RequestId, id: ConnectionId) -> Vec<Event> {
@@ -354,11 +375,16 @@ impl FakeCore {
         {
             return vec![unknown_connection(request)];
         }
+        let mut events = self.close_connection(id);
+        events.push(Event::RequestCompleted { request });
+        events
+    }
+
+    fn close_connection(&mut self, id: ConnectionId) -> Vec<Event> {
         let mut events = self.set_state(id, ConnectionState::Disconnected);
         events.extend(self.release_sessions(id));
         events.extend(self.cancel_exports_of(id));
         events.extend(self.interrupt_browses_of(id));
-        events.push(Event::RequestCompleted { request });
         events
     }
 
@@ -578,11 +604,7 @@ impl FakeCore {
             let message = "the connection is not open";
             return vec![failed(request, ErrorKind::Connection, message)];
         }
-        let overlay = self.overlays.get(&connection);
-        let items = match overlay {
-            Some(overlay) => catalog::children_with(known.settings.kind(), &node, overlay),
-            None => catalog::children(known.settings.kind(), &node),
-        };
+        let items = self.catalog_children(connection, known.settings.kind(), &node);
         vec![Event::ChildrenLoaded {
             request,
             connection,

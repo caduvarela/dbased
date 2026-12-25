@@ -916,3 +916,29 @@ fn transaction_statements_change_the_session_state_and_disconnecting_ends_it() {
     });
     assert_eq!(states(&disconnected), [SessionState::NotOpen]);
 }
+
+#[test]
+fn a_blank_line_separates_statements_for_every_target() {
+    let script = "begin\n\nselect 2";
+    let targets = [
+        (ExecuteTarget::All, 2),
+        (ExecuteTarget::Current { cursor: 6 }, 1),
+        (
+            ExecuteTarget::Selection {
+                start: 0,
+                end: script.len(),
+            },
+            2,
+        ),
+    ];
+    for (target, expected) in targets {
+        let statements = resolve_statements(script, target, DatabaseKind::Postgres);
+        assert_eq!(statements.len(), expected, "{target:?}");
+    }
+    let current = resolve_statements(
+        script,
+        ExecuteTarget::Current { cursor: 6 },
+        DatabaseKind::Postgres,
+    );
+    assert_eq!(current[0].text, "begin");
+}

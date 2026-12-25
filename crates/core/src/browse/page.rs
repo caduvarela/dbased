@@ -60,7 +60,9 @@ pub fn page_template(
             push_after(&mut out, dialect, shape, &keys, values);
         }
         out.sql(" ORDER BY ");
-        out.sql(&qualified_names(dialect, shape, &keys).join(", "));
+        out.sql(&key_terms(dialect, shape, &keys, |name, column| {
+            dialect.order_term(name, column)
+        }));
     }
     out.sql(&format!(" LIMIT {}", limit.saturating_add(1)));
     if let PageCursor::Offset(offset) = cursor
@@ -78,28 +80,36 @@ fn push_after(
     keys: &[ShapeColumn],
     values: &[Value],
 ) {
-    let names = qualified_names(dialect, shape, keys);
-    out.sql(" WHERE (").sql(&names.join(", ")).sql(") > (");
+    let terms = key_terms(dialect, shape, keys, |name, column| {
+        dialect.after_term(name, column)
+    });
+    out.sql(" WHERE (").sql(&terms).sql(") > (");
     for (position, (column, value)) in keys.iter().zip(values).enumerate() {
         if position > 0 {
             out.sql(", ");
         }
-        dialect.key_operand(out, column, value);
+        dialect.after_operand(out, column, value);
     }
     out.sql(")");
 }
 
 // @NOTE: qualified because an unqualified `ORDER BY` name prefers a select item of the same
 // name, and a cast keeps the name of its column (Postgres would sort `n` as text).
-fn qualified_names(
+fn key_terms(
     dialect: &dyn EditDialect,
     shape: &TableShape,
     keys: &[ShapeColumn],
-) -> Vec<String> {
+    term: impl Fn(String, &ShapeColumn) -> String,
+) -> String {
     let table = dialect.quote_identifier(&shape.table.name);
-    keys.iter()
-        .map(|column| format!("{table}.{}", dialect.quote_identifier(&column.name)))
-        .collect()
+    let terms: Vec<String> = keys
+        .iter()
+        .map(|column| {
+            let qualified = format!("{table}.{}", dialect.quote_identifier(&column.name));
+            term(qualified, column)
+        })
+        .collect();
+    terms.join(", ")
 }
 
 /// The key columns in order, with the SQLite row id as a pseudo column.
@@ -123,6 +133,7 @@ pub(super) fn rowid_column(alias: &str) -> ShapeColumn {
         read_only: None,
         decode_type: "INTEGER".to_owned(),
         assign_type: None,
+        collation: None,
     }
 }
 

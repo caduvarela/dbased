@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use dbased_commands::ObjectNames;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
 use sqlx::{Connection, MySqlConnection};
 
@@ -54,6 +55,16 @@ impl DriverFactory for MysqlDriver {
         let pool = MySqlPoolOptions::new()
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))
+            // @NOTE: on a server with `autocommit = 0` a pooled connection would keep reading
+            // the snapshot of its first statement. Tab sessions keep the server's setting.
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    sqlx::raw_sql("SET autocommit = 1")
+                        .execute(connection)
+                        .await?;
+                    Ok(())
+                })
+            })
             .connect_lazy_with(options.clone());
         let canceller = Arc::new(MysqlCanceller::new(
             pool.clone(),
@@ -130,6 +141,10 @@ impl Driver for MysqlDriver {
 
     async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError> {
         metadata::list_routines(&self.pool, schema).await
+    }
+
+    async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
+        metadata::object_names(&self.pool, limit).await
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {

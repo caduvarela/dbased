@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use dbased_commands::ObjectNames;
 use sqlx::PgConnection;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::{Connection, postgres::PgConnectOptions};
@@ -149,6 +150,10 @@ impl Driver for PostgresDriver {
 
     async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError> {
         metadata::list_routines(&self.pool, schema).await
+    }
+
+    async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
+        metadata::object_names(&self.pool, limit).await
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {

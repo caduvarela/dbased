@@ -400,6 +400,7 @@ impl UiState {
                 browse,
                 rows,
             } => self.browse_rows(request, browse, rows),
+            Event::BrowseStale { browse } => self.browse_stale(browse),
             Event::BrowseClosed { browse } => {
                 self.browses.close(browse);
             }
@@ -415,6 +416,8 @@ impl UiState {
             } => self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
+            // @TODO: the search box will keep these (docs/PROJECT.md 14.3).
+            Event::ObjectNamesLoaded { .. } => {}
             Event::ExportProgress {
                 request,
                 rows_written,
