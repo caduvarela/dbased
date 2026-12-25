@@ -20,7 +20,7 @@ pub use quote::quote_if_needed;
 pub use read_only::is_clearly_read_only;
 pub use scanner::{Scanner, tokenize};
 pub use schema_effect::{SchemaChangeTracker, SchemaEffect, schema_effect};
-pub use split::{Statement, split_statements, statement_at};
+pub use split::{Statement, split_statements, statement_at, statement_from};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
 
 #[cfg(test)]

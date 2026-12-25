@@ -1,4 +1,4 @@
-use crate::tests::split;
+use crate::tests::{assert_statement_from_agrees, split};
 use crate::*;
 use Dialect::{MySql, Postgres, Sqlite};
 
@@ -344,6 +344,13 @@ fn scripts_without_blank_lines_split_on_terminators_only() {
         for pair in statements.windows(2) {
             assert!(pair[0].terminator.is_some(), "{dialect:?} {collapsed:?}");
         }
+    }
+}
+
+#[test]
+fn statement_from_agrees_with_splitting_on_every_script() {
+    for (dialect, script) in all_scripts() {
+        assert_statement_from_agrees(&script, dialect);
     }
 }
 
