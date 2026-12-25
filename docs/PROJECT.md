@@ -4276,7 +4276,9 @@ Rules:
   the clock goes back, and an edit would hit the wrong one. Unless the
   session time zone is a fixed offset or UTC, keys with a `TIMESTAMP` column
   are not identities, and a table with a `TIMESTAMP` column and no other
-  identity is read-only. Named zones are not trusted even if they have no
+  identity is read-only. A `SYSTEM` zone is trusted only when the server calls
+  it `UTC`: it reports a mere abbreviation, and `GMT` is also London in winter.
+  Named zones are not trusted even if they have no
   daylight saving today. *(2026-12.)*
 - **Nullable unique indexes are not identities**: several rows may hold
   `NULL` there, so a match could not be exact.

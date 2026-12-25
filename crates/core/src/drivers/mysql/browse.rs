@@ -118,12 +118,12 @@ async fn timestamps_are_exact(pool: &MySqlPool) -> Result<bool, CoreError> {
 
 /// Whether a zone is an offset from UTC that never changes. A named zone is not trusted.
 fn zone_is_fixed(zone: &str, system_zone: &str) -> bool {
-    let zone = if zone.eq_ignore_ascii_case("SYSTEM") {
-        system_zone
-    } else {
-        zone
-    };
-    let is_utc = ["UTC", "GMT", "Etc/UTC"]
+    // @NOTE: the system zone is only an abbreviation: `GMT` is also London in winter and `-03`
+    // is also a zone that used to change its clocks.
+    if zone.eq_ignore_ascii_case("SYSTEM") {
+        return system_zone.eq_ignore_ascii_case("UTC");
+    }
+    let is_utc = ["UTC", "Etc/UTC"]
         .iter()
         .any(|name| zone.eq_ignore_ascii_case(name));
     is_utc || zone.starts_with(['+', '-'])
@@ -423,6 +423,8 @@ mod tests {
         assert!(zone_is_fixed("SYSTEM", "UTC"));
         assert!(zone_is_fixed("UTC", "CET"));
         assert!(!zone_is_fixed("SYSTEM", "CET"));
+        assert!(!zone_is_fixed("SYSTEM", "GMT"));
+        assert!(!zone_is_fixed("SYSTEM", "-03"));
         assert!(!zone_is_fixed("America/New_York", "UTC"));
     }
 }
