@@ -233,8 +233,13 @@ pub enum SessionResetReason {
 pub enum SessionState {
     NotOpen,
     Open,
+    /// A user transaction is open (or the driver cannot tell): releasing the session rolls it
+    /// back.
+    InTransaction,
     TransactionAborted,
-    Reset { reason: SessionResetReason },
+    Reset {
+        reason: SessionResetReason,
+    },
 }
 
 /// Mirrors the core's statement status.

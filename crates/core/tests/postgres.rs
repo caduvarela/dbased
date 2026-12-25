@@ -732,7 +732,7 @@ async fn a_row_cap_inside_a_transaction_keeps_the_users_update() {
     assert!(capped.outcome.partial);
     assert_eq!(capped.rows.len(), 100);
     assert!(capped.outcome.cancel_error.is_none());
-    assert_eq!(capped.outcome.session, SessionHealth::Healthy);
+    assert_eq!(capped.outcome.session, SessionHealth::InTransaction);
     let commit = run(&mut session, "COMMIT").await;
     assert_eq!(commit.outcome.status, StatementStatus::Completed);
 
@@ -781,7 +781,11 @@ async fn the_transaction_state_survives_begin_probing_over_many_rounds() {
         run(&mut session, "INSERT INTO t VALUES (1)").await;
         let capped = run(&mut session, "SELECT g FROM generate_series(1, 2000) g").await;
         assert_eq!(capped.outcome.status, StatementStatus::Truncated, "{round}");
-        assert_eq!(capped.outcome.session, SessionHealth::Healthy, "{round}");
+        assert_eq!(
+            capped.outcome.session,
+            SessionHealth::InTransaction,
+            "{round}"
+        );
         run(&mut session, "COMMIT").await;
     }
     let count = run(&mut session, "SELECT count(*) FROM t").await;
@@ -807,7 +811,7 @@ async fn a_dropped_receiver_inside_a_transaction_keeps_the_users_update() {
         .await
         .unwrap();
     assert!(outcome.partial);
-    assert_eq!(outcome.session, SessionHealth::Healthy);
+    assert_eq!(outcome.session, SessionHealth::InTransaction);
 
     run(&mut session, "COMMIT").await;
     let count = run(&mut session, "SELECT count(*) FROM t").await;
@@ -1005,7 +1009,35 @@ async fn multi_statement_input_outside_and_inside_a_transaction_still_works() {
     run(&mut session, "BEGIN").await;
     let inside = run(&mut session, "SELECT 1 AS a; SELECT 2").await;
     assert_eq!(inside.outcome.status, StatementStatus::Completed);
-    assert_eq!(inside.outcome.session, SessionHealth::Healthy);
+    assert_eq!(inside.outcome.session, SessionHealth::InTransaction);
     let next = run(&mut session, "SELECT 3").await;
     assert_eq!(next.rows, vec![vec![Value::Int(3)]]);
+}
+
+#[tokio::test]
+async fn the_session_reports_an_open_transaction_until_it_ends() {
+    use SessionHealth::{Healthy, InTransaction, TransactionAborted};
+    let database = TestDatabase::create().await;
+    let (_driver, mut session) = open(&database).await;
+
+    for (sql, expected) in [
+        ("CREATE TABLE t (a int)", Healthy),
+        ("INSERT INTO t VALUES (1)", Healthy),
+        ("SELECT * FROM nowhere", Healthy),
+        ("BEGIN", InTransaction),
+        ("INSERT INTO t VALUES (2)", InTransaction),
+        ("COMMIT", Healthy),
+        ("START TRANSACTION", InTransaction),
+        ("SELECT * FROM nowhere", InTransaction),
+        ("SELECT 1", TransactionAborted),
+        ("ROLLBACK", Healthy),
+        ("BEGIN", InTransaction),
+        ("SAVEPOINT s", InTransaction),
+        ("RELEASE SAVEPOINT s", InTransaction),
+        ("ROLLBACK", Healthy),
+    ] {
+        let result = run(&mut session, sql).await;
+        assert_eq!(result.outcome.session, expected, "{sql}");
+    }
+    session.close().await;
 }

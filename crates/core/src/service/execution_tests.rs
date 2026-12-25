@@ -480,6 +480,41 @@ async fn disconnect_releases_tab_sessions_first_and_the_tab_reopens_on_demand() 
 }
 
 #[tokio::test]
+async fn a_tab_in_a_transaction_keeps_its_session_and_says_so() {
+    let fixture = Fixture::connected().await;
+
+    let events = fixture.run_all(1, "begin").await;
+    assert!(shape(&events).contains(&"session InTransaction".to_owned()));
+
+    let events = fixture.run_all(2, "rows 1").await;
+    assert!(shape(&events).contains(&"session Open".to_owned()));
+    assert_eq!(fixture.log.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.log.closes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn editing_a_connection_leaves_its_tab_sessions_open() {
+    let fixture = Fixture::connected().await;
+    fixture.run_all(1, "begin").await;
+
+    let events = fixture
+        .harness
+        .request(
+            Command::SaveConnection {
+                request: RequestId(2),
+                id: Some(fixture.connection),
+                settings: settings("renamed"),
+                password: PasswordUpdate::Keep,
+            },
+            RequestId(2),
+        )
+        .await;
+
+    assert!(matches!(events.last(), Some(Event::ConnectionSaved { .. })));
+    assert_eq!(fixture.log.closes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn deleting_a_connection_closes_its_tabs_before_it_completes() {
     let fixture = Fixture::connected().await;
     fixture.run_all(1, "rows 1").await;

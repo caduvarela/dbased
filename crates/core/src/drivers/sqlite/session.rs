@@ -163,19 +163,19 @@ impl Session for SqliteSession {
         self.ensure_open().await?;
         // @NOTE: clear first, then look at the token, so a cancel is never lost in between.
         self.interrupt.clear();
+        let in_transaction = self.transaction.protects_user_work();
+        let unrun_health = SessionHealth::Healthy.within_transaction(in_transaction);
         if token.is_cancelled() {
             let report = RunReport {
                 cancel: Some(CancelReason::User),
                 ..RunReport::default()
             };
-            return Ok(
-                finish_without_running(&sink, report.into_outcome(SessionHealth::Healthy)).await,
-            );
+            return Ok(finish_without_running(&sink, report.into_outcome(unrun_health)).await);
         }
         if let Some(refusal) = refusal(sql.as_str()) {
             return Ok(finish_without_running(
                 &sink,
-                RunReport::refused(refusal).into_outcome(SessionHealth::Healthy),
+                RunReport::refused(refusal).into_outcome(unrun_health),
             )
             .await);
         }
@@ -226,6 +226,7 @@ impl Session for SqliteSession {
             }
         }
         self.finish_operation();
+        let health = health.within_transaction(self.transaction.protects_user_work());
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
@@ -242,7 +243,7 @@ impl Session for SqliteSession {
         self.lifecycle = Lifecycle::Busy;
         let health = self.probe().await;
         self.finish_operation();
-        Ok(health)
+        Ok(health.within_transaction(self.transaction.protects_user_work()))
     }
 
     async fn close(mut self: Box<Self>) {

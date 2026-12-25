@@ -92,6 +92,7 @@ pub enum TabStatus {
     Connected,
     Running,
     Cancelling,
+    InTransaction,
     TransactionAborted,
     SessionReset(SessionResetReason),
 }
@@ -104,6 +105,7 @@ impl TabStatus {
             TabStatus::Connected => "Connected",
             TabStatus::Running => "Running...",
             TabStatus::Cancelling => "Cancelling...",
+            TabStatus::InTransaction => "In transaction",
             TabStatus::TransactionAborted => "Transaction aborted",
             TabStatus::SessionReset(_) => "Session reset",
         }
@@ -131,6 +133,7 @@ impl TabStatus {
             SessionState::NotOpen if connecting => TabStatus::Connecting,
             SessionState::NotOpen => TabStatus::NotConnected,
             SessionState::Open => TabStatus::Connected,
+            SessionState::InTransaction => TabStatus::InTransaction,
             SessionState::TransactionAborted => TabStatus::TransactionAborted,
             SessionState::Reset { reason } => TabStatus::SessionReset(reason),
         }

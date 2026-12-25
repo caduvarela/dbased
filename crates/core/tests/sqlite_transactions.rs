@@ -48,8 +48,15 @@ async fn cancelled_while_running(session: &mut Box<dyn Session>, sql: &str) -> R
         .await
         .unwrap();
     assert_eq!(result.outcome.status, StatementStatus::Cancelled);
-    assert_eq!(result.outcome.session, SessionHealth::Healthy);
     result
+}
+
+fn health(inside: bool) -> SessionHealth {
+    if inside {
+        SessionHealth::InTransaction
+    } else {
+        SessionHealth::Healthy
+    }
 }
 
 /// Whether the session believes it is inside a transaction, seen from what a cap does: it drains
@@ -85,6 +92,7 @@ async fn the_state_follows_transaction_statements_and_failures() {
         let result = run(&mut session, sql).await;
         assert_eq!(result.outcome.status, status, "{sql}");
         assert!(!result.outcome.transaction_rolled_back, "{sql}");
+        assert_eq!(result.outcome.session, health(inside), "{sql}");
         assert_eq!(believes_in_transaction(&mut session).await, inside, "{sql}");
     }
     session.close().await;
@@ -118,6 +126,7 @@ async fn a_user_cancel_ends_a_drain_inside_a_transaction() {
     let result = cancelled_while_running(&mut session, ENDLESS_ROWS).await;
 
     // @NOTE: interrupting a read leaves the transaction alone.
+    assert_eq!(result.outcome.session, SessionHealth::InTransaction);
     assert!(!result.outcome.transaction_rolled_back);
     succeed(&mut session, "COMMIT").await;
     assert_eq!(count(&mut session, "t").await, 1);
@@ -133,6 +142,7 @@ async fn a_cancelled_write_inside_a_transaction_reports_the_rollback() {
     let result = cancelled_while_running(&mut session, ENDLESS_INSERT).await;
 
     assert!(result.outcome.transaction_rolled_back);
+    assert_eq!(result.outcome.session, SessionHealth::Healthy);
     assert_eq!(result.outcome.rows_affected, None);
     assert_eq!(count(&mut session, "t").await, 0);
     assert!(!believes_in_transaction(&mut session).await);
@@ -147,6 +157,7 @@ async fn a_cancelled_write_outside_a_transaction_reports_no_rollback() {
     let result = cancelled_while_running(&mut session, ENDLESS_INSERT).await;
 
     assert!(!result.outcome.transaction_rolled_back);
+    assert_eq!(result.outcome.session, SessionHealth::Healthy);
     assert_eq!(count(&mut session, "t").await, 0);
     session.close().await;
 }

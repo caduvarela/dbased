@@ -237,6 +237,7 @@ impl EditorPanel {
         let color = match status {
             TabStatus::Running | TabStatus::Connecting | TabStatus::Cancelling => cx.theme().info,
             TabStatus::Connected => cx.theme().success,
+            TabStatus::InTransaction => cx.theme().warning,
             TabStatus::TransactionAborted | TabStatus::SessionReset(_) => cx.theme().danger,
             TabStatus::NotConnected => cx.theme().muted_foreground,
         };

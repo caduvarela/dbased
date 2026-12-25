@@ -156,7 +156,9 @@ impl Session for MysqlSession {
                 cancel: Some(CancelReason::User),
                 ..RunReport::default()
             };
-            let outcome = report.into_outcome(SessionHealth::Healthy);
+            let in_transaction = self.transaction.protects_user_work();
+            let health = SessionHealth::Healthy.within_transaction(in_transaction);
+            let outcome = report.into_outcome(health);
             return Ok(finish_without_running(&sink, outcome).await);
         }
         self.lifecycle = Lifecycle::Busy;
@@ -208,6 +210,7 @@ impl Session for MysqlSession {
             }
         }
         self.finish_operation();
+        let health = health.within_transaction(self.transaction.protects_user_work());
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
@@ -224,7 +227,7 @@ impl Session for MysqlSession {
         self.lifecycle = Lifecycle::Busy;
         let health = self.probe().await;
         self.finish_operation();
-        Ok(health)
+        Ok(health.within_transaction(self.transaction.protects_user_work()))
     }
 
     async fn close(mut self: Box<Self>) {
