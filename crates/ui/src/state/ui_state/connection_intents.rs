@@ -8,6 +8,7 @@ use secrecy::SecretString;
 
 use super::UiState;
 use crate::state::{
+    WorkAtRisk,
     connection_flow::{
         CreateFileStatus, DeleteConfirmation, Outcome, Pending, SaveStatus, TestStatus,
     },
@@ -146,6 +147,34 @@ impl UiState {
         }]
     }
 
+    /// What would be lost with `connection`, or with all of them. A cell still being typed
+    /// counts once it is committed.
+    pub fn work_at_risk(&self, connection: Option<ConnectionId>) -> WorkAtRisk {
+        let covered = |other: ConnectionId| connection.is_none_or(|connection| connection == other);
+        let open_transactions = self
+            .tabs
+            .iter()
+            .filter(|tab| covered(tab.connection) && tab.in_transaction())
+            .count();
+        let mut at_risk = WorkAtRisk {
+            open_transactions,
+            ..WorkAtRisk::default()
+        };
+        for browse in self
+            .browses
+            .iter()
+            .filter(|browse| covered(browse.connection))
+        {
+            let changes = browse.staging.counts().total();
+            if changes == 0 {
+                continue;
+            }
+            at_risk.staged_changes += changes;
+            at_risk.staged_tables.push(browse.title());
+        }
+        at_risk
+    }
+
     pub fn delete_confirmation(&self, connection: ConnectionId) -> Option<DeleteConfirmation> {
         self.connections.get(connection)?;
         let open_tabs = self
@@ -157,7 +186,7 @@ impl UiState {
             connection,
             name: self.connections.name(connection),
             open_tabs,
-            open_transactions: self.transaction_count_of(connection),
+            at_risk: self.work_at_risk(Some(connection)),
         })
     }
 

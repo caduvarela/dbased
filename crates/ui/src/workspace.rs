@@ -59,6 +59,8 @@ pub struct Workspace {
     connection_dialog: WeakEntity<ConnectionDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
     command_palette: WeakEntity<CommandPalette>,
+    /// The quit confirmation is on screen.
+    asking_to_quit: bool,
     focus_handle: FocusHandle,
     theme_choice: ThemeChoice,
     theme_file: Option<ThemeChoiceFile>,
@@ -135,6 +137,7 @@ impl Workspace {
             connection_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
             command_palette: WeakEntity::new_invalid(),
+            asking_to_quit: false,
             focus_handle,
             theme_choice: ThemeChoice::default(),
             theme_file: None,
@@ -394,22 +397,52 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    /// Whether the window may close at once. With an open transaction it asks first and
+    /// Whether the window may close at once. When that would lose work it asks first and
     /// closes the window itself on a "yes".
     fn close_window_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let transactions = self.state.read(cx).transaction_count();
-        if transactions == 0 {
+        if self.asking_to_quit {
+            return false;
+        }
+        self.commit_open_edits(None, window, cx);
+        let at_risk = self.state.read(cx).work_at_risk(None);
+        if at_risk.is_empty() {
             return true;
         }
-        discard_alert::confirm(
+        self.asking_to_quit = true;
+        let workspace = cx.weak_entity();
+        discard_alert::confirm_then(
             "Quit DBased?",
-            rollback_consequence(transactions),
-            "Roll back and quit",
+            at_risk.consequence(),
+            at_risk.quit_label(),
             |window, _| window.remove_window(),
+            move |cx| {
+                workspace
+                    .update(cx, |workspace, _| workspace.asking_to_quit = false)
+                    .ok();
+            },
             window,
             cx,
         );
         false
+    }
+
+    /// Turns what is typed in an open cell into a staged change, so that it is counted
+    /// among the work about to be lost.
+    fn commit_open_edits(
+        &mut self,
+        connection: Option<ConnectionId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for panel in self.browses.clone() {
+            let browse = panel.read(cx).browse();
+            let of_connection = self.state.read(cx).browse(browse).is_some_and(|model| {
+                connection.is_none_or(|connection| model.connection == connection)
+            });
+            if of_connection {
+                panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
+            }
+        }
     }
 
     /// Closes a browse tab; with staged changes it asks before throwing them away.

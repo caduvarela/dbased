@@ -2664,6 +2664,13 @@ the built-in close button off and draws its own. Editing a connection asks
 nothing: saving settings leaves open sessions, and their transactions, as
 they are.
 
+**Staged row changes** *(new 2026-12)*. Closing the window and deleting a
+connection also drop staged edits (13.4), so the same confirmation covers them:
+one dialog that names the tables with changes, how many there are and the
+transactions to be rolled back, never one dialog after another. Text still
+being typed in a cell is staged first, so it is counted, and it stays staged
+if the user says no.
+
 **Limits.**
 
 - Nothing can ask when the process is killed, crashes or loses the
@@ -4466,9 +4473,9 @@ nothing is written until Apply.
   through, new rows are pinned **above** the loaded rows (appends from
   `BrowseMore` never move them), and the tab title and status bar show a
   count of pending changes.
-- **Revert row** and **Discard all** undo staging. Closing a browse tab
-  with staged changes asks Apply / Discard / Cancel; so does quitting the
-  app.
+- **Revert row** and **Discard all** undo staging. Closing a browse tab,
+  quitting the app and deleting its connection ask before dropping staged
+  changes (9.1).
 - The Core is stateless about staging: preview and apply both receive the
   full change set, and the Core reads the loaded (original) values from its
   own buffer, never from the UI.
