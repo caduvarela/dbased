@@ -232,8 +232,12 @@ impl EditorPanel {
         });
     }
 
+    /// Only for states that need attention: the selector's dot already says "connected".
     fn status_chip(&self, cx: &App) -> Option<Div> {
         let status = self.state.read(cx).tab_status(self.tab)?;
+        if !status.needs_attention() {
+            return None;
+        }
         let color = match status {
             TabStatus::Running | TabStatus::Connecting | TabStatus::Cancelling => cx.theme().info,
             TabStatus::Connected => cx.theme().success,
