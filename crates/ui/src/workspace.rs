@@ -806,6 +806,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(panel) = self.browse_panel(browse, cx) {
+            panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
+        }
         let pending = self.state.read(cx).staged_change_count(browse);
         if pending == 0 {
             self.close_browse_now(browse, window, cx);

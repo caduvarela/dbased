@@ -157,6 +157,7 @@ impl BrowsePanel {
     /// Reloads the table. A reload moves rows, so staged changes are discarded first, after
     /// asking.
     pub fn refresh_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_edit(window, cx);
         let pending = self.state.read(cx).staged_change_count(self.browse);
         if pending == 0 {
             self.refresh(cx);
@@ -256,10 +257,6 @@ impl BrowsePanel {
                 table.delegate_mut().set_total_rows(total, cx);
                 cx.notify();
             });
-        }
-        let can_edit = self.state.read(cx).browse_can_edit(self.browse);
-        if !can_edit && self.is_editing() {
-            self.cancel_edit(window, cx);
         }
         if model.preview.is_some() && !self.preview_open {
             self.open_preview(window, cx);
@@ -497,9 +494,9 @@ impl BasePanel for BrowsePanel {
         false
     }
 
-    /// @NOTE: the tab's close button goes away while changes are staged; Ctrl+W asks first.
+    // @NOTE: the close button cannot ask, so it goes away while there is something to lose.
     fn closable(&self, cx: &App) -> bool {
-        self.state.read(cx).staged_change_count(self.browse) == 0
+        !self.is_editing() && self.state.read(cx).staged_change_count(self.browse) == 0
     }
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {

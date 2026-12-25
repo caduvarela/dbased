@@ -1,7 +1,7 @@
 //! Interaction tests of editing in a browse tab (docs/PROJECT.md 13.9, 13.11 step 6, 7.1
 //! layer 2): the real UI over `FakeCore`.
 
-use dbased_commands::{BrowseId, EditValue};
+use dbased_commands::{BrowseId, ConnectionId, ConnectionState, EditValue, Event};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{WindowExt as _, table::TableDelegate as _};
 
@@ -436,4 +436,97 @@ fn a_keyless_table_offers_the_all_columns_opt_in(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("browse-all-columns").is_none());
     assert!(cx.debug_bounds("browse-apply").is_some());
+}
+
+fn is_editing(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> bool {
+    panel.read_with(cx, |panel, _| panel.is_editing())
+}
+
+fn scroll_to_row(panel: &Entity<BrowsePanel>, row: usize, cx: &mut VisualTestContext) {
+    let table = panel.read_with(cx, |panel, _| panel.table().expect("a grid").clone());
+    table.update(cx, |table, cx| table.scroll_to_row(row, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn scrolling_to_the_end_while_editing_keeps_the_text_and_loads_afterwards(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let (browse, panel) = users(&workspace, cx);
+    select_cell(&panel, 0, 1, cx);
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    cx.simulate_input("!");
+
+    scroll_to_row(&panel, 199, cx);
+    assert!(is_editing(&panel, cx));
+    assert_eq!(grid_rows(&panel, cx), 200);
+
+    panel.update_in(cx, |panel, window, cx| panel.commit_edit(window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        staged(&workspace, browse, email(0), 1, cx),
+        Some(EditValue::Text("user1@example.com!".to_string()))
+    );
+    scroll_to_row(&panel, 199, cx);
+    assert!(grid_rows(&panel, cx) > 200);
+}
+
+#[gpui::test]
+fn losing_the_connection_while_editing_keeps_the_typed_text(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let (browse, panel) = users(&workspace, cx);
+    select_cell(&panel, 0, 1, cx);
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    cx.simulate_input("!");
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        let lost = Event::ConnectionStateChanged {
+            id: ConnectionId(1),
+            state: ConnectionState::Disconnected,
+        };
+        workspace.apply_events(vec![lost], window, cx);
+    });
+    cx.run_until_parked();
+    assert!(is_editing(&panel, cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+
+    assert_eq!(
+        staged(&workspace, browse, email(0), 1, cx),
+        Some(EditValue::Text("user1@example.com!".to_string()))
+    );
+}
+
+#[gpui::test]
+fn closing_the_tab_with_an_open_field_asks_about_its_text(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let (browse, panel) = users(&workspace, cx);
+    select_cell(&panel, 0, 1, cx);
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    cx.simulate_input("!");
+
+    cx.simulate_keystrokes("ctrl-w");
+    cx.run_until_parked();
+
+    assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+    assert_eq!(browse_ids(&workspace, cx), vec![browse]);
+    assert_eq!(pending(&workspace, browse, cx), 1);
+}
+
+#[gpui::test]
+fn reloading_with_an_open_field_asks_about_its_text(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let (browse, panel) = users(&workspace, cx);
+    select_cell(&panel, 0, 1, cx);
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    cx.simulate_input("!");
+
+    panel.update_in(cx, |panel, window, cx| panel.refresh_asking(window, cx));
+    cx.run_until_parked();
+
+    assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+    assert_eq!(pending(&workspace, browse, cx), 1);
 }

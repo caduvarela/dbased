@@ -69,6 +69,17 @@ impl BrowsePanel {
         self.editor.is_some() || self.pending_fetch.is_some()
     }
 
+    /// Tells the grid to hold or resume loading more rows.
+    fn sync_load_hold(&self, cx: &mut Context<Self>) {
+        let editing = self.is_editing();
+        if let Some((_, table)) = &self.table {
+            table.update(cx, |table, cx| {
+                table.delegate_mut().set_editing(editing);
+                cx.notify();
+            });
+        }
+    }
+
     fn notice(&self, message: &str, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             state.notice = Some(message.to_string());
@@ -168,6 +179,7 @@ impl BrowsePanel {
             column,
             action,
         });
+        self.sync_load_hold(cx);
         client::dispatch(&self.sink, &self.state, vec![command], cx);
     }
 
@@ -201,6 +213,7 @@ impl BrowsePanel {
             window,
             cx,
         );
+        self.sync_load_hold(cx);
         true
     }
 
@@ -310,23 +323,23 @@ impl BrowsePanel {
             touched,
             _subscriptions: vec![events],
         });
+        self.sync_load_hold(cx);
         cx.notify();
     }
 
     fn close_editor(&mut self, cx: &mut Context<Self>) -> Option<CellEditor> {
         let editor = self.editor.take()?;
         if let Some((_, table)) = &self.table {
-            table.update(cx, |table, cx| {
-                table.delegate_mut().set_editor(None);
-                cx.notify();
-            });
+            table.update(cx, |table, _| table.delegate_mut().set_editor(None));
         }
+        self.sync_load_hold(cx);
         Some(editor)
     }
 
     /// Enter or leaving the field: the text becomes a staged change, unless nothing was
     /// typed.
     pub fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_pending_fetch(cx);
         let Some(editor) = self.close_editor(cx) else {
             return;
         };
@@ -346,9 +359,15 @@ impl BrowsePanel {
 
     /// Escape: the field goes away and the cell is as it was.
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pending_fetch = None;
+        self.drop_pending_fetch(cx);
         if self.close_editor(cx).is_some() {
             self.focus(window, cx);
+        }
+    }
+
+    fn drop_pending_fetch(&mut self, cx: &mut Context<Self>) {
+        if self.pending_fetch.take().is_some() {
+            self.sync_load_hold(cx);
         }
     }
 
@@ -375,7 +394,7 @@ impl BrowsePanel {
 
     /// Puts a cell of a new row back to its database default.
     pub fn set_cell_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_edit(window, cx);
+        self.commit_edit(window, cx);
         let Some((row, column)) = self.selected_target(cx) else {
             return;
         };
@@ -414,14 +433,14 @@ impl BrowsePanel {
     }
 
     pub fn delete_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_edit(window, cx);
+        self.commit_edit(window, cx);
         self.on_selected_row(cx, |state, browse, row| {
             state.delete_browse_row(browse, row)
         });
     }
 
     pub fn revert_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_edit(window, cx);
+        self.commit_edit(window, cx);
         self.on_selected_row(cx, |state, browse, row| {
             state.revert_browse_row(browse, row)
         });

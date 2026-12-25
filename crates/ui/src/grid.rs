@@ -31,6 +31,8 @@ pub struct GridDelegate {
     browse: Option<BrowseId>,
     /// The cell being edited: the grid row, the column and its text field.
     editor: Option<(usize, usize, Entity<TextareaState>)>,
+    /// An edit is in progress, from the fetch of its row until its field closes.
+    editing: bool,
 }
 
 /// How a whole row stands against the staged changes.
@@ -60,6 +62,7 @@ impl GridDelegate {
             state,
             browse: None,
             editor: None,
+            editing: false,
         }
     }
 
@@ -84,6 +87,11 @@ impl GridDelegate {
     /// Shows a text field in place of one cell, or none.
     pub fn set_editor(&mut self, editor: Option<(usize, usize, Entity<TextareaState>)>) {
         self.editor = editor;
+    }
+
+    // @NOTE: a load-more makes the browse busy, which refuses the edit being typed.
+    pub fn set_editing(&mut self, editing: bool) {
+        self.editing = editing;
     }
 
     /// New rows pinned above the loaded ones (docs/PROJECT.md 13.4).
@@ -243,13 +251,17 @@ impl TableDelegate for GridDelegate {
         let Some(browse) = self.browse else {
             return false;
         };
-        self.state.read(cx).browse_wants_more(browse)
+        !self.editing && self.state.read(cx).browse_wants_more(browse)
     }
 
     fn load_more(&mut self, _window: &mut Window, cx: &mut Context<TableState<Self>>) {
         let Some(browse) = self.browse else {
             return;
         };
+        // @NOTE: the table calls this a frame after `has_more`, when an edit may have started.
+        if self.editing {
+            return;
+        }
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
             state.load_more_browse(browse)
