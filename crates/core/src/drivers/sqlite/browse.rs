@@ -322,20 +322,11 @@ async fn run_transaction(
     plan: &EditPlan,
     clean: &mut bool,
 ) -> Result<ApplyReport, CoreError> {
-    if let Err(error) = sqlx::raw_sql("BEGIN IMMEDIATE")
+    // @NOTE: a busy database stops here, before there is a transaction to report on.
+    sqlx::raw_sql("BEGIN IMMEDIATE")
         .execute(&mut *connection)
         .await
-    {
-        return match error {
-            sqlx::Error::Database(error) => Ok(ApplyReport::RolledBack {
-                change: None,
-                reason: ChangeRejection::Database(database_error(&database_error_info(
-                    error.as_ref(),
-                ))),
-            }),
-            other => Err(map_sqlx_error(other)),
-        };
-    }
+        .map_err(map_sqlx_error)?;
     let mut counts = ChangeCounts::default();
     for statement in &plan.statements {
         let mut builder = query_builder::<Sqlite>(&statement.template);

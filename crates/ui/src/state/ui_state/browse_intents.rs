@@ -161,7 +161,14 @@ impl UiState {
             browse.found_busy();
             return true;
         }
-        browse.failed(&error.message);
+        let hint = error
+            .database
+            .as_ref()
+            .and_then(|database| database.hint.as_ref());
+        match hint {
+            Some(hint) => browse.failed(&format!("{}. Hint: {hint}", error.message)),
+            None => browse.failed(&error.message),
+        }
         self.notice = Some(format!("{}: {}", browse.title(), error.message));
         true
     }

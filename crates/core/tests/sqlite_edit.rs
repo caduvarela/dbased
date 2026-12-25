@@ -24,7 +24,7 @@ use dbased_core::{Driver, DriverFactory, TableRef};
 use secrecy::SecretString;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection as _, Row as _, SqliteConnection};
-use support::browse::{all_columns, delete, failure_kind, identity, insert, update};
+use support::browse::{all_columns, delete, failure, failure_kind, identity, insert, update};
 use support::rig::Rig;
 use support::sqlite::Database;
 
@@ -832,20 +832,17 @@ async fn a_busy_database_fails_the_apply_after_the_busy_timeout_with_a_hint() {
         .await
         .unwrap();
 
-    let outcome = rig
-        .apply_outcome(1, identity(vec![update(0, &[(1, "blocked")])]))
+    let events = rig
+        .apply(1, identity(vec![update(0, &[(1, "blocked")])]))
         .await;
 
     sqlx::raw_sql("ROLLBACK")
         .execute(&mut holder)
         .await
         .unwrap();
-    let ApplyOutcome::RolledBack {
-        change: None,
-        reason: ChangeRejection::Database(error),
-    } = outcome
-    else {
-        panic!("expected a busy rejection, got {outcome:?}");
+    // Nothing started, so this is not an outcome of an apply.
+    let Some(error) = failure(&events).database.clone() else {
+        panic!("expected the database's busy error, got {events:?}");
     };
     assert_eq!(error.sqlstate, "5");
     assert!(error.hint.is_some());

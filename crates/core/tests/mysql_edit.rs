@@ -1080,3 +1080,75 @@ async fn enum_and_set_keys_page_every_row_once() {
         assert_eq!(paged, adhoc_rows(driver.as_ref(), &sql).await, "{name}");
     }
 }
+
+#[tokio::test]
+async fn zerofill_bit_and_boolean_columns_match_what_was_loaded() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE odd (id INT PRIMARY KEY, z INT(6) ZEROFILL, \
+             d DECIMAL(8,2) ZEROFILL, flag TINYINT(1))",
+            "INSERT INTO odd VALUES (1, 7, 1.5, 1)",
+            "CREATE TABLE bits (k BIT(8) PRIMARY KEY, v VARCHAR(9))",
+            "INSERT INTO bits VALUES (b'101', 'five'), (49, 'ascii one'), (1, 'one')",
+            "CREATE TABLE wide (k BIT(64) PRIMARY KEY, v VARCHAR(9))",
+            "INSERT INTO wide VALUES (18446744073709551615, 'all'), (1, 'one')",
+            "CREATE TABLE keyless (flag BIT(1), v VARCHAR(9))",
+            "INSERT INTO keyless VALUES (b'1', 'one'), (b'0', 'zero')",
+        ])
+        .await;
+    let (mut rig, connection) = rig_for(&database).await;
+
+    rig.open_ok(1, connection, &database.name, "odd").await;
+    for changes in [
+        update(0, &[(1, "9"), (2, "2.25"), (3, "false")]),
+        update(0, &[(1, "10"), (2, "3"), (3, "TRUE")]),
+    ] {
+        let outcome = rig.apply_outcome(1, identity(vec![changes])).await;
+        assert!(
+            matches!(outcome, ApplyOutcome::Applied { .. }),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(
+        scalar(
+            &database,
+            "SELECT CONCAT_WS('|', z + 0, d + 0, flag) FROM odd"
+        )
+        .await,
+        "10|3.00|1"
+    );
+
+    for (browse, table, column) in [(2, "bits", "five"), (3, "wide", "all")] {
+        let opened = rig.open_ok(browse, connection, &database.name, table).await;
+        let rows = rig.all_rows(opened.info.result, opened.rows).await;
+        let target = rows
+            .iter()
+            .position(|row| row[1] == Value::Text(column.into()))
+            .unwrap() as u64;
+        let outcome = rig
+            .apply_outcome(browse, identity(vec![delete(target)]))
+            .await;
+        assert!(
+            matches!(outcome, ApplyOutcome::Applied { .. }),
+            "{table}: {outcome:?}"
+        );
+        let left = format!("SELECT COUNT(*) FROM {table} WHERE v = '{column}'");
+        assert_eq!(scalar(&database, &left).await, "0");
+    }
+
+    let opened = rig.open_ok(4, connection, &database.name, "keyless").await;
+    let rows = rig.all_rows(opened.info.result, opened.rows).await;
+    let target = rows
+        .iter()
+        .position(|row| row[1] == Value::Text("one".into()))
+        .unwrap() as u64;
+    let outcome = rig
+        .apply_outcome(4, all_columns(vec![update(target, &[(1, "uno")])]))
+        .await;
+    assert!(
+        matches!(outcome, ApplyOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    rig.close().await;
+}

@@ -4294,6 +4294,9 @@ never parses dates, numbers or JSON.
 - **Initial text** is the cell's full value, not its grid display (the grid
   cache holds truncated, single-line text, 6.3): starting an edit fetches
   that row with a one-row `FetchRows`. The editor preserves line breaks.
+- **MySQL specifics:** `ZEROFILL` columns are matched as numbers, `BIT`
+  keys and values are bound as integers, and a `TINYINT(1)` accepts `true`
+  and `false` as well as `1` and `0`. *(2026-12.)*
 - **Read-only columns** (the cell cannot be edited, the column is left out
   of inserts): generated columns (Postgres `GENERATED ALWAYS AS … STORED`,
   MySQL `VIRTUAL` / `STORED GENERATED`, SQLite hidden columns 2 and 3 of
@@ -4496,6 +4499,9 @@ Outcomes, all reported in the terminal `ChangesApplied`:
   the user can revert that row and apply the rest, or Refresh, which asks
   to discard every staged change first (row indexes do not survive a
   reload).
+  An insert that writes no row is worded as such, since nothing was deleted
+  or changed. A SQLite database that is busy at `BEGIN IMMEDIATE` fails the
+  request (`RequestFailed`, with the busy hint): no transaction started.
 - **Conflict, more than 1 row:** only possible with the all-columns key or
   a full-row match: "N rows match; this row cannot be told apart from
   others". Rolled back.

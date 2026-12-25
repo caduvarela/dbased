@@ -268,12 +268,18 @@ impl BrowseModel {
                 ));
             }
             ApplyOutcome::RolledBack { change, reason } => {
-                let message = rejection_message(&reason);
+                let row = change.and_then(|position| self.sent.get(position as usize).copied());
+                let message = match (&reason, row) {
+                    (ChangeRejection::Conflict { matched: 0 }, Some(RowRef::New(_))) => {
+                        "The database did not insert the new row: a trigger or rule may have skipped it."
+                            .to_string()
+                    }
+                    _ => rejection_message(&reason),
+                };
                 self.failure = Some(match change {
                     Some(_) => format!("Nothing was applied. {message}"),
                     None => format!("Nothing was applied: the commit failed. {message}"),
                 });
-                let row = change.and_then(|position| self.sent.get(position as usize).copied());
                 if let Some(row) = row {
                     self.staging.mark(row, message);
                 }

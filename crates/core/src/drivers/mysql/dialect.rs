@@ -85,8 +85,40 @@ fn member_number(column: &ShapeColumn, text: &str) -> u64 {
     })
 }
 
+/// `BIT` is loaded as bytes, but a comparison with a binary string does not match it.
+fn bit_operand(out: &mut Template, value: &Value) {
+    let Value::Bytes(bytes) = value else {
+        out.bind(bind_of(value));
+        return;
+    };
+    let number = bytes
+        .iter()
+        .fold(0_u64, |number, byte| (number << 8) | u64::from(*byte));
+    match i64::try_from(number) {
+        Ok(number) => {
+            out.bind(Bind::Int(number));
+        }
+        // @NOTE: a `BIT(64)` with its top bit set does not fit a signed bind.
+        Err(_) => {
+            out.sql("CAST(")
+                .bind(Bind::Text(number.to_string()))
+                .sql(" AS DECIMAL(20,0))");
+        }
+    }
+}
+
+/// `ZEROFILL` pads the column's own text but not that of a cast value, so those compare as
+/// numbers.
+fn is_zerofill(column: &ShapeColumn) -> bool {
+    column.assign_type.is_some() && column.declared_type.ends_with("zerofill")
+}
+
 /// `CAST(? AS ct)`, or a bare `?` for strings and binary values.
 fn operand(out: &mut Template, column: &ShapeColumn, value: &Value) {
+    if column.decode_type == "BIT" {
+        bit_operand(out, value);
+        return;
+    }
     match (&column.assign_type, is_binary(column)) {
         (Some(target), false) => {
             out.sql("CAST(")
@@ -123,8 +155,15 @@ impl EditDialect for MysqlDialect {
     }
 
     // @NOTE: no cast, so a string key compares under the column's own collation.
-    fn assigned(&self, out: &mut Template, _column: &ShapeColumn, text: &str) {
-        out.bind(Bind::Text(text.to_owned()));
+    fn assigned(&self, out: &mut Template, column: &ShapeColumn, text: &str) {
+        // @NOTE: a `TINYINT(1)` is shown as true or false, so those are accepted back.
+        let number = match text {
+            _ if column.decode_type != "BOOLEAN" => text,
+            _ if text.eq_ignore_ascii_case("true") => "1",
+            _ if text.eq_ignore_ascii_case("false") => "0",
+            _ => text,
+        };
+        out.bind(Bind::Text(number.to_owned()));
     }
 
     fn after_term(&self, qualified: String, column: &ShapeColumn) -> String {
@@ -164,8 +203,9 @@ impl EditDialect for MysqlDialect {
 
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
         let name = self.quote_identifier(&column.name);
-        if is_binary(column) {
-            out.sql(&name).sql(" <=> ").bind(bind_of(value));
+        if is_binary(column) || is_zerofill(column) {
+            out.sql(&name).sql(" <=> ");
+            operand(out, column, value);
             return;
         }
         out.sql(&rendered(&name, column))

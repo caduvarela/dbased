@@ -288,3 +288,22 @@ fn an_unknown_outcome_keeps_the_staged_edits_until_a_refresh() {
     assert_eq!(harness.state.staged_change_count(id), 0);
     assert!(harness.state.browse_can_edit(id));
 }
+
+#[test]
+fn an_insert_that_wrote_no_row_is_not_called_a_conflict() {
+    let mut harness = connected();
+    let id = open(&mut harness, "public", "users");
+    let row = harness.state.add_browse_row(id).expect("a new row");
+    harness.state.stage_new_cell(
+        id,
+        row,
+        1,
+        dbased_commands::EditValue::Text("conflict".to_string()),
+    );
+
+    let commands = harness.state.apply_browse_changes(id);
+    harness.run(commands);
+
+    let status = harness.state.browse(id).expect("browse").status_line();
+    assert!(status.contains("did not insert"), "{status}");
+}
