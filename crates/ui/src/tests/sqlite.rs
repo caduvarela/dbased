@@ -208,7 +208,7 @@ fn a_file_that_cannot_be_created_keeps_the_path_and_says_why(cx: &mut TestAppCon
     let (workspace, cx) = launch(cx);
     let dialog = open_sqlite_dialog(&workspace, cx);
     click("create-database", cx);
-    // The fake's own database already exists.
+    // @NOTE: The fake's own database already exists.
     cx.simulate_new_path_selection(|_| Some("/dbased-fake/local.sqlite".into()));
     settle(cx);
     assert_eq!(path_of(&dialog, cx), "");

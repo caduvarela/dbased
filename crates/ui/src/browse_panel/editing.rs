@@ -29,7 +29,6 @@ pub(super) struct CellEditor {
 struct EditTarget {
     row: RowRef,
     column: u32,
-    /// The text the field starts with.
     initial: String,
     /// The loaded values of the row, when it is a loaded row.
     originals: Option<Vec<Option<EditValue>>>,

@@ -260,7 +260,6 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    /// The result tab on screen.
     fn shown_result(&self, cx: &App) -> Option<Entity<ResultPanel>> {
         self.results
             .iter()

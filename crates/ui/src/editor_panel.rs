@@ -152,7 +152,6 @@ impl EditorPanel {
         self.editor.read(cx).focus_handle(cx).is_focused(window)
     }
 
-    /// The script and the part of it to run.
     pub fn run_request(&self, mode: RunMode, cx: &App) -> (String, ExecuteTarget) {
         let editor = self.editor.read(cx);
         let script = editor.value().to_string();

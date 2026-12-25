@@ -350,8 +350,6 @@ fn an_unprompted_core_error_becomes_a_notice() {
     assert_eq!(state.notice.as_deref(), Some("config unreadable"));
 }
 
-// Connection management.
-
 mod connections {
     use dbased_commands::{ErrorInfo, ErrorKind, Event, PasswordUpdate, RequestId};
     use secrecy::SecretString;
@@ -587,7 +585,7 @@ mod connections {
         let Command::Execute { request, .. } = commands.last().unwrap().clone() else {
             panic!("an execute");
         };
-        // The fake never refuses an execute, so play the refusal by hand.
+        // @NOTE: The fake never refuses an execute, so play the refusal by hand.
         let replies = harness.state.apply(Event::RequestFailed {
             request,
             error: password_required(),
@@ -742,8 +740,6 @@ fn a_refused_export_fails_without_a_status_bar_notice() {
     );
     assert_eq!(harness.state.notice, None);
 }
-
-// Metadata invalidation and refresh (docs/PROJECT.md 4.2).
 
 mod metadata {
     use dbased_commands::{

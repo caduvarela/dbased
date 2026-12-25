@@ -242,7 +242,7 @@ fn connect_and_disconnect_from_the_toolbar_events(cx: &mut TestAppContext) {
 #[gpui::test]
 fn deleting_asks_first_then_closes_the_open_tabs(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
-    // The first tab is bound to connection 1.
+    // @NOTE: The first tab is bound to connection 1.
     workspace.update_in(cx, |workspace, window, cx| {
         workspace.confirm_delete(ConnectionId(1), window, cx);
     });

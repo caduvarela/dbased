@@ -153,7 +153,7 @@ fn a_failure_is_shown_in_the_status_and_as_a_notice() {
     let browse = harness.state.browse(id).expect("browse");
     assert_eq!(browse.status_line(), "Could not load more rows: boom");
     assert_eq!(harness.state.notice.as_deref(), Some("public.users: boom"));
-    // The rows already loaded stay, and a later scroll tries again.
+    // @NOTE: The rows already loaded stay, and a later scroll tries again.
     assert_eq!(browse.row_count(), 200);
     assert!(harness.state.browse_wants_more(id));
 }
@@ -187,7 +187,7 @@ fn closing_sends_close_browse_and_forgets_the_answer_still_due() {
     let commands = harness.state.close_browse(id);
     assert!(matches!(commands.as_slice(), [Command::CloseBrowse { browse }] if *browse == id));
     harness.run(commands);
-    // The Core ended the sleeping request as failed; that must not become a notice.
+    // @NOTE: The Core ended the sleeping request as failed; that must not become a notice.
     assert_eq!(harness.state.notice, None);
     assert!(harness.state.browse(id).is_none());
     assert!(harness.state.close_browse(id).is_empty());

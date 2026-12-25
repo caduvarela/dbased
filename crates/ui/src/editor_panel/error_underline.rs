@@ -54,7 +54,6 @@ impl EditorPanel {
         });
     }
 
-    /// The underlined text and its message.
     #[cfg(test)]
     pub fn underlined(&self, cx: &App) -> Vec<(String, String)> {
         let editor = self.editor.read(cx);

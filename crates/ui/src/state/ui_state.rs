@@ -33,7 +33,6 @@ use super::{
 /// Why a command could not be handed to the Core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendFailure {
-    /// The command channel is full.
     Full,
     /// The Core end is gone.
     Closed,
