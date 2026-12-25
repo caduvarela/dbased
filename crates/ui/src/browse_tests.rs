@@ -403,7 +403,9 @@ fn a_disconnected_browse_keeps_its_rows_and_stops_loading(cx: &mut TestAppContex
     open_public(&workspace, cx);
     open_with_enter(&workspace, "users", cx);
     let browse = browse_ids(&workspace, cx)[0];
-    workspace.update(cx, |workspace, cx| workspace.disconnect(POSTGRES, cx));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.disconnect(POSTGRES, window, cx);
+    });
     cx.run_until_parked();
 
     let panel = panel(&workspace, browse, cx);

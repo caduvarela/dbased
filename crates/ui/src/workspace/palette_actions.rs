@@ -53,11 +53,13 @@ impl Workspace {
                     workspace.connect(connection, cx);
                 }
             }))
-            .on_action(cx.listener(|workspace, _: &DisconnectSelected, _, cx| {
-                if let Some(connection) = workspace.selected_connection(cx) {
-                    workspace.disconnect(connection, cx);
-                }
-            }))
+            .on_action(
+                cx.listener(|workspace, _: &DisconnectSelected, window, cx| {
+                    if let Some(connection) = workspace.selected_connection(cx) {
+                        workspace.disconnect(connection, window, cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|workspace, _: &OpenSelectedTable, window, cx| {
                 let table = workspace.explorer.read(cx).selected_table(cx);
                 let Some((connection, table)) = table else {

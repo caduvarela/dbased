@@ -398,6 +398,10 @@ impl TabActor {
                 self.session = Some(session);
                 self.set_state(SessionState::Open).await;
             }
+            SessionHealth::InTransaction => {
+                self.session = Some(session);
+                self.set_state(SessionState::InTransaction).await;
+            }
             SessionHealth::TransactionAborted => {
                 self.session = Some(session);
                 self.set_state(SessionState::TransactionAborted).await;

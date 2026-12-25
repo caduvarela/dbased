@@ -307,7 +307,7 @@ async fn a_user_cancel_inside_a_transaction_keeps_the_transaction_open() {
     let cancelled = run_with(&mut session, "SELECT SLEEP(30)", token).await;
     assert_eq!(cancelled.outcome.status, StatementStatus::Cancelled);
     // @NOTE: MySQL has no aborted-transaction state: the user's work is still there.
-    assert_eq!(cancelled.outcome.session, SessionHealth::Healthy);
+    assert_eq!(cancelled.outcome.session, SessionHealth::InTransaction);
 
     let commit = run(&mut session, "COMMIT").await;
     assert_eq!(commit.outcome.status, StatementStatus::Completed);
@@ -391,7 +391,7 @@ async fn a_row_cap_inside_a_transaction_keeps_the_users_update() {
     assert!(capped.outcome.cancel_error.is_none());
     // @NOTE: nothing was killed: the rows were read and discarded.
     assert!(capped.outcome.server_error.is_none(), "{capped:?}");
-    assert_eq!(capped.outcome.session, SessionHealth::Healthy);
+    assert_eq!(capped.outcome.session, SessionHealth::InTransaction);
     let commit = run(&mut session, "COMMIT").await;
     assert_eq!(commit.outcome.status, StatementStatus::Completed);
 
@@ -936,4 +936,35 @@ async fn a_connection_without_a_database_still_connects() {
     assert_eq!(result.rows, vec![vec![Value::Null]]);
     session.close().await;
     driver.close().await;
+}
+
+#[tokio::test]
+async fn the_session_reports_an_open_transaction_until_it_ends() {
+    use SessionHealth::{Healthy, InTransaction};
+    let database = TestDatabase::create().await;
+    database.setup(&["CREATE TABLE t (v INT)"]).await;
+    let (_driver, mut session) = open(&database).await;
+
+    for (sql, expected) in [
+        ("INSERT INTO t VALUES (1)", Healthy),
+        ("SELECT * FROM nowhere", Healthy),
+        ("BEGIN", InTransaction),
+        ("INSERT INTO t VALUES (2)", InTransaction),
+        ("SELECT * FROM nowhere", InTransaction),
+        ("COMMIT", Healthy),
+        ("START TRANSACTION", InTransaction),
+        ("ROLLBACK", Healthy),
+        // @NOTE: without autocommit the transaction starts with the first table access.
+        ("SET autocommit = 0", Healthy),
+        ("SELECT v FROM t", InTransaction),
+        ("COMMIT", Healthy),
+        ("UPDATE t SET v = v + 1", InTransaction),
+        ("ROLLBACK", Healthy),
+        ("SET autocommit = 1", Healthy),
+        ("UPDATE t SET v = v + 1", Healthy),
+    ] {
+        let result = run(&mut session, sql).await;
+        assert_eq!(result.outcome.session, expected, "{sql}");
+    }
+    session.close().await;
 }

@@ -12,7 +12,7 @@ use std::time::Duration;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, CsvOptions, Endpoint, ErrorKind, Event,
     ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, MetadataItemKind, MetadataNode,
-    PasswordSource, PasswordUpdate, RequestId, TabId, Value,
+    PasswordSource, PasswordUpdate, RequestId, SessionState, TabId, Value,
 };
 use support::rig::Rig;
 use tempfile::TempDir;
@@ -499,5 +499,26 @@ async fn a_created_table_invalidates_the_metadata_and_shows_on_reload() {
 
     let events = service.run(TabId(1), "SELECT 1").await;
     assert!(!events.contains(&invalidated), "{events:?}");
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_tab_reports_its_transaction_from_begin_to_rollback() {
+    let mut service = Service::start().await;
+    let tab = TabId(1);
+    service.open_tab(tab).await;
+
+    for (script, expected) in [
+        ("BEGIN", Some(SessionState::InTransaction)),
+        ("SELECT 1", None),
+        ("ROLLBACK", Some(SessionState::Open)),
+    ] {
+        let events = service.run(tab, script).await;
+        let last = events.iter().rev().find_map(|event| match event {
+            Event::SessionStateChanged { state, .. } => Some(*state),
+            _ => None,
+        });
+        assert_eq!(last, expected, "{script}");
+    }
     service.shutdown().await;
 }

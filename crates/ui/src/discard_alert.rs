@@ -1,7 +1,7 @@
 use gpui::{App, Window};
 use gpui_component::{WindowExt as _, button::ButtonVariant};
 
-/// Asks before throwing staged edits away; `on_confirm` runs only on an explicit "yes".
+/// Asks before throwing staged edits away.
 pub fn open(
     title: &'static str,
     pending: usize,
@@ -10,7 +10,18 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let description = description(pending);
+    confirm(title, description(pending), ok_text, on_confirm, window, cx);
+}
+
+/// Asks before losing work; `on_confirm` runs only on an explicit "yes".
+pub fn confirm(
+    title: &'static str,
+    description: String,
+    ok_text: &'static str,
+    on_confirm: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     window.open_alert_dialog(cx, move |alert, _, _| {
         let on_confirm = on_confirm.clone();
         alert

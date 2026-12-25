@@ -71,6 +71,8 @@ fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
 /// What the user asked of a tab's editor that the workspace must act on.
 pub enum EditorPanelEvent {
     ConnectionPicked(ConnectionId),
+    /// The close button of a tab in a transaction, which must ask first.
+    CloseRequested,
 }
 
 /// Which part of the script a run covers.
@@ -241,6 +243,7 @@ impl EditorPanel {
         let color = match status {
             TabStatus::Running | TabStatus::Connecting | TabStatus::Cancelling => cx.theme().info,
             TabStatus::Connected => cx.theme().success,
+            TabStatus::InTransaction => cx.theme().warning,
             TabStatus::TransactionAborted | TabStatus::SessionReset(_) => cx.theme().danger,
             TabStatus::NotConnected => cx.theme().muted_foreground,
         };
@@ -330,6 +333,12 @@ impl BasePanel for EditorPanel {
         false
     }
 
+    // @NOTE: the dock cannot veto a close, only forbid it, so a tab in a transaction loses the
+    // built-in close button and draws its own, which asks.
+    fn closable(&self, cx: &App) -> bool {
+        !self.state.read(cx).tab_in_transaction(self.tab)
+    }
+
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !active {
             return;
@@ -355,9 +364,11 @@ impl BasePanel for EditorPanel {
 impl Panel for EditorPanel {
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
         let state = self.state.read(cx);
+        // @NOTE: without a name the dock draws `title`, which carries the close button.
         state
             .tabs
             .get(self.tab)
+            .filter(|tab| !tab.in_transaction())
             .map(|tab| SharedString::from(tab.title.clone()))
     }
 
@@ -368,7 +379,25 @@ impl Panel for EditorPanel {
             .get(self.tab)
             .map(|tab| tab.title.clone())
             .unwrap_or_else(|| "Query".to_string());
-        SharedString::from(title)
+        let close = state.tab_in_transaction(self.tab).then(|| {
+            div()
+                .debug_selector(|| "close-transaction-tab".to_string())
+                .child(
+                    Button::new(("close-transaction-tab", self.tab.0))
+                        .icon(IconName::Close)
+                        .xsmall()
+                        .ghost()
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(EditorPanelEvent::CloseRequested);
+                        })),
+                )
+        });
+        h_flex()
+            .gap_1()
+            .items_center()
+            .child(SharedString::from(title))
+            .children(close)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {

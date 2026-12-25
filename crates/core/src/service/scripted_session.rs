@@ -208,6 +208,14 @@ impl Session for ScriptedSession {
                 closed.session = SessionHealth::Closed(CloseReason::DrainTimeout);
                 closed
             }
+            "begin" => {
+                sink.send(RowSinkMessage::Columns(Vec::new()))
+                    .await
+                    .unwrap();
+                let mut begun = outcome(StatementStatus::Completed, 0);
+                begun.session = SessionHealth::InTransaction;
+                begun
+            }
             "aborted" => {
                 sink.send(RowSinkMessage::Columns(Vec::new()))
                     .await

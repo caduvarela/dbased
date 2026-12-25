@@ -1924,7 +1924,8 @@ service-layer deviations found by the execution review are in 11.2):
   `transaction_timestamp() = statement_timestamp()`. Unknown counts as inside
   a transaction (a false "inside" only costs time). Trade-off: a discard has
   no drain timeout, so a huge result inside a transaction is read to the end
-  unless the user cancels.
+  unless the user cancels. The same state is what `SessionHealth::InTransaction`
+  reports (9.1), on all three drivers.
 - **Decided (2026-12), caps and gone consumers on writing statements (all
   three drivers):** a stop the user did not ask for (row cap, memory cap, gone
   consumer) cancels a statement only when it is **clearly read-only** and no
@@ -2573,6 +2574,39 @@ expected. Serves UX.
 
 **Trade-off.** One physical connection per open tab (see 2.2).
 
+**Open transactions** *(new 2026-12)*. Releasing a session rolls its
+transaction back, so the user is never allowed to do it unknowingly. After
+each statement every driver reports `SessionHealth::InTransaction` (reusable
+exactly like `Healthy`) when its tracked state is inside a transaction **or
+unknown** (3.2.4, 12.5), and the tab actor emits it as
+`SessionState::InTransaction`. In the UI:
+
+- the tab toolbar and the status bar show "In transaction";
+- the connection selector is disabled, with a tooltip saying to commit or
+  roll back first;
+- closing the tab (shortcut, palette, close button), disconnecting, deleting
+  the connection and closing the window ask first, saying the transaction
+  will be rolled back. `TransactionAborted` counts too: a savepoint can still
+  recover its work.
+
+The dock can forbid a close but not veto it, so a tab in a transaction turns
+the built-in close button off and draws its own. Editing a connection asks
+nothing: saving settings leaves open sessions, and their transactions, as
+they are.
+
+**Limits.**
+
+- Nothing can ask when the process is killed, crashes or loses the
+  connection. A quit that does not close the window (a future Quit action or
+  macOS `cmd-q`) must go through the same guard.
+- A session the Core resets itself (drain timeout, lost connection) loses its
+  transaction and only shows "Session reset".
+- MySQL: `autocommit=0` is seen once a statement's text has mentioned
+  `autocommit` and a table was then accessed. When the server default, an
+  `init_connect` script or a stored procedure turns it off without that word,
+  later plain statements are not reported until a transaction statement or a
+  `CALL` makes the driver probe again.
+
 ### 9.2 Statement execution and result sets (run-current and run-all: MVP; parallel / separate-tab / detached window: Later) *(revised 2026-11, spike)*
 
 **Decision.** Execution modes: run the current statement (under cursor), run the
@@ -3121,7 +3155,8 @@ pub enum MetadataItemKind { Schema, Table, View,
                             Column { type_name: String, nullable: bool } }
 pub struct MetadataItem { pub kind: MetadataItemKind, pub name: String }
 
-pub enum SessionState { NotOpen, Open, TransactionAborted, Reset { reason: SessionResetReason } }
+pub enum SessionState { NotOpen, Open, InTransaction, TransactionAborted,
+                        Reset { reason: SessionResetReason } }
 pub enum SessionResetReason { DrainTimeout, HealthCheckFailed, ConnectionError, FutureDropped }
 
 pub enum ResultStatus { Completed, Failed, Cancelled, Truncated }   // mirrors StatementStatus
@@ -3505,6 +3540,8 @@ Scripts drive behavior by plain text, so UI tests read naturally:
   up to the 5,000,000 rows of Part 10.
 - `fail` → a `Failed` result with a `DatabaseError` carrying a position.
 - `sleep` → the statement stays running until `Cancel`, then `Cancelled`.
+- `begin` / `start transaction` → the session state becomes `InTransaction`
+  until `commit`, `rollback` (not `rollback to`) or a disconnect.
 - several statements → split with `dbased-sql` (an optional dependency
   enabled by `fake`), one result each, stopping at `fail`.
 

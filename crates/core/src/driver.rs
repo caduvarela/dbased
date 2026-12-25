@@ -92,10 +92,22 @@ pub enum CloseReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionHealth {
     Healthy,
+    /// Alive and reusable like `Healthy`, but a user transaction is open: releasing the session
+    /// rolls it back. Also reported when the driver cannot tell.
+    InTransaction,
     /// SQLSTATE 25P02: alive, but the user's transaction needs a ROLLBACK.
     TransactionAborted,
     /// The session was closed; the next run needs a fresh one.
     Closed(CloseReason),
+}
+
+impl SessionHealth {
+    pub(crate) fn within_transaction(self, open: bool) -> Self {
+        match self {
+            Self::Healthy if open => Self::InTransaction,
+            other => other,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

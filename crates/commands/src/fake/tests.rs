@@ -880,3 +880,39 @@ fn require_against_the_no_tls_host_fails_with_tls_unsupported() {
         [Event::RequestCompleted { .. }]
     ));
 }
+
+#[test]
+fn transaction_statements_change_the_session_state_and_disconnecting_ends_it() {
+    let mut core = opened();
+    let states = |events: &[Event]| -> Vec<SessionState> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                Event::SessionStateChanged { state, .. } => Some(*state),
+                _ => None,
+            })
+            .collect()
+    };
+    let begun = execute(&mut core, 1, "begin; select 1");
+    assert_eq!(
+        states(&begun),
+        [SessionState::Open, SessionState::InTransaction]
+    );
+    assert_eq!(
+        states(&execute(&mut core, 2, "rollback to savepoint s")),
+        []
+    );
+    assert_eq!(
+        states(&execute(&mut core, 3, "commit")),
+        [SessionState::Open]
+    );
+    assert_eq!(
+        states(&execute(&mut core, 4, "START TRANSACTION")),
+        [SessionState::InTransaction]
+    );
+    let disconnected = core.handle(Command::Disconnect {
+        request: RequestId(5),
+        id: ConnectionId(1),
+    });
+    assert_eq!(states(&disconnected), [SessionState::NotOpen]);
+}

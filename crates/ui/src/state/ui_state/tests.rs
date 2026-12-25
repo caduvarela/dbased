@@ -1130,3 +1130,28 @@ mod unencrypted_fallback {
         assert!(harness.state.connect_unencrypted(sqlite).is_empty());
     }
 }
+
+#[test]
+fn an_open_transaction_is_counted_and_blocks_the_selector() {
+    let mut harness = Harness::new();
+    let tab = harness.execute("begin");
+
+    assert_eq!(
+        harness.state.tab_status(tab),
+        Some(TabStatus::InTransaction)
+    );
+    assert_eq!(harness.state.transaction_count(), 1);
+    assert_eq!(harness.state.transaction_count_of(ConnectionId(1)), 1);
+    assert_eq!(harness.state.transaction_count_of(ConnectionId(2)), 0);
+    assert!(harness.state.rebind_tab(tab, ConnectionId(2)).is_none());
+    let confirmation = harness.state.delete_confirmation(ConnectionId(1));
+    assert_eq!(
+        confirmation.map(|confirmation| confirmation.open_transactions),
+        Some(1)
+    );
+
+    let commands = harness.state.disconnect(ConnectionId(1));
+    harness.run(commands);
+    assert_eq!(harness.state.transaction_count(), 0);
+    assert_eq!(harness.state.connection_switch_block(tab), None);
+}

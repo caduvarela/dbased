@@ -27,7 +27,7 @@ use crate::{
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     password_dialog::{self, PasswordDialog},
     results_panel::{ResultPanel, ResultsPlaceholder},
-    state::{ConnectionForm, UiState},
+    state::{ConnectionForm, UiState, rollback_consequence},
     theme::{self, ThemeChoiceFile},
     unencrypted_alert,
 };
@@ -106,6 +106,14 @@ impl Workspace {
         // @NOTE: shortcuts need a focused element inside the workspace.
         let keep_focus = cx.on_focus_lost(window, |workspace, window, cx| {
             workspace.focus_handle.focus(window, cx);
+        });
+        let weak_workspace = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak_workspace
+                .update(cx, |workspace, cx| {
+                    workspace.close_window_asking(window, cx)
+                })
+                .unwrap_or(true)
         });
         let workspace = Self {
             state,
@@ -407,6 +415,10 @@ impl Workspace {
                 EditorPanelEvent::ConnectionPicked(connection) => {
                     workspace.rebind_editor(panel.clone(), *connection, window, cx);
                 }
+                EditorPanelEvent::CloseRequested => {
+                    let tab = panel.read(cx).tab();
+                    workspace.close_tab_asking(tab, window, cx);
+                }
             },
         );
         self.subscriptions.push(subscription);
@@ -523,7 +535,7 @@ impl Workspace {
         match event {
             ExplorerEvent::NewConnection => self.open_connection_dialog(None, window, cx),
             ExplorerEvent::Connect(connection) => self.connect(connection, cx),
-            ExplorerEvent::Disconnect(connection) => self.disconnect(connection, cx),
+            ExplorerEvent::Disconnect(connection) => self.disconnect(connection, window, cx),
         }
     }
 
@@ -626,7 +638,34 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    pub fn disconnect(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+    /// Disconnects; asks first when it would roll a transaction back.
+    pub fn disconnect(
+        &mut self,
+        connection: ConnectionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let transactions = self.state.read(cx).transaction_count_of(connection);
+        if transactions == 0 {
+            self.disconnect_now(connection, cx);
+            return;
+        }
+        let workspace = cx.entity();
+        discard_alert::confirm(
+            "Disconnect?",
+            rollback_consequence(transactions),
+            "Disconnect",
+            move |_, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.disconnect_now(connection, cx);
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn disconnect_now(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
             state.disconnect(connection)
@@ -709,12 +748,55 @@ impl Workspace {
         let Some(tab) = self.state.read(cx).tabs.active_id() else {
             return;
         };
+        self.close_tab_asking(tab, window, cx);
+    }
+
+    /// Closes an editor tab; with an open transaction it asks first.
+    fn close_tab_asking(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).tab_in_transaction(tab) {
+            self.close_tab_now(tab, window, cx);
+            return;
+        }
+        let workspace = cx.entity();
+        discard_alert::confirm(
+            "Close the tab?",
+            rollback_consequence(1),
+            "Roll back and close",
+            move |window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.close_tab_now(tab, window, cx);
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn close_tab_now(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
             state.close_tab(tab)
         });
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
+    }
+
+    /// Whether the window may close at once. With an open transaction it asks first and
+    /// closes the window itself on a "yes".
+    fn close_window_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let transactions = self.state.read(cx).transaction_count();
+        if transactions == 0 {
+            return true;
+        }
+        discard_alert::confirm(
+            "Quit DBased?",
+            rollback_consequence(transactions),
+            "Roll back and quit",
+            |window, _| window.remove_window(),
+            window,
+            cx,
+        );
+        false
     }
 
     /// Closes a browse tab; with staged changes it asks before throwing them away.
