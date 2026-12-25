@@ -4320,8 +4320,9 @@ never parses dates, numbers or JSON.
   *(Settled 2026-12, by those tests.)* Postgres: `format_type(…, NULL)`
   gives `character` and `bit`, which `CAST` reads as `char(1)` and
   `bit(1)` and silently truncates, so the cast target maps them to
-  `bpchar` and `bit varying` (and their array forms); domains resolve to
-  their base type. MySQL: the value match compares under `utf8mb4_0900_bin`,
+  `bpchar` and `bit varying` (and their array forms); domains, nested ones too, resolve to
+  their base type without a modifier, so the assignment into the column
+  still raises `22001` instead of the cast cutting the value. MySQL: the value match compares under `utf8mb4_0900_bin`,
   a `NO PAD` collation, because `utf8mb4_bin` is `PAD SPACE` and would call
   `'abc '` equal to `'abc'`; an unsigned `BIGINT` key casts to
   `DECIMAL(20,0)`, since `CAST(? AS UNSIGNED)` saturates a bound string above

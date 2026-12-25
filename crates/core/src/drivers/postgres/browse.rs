@@ -116,10 +116,12 @@ async fn shape_column(pool: &PgPool, record: ColumnRecord) -> Result<ShapeColumn
         generated,
         identity,
     ) = record;
-    let decode_type = if type_kind == "d" {
-        base_type_name(pool, base).await?
+    // @NOTE: an explicit `CAST` to a domain applies the domain's length and silently cuts the
+    // value, so it is bound as the base type and the assignment does the checking (13.3).
+    let (decode_type, assign_type) = if type_kind == "d" {
+        base_type(pool, base).await?
     } else {
-        type_name
+        (type_name, assign_type)
     };
     let read_only = if generated == "s" {
         Some(ColumnReadOnly::Generated)
@@ -154,25 +156,26 @@ fn cast_target(formatted: String) -> String {
     }
 }
 
-/// Follows a domain to the type it is built on.
-async fn base_type_name(pool: &PgPool, mut oid: i64) -> Result<String, CoreError> {
-    let mut name = String::new();
+/// Follows a domain to the type it is built on: its name, and its name in SQL without a
+/// modifier.
+async fn base_type(pool: &PgPool, mut oid: i64) -> Result<(String, String), CoreError> {
+    let mut names = (String::new(), String::new());
     for _ in 0..DOMAIN_DEPTH {
-        let (found, kind, base) = sqlx::query_as::<_, (String, String, i64)>(
-            "SELECT typname::text, typtype::text, typbasetype::int8 FROM pg_type \
-             WHERE oid = ($1::int8)::oid",
+        let (name, formatted, kind, base) = sqlx::query_as::<_, (String, String, String, i64)>(
+            "SELECT typname::text, format_type(oid, NULL), typtype::text, typbasetype::int8 \
+             FROM pg_type WHERE oid = ($1::int8)::oid",
         )
         .bind(oid)
         .fetch_one(pool)
         .await
         .map_err(map_sqlx_error)?;
-        name = found;
+        names = (name, formatted);
         if kind != "d" {
             break;
         }
         oid = base;
     }
-    Ok(name)
+    Ok(names)
 }
 
 /// The primary key and the usable unique indexes, as indexes into `columns` (13.2). Partial and

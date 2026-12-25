@@ -822,3 +822,52 @@ async fn a_lost_commit_answer_is_an_unknown_outcome_and_cannot_be_retried() {
     assert_eq!(scalar(&database, "SELECT count(*) FROM orders").await, "1");
     rig.close().await;
 }
+
+#[tokio::test]
+async fn a_value_too_long_for_a_domain_is_refused_not_cut() {
+    let database = TestDatabase::create().await;
+    exec(
+        &database,
+        &[
+            "CREATE DOMAIN short AS varchar(5)",
+            "CREATE DOMAIN nested AS short",
+            "CREATE DOMAIN code AS char(3)",
+            "CREATE DOMAIN bits AS bit(3)",
+            "CREATE TABLE d (id int PRIMARY KEY, a short, b nested, c code, e bits)",
+            "INSERT INTO d VALUES (1, 'x', 'x', 'x', '101')",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    rig.open_ok(1, connection, "public", "d").await;
+
+    for (column, typed) in [
+        (1, "truncated"),
+        (2, "truncated"),
+        (3, "abcdef"),
+        (4, "10111"),
+    ] {
+        let outcome = rig
+            .apply_outcome(1, identity(vec![update(0, &[(column, typed)])]))
+            .await;
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Database(_),
+                    ..
+                }
+            ),
+            "column {column}: {outcome:?}"
+        );
+    }
+    let fits = rig
+        .apply_outcome(1, identity(vec![update(0, &[(2, "fits"), (4, "011")])]))
+        .await;
+    assert!(matches!(fits, ApplyOutcome::Applied { .. }), "{fits:?}");
+    assert_eq!(
+        scalar(&database, "SELECT concat_ws('|', a, b, c, e) FROM d").await,
+        "x|fits|x  |011"
+    );
+    rig.close().await;
+}
