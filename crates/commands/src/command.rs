@@ -108,6 +108,14 @@ pub enum Command {
         request: RequestId,
         connection: ConnectionId,
     },
+    /// The columns of the named tables and views of a connected connection. A table that does
+    /// not exist, or is not visible, is left out of the answer. The terminal event is
+    /// `ColumnsLoaded` or `RequestFailed`.
+    LoadColumns {
+        request: RequestId,
+        connection: ConnectionId,
+        tables: Vec<TableName>,
+    },
     /// Creates an empty SQLite database file, only on the user's explicit request: connecting
     /// never does (docs/PROJECT.md 12.2). An existing file is left untouched and fails the
     /// request. The terminal event is `RequestCompleted` or `RequestFailed`.

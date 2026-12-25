@@ -233,6 +233,10 @@ impl Dispatcher {
                 request,
                 connection,
             } => self.load_object_names(request, connection).await,
+            Command::LoadColumns { request, .. } => {
+                self.fail(request, &CoreError::NotImplemented("columns_of"))
+                    .await;
+            }
             Command::OpenTab { tab, connection } => self.open_tab(tab, connection).await,
             Command::CloseTab { tab } => self.close_tab(tab).await,
             Command::Execute {

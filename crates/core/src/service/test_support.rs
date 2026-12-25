@@ -365,6 +365,7 @@ pub(super) fn terminal_request(event: &Event) -> Option<RequestId> {
         | Event::RequestFailed { request, .. }
         | Event::ChildrenLoaded { request, .. }
         | Event::ObjectNamesLoaded { request, .. }
+        | Event::ColumnsLoaded { request, .. }
         | Event::ExecutionFinished { request, .. }
         | Event::ExportFinished { request, .. } => Some(*request),
         _ => None,

@@ -5677,7 +5677,9 @@ pub search_path: Vec<String>,
   `Ok(None)` by default and is implemented by Postgres.
 - **FakeCore** answers from the catalog and overlay of `LoadChildren { Table }`; tables of
   `with_generated_tables` get ten columns. It sends `SearchPathChanged` for `set search_path to a, b`
-  and `use a`; its default path is `public` (`main` for SQLite).
+  and `use a`; its default path is `public` (`main` for SQLite). It reads no other form of setting
+  the path, so after `set schema` or `set local` it reports the path it had, and `rollback` restores
+  the path the transaction began with.
   `with_failing_columns(connection)` answers `RequestFailed`. It never delays: tests of late
   answers call `FakeCore::handle` themselves and hold its events back.
 
