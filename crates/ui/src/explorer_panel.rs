@@ -2,17 +2,18 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, TableName};
 use gpui::{
-    Action as _, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    Action as _, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     list::ListItem,
     menu::DropdownMenu as _,
+    tooltip::Tooltip,
     tree::{TreeEvent, TreeItem, TreeState, tree},
     v_flex,
 };
@@ -29,7 +30,7 @@ use crate::{
 /// What the row renderer needs to know about a tree item, by item id.
 #[derive(Clone)]
 struct RowInfo {
-    glyph: &'static str,
+    icon: Option<IconName>,
     detail: Option<String>,
     badge: Option<&'static str>,
     muted: bool,
@@ -44,6 +45,10 @@ pub enum ExplorerEvent {
     Connect(ConnectionId),
     Disconnect(ConnectionId),
 }
+
+const UNENCRYPTED: &str = "unencrypted";
+const UNENCRYPTED_EXPLANATION: &str =
+    "Unencrypted: TLS is not required, so data may travel in plain text";
 
 type RowTable = Rc<RefCell<HashMap<SharedString, RowInfo>>>;
 
@@ -297,18 +302,49 @@ impl ExplorerPanel {
     }
 }
 
-fn row_info(node: &ExplorerNode) -> RowInfo {
-    let (glyph, muted, online) = match &node.kind {
-        NodeKind::Connection { state, .. } => ("●", false, *state == ConnectionState::Connected),
-        NodeKind::Schema => ("▤", false, false),
-        NodeKind::Table => ("▦", false, false),
-        NodeKind::View => ("◫", false, false),
-        NodeKind::RoutineGroup => ("▣", false, false),
-        NodeKind::Function => ("ƒ", false, false),
-        NodeKind::Procedure => ("▷", false, false),
-        NodeKind::Column { .. } => ("·", false, false),
-        NodeKind::Placeholder => ("", true, false),
+/// The slot before a row's icon; empty on rows that cannot be opened, so icons line up.
+fn chevron(expandable: bool, expanded: bool, color: Hsla) -> Div {
+    let icon = if expanded {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
     };
+    div()
+        .w(px(14.0))
+        .flex_shrink_0()
+        .children(expandable.then(|| Icon::new(icon).small().text_color(color)))
+}
+
+fn unencrypted_mark(row_index: usize, color: Hsla) -> impl IntoElement {
+    div()
+        .id(("unencrypted", row_index))
+        .flex_shrink_0()
+        .role(Role::Image)
+        .aria_label(UNENCRYPTED_EXPLANATION)
+        .tooltip(|window, cx| Tooltip::new(UNENCRYPTED_EXPLANATION).build(window, cx))
+        .child(Icon::new(IconName::LockOpen).small().text_color(color))
+}
+
+fn row_info(node: &ExplorerNode) -> RowInfo {
+    let icon = match &node.kind {
+        NodeKind::Connection { .. } => Some(IconName::Database),
+        NodeKind::Schema => Some(IconName::Layers),
+        NodeKind::Table => Some(IconName::Table),
+        NodeKind::View => Some(IconName::Eye),
+        NodeKind::RoutineGroup => Some(IconName::Folder),
+        NodeKind::Function => Some(IconName::SquareFunction),
+        NodeKind::Procedure => Some(IconName::SquareTerminal),
+        NodeKind::Column { .. } => Some(IconName::Columns3),
+        NodeKind::Placeholder => None,
+    };
+    let muted = node.kind == NodeKind::Placeholder;
+    let online = matches!(
+        node.kind,
+        NodeKind::Connection {
+            state: ConnectionState::Connected,
+            ..
+        }
+    );
     let detail = match &node.kind {
         NodeKind::Connection { database, .. } => {
             Some(connection_detail(*database, node.detail.as_deref()))
@@ -318,14 +354,14 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
     let badge = match node.kind {
         NodeKind::Connection {
             unencrypted: true, ..
-        } => Some("unencrypted"),
+        } => Some(UNENCRYPTED),
         NodeKind::Connection {
             read_only: true, ..
         } => Some("read-only"),
         _ => None,
     };
     RowInfo {
-        glyph,
+        icon,
         detail,
         badge,
         muted,
@@ -407,14 +443,14 @@ impl Render for ExplorerPanel {
             tree(&self.tree, move |index, entry, selected, _window, _cx| {
                 let info = rows.borrow().get(&entry.item().id).cloned();
                 let info = info.unwrap_or(RowInfo {
-                    glyph: "",
+                    icon: None,
                     detail: None,
                     badge: None,
                     muted: true,
                     online: false,
                     activity: NodeActivity::Idle,
                 });
-                let glyph_color = if info.online {
+                let icon_color = if info.online {
                     success
                 } else {
                     muted_foreground
@@ -429,7 +465,15 @@ impl Render for ExplorerPanel {
                     .min_w_0()
                     .gap_2()
                     .items_center()
-                    .child(div().w(px(12.0)).text_color(glyph_color).child(info.glyph))
+                    .child(chevron(
+                        entry.is_folder(),
+                        entry.is_expanded(),
+                        muted_foreground,
+                    ))
+                    .children(
+                        info.icon
+                            .map(|icon| Icon::new(icon).small().text_color(icon_color)),
+                    )
                     .child(
                         div()
                             .min_w_0()
@@ -460,18 +504,26 @@ impl Render for ExplorerPanel {
                             .child(div().text_xs().text_color(warning).child("may be outdated"));
                     }
                 }
-                if let Some(badge) = info.badge {
-                    line = line.child(div().flex_1()).child(
-                        div()
-                            .flex_shrink_0()
-                            .px_1()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(warning)
-                            .text_xs()
-                            .text_color(warning)
-                            .child(badge),
-                    );
+                match info.badge {
+                    Some(UNENCRYPTED) => {
+                        line = line
+                            .child(div().flex_1())
+                            .child(unencrypted_mark(index, warning));
+                    }
+                    Some(badge) => {
+                        line = line.child(div().flex_1()).child(
+                            div()
+                                .flex_shrink_0()
+                                .px_1()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(warning)
+                                .text_xs()
+                                .text_color(warning)
+                                .child(badge),
+                        );
+                    }
+                    None => {}
                 }
                 let line = div()
                     .debug_selector(move || format!("explorer-row-{index}"))
@@ -487,7 +539,7 @@ impl Render for ExplorerPanel {
                             window.dispatch_action(OpenSelectedTable.boxed_clone(), cx);
                         });
                     })
-                    .pl(px(8.0 + 14.0 * entry.depth() as f32))
+                    .pl(px(4.0 + 16.0 * entry.depth() as f32))
                     .py_0p5()
                     .child(line)
             })
