@@ -21,6 +21,7 @@ use crate::{
 const RUN_BUTTON: (f32, f32) = (299.0, 49.0);
 const CONNECTION_SELECTOR: (f32, f32) = (465.0, 49.0);
 const BROWSE_OVERFLOW: (f32, f32) = (1423.0, 49.0);
+const EXPLORER_OVERFLOW: (f32, f32) = (263.0, 49.0);
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 const STEP_PAUSE: Duration = Duration::from_millis(350);
@@ -44,6 +45,8 @@ pub enum Scenario {
     ConnectionPicker,
     RunTooltip,
     BrowseMenu,
+    ExplorerMenu,
+    TreeColumns,
 }
 
 impl Scenario {
@@ -61,6 +64,8 @@ impl Scenario {
         "connection-picker",
         "run-tooltip",
         "browse-menu",
+        "explorer-menu",
+        "tree-columns",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -78,6 +83,8 @@ impl Scenario {
             "connection-picker" => Self::ConnectionPicker,
             "run-tooltip" => Self::RunTooltip,
             "browse-menu" => Self::BrowseMenu,
+            "explorer-menu" => Self::ExplorerMenu,
+            "tree-columns" => Self::TreeColumns,
             _ => return None,
         };
         Some(scenario)
@@ -138,6 +145,17 @@ impl Scenario {
             Self::ConnectionPicker => vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)],
             Self::RunTooltip => vec![Connect, Sql("select 1"), Hover(RUN_BUTTON)],
             Self::BrowseMenu => vec![Connect, ExpandPublic, OpenUsers, Click(BROWSE_OVERFLOW)],
+            Self::ExplorerMenu => vec![Connect, ExpandPublic, Click(EXPLORER_OVERFLOW)],
+            // @NOTE: one key per step, so each level has loaded before the next key.
+            Self::TreeColumns => vec![
+                Connect,
+                ExpandPublic,
+                Key("right"),
+                Key("down"),
+                Key("right"),
+                Key("down"),
+                Key("right"),
+            ],
         }
     }
 }
@@ -153,6 +171,7 @@ enum Step {
     Do(fn(&mut Window, &mut gpui::App)),
     Click((f32, f32)),
     Hover((f32, f32)),
+    Key(&'static str),
 }
 
 impl Workspace {
@@ -213,7 +232,7 @@ impl Workspace {
                     panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
                 }
             }
-            Step::Do(_) | Step::Click(_) | Step::Hover(_) => {}
+            Step::Do(_) | Step::Click(_) | Step::Hover(_) | Step::Key(_) => {}
         }
     }
 
@@ -257,15 +276,20 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
     match step {
         Step::ExpandPublic => {
             for key in ["right", "down", "right"] {
-                if let Ok(keystroke) = Keystroke::parse(key) {
-                    window.dispatch_keystroke(keystroke, cx);
-                }
+                press(key, window, cx);
             }
         }
+        Step::Key(key) => press(key, window, cx),
         Step::Do(action) => action(window, cx),
         Step::Click(target) => click(*target, window, cx),
         Step::Hover(target) => hover(*target, window, cx),
         _ => {}
+    }
+}
+
+fn press(key: &'static str, window: &mut Window, cx: &mut gpui::App) {
+    if let Ok(keystroke) = Keystroke::parse(key) {
+        window.dispatch_keystroke(keystroke, cx);
     }
 }
 
