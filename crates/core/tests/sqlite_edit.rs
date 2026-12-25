@@ -4,15 +4,24 @@
 
 mod support;
 
+use std::sync::Arc;
+
+use async_trait::async_trait;
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseReadOnly, CellEdit, ChangeRejection, ColumnReadOnly,
     Command, ConnectionId, ConnectionSettings, ConnectionState, EditValue, Endpoint, ErrorKind,
     Event, ExecuteTarget, FileEndpoint, PasswordSource, PasswordUpdate, RowChange, RowIdentity,
     TabId, Value,
 };
+use dbased_core::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan};
 use dbased_core::browse::{PageCursor, ShapeIdentity, TableShape};
+use dbased_core::drivers::sqlite::SqliteConfig;
 use dbased_core::drivers::sqlite::SqliteDriver;
+use dbased_core::{
+    Column, CoreError, DefaultConnector, DriverConnector, Routine, Schema, Session, ViewRef,
+};
 use dbased_core::{Driver, DriverFactory, TableRef};
+use secrecy::SecretString;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection as _, Row as _, SqliteConnection};
 use support::browse::{all_columns, delete, failure_kind, identity, insert, update};
@@ -1117,5 +1126,89 @@ async fn renaming_a_connection_keeps_its_browses() {
         matches!(outcome, ApplyOutcome::Applied { .. }),
         "{outcome:?}"
     );
+    rig.close().await;
+}
+
+/// The SQLite driver with an apply that panics, as a bug in a driver would.
+struct PanickingConnector;
+
+struct PanickingDriver(Box<dyn Driver>);
+
+#[async_trait]
+impl DriverConnector for PanickingConnector {
+    async fn connect(
+        &self,
+        settings: &ConnectionSettings,
+        password: Option<SecretString>,
+    ) -> Result<Arc<dyn Driver>, CoreError> {
+        let Endpoint::File(file) = &settings.endpoint else {
+            return DefaultConnector.connect(settings, password).await;
+        };
+        let driver = SqliteDriver::connect(SqliteConfig::new(file.path.clone())).await?;
+        Ok(Arc::new(PanickingDriver(driver)))
+    }
+}
+
+#[async_trait]
+impl Driver for PanickingDriver {
+    async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
+        self.0.open_session().await
+    }
+    async fn open_export_session(&self) -> Result<Box<dyn Session>, CoreError> {
+        self.0.open_export_session().await
+    }
+    async fn list_schemas(&self) -> Result<Vec<Schema>, CoreError> {
+        self.0.list_schemas().await
+    }
+    async fn list_tables(&self, schema: &str) -> Result<Vec<TableRef>, CoreError> {
+        self.0.list_tables(schema).await
+    }
+    async fn list_columns(&self, table: &TableRef) -> Result<Vec<Column>, CoreError> {
+        self.0.list_columns(table).await
+    }
+    async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError> {
+        self.0.list_views(schema).await
+    }
+    async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError> {
+        self.0.list_routines(schema).await
+    }
+    async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
+        self.0.describe_table(table).await
+    }
+    async fn fetch_browse_page(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        limit: u64,
+    ) -> Result<BrowsePage, CoreError> {
+        self.0.fetch_browse_page(shape, cursor, limit).await
+    }
+    async fn apply_edits(&self, _plan: &EditPlan) -> Result<ApplyReport, CoreError> {
+        panic!("the apply task dies")
+    }
+    fn edit_dialect(&self) -> Option<&'static dyn EditDialect> {
+        self.0.edit_dialect()
+    }
+    async fn close(&self) {
+        self.0.close().await;
+    }
+}
+
+#[tokio::test]
+async fn an_apply_that_panics_has_an_unknown_outcome() {
+    let database = Database::create().await;
+    items(&database).await;
+    let mut rig = Rig::start_with(Arc::new(PanickingConnector)).await;
+    let connection = rig.connect_file(&database.path, false).await;
+    rig.open_ok(1, connection, "main", "items").await;
+
+    let outcome = rig.apply_outcome(1, identity(vec![delete(0)])).await;
+    let retry = rig.apply(1, identity(vec![delete(0)])).await;
+
+    assert!(
+        matches!(outcome, ApplyOutcome::Unknown { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(failure_kind(&retry), ErrorKind::StaleBrowse);
     rig.close().await;
 }

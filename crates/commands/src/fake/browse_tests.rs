@@ -672,3 +672,18 @@ fn saving_another_database_marks_the_browse_stale() {
     );
     assert_eq!(shapes(&more(&mut core, 5)), ["RequestFailed(StaleBrowse)"]);
 }
+
+#[test]
+fn a_lost_commit_answer_leaves_an_unknown_outcome() {
+    let mut core = opened("public", "users");
+    let change = by_identity(vec![update(0, 1, "lost")]);
+
+    assert_eq!(
+        shapes(&apply(&mut core, 3, change.clone())),
+        ["ChangesApplied(Unknown)"]
+    );
+    assert_eq!(
+        shapes(&apply(&mut core, 4, change)),
+        ["RequestFailed(StaleBrowse)"]
+    );
+}

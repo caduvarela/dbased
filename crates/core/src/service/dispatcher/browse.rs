@@ -241,7 +241,7 @@ async fn apply_and_reload(
         ApplyReport::Committed(_) => {
             Some(load_portions(driver.as_ref(), &shape, PageCursor::Start, target).await)
         }
-        ApplyReport::RolledBack { .. } => None,
+        ApplyReport::RolledBack { .. } | ApplyReport::Unknown { .. } => None,
     };
     Ok(Applied { report, reload })
 }
@@ -296,6 +296,7 @@ impl Dispatcher {
                 request,
                 browse,
                 generation,
+                applying: false,
             },
             task,
         );
@@ -351,6 +352,7 @@ impl Dispatcher {
                 request,
                 browse,
                 generation,
+                applying: false,
             },
             task,
         );
@@ -496,6 +498,7 @@ impl Dispatcher {
                 request,
                 browse,
                 generation,
+                applying: true,
             },
             task,
         );
@@ -661,6 +664,13 @@ impl Dispatcher {
             }
         };
         let outcome = match (applied.report, applied.reload) {
+            (ApplyReport::Unknown { message }, _) => {
+                if let Some(entry) = entry {
+                    entry.busy = false;
+                    entry.stale = true;
+                }
+                unknown_outcome(message)
+            }
             (ApplyReport::RolledBack { change, reason }, _) => {
                 if let Some(entry) = entry {
                     entry.busy = false;
@@ -692,14 +702,27 @@ impl Dispatcher {
     }
 
     /// A panicked browse task still owes its request a terminal event and its entry a clean-up.
+    /// One that was applying may have committed before it died.
     pub(super) async fn browse_task_failed(
         &mut self,
         request: RequestId,
         browse: BrowseId,
         generation: u64,
+        applying: bool,
     ) {
         if let Some(entry) = self.live_browse(browse, generation) {
             entry.busy = false;
+            entry.stale |= applying;
+        }
+        if applying {
+            let outcome = unknown_outcome("the apply stopped unexpectedly".to_owned());
+            self.emit(Event::ChangesApplied {
+                request,
+                browse,
+                outcome,
+            })
+            .await;
+            return;
         }
         if self
             .opening
@@ -710,6 +733,12 @@ impl Dispatcher {
         }
         let error = CoreError::Internal("a background task panicked".into());
         self.fail(request, &error).await;
+    }
+}
+
+fn unknown_outcome(message: String) -> ApplyOutcome {
+    ApplyOutcome::Unknown {
+        error: error_info(&CoreError::Connection(message)),
     }
 }
 

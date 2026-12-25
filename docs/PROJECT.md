@@ -4445,6 +4445,13 @@ transaction** on one pool connection, all or nothing:
    error closes the connection instead of returning it. A `COMMIT` that
    fails (for example a deferred constraint) is reported against no
    single change.
+   **A lost answer is not a failure.** When the `COMMIT` was sent and no
+   answer says what happened (the connection dropped, the server is shutting
+   down or killed the session, a SQLite I/O error, a crash of the apply
+   task), the outcome is `Unknown`: saying "failed" would invite a retry that
+   duplicates an insert. The browse becomes stale (13.1), and the UI keeps
+   the staged edits visible, says the outcome is unknown and asks for a
+   Refresh before another apply. *(2026-12.)*
 5. **Reload.** After a commit, the Core reloads the browse from its first
    portion up to the number of rows that were loaded (capped as in 13.1),
    replacing the buffer under the same `ResultId`, then sends the terminal
@@ -4531,6 +4538,7 @@ pub struct ChangeCounts { pub updated: u64, pub inserted: u64, pub deleted: u64 
 pub enum ApplyOutcome {
     Applied { counts: ChangeCounts, rows: Option<LoadedRows>, reload_error: Option<ErrorInfo> },
     RolledBack { change: Option<u32>, reason: ChangeRejection },   // None: the COMMIT failed
+    Unknown { error: ErrorInfo },               // 13.6: the COMMIT may or may not have happened
 }
 pub enum ChangeRejection { Conflict { matched: u64 }, Database(DatabaseError) }
 ```
@@ -4634,7 +4642,7 @@ terminal event per request keeps spinners honest. Reusing `ResultId` and
   appended inserts) that the reload reads, so the UI sees its edits
   persist. Scripted text values drive outcomes: a cell set to `conflict`
   rejects with `Conflict { matched: 0 }`, `duplicate` with `matched: 2`,
-  `fail` with a `DatabaseError`. Preview returns a deterministic text.
+  `fail` with a `DatabaseError`, and `lost` ends with an unknown outcome. Preview returns a deterministic text.
   *(2026-12.)* Two choices made while building it: `public.sleep`, a table
   the explorer does not list, keeps its `BrowseMore` in flight until the
   browse or the connection is closed, so `BrowseBusy` can be exercised

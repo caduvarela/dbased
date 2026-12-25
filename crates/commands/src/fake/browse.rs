@@ -1,5 +1,6 @@
 //! Fake table browse and row editing (docs/PROJECT.md 13.10). Typed cell values script the
-//! outcome of an apply: `conflict`, `duplicate` and `fail`.
+//! outcome of an apply: `conflict`, `duplicate`, `fail` and `lost` (a commit whose answer
+//! never came).
 
 use std::collections::{HashMap, HashSet};
 
@@ -246,7 +247,14 @@ impl FakeCore {
         let Some(data) = self.browsing.tables.get_mut(&key) else {
             return vec![missing_table(request)];
         };
-        let outcome = apply(browse, data, changes);
+        let outcome = if loses_the_answer(changes) {
+            browse.stale = true;
+            ApplyOutcome::Unknown {
+                error: error_info(ErrorKind::Connection, "the connection was lost"),
+            }
+        } else {
+            apply(browse, data, changes)
+        };
         vec![Event::ChangesApplied {
             request,
             browse: id,
@@ -368,6 +376,17 @@ fn execution_order(changes: &[RowChange]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..changes.len()).collect();
     order.sort_by_key(|index| changes.get(*index).map(rank));
     order
+}
+
+fn loses_the_answer(changes: &ChangeSet) -> bool {
+    changes.changes.iter().any(|change| {
+        let (RowChange::Update { cells, .. } | RowChange::Insert { cells }) = change else {
+            return false;
+        };
+        cells
+            .iter()
+            .any(|cell| matches!(&cell.value, EditValue::Text(text) if text == "lost"))
+    })
 }
 
 /// All or nothing: every change is checked before the first one is written.

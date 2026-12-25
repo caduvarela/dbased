@@ -1,7 +1,7 @@
 //! Describing, paging and editing a table on the pool (docs/PROJECT.md Part 13).
 
 use dbased_commands::{BrowseReadOnly, ChangeCounts, ChangeRejection, ColumnReadOnly};
-use sqlx::mysql::{MySqlPool, MySqlRow};
+use sqlx::mysql::{MySqlDatabaseError, MySqlPool, MySqlRow};
 use sqlx::{Connection as _, MySql, MySqlConnection, Row as _};
 
 use super::dialect::DIALECT;
@@ -374,7 +374,7 @@ async fn run_transaction(
     }
     match sqlx::raw_sql("COMMIT").execute(&mut *connection).await {
         Ok(_) => Ok(ApplyReport::Committed(counts)),
-        Err(sqlx::Error::Database(error)) => {
+        Err(sqlx::Error::Database(error)) if !ends_the_session(error.as_ref()) => {
             let info = database_error_info(error.as_ref());
             rollback(connection).await;
             Ok(ApplyReport::RolledBack {
@@ -382,8 +382,18 @@ async fn run_transaction(
                 reason: ChangeRejection::Database(database_error(&info)),
             })
         }
-        Err(error) => Err(map_sqlx_error(error)),
+        Err(error) => Ok(ApplyReport::Unknown {
+            message: map_sqlx_error(error).to_string(),
+        }),
     }
+}
+
+/// Server shutdown, a killed connection or an interrupted statement: none of them proves that
+/// a `COMMIT` did not happen.
+fn ends_the_session(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error
+        .try_downcast_ref::<MySqlDatabaseError>()
+        .is_some_and(|error| matches!(error.number(), 1053 | 1317 | 1927 | 2013))
 }
 
 fn with_hint(mut info: DatabaseErrorInfo) -> DatabaseErrorInfo {

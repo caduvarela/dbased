@@ -34,6 +34,8 @@ impl BrowseRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stale {
     ConnectionChanged,
+    /// An apply may or may not have been committed.
+    OutcomeUnknown,
 }
 
 /// One browse tab: a table or view read through the Core's result store. Rows are not
@@ -257,6 +259,14 @@ impl BrowseModel {
                 }
                 self.applied = Some(applied_summary(counts));
             }
+            ApplyOutcome::Unknown { error } => {
+                self.stale = Some(Stale::OutcomeUnknown);
+                self.sent.clear();
+                self.failure = Some(format!(
+                    "The outcome is unknown: {}. The changes may or may not be saved.",
+                    error.message
+                ));
+            }
             ApplyOutcome::RolledBack { change, reason } => {
                 let message = rejection_message(&reason);
                 self.failure = Some(match change {
@@ -285,6 +295,9 @@ impl BrowseModel {
     pub fn read_only_reason(&self) -> Option<&'static str> {
         if let Some(stale) = self.stale {
             return Some(match stale {
+                Stale::OutcomeUnknown => {
+                    "Outcome unknown: the changes may or may not be saved. Refresh and check the table before applying again."
+                }
                 Stale::ConnectionChanged => {
                     "Out of date: the connection settings changed, so these rows come from the previous database. Refresh to load from the new one."
                 }

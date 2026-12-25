@@ -322,7 +322,7 @@ async fn run_transaction(
     }
     match sqlx::raw_sql("COMMIT").execute(&mut *connection).await {
         Ok(_) => Ok(ApplyReport::Committed(counts)),
-        Err(sqlx::Error::Database(error)) => {
+        Err(sqlx::Error::Database(error)) if !is_io_error(error.as_ref()) => {
             let info = database_error_info(error.as_ref());
             *clean = rollback(connection).await;
             Ok(ApplyReport::RolledBack {
@@ -332,9 +332,19 @@ async fn run_transaction(
         }
         Err(error) => {
             *clean = false;
-            Err(map_sqlx_error(error))
+            Ok(ApplyReport::Unknown {
+                message: map_sqlx_error(error).to_string(),
+            })
         }
     }
+}
+
+/// `SQLITE_IOERR` and its extended codes: a failed write or sync can leave the commit on disk.
+fn is_io_error(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error
+        .code()
+        .and_then(|code| code.parse::<u32>().ok())
+        .is_some_and(|code| code & 0xff == 10)
 }
 
 /// Whether the connection is clean afterwards. An error already ended the transaction in some

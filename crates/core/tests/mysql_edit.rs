@@ -1020,3 +1020,37 @@ async fn float_keys_and_conflicts_compare_every_digit() {
     );
     rig.close().await;
 }
+
+#[tokio::test]
+async fn a_lost_commit_answer_is_an_unknown_outcome_and_cannot_be_retried() {
+    // @NOTE: without TLS, so the proxy can see the `COMMIT`.
+    let database = TestDatabase::create_without_tls().await;
+    database
+        .setup(&["CREATE TABLE orders (id INT AUTO_INCREMENT PRIMARY KEY, item VARCHAR(20))"])
+        .await;
+    let port = support::commit_swallowing_proxy(database.server.port).await;
+    let mut rig = Rig::start().await;
+    let connection = rig
+        .connect_server(
+            ServerKind::MySql,
+            port,
+            "root",
+            &database.name,
+            PASSWORD,
+            TlsMode::Disable,
+        )
+        .await;
+    rig.open_ok(1, connection, &database.name, "orders").await;
+    let change = identity(vec![insert(&[(1, "order A")])]);
+
+    let outcome = rig.apply_outcome(1, change.clone()).await;
+    let retry = rig.apply(1, change).await;
+
+    assert!(
+        matches!(outcome, ApplyOutcome::Unknown { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(failure_kind(&retry), ErrorKind::StaleBrowse);
+    assert_eq!(scalar(&database, "SELECT COUNT(*) FROM orders").await, "1");
+    rig.close().await;
+}

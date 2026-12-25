@@ -32,6 +32,10 @@ pub struct EditPlan {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApplyReport {
     Committed(ChangeCounts),
+    /// The commit was sent and nothing says whether it happened.
+    Unknown {
+        message: String,
+    },
     RolledBack {
         /// `None`: the commit itself failed.
         change: Option<u32>,

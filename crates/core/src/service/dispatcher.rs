@@ -90,6 +90,7 @@ enum TaskRole {
         request: RequestId,
         browse: BrowseId,
         generation: u64,
+        applying: bool,
     },
 }
 
@@ -835,7 +836,11 @@ impl Dispatcher {
                 request,
                 browse,
                 generation,
-            }) => self.browse_task_failed(request, browse, generation).await,
+                applying,
+            }) => {
+                self.browse_task_failed(request, browse, generation, applying)
+                    .await;
+            }
         }
     }
 

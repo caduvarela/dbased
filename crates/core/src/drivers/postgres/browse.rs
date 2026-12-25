@@ -335,7 +335,7 @@ pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyR
     }
     match sqlx::raw_sql("COMMIT").execute(&mut *connection).await {
         Ok(_) => Ok(ApplyReport::Committed(counts)),
-        Err(sqlx::Error::Database(error)) => {
+        Err(sqlx::Error::Database(error)) if !ends_the_session(error.as_ref()) => {
             let reason =
                 ChangeRejection::Database(database_error(&database_error_info(error.as_ref())));
             rollback(connection).await;
@@ -346,9 +346,22 @@ pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyR
         }
         Err(error) => {
             connection.detach().close_hard().await.ok();
-            Err(map_sqlx_error(error))
+            Ok(ApplyReport::Unknown {
+                message: map_sqlx_error(error).to_string(),
+            })
         }
     }
+}
+
+/// Errors that come from the session or the server going away, or that say outright that the
+/// outcome is not known. They do not prove that a `COMMIT` did not happen.
+fn ends_the_session(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error.code().is_some_and(|code| {
+        let connection_or_shutdown = ["08", "57P", "58", "XX"]
+            .iter()
+            .any(|class| code.starts_with(class));
+        connection_or_shutdown || code == "40003"
+    })
 }
 
 fn with_hint(mut info: DatabaseErrorInfo) -> DatabaseErrorInfo {

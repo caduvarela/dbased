@@ -162,6 +162,9 @@ pub enum ApplyOutcome {
         rows: Option<LoadedRows>,
         reload_error: Option<ErrorInfo>,
     },
+    /// The answer to the commit never came, so the changes may or may not be saved. The
+    /// browse takes nothing but a new `OpenBrowse` afterwards.
+    Unknown { error: ErrorInfo },
     /// Nothing was written. `change` is a position in the change set as sent; `None` means
     /// the commit itself failed.
     RolledBack {

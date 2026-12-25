@@ -262,3 +262,29 @@ fn a_stale_browse_keeps_its_rows_and_takes_no_edit() {
     harness.run(commands);
     assert!(harness.state.browse_can_edit(id));
 }
+
+#[test]
+fn an_unknown_outcome_keeps_the_staged_edits_until_a_refresh() {
+    let mut harness = connected();
+    let id = open(&mut harness, "public", "users");
+    harness.state.stage_loaded_cell(
+        id,
+        0,
+        &[],
+        1,
+        dbased_commands::EditValue::Text("lost".to_string()),
+    );
+
+    let commands = harness.state.apply_browse_changes(id);
+    harness.run(commands);
+
+    assert_eq!(harness.state.staged_change_count(id), 1);
+    assert!(harness.state.apply_browse_changes(id).is_empty());
+    let browse = harness.state.browse(id).expect("browse");
+    assert!(browse.status_line().contains("unknown"));
+
+    let commands = harness.state.refresh_browse(id);
+    harness.run(commands);
+    assert_eq!(harness.state.staged_change_count(id), 0);
+    assert!(harness.state.browse_can_edit(id));
+}
