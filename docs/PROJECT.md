@@ -138,6 +138,13 @@ reasoning kept, rather than deleted.
   connections and objects, fed by a name index per connection. `Ctrl+K` stops
   being a chord prefix (9.4). Three product calls are listed as OPEN-17 to
   OPEN-19.
+- **2026-12 — Autocomplete joins the MVP.** New Part 15 **(new 2026-12)**: table
+  and column names while typing, computed in memory on each edit, never waiting
+  for the database. Tables come from Part 14's index, now also loaded for editor
+  tabs; columns are loaded per table as soon as a statement names it. A tolerant
+  context finder joins `dbased-sql`, and the popup is ours, because the upstream
+  one cannot keep a selection, show a status or accept with `Tab`. Three product
+  calls are listed as OPEN-20 to OPEN-22.
 
 ---
 
@@ -179,7 +186,7 @@ Jobs, Cancellation, Errors · Part 4, Metadata and Explorer · Part 5,
 Persistence and Security · Part 6, Frontend (GPUI) · Part 7, Testing ·
 Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
 Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
-Part 14, Global Search · Open Decisions ·
+Part 14, Global Search · Part 15, Autocomplete · Open Decisions ·
 Part 8, Constitution and Philosophy Alignment
 
 ---
@@ -423,6 +430,7 @@ The MVP must provide:
 * Functions
 * Procedures
 * SQL editor
+* Autocomplete of tables and columns *(added 2026-12)*
 * Query execution
 * Query cancellation
 * Result visualization
@@ -431,7 +439,7 @@ The MVP must provide:
 
 Anything beyond this belongs to future milestones. Detailed elaboration of the
 SQL editor and query execution items (tabs, multi-statement scripts, execution
-modes, parameters, keymaps) is in Part B, Part 9.
+modes, parameters, keymaps) is in Part B, Part 9; autocomplete is Part 15.
 
 ---
 
@@ -2740,6 +2748,7 @@ Default preset (Linux and Windows; macOS uses Cmd for Ctrl, as VS Code does):
 | Toggle line comment | Ctrl+/ | build |
 | Format document or selection | Shift+Alt+F | 9.6 (Later) |
 | Code actions (quick fix) | Ctrl+. | 6.1 |
+| Suggest names (Part 15) | Ctrl+Space, also Ctrl+I | build |
 
 Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 
@@ -4965,6 +4974,9 @@ touches the database.
   connected while the box is open is loaded then.
 - **At most one load per connection is in flight**, so at most one of the
   pool's connections (2.2) is busy with it, for one short burst.
+- **The SQL editor loads it too** *(Part 15)*: an active editor tab on a
+  connected connection loads a missing index, and an edit there reloads a stale one
+  (15.3). Same index, same single load in flight.
 - **Invalidation.** `MetadataInvalidated` (4.2) and the manual "Refresh
   metadata" mark the index stale. A stale index stays searchable and is
   reloaded when the box is next opened, or at once if it is open: a migration
@@ -5182,7 +5194,7 @@ pub struct ObjectNames {
     pub schemas: Vec<SchemaObjects>,
     pub truncated: bool,                     // the cap was reached; which names are missing is unspecified
     pub routines_error: Option<ErrorInfo>,   // tables and views are complete, routines are missing
-}
+}                                            // 15.6 adds `search_path`
 
 // Command
 LoadObjectNames { request: RequestId, connection: ConnectionId },
@@ -5289,6 +5301,510 @@ against FakeCore. File names are those of today; follow any later move.
 - Rows arriving after the user moved the highlight do not change the highlighted item.
 - Reveal (U3): `Enter` on `order_total` expands `public` and Functions and selects it.
 - Manual: a real 50,000-table database, typing without a dropped frame.
+
+---
+
+## Part 15 — Autocomplete of tables and columns (MVP) *(new 2026-12)*
+
+Offers table and column names while the user types SQL. Two hard requirements
+from the product owner decide everything below: **it always appears when it
+should**, and **typing never waits for the database**. Serves Performance
+First, UX First and No Magic. It reuses Part 14's name index and matcher.
+Not in the first version: keywords and functions (OPEN-21), temporary tables,
+join conditions from foreign keys, `*` expansion, snippets, routine bodies.
+
+The shape in one paragraph: each edit runs one synchronous, pure computation on
+the UI thread: scanner → context → candidates from memory → ranked rows. The
+popup is updated in the same update as the edit, before the next frame. The
+database is only used beside it, to fill the memory the computation reads.
+
+### 15.1 When it opens, and the keys
+
+**Decision.** The popup opens by itself after an edit when **all** hold:
+
+- the edit inserted one typed character at one cursor. Pasting, undo, redo and
+  accepting do not open it. `InputEditsEvent` gives the length of the edit, and one
+  edit per cursor when there are several; undo and redo are seen with
+  `capture_action`. A composed input method commit is reported as a replacement of
+  the whole text, so it only updates an open popup;
+- the cursor is at the end of a word with at least one character, or right
+  after a `.` that follows a name;
+- the context (15.2) takes a table or a column;
+- there is a row to show, or a reason why there is none (15.5).
+
+Deleting updates an open popup, also when it goes back to the `.`, and never opens a
+closed one.
+
+**It never opens by itself** in strings, comments, dollar quotes, numbers and
+parameters (`:name`); where a new name is being written (an alias, `AS x`, a CTE
+name, `CREATE TABLE x`, a type after `::`); after a complete expression, where only a
+keyword or an alias can follow (`where a = 1 an`); and when the word is a reserved
+word that no candidate is named exactly.
+
+| Key | Popup with rows | Popup with only a reason, or closed |
+|---|---|---|
+| `Ctrl+Space`, also `Ctrl+I` | nothing | opens it for the word at the cursor, even empty |
+| `Tab` | accepts the highlighted row, or the first when none is | indents, as today |
+| `Enter` | accepts **only a highlighted row** (below), else a line break | line break |
+| `Up` / `Down` | move the highlight, stopping at the ends | move the cursor |
+| `Esc` | closes, and nothing else | closes a reason; when closed, as today |
+| Any other typed character | typed; the popup follows the word or closes | typed |
+| `Ctrl+Enter`, `Alt+Up/Down`, other shortcuts | close it, then act; never accept | act |
+
+*Enter never accepts by accident.* A row is highlighted without the user's help only
+when at least one character is typed and the first row matches at a word start (tiers
+Exact to WordRuns, 14.4). So nothing is highlighted right after a `.`, after
+`Ctrl+Space` on an empty word, or when the best match is only Inside or Scattered;
+`Down` highlights. When accepting would change nothing (the word is already what
+would be inserted), `Enter` is a line break. Space, `,`, `(`, `;` and `=` never accept.
+
+*Esc* also keeps the popup closed for that word: it opens again for the next word, after
+a `.`, or on `Ctrl+Space`. While a query runs, `Esc` closes an open popup first and
+cancels on the next press.
+
+*Closing.* Moving the cursor out of the word, a selection, losing focus, a click, the word
+scrolling out of view, switching tabs. The editor has no cursor event, so the panel
+observes the editor entity and compares `cursor()` with the last one it saw.
+
+*Undo.* Accepting is one undo step that gives back the typed text with the cursor after
+it, and never merges with typing before or after it (15.7).
+
+*Several cursors.* Not offered: accepting would drop the extra ones (upstream has no public
+multi-cursor edit). It is the one deliberate silence; `Ctrl+Space` works and leaves one
+cursor.
+
+`Ctrl+Space` is the convention, but input methods (fcitx) and macOS often take it, hence the
+alternate, which is VS Code's too. Neither is bound upstream in 0.9.1. Both are the
+registry action "Suggest names" (`Shortcut.alternates`, 14.1) in the editor context.
+
+**Why.** An automatic popup is only trusted if the keys keep their usual meaning whenever the
+user did not ask for the list. One rule ("Enter takes what is highlighted") is explainable.
+
+**Trade-off.** After `u.` the first column needs `Tab`, or `Down` then `Enter`.
+
+### 15.2 The context: a tolerant finder in `dbased-sql`
+
+**Decision.** A pure function reads the tokens of the current statement, before **and after**
+the cursor (`select | from users` needs the part after), in one pass with a stack of
+parentheses. No grammar, no error, no `sqlparser` (it returns nothing for half-typed SQL, 2.7).
+
+```rust
+pub fn completion_context(statement: &str, cursor: usize, dialect: Dialect) -> CompletionContext;
+
+pub struct CompletionContext {
+    pub place: Place,
+    pub word: Span,                // what accepting replaces, quotes included; empty at the cursor
+    pub typed: String,             // the word before the cursor, without its opening quote
+    pub quoted: bool,              // the user opened a quote
+    pub qualifier: Vec<Name>,      // `a.` or `a.b.`
+    pub scopes: Vec<Scope>,        // innermost first
+}
+pub enum Place { Never, Table, Column, TargetColumn, NewName, Unknown }
+pub struct Scope { pub relations: Vec<Relation> }
+pub struct Relation { pub alias: Option<Name>, pub source: Source }
+pub enum Source { Table { schema: Option<Name>, name: Name }, Query(Vec<Output>) }  // CTE or subquery
+pub enum Output { Column(Name), AllOf(Option<Name>), Relations(Vec<Relation>) }      // `*`, `u.*`, what they read
+pub struct Name { pub text: String, pub quoted: bool }
+```
+
+| Cursor | Place | Offered |
+|---|---|---|
+| after `FROM`, `JOIN`, `INTO`, `UPDATE`, `DELETE FROM`, a comma in `FROM`; `ALTER` / `DROP` / `TRUNCATE TABLE` | `Table` | CTEs, tables and views, schemas |
+| `SELECT` list, `WHERE`, `ON`, `HAVING`, `GROUP BY`, `ORDER BY`, `RETURNING`, function arguments, `CASE`, right of `SET x =` | `Column` | columns in scope, then aliases |
+| `INSERT INTO t (`, `ON CONFLICT (`, left of `=` in `SET` | `TargetColumn` | columns of the target not listed yet |
+| `JOIN b USING (` | `TargetColumn` | columns both sides have |
+| after `x.` | as above | columns of `x` if it is an alias, table or CTE in scope; else the tables of schema `x` |
+| `excluded.` in `ON CONFLICT` | `Column` | columns of the target |
+| after a table, an alias or a whole expression; `AS` | `NewName` | nothing |
+| a statement the finder does not know | `Unknown` | nothing unqualified; `x.` works |
+
+`Ctrl+Space` in `NewName` and `Unknown` offers everything known (tables, and columns in scope):
+the finder can be wrong, the user asked. In `Never` it says why there is nothing.
+
+*Which statement.* The one `split_statements` gives at the cursor; after a terminator, a new
+empty one. Completion then cuts softer than execution does (2.7): a second `SELECT` at the same
+level, with no set operator between, starts anew, so a half-typed `select |` above another query
+does not take its tables. A wrong guess here costs a poor list, not a wrong run.
+
+*Rules the finder must hold*, each one a required test. A prototype run on over 50 cases missed
+the first, second and fifth:
+
+- **A dot at the cursor ends the name.** In `select u.| from users u` the next word is the clause
+  `from`, not a column called `from`. This is the most common state of all.
+- **An unterminated quoted name ends at the cursor**, or `select "Na| from t` swallows its `from`.
+- **The table being typed is not a relation yet**: `from us|` must not ask for `us`.
+- `UNION`, `INTERSECT` and `EXCEPT` start a new branch: relations are not shared, CTEs are.
+- A target is visible in its own column list, `SET`, `WHERE` and `RETURNING`, not in the
+  `VALUES` or `SELECT` of an `INSERT`.
+- A subquery sees the scopes around it (correlation), innermost first; a CTE is visible in later CTEs.
+
+*Subqueries and CTEs* give the names in their select list: `a`, `t.a`, `expr AS a`, a CTE column
+list `x(a, b)`, and `*` as the columns of what they read. An unnamed expression gives nothing.
+
+**Deliberately not understood:** bodies of routines, triggers and `DO` blocks; columns of table
+functions; `LATERAL` order; `NATURAL` merging; window names; output aliases in `ORDER BY`;
+`MERGE` beyond its two tables; the client meaning of parameters. The fallback is always the
+same: relations found anywhere in the statement stay usable through `x.`, unqualified text is
+`Unknown`, and `Ctrl+Space` offers everything.
+
+**Cost, measured** (release build, desktop CPU busy with other work): 0.13 ms for a statement of
+2.8 KB; `split_statements` 0.16 ms for 16 KB, 2.9 ms for 256 KB, 11.6 ms for 1 MB, 58 ms for 5 MB.
+So up to 256 KB the script is split on every edit. Above, the panel remembers where the current
+statement starts and calls the new `statement_from(script, start, cursor, dialect)`, which
+stops at that statement's end; the start is found once on the background executor, and again
+when an edit touches text before it, the cursor leaves the statement, or the script uses
+MySQL's `DELIMITER`.
+
+**Why.** The same lexer as execution, so what is completed is what runs; pure, so it is testable
+as a table.
+
+**Trade-off.** A heuristic we own. Its errors are bounded: a missing or extra row, never a wait or a
+changed text.
+
+### 15.3 Where the names come from
+
+**Decision.** Table names: the name index (14.3), whole. Columns: **per table, loaded as soon as the
+statement names it**, in batches, kept in the UI. Nothing is asked for by a keystroke as such.
+
+*Tables.* The index is loaded when an editor tab is active and its connection is connected, not
+at the first `FROM`: by then the 60 to 230 ms have passed. A stale index is reloaded at the next
+edit in such a tab, at most one load in flight, so 200 migration statements still cost one. The box
+and the editor share one index and one life cycle; whichever is built first builds it.
+Connecting without an editor tab still loads only schemas (4.1).
+
+*System schemas* are not in the index, yet `information_schema.tables` is everyday SQL. Their names
+(`information_schema`, `pg_catalog`; on MySQL also `mysql`, `performance_schema`, `sys`) are offered
+last among the schemas, and `x.` on one loads its tables once with the existing
+`LoadChildren { Schema }`. MySQL's `list_views` must then also accept `SYSTEM VIEW`, the type of all
+78 tables of its `information_schema`.
+
+*Columns, compared.* Local servers in throwaway containers on tmpfs; server time, fetching included,
+except MySQL (server time only). Postgres 17: 20,000 tables, 200,000 columns; MySQL 8.4: 10,000 and
+100,000; SQLite 3.40.1 file: 20,000 and 200,000.
+
+| | 1 table | 5 tables | 20 tables | 50 tables | All columns |
+|---|---|---|---|---|---|
+| Postgres | 0.4-1.8 ms | 0.7 ms | 1.0 ms | 1.7 ms | 280-310 ms |
+| MySQL, `JSON_TABLE` join | 1.0-1.1 ms | 1.4 ms | 3.3 ms | 5.6 ms | 890 ms |
+| MySQL, `(schema, name) IN (...)` | 0.6-1.0 ms | 14 ms | 18 ms | 21 ms | |
+| SQLite, schema already read | 0.1-0.4 ms | 0.4-0.6 ms | 1.1 ms | 2 ms | 580-670 ms |
+
+| Concern | Bulk load | Per table, ahead of time (chosen) |
+|---|---|---|
+| First use | Seconds on a slow link: tens of MB for 500,000 columns (computed) | One round trip, usually over before the alias is typed |
+| Memory | Everything, for the few tables in use | What the statements name |
+| After `ALTER TABLE` | Reload everything | Reload the tables on screen |
+| Truncated index | Columns missing too | Works for any table that is named |
+
+- **What is asked for:** every table named in the current statement whose name the cursor has left,
+  resolved as below, that is neither held nor in flight. `from users |` already asks, so
+  `where u.` finds the answer waiting. Moving the cursor into another statement asks for its tables.
+- **Batching.** One `LoadColumns` per connection in flight, up to 50 tables; what is needed
+  meanwhile goes in the next one, sent when the answer arrives. No debounce: typing inside a word
+  names no new table.
+- **Pool.** So autocomplete holds at most two pool connections, one for names and one for columns,
+  briefly. A running query does not matter: it is on its tab's own session (2.2). Verified: an
+  open `ALTER TABLE` transaction (Postgres) and an `ALTER` waiting for a metadata lock (MySQL)
+  do not block the column query. An exclusive SQLite writer does, even with the schema already
+  read: the load fails after the 5 s busy timeout and typing goes on with a reason (15.5).
+- **Cache** (UI, per connection): `(schema, table)` → columns, or "not found". Dropped on
+  disconnect. At most 1,000 tables, least recently used out first.
+- **Invalidation.** As 4.2: `MetadataInvalidated` and the manual refresh mark all entries stale. A
+  stale entry is still offered and is reloaded when the statement being edited names it. "Not
+  found" entries are dropped at once. An answer to a request older than the mark is used and stays
+  stale.
+- **A failed load** is retried on `Ctrl+Space`, on the next statement that needs the table, or after
+  10 s at the next edit; never in a loop.
+
+*Resolving an unqualified name:* a CTE of that name; else, along the **search path**, the first schema
+that has it in the index; else, if exactly one schema has it, that one; else it is asked for in each
+schema of the path (plus `pg_catalog` on Postgres), which covers a truncated or missing index. Names
+compare exactly after the dialect's folding (Postgres lowercases unquoted names), then ignoring case.
+
+*Search path and current database.* They belong to the tab's session (2.2), so the pool cannot see
+them change.
+
+- The default comes with the index: `ObjectNames.search_path`, from `current_schemas(false)`,
+  `DATABASE()` or `main`.
+- A tab's own path is reported by its actor: `dbased_sql::SearchPathTracker`, fed with each executed
+  statement like `SchemaChangeTracker` (4.2), says when it may have changed. On MySQL the text is
+  enough: a completed `USE x`. On Postgres (any statement naming `search_path`, `SET SCHEMA`,
+  `SET ROLE`, `RESET ALL`, `DISCARD ALL`, and the end of a transaction after one of these) the
+  actor runs `SHOW search_path` on the session, before `ExecutionFinished`, and sends
+  `SearchPathChanged`.
+- It must be `SHOW`: verified, a `SELECT current_schemas(false)` inside the user's transaction makes a
+  later `SET TRANSACTION ISOLATION LEVEL` fail, and `SHOW` does not. `"$user"` is replaced by the
+  connection's user. In an aborted transaction it is skipped until the `ROLLBACK`.
+- A session that closes or resets goes back to the default. `set_config()` inside other SQL is missed
+  unless its text names `search_path`; then ranking and qualification are off, not the names.
+
+*Temporary tables* live in the tab's session, invisible to the pool, and are not offered: asking
+the session would mean queries inside the user's transaction or waiting for a running one. Aliases
+and CTEs still work, and the popup says the table was not found. *@TODO:* describe them from the
+session after a `CREATE TEMP TABLE`.
+
+**Why.** Names must be complete to be searched, columns are only ever needed for tables already
+named. The table is always typed before its columns are, or completed when the cursor returns.
+
+**Trade-off.** Before `FROM` is written there are no columns to offer: `select na|` alone opens
+nothing, and `Ctrl+Space` says why.
+
+**Queries** (static SQL, on the pool):
+
+```sql
+-- Postgres; columns of system relations and materialized views included
+SELECT wanted.schema_name, wanted.table_name, a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull
+FROM unnest($1::text[], $2::text[]) AS wanted(schema_name, table_name)
+JOIN pg_namespace n ON n.nspname = wanted.schema_name
+JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = wanted.table_name
+JOIN pg_attribute a ON a.attrelid = c.oid
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY c.oid, a.attnum;
+
+-- MySQL 8.0+; the parameter is a JSON array of [schema, table] pairs
+SELECT CAST(c.TABLE_SCHEMA AS CHAR), CAST(c.TABLE_NAME AS CHAR), CAST(c.COLUMN_NAME AS CHAR),
+       CAST(c.COLUMN_TYPE AS CHAR), c.IS_NULLABLE = 'YES'
+FROM JSON_TABLE(?, '$[*]' COLUMNS (s VARCHAR(64) PATH '$[0]', t VARCHAR(64) PATH '$[1]')) wanted
+JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = wanted.s AND c.TABLE_NAME = wanted.t
+ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION;
+```
+
+SQLite runs the driver's existing `list_columns` once per table (50 took 3 ms, in process).
+
+### 15.4 Candidates and ranking
+
+**Decision.** Part 14's matcher and tiers, over candidates in groups. Order: tier; then group; then
+the order below; then shorter name; then name. With nothing typed, tier is equal and the group and its
+order decide. At most 100 rows; Scattered matches only when there is nothing better.
+
+| Place | Groups, in order | Order inside |
+|---|---|---|
+| `Table` | CTEs; tables and views on the search path; other schemas' tables; schemas; system schemas | tables already in the statement last; name |
+| `Column` | columns of the innermost scope; columns of outer scopes; aliases and tables in scope | relation order in the statement, then column position |
+| `TargetColumn` | columns of the target | column position |
+
+Keywords and functions are not offered (OPEN-21). The list then means one thing, names from *this*
+database, opens less often, and `Enter` is safer; keywords are short and need no lookup. Built-in
+functions would need a catalog per dialect and version.
+
+*What is inserted.*
+
+- **Tables:** the bare name when the search path finds that very table first, else `schema.name`. Only
+  the name when the schema is already typed.
+- **Columns:** bare when one relation in scope has that name; when several do (a self join, `id`), one
+  row per relation, inserted as `u.id` and showing its relation. Columns still loading cannot be
+  counted; a bare insert is then the user's to qualify.
+- **Schemas and aliases** (as rows) insert `name.` and the popup continues with their content.
+- **No alias is ever added** after a table, and no space, comma or parenthesis (No Magic).
+- **Quoting:** `dbased_sql::quote_if_needed` (14.5) on each part, catalog case kept. If the user
+  opened a quote, the name is always quoted and the editor's automatic closing quote is replaced.
+  In MySQL a `"` starts a string, so only a backtick counts.
+- Accepting in the middle of a word replaces the whole word; only the part before the cursor is
+  matched.
+
+*Rows:* kind icon with a tooltip (as in the explorer), the name with the matched letters
+highlighted, and muted on the right the column type (and the relation when there are several) or
+the table's schema.
+
+### 15.5 What the user sees when names are missing
+
+**Decision.** The popup's last line is a status, shown under the rows or alone. **Alone it opens by
+itself only where a name is certainly expected** (`Table`, or after `x.`), and in `Column` while a
+table in scope is loading; everywhere else only `Ctrl+Space` shows it. Alone it takes no key but
+`Esc`.
+
+| State | Status |
+|---|---|
+| Names loading, no index | "Loading names of `prod`…" |
+| Names failed | "Names of `prod` could not be loaded: message" |
+| Index or columns stale and the reload failed | "Names may be outdated: message" |
+| Index truncated and nothing found | "Only the first 100,000 names of `prod` are known" |
+| Columns loading | "Loading columns of `users`…" |
+| Columns failed | "Columns of `users` could not be loaded: message" |
+| Table not found | "`tmp_x` was not found (temporary tables are not listed)" |
+| `x.` is nothing known | "`x` is not a table, alias or schema here" |
+| Not connected | "Not connected: only names in this statement are known" |
+| `Ctrl+Space`, no table yet | "No table in this statement yet" |
+| `Ctrl+Space` in a string, comment, number | "No names inside a string" (comment, number) |
+| `Ctrl+Space`, nothing matches | "No match for `xyz`" |
+
+- Typing in a disconnected tab never connects (OPEN-22); aliases, CTEs and subquery columns still
+  work, since they come from the text.
+- An automatic popup whose text matches nothing closes: that is an answer, not a silence.
+- **Late rows never move anything.** When an answer arrives with the popup open, its rows are
+  added **below** the existing ones, the highlight stays on its item, and if nothing was highlighted
+  nothing becomes so. The next typed character ranks everything together. A status-only popup is filled
+  the same way, with nothing highlighted.
+- **The popup does not move while a word is typed.** It is anchored to the start of the word, has a
+  fixed width (420 px, less in a narrow window), and chooses its side once, when it opens: below if
+  eight rows fit in the window, else above.
+
+### 15.6 Contract additions (`commands`)
+
+```rust
+pub struct ColumnInfo { pub name: String, pub type_name: String, pub nullable: bool }
+pub struct TableColumns { pub table: TableName, pub columns: Vec<ColumnInfo> }
+
+// Command
+LoadColumns { request: RequestId, connection: ConnectionId, tables: Vec<TableName> },
+// Events
+ColumnsLoaded { request: RequestId, connection: ConnectionId, tables: Vec<TableColumns> },  // terminal
+SearchPathChanged { tab: TabId, schemas: Vec<String> },   // not a request's answer; before ExecutionFinished
+// Added to ObjectNames (14.6)
+pub search_path: Vec<String>,
+```
+
+- **A table that was asked for and is not in the answer does not exist** or is not visible. It is not an
+  error, and one missing table does not fail the others. `TableName` in the answer is spelled as
+  asked.
+- One terminal event: `ColumnsLoaded` or `RequestFailed`. Unknown and not connected connections fail as
+  in 14.6. Never cancelled (11.2).
+- **Core.** The dispatcher spawns it like `LoadChildren`, through
+  `Driver::columns_of(&[TableRef]) -> Result<Vec<(TableRef, Vec<Column>)>, CoreError>`. The default
+  implementation loops over `list_columns` and skips empty answers. `Session::search_path()` returns
+  `Ok(None)` by default and is implemented by Postgres.
+- **FakeCore** answers from the catalog and overlay of `LoadChildren { Table }`; tables of
+  `with_generated_tables` get ten columns. It sends `SearchPathChanged` for `set search_path to a, b`
+  and `use a`; its default path is `public` (`main` for SQLite).
+  `with_failing_columns(connection)` answers `RequestFailed`. It never delays: tests of late
+  answers call `FakeCore::handle` themselves and hold its events back.
+
+### 15.7 The popup: ours, on top of the upstream editor
+
+**Decision.** An own popup in `ui`, drawn by `EditorPanel`. No `CompletionProvider`, no fork.
+
+*Checked in the source of gpui-base and gpui-component 0.9.1 and gpui-pre 0.3.12:*
+
+| Need | `CompletionProvider` and its menu |
+|---|---|
+| Opens in the same frame | No. Every edit closes the menu, and the answer, even a ready one, is applied by a spawned task. `present_completion_items` is synchronous and public, but goes to the same menu |
+| Keep the highlighted item | No. Each new list selects row 0; the menu type is private, so the host can neither read nor set the selection |
+| Nothing highlighted | No. Row 0 is always selected, and `Enter` and `Shift+Enter` accept it |
+| `Tab` accepts | No. Only `Up`, `Down`, `Enter`, `Escape` reach the menu; `Tab` indents (it accepts only inline ghost text) |
+| Loading or error line | No. An empty list closes it; a fake item could be accepted |
+| Icons | No. Label and an italic detail; `kind` is ignored |
+| Stable position | No. Anchored to the caret, so it slides with each letter; never flips above, so it leaves the window at the bottom |
+| Ordering, filtering | Host's job: the list is shown as given (`sort_text` and `filter_text` do not sort or filter) |
+| Highlight of matched letters | Yes, `set_completion_highlighter` |
+
+Working around the first five would replace the menu anyway.
+
+*What the editor gives us, all public:*
+
+- `InputEditsEvent` then `InputEvent::Change`, delivered in the same flush as the edit, before the
+  next frame. The computation runs in that handler.
+- `range_to_bounds(word_start..word_start)`: window bounds of the word, from the last painted frame.
+  The start of the word was painted before its first letter was typed. `None` closes the popup.
+- **Keys.** The panel wraps the editor in the key context `Suggesting` while the popup has rows (plus
+  `SuggestingReason` when it has only a status) and binds `Suggesting > Input` for `tab`, `enter`,
+  `up`, `down`, `escape`, and `SuggestingReason > Input` for `escape`. They match at the same depth as
+  the editor's own bindings and `Running > Input`, and the last bound wins a tie, so they are bound
+  after the registry's. An `Enter` that does not accept calls `cx.propagate()`, and the editor's
+  own binding runs next.
+- **Accepting:** `set_selected_range(cursor..cursor)`, then gpui's
+  `EntityInputHandler::replace_text_in_range(Some(word), name)`, then `set_selected_range` at the new
+  cursor. The calls around it close the undo steps before and after (a move ends typing coalescing);
+  without them an accept after `u.` merges with the dot and with what is typed next. The trait takes
+  UTF-16 offsets (`RopeExt::offset_to_offset_utf16`). Not `replace()` on a selected word: undo would
+  leave the word selected, and the next letter would erase it.
+
+*Drawing.* `deferred(anchored().attach(word_bounds, corner))` with a `uniform_list` of at most eight
+visible rows, so 100 rows cost eight. The mouse accepts on click; hovering does not move the
+highlight. Focus never leaves the editor.
+
+**Why.** Six of nine needs are missing, and they are the two hard requirements. The popup is a small
+list; the hard parts (context, ranking, data) are ours in either case.
+
+**Trade-off.** We own about 300 lines of popup. Inside `ui`, behind the editor interface of 6.1.
+
+*@TODO:* propose upstream a public cursor event and a multi-cursor edit (OPEN-6 has the same need).
+
+### 15.8 Latency budget
+
+**From the edit event to the rows ready to draw, on the UI thread, release build:**
+
+| Case | p50 | p99 |
+|---|---|---|
+| Typical: 16 KB script, 2,000 tables, 5 tables in the statement | under 1 ms | under 3 ms |
+| Worst supported: 256 KB script, 50,000 tables, table position | under 8 ms | under 16 ms |
+| Columns: 256 KB script, 30 tables of 100 columns in scope | under 4 ms | under 8 ms |
+
+The worst case adds up measured parts: splitting (2.9 ms), context (0.13 ms) and the matcher
+on 50,000 names (2.2 to 4.8 ms, 14.4). If it is missed: when a word only grew, search only the previous matches.
+
+*Enforced by two tests.*
+
+- **By structure, in every run:** a `#[gpui::test]` types a character and asserts the popup's rows
+  *before* `run_until_parked`, with no Core serving the channel. Any wait, task or debounce fails it.
+- **By time:** an ignored test like 14.8's, run in release on a quiet machine, asserts the table above
+  over 1,000 edits through the pure entry point `suggest(script, cursor, &Names) -> Suggestions`.
+
+The scripts are not copied more than once per edit: `EditorState::value()` builds a new string, so the
+handler takes it once and passes it down.
+
+### 15.9 Implementation plan
+
+One pull request per step. File names are those of today; follow any later move.
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| A1 contract and fake | 14.8 step 1 | A2 |
+| A2 context finder | nothing | A1, A3, A5 |
+| A3 Core: columns | A1 | A2, A4, A5 |
+| A4 Core: search path | A1, 14.8 C1 | A2, A3, A5 |
+| A5 popup shell | nothing | A2, A3, A4 |
+| A6 suggestions | A1, A2, 14.8 U1 and C2 | A3, A4 |
+| A7 wiring | A5, A6 | A3, A4 |
+
+1. **A1, contract and FakeCore** (15.6). The real Core answers `NotImplemented` until A3. *Tests:* one
+   terminal event; a missing table is left out; overlay tables; path events before
+   `ExecutionFinished`; unknown and not connected connections fail.
+2. **A2, `dbased-sql`:** `completion_context`, `statement_from`, `SearchPathTracker`. *Tests:* one row
+   per line of the table in 15.2 and per rule under it, each for the three dialects where they
+   differ; every prefix of ten real queries never panics and keeps byte offsets on character
+   boundaries; `statement_from` equals `split_statements` for every cursor of the splitter's own
+   test scripts.
+3. **A3, Core:** `columns_of` for the three drivers, the handler, MySQL's `SYSTEM VIEW`. *Tests:* SQLite
+   without Docker; integration on Postgres and MySQL: a batch over two schemas, a missing table, a view,
+   a materialized view, `information_schema.tables`, `pg_class`, mixed case and quoted names, an open
+   `ALTER TABLE` elsewhere does not block it. Contract test against FakeCore.
+4. **A4, Core:** default path in `object_names`, `Session::search_path`, the actor's event. *Tests:*
+   `SET`, `SET LOCAL` then `ROLLBACK`, `"$user"`, `USE`, an aborted transaction; after `BEGIN; SET
+   search_path ...` a `SET TRANSACTION ISOLATION LEVEL` still works; other statements run no extra
+   query.
+5. **A5, popup shell:** `editor_panel/suggestions.rs`, fed with fixed rows. *Tests (`#[gpui::test]`, real
+   keymap):* every cell of the key table in 15.1; accept then undo gives the typed text and an empty
+   selection; accept after `u.` undoes alone; the side is chosen once; late rows go below and keep the
+   highlight; `Esc` with a running query.
+6. **A6, suggestions** (pure, `state/suggest/`): column store with batching, stale and LRU rules,
+   resolution, ranking, inserted text, status line, the timed test. The name index gains an exact lookup
+   by lowercased name, built with it in the background.
+7. **A7, wiring:** edit handler, index life cycle for editor tabs, loads, registry action, structural
+   test. *Tests:* the list below.
+
+**Acceptance tests** (FakeCore, A7):
+
+- Connect, open a tab, type `select * from us`: `users` is highlighted; `Enter` inserts it; typing
+  ` u where u.` lists `id, email, nickname` with nothing highlighted; `em` and `Tab` give `u.email`.
+- `select | from users`: typing `ni` offers `nickname`.
+- `from inv` inserts `sales.invoices`; after `set search_path to sales` it inserts `invoices`.
+- `from users a join users b on ` then `id` offers `a.id` and `b.id`.
+- `insert into users (id, ` offers `email` and `nickname`, not `id`.
+- `with x as (select id, total from orders) select x.` offers `id` and `total`, also when
+  disconnected.
+- Two statements without a terminator, split by a blank line: only the current one's tables count.
+- In `'us`, `-- us`, `:us`, `1`, and after `from users ` nothing opens; `Ctrl+Space` there says why, or
+  offers everything in `NewName`.
+- `select 1` and `Enter` is a line break; so is `from users` and `Enter`.
+- Typing 200 characters sends one `LoadObjectNames` and one `LoadColumns` per new table, none per
+  keystroke.
+- A held-back answer: "Loading columns of `users`…" shows, typing goes on, then the rows appear in
+  place; with the popup closed they are there at the next letter.
+- `alter table users add x int` marks columns stale; the next edit naming `users` reloads once.
+- Failed names and failed columns show their message; `Ctrl+Space` retries.
+- `drop table`, disconnect and closing the tab leave no popup and ignore late answers.
+- Manual: `information_schema.` on real servers; a remote database with 200 ms latency; ibus and fcitx
+  with `Ctrl+Space`; 50,000 tables without a dropped frame.
 
 ---
 
@@ -5437,6 +5953,17 @@ fallback paths (a wrapped or custom editor element) remain available.
     would let the box find a table and connect on `Enter`, but it means saving
     schema names on disk and showing possibly outdated ones. *Recommendation:*
     no; they appear as connections, one `Enter` away from being searchable.
+- **Autocomplete (Part 15), product calls** *(new 2026-12)*:
+  - **OPEN-20, `Enter` accepts.** `Enter` takes the highlighted row, as in VS Code and
+    DBeaver, but a row is highlighted by itself only when the typed letters start one of
+    its words (15.1). The alternative is `Tab` only, which can never swallow a line break.
+    *Recommendation:* `Enter` and `Tab`, with that rule.
+  - **OPEN-21, keywords and functions.** Offering `select`, `where`, `coalesce` makes the
+    list open on almost every word and mixes them with the names (15.4).
+    *Recommendation:* not in the first version; next, functions first, ranked below columns.
+  - **OPEN-22, typing in a disconnected tab.** Running there connects with the saved
+    password; typing could do the same to have names ready. *Recommendation:* no, typing
+    never opens a connection; the popup says "Not connected".
 
 ---
 
