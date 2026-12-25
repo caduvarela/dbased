@@ -1,6 +1,7 @@
 //! Pure SQL text handling for Postgres, MySQL and SQLite: a lossless tolerant scanner, statement
 //! splitting, parameter marker detection, read-only and schema change recognition. No I/O, no async, no UI.
 
+mod blank_line;
 mod block;
 mod keyword;
 mod params;
@@ -19,6 +20,8 @@ pub use schema_effect::{SchemaChangeTracker, SchemaEffect, schema_effect};
 pub use split::{Statement, split_statements, statement_at};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
 
+#[cfg(test)]
+mod blank_line_tests;
 #[cfg(test)]
 mod keyword_tests;
 #[cfg(test)]

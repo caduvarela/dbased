@@ -1,4 +1,4 @@
-use dbased_sql::{Dialect, split_statements};
+use dbased_sql::{Dialect, Statement, split_statements, statement_at};
 
 use crate::{DatabaseKind, ExecuteTarget};
 
@@ -55,23 +55,12 @@ pub(super) fn dialect_of(kind: DatabaseKind) -> Dialect {
     }
 }
 
-fn split_at_offset(
-    script: &str,
-    offset: usize,
-    dialect: Dialect,
-) -> Vec<(ScriptStatement, Option<usize>)> {
-    split_statements(script, dialect)
-        .into_iter()
-        .map(|statement| {
-            let terminator_end = statement.terminator.map(|span| span.end + offset);
-            let resolved = ScriptStatement {
-                start: statement.span.start + offset,
-                end: statement.span.end + offset,
-                text: statement.text(script).to_string(),
-            };
-            (resolved, terminator_end)
-        })
-        .collect()
+fn resolved(script: &str, statement: &Statement, offset: usize) -> ScriptStatement {
+    ScriptStatement {
+        start: statement.span.start + offset,
+        end: statement.span.end + offset,
+        text: statement.text(script).to_string(),
+    }
 }
 
 /// The statements `target` selects; empty means nothing to run.
@@ -82,43 +71,25 @@ pub fn resolve_statements(
 ) -> Vec<ScriptStatement> {
     let dialect = dialect_of(kind);
     match target {
-        ExecuteTarget::All => split_at_offset(script, 0, dialect)
-            .into_iter()
-            .map(|(statement, _)| statement)
+        ExecuteTarget::All => split_statements(script, dialect)
+            .iter()
+            .map(|statement| resolved(script, statement, 0))
             .collect(),
         ExecuteTarget::Selection { start, end } => {
             let Some(selected) = script.get(start..end) else {
                 return Vec::new();
             };
-            split_at_offset(selected, start, dialect)
-                .into_iter()
-                .map(|(statement, _)| statement)
+            split_statements(selected, dialect)
+                .iter()
+                .map(|statement| resolved(selected, statement, start))
                 .collect()
         }
         ExecuteTarget::Current { cursor } => {
-            let statements = split_at_offset(script, 0, dialect);
-            statement_at(statements, cursor).into_iter().collect()
+            let statements = split_statements(script, dialect);
+            statement_at(&statements, cursor)
+                .map(|statement| resolved(script, statement, 0))
+                .into_iter()
+                .collect()
         }
     }
-}
-
-/// The statement holding `cursor` (terminator included), else the nearest one before it.
-fn statement_at(
-    statements: Vec<(ScriptStatement, Option<usize>)>,
-    cursor: usize,
-) -> Option<ScriptStatement> {
-    let containing = statements.iter().position(|(statement, terminator_end)| {
-        let end = terminator_end.unwrap_or(statement.end);
-        statement.start <= cursor && cursor <= end
-    });
-    let before = statements
-        .iter()
-        .rposition(|(statement, _)| statement.end <= cursor);
-    let index = containing
-        .or(before)
-        .or(if statements.is_empty() { None } else { Some(0) })?;
-    statements
-        .into_iter()
-        .nth(index)
-        .map(|(statement, _)| statement)
 }
