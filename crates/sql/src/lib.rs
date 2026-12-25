@@ -1,8 +1,9 @@
 //! Pure SQL text handling for Postgres, MySQL and SQLite: a lossless tolerant scanner, statement
-//! splitting, parameter marker detection, identifier quoting, read-only and schema change recognition. No I/O, no async, no UI.
+//! splitting, parameter marker detection, identifier quoting, read-only and schema change recognition, and what a half-typed statement asks to complete. No I/O, no async, no UI.
 
 mod blank_line;
 mod block;
+mod completion;
 mod keyword;
 mod params;
 mod quote;
@@ -15,6 +16,10 @@ mod split;
 mod token;
 mod trigger;
 
+pub use completion::{
+    CompletionContext, Cte, Name, Output, Place, Relation, Scope, Silence, Source,
+    completion_context,
+};
 pub use keyword::first_keyword;
 pub use params::{Parameter, find_parameters};
 pub use quote::quote_if_needed;
@@ -27,6 +32,8 @@ pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
 
 #[cfg(test)]
 mod blank_line_tests;
+#[cfg(test)]
+mod completion_tests;
 #[cfg(test)]
 mod keyword_tests;
 #[cfg(test)]

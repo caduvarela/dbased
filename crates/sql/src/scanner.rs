@@ -373,7 +373,10 @@ impl Iterator for Scanner<'_> {
 }
 
 pub fn tokenize(source: &str, dialect: Dialect) -> Vec<Token> {
-    Scanner::new(source, dialect).collect()
+    // @NOTE: SQL averages a few bytes a token; growing a long script's list costs more.
+    let mut tokens = Vec::with_capacity(source.len() / 3);
+    tokens.extend(Scanner::new(source, dialect));
+    tokens
 }
 
 fn is_word_start(byte: u8, dialect: Dialect) -> bool {

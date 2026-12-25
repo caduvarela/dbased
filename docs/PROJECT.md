@@ -5398,8 +5398,12 @@ pub struct CompletionContext {
     pub quoted: bool,              // the user opened a quote
     pub qualifier: Vec<Name>,      // `a.` or `a.b.`
     pub scopes: Vec<Scope>,        // innermost first
+    pub ctes: Vec<Cte>,            // the `WITH` names visible at the cursor
+    pub listed: Vec<Name>,         // columns a `TargetColumn` list already names
 }
-pub enum Place { Never, Table, Column, TargetColumn, NewName, Unknown }
+pub enum Place { Never(Silence), Table, Column, TargetColumn, NewName, Unknown }
+pub enum Silence { String, Comment, Number, Parameter }
+pub struct Cte { pub name: Name, pub outputs: Vec<Output> }
 pub struct Scope { pub relations: Vec<Relation> }
 pub struct Relation { pub alias: Option<Name>, pub source: Source }
 pub enum Source { Table { schema: Option<Name>, name: Name }, Query(Vec<Output>) }  // CTE or subquery
@@ -5420,6 +5424,13 @@ pub struct Name { pub text: String, pub quoted: bool }
 
 `Ctrl+Space` in `NewName` and `Unknown` offers everything known (tables, and columns in scope):
 the finder can be wrong, the user asked. In `Never` it says why there is nothing.
+
+`Never` says what the cursor is inside of, so that 15.5 can name it without lexing again. The
+CTEs are listed apart because `with x as (...) select x.` has no relation to hold `x`, and a
+`Table` position offers them. In `TargetColumn`, one relation is the target and `listed` holds
+what to leave out; several relations are the sides of `USING`, the joined one last. `excluded`
+is added to the scope only when it is the qualifier, or every target column would be listed
+twice.
 
 *Which statement.* The one `split_statements` gives at the cursor; after a terminator, a new
 empty one. Completion then cuts softer than execution does (2.7): a second `SELECT` at the same
@@ -5451,7 +5462,8 @@ same: relations found anywhere in the statement stay usable through `x.`, unqual
 2.8 KB; `split_statements` 0.16 ms for 16 KB, 2.9 ms for 256 KB, 11.6 ms for 1 MB, 58 ms for 5 MB.
 So up to 256 KB the script is split on every edit. Above, the panel remembers where the current
 statement starts and calls the new `statement_from(script, start, cursor, dialect)`, which
-stops at that statement's end; the start is found once on the background executor, and again
+returns what `statement_at` answers over the whole split, reading only from `start` to that
+statement's end; the start is found once on the background executor, and again
 when an edit touches text before it, the cursor leaves the statement, or the script uses
 MySQL's `DELIMITER`.
 
@@ -5529,9 +5541,9 @@ them change.
 - A tab's own path is reported by its actor: `dbased_sql::SearchPathTracker`, fed with each executed
   statement like `SchemaChangeTracker` (4.2), says when it may have changed. On MySQL the text is
   enough: a completed `USE x`. On Postgres (any statement naming `search_path`, `SET SCHEMA`,
-  `SET ROLE`, `RESET ALL`, `DISCARD ALL`, and the end of a transaction after one of these) the
-  actor runs `SHOW search_path` on the session, before `ExecutionFinished`, and sends
-  `SearchPathChanged`.
+  `SET ROLE`, `SET SESSION AUTHORIZATION`, their `RESET`s, `RESET ALL`, `DISCARD ALL`, and the end
+  of a transaction after one of these) the actor runs `SHOW search_path` on the session, once
+  per execution and before `ExecutionFinished`, and sends `SearchPathChanged`.
 - It must be `SHOW`: verified, a `SELECT current_schemas(false)` inside the user's transaction makes a
   later `SET TRANSACTION ISOLATION LEVEL` fail, and `SHOW` does not. `"$user"` is replaced by the
   connection's user. In an aborted transaction it is skipped until the `ROLLBACK`.
