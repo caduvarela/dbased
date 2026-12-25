@@ -64,17 +64,16 @@ impl EditDialect for SqliteDialect {
         super::quote_identifier(identifier)
     }
 
+    // @NOTE: qualified, because SQLite reads an unknown bare "name" as a string: a column
+    // renamed while browsing would fill the rows with its old name.
     fn select_list(&self, shape: &TableShape) -> String {
+        let table = self.quote_identifier(&shape.table.name);
+        let qualified = |name: &str| format!("{table}.{}", self.quote_identifier(name));
         let mut items = Vec::with_capacity(shape.columns.len() + 1);
         if let ShapeIdentity::RowId { alias } = &shape.identity {
-            items.push(self.quote_identifier(alias));
+            items.push(qualified(alias));
         }
-        items.extend(
-            shape
-                .columns
-                .iter()
-                .map(|column| self.quote_identifier(&column.name)),
-        );
+        items.extend(shape.columns.iter().map(|column| qualified(&column.name)));
         items.join(", ")
     }
 

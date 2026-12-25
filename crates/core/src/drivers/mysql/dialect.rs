@@ -220,6 +220,11 @@ impl EditDialect for MysqlDialect {
         format!("INSERT INTO {table_sql} () VALUES ()")
     }
 
+    fn preview_note(&self, sql: &str) -> Option<&'static str> {
+        sql.contains('\\')
+            .then_some("-- literals assume default backslash escapes (no NO_BACKSLASH_ESCAPES)")
+    }
+
     fn literal(&self, bind: &Bind) -> String {
         match bind {
             Bind::Null => "NULL".to_owned(),

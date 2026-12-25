@@ -1346,3 +1346,29 @@ async fn matches_ignore_the_collation_that_would_call_different_texts_equal() {
     assert_eq!(scalar(&database, "SELECT count(*) FROM codes").await, "2");
     rig.close().await;
 }
+
+#[tokio::test]
+async fn a_column_renamed_while_browsing_is_an_error_not_its_name_as_data() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE renamed (id INTEGER PRIMARY KEY, label TEXT)",
+            "INSERT INTO renamed VALUES (1, 'one')",
+        ],
+    )
+    .await;
+    let driver = database.driver().await;
+    let shape = describe(driver.as_ref(), "renamed").await;
+    setup(
+        &database,
+        &["ALTER TABLE renamed RENAME COLUMN label TO title"],
+    )
+    .await;
+
+    let page = driver
+        .fetch_browse_page(&shape, &PageCursor::Start, 10)
+        .await;
+
+    assert!(page.is_err(), "{page:?}");
+}

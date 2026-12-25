@@ -495,7 +495,8 @@ async fn the_preview_is_valid_sql_with_escaped_literals() {
     assert_eq!(
         sql,
         format!(
-            "BEGIN;\n\
+            "-- literals assume default backslash escapes (no NO_BACKSLASH_ESCAPES)\n\
+         BEGIN;\n\
              \n\
              -- expects 1 row\n\
              DELETE FROM `{schema}`.`items` WHERE `id` = CAST('2' AS SIGNED);\n\

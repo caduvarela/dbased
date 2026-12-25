@@ -113,6 +113,10 @@ pub trait EditDialect: Send + Sync {
     /// The conflict check: the stored rendering still equals the loaded one (13.3).
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value);
 
+    /// A comment the preview needs before `sql` can be trusted to run elsewhere.
+    fn preview_note(&self, _sql: &str) -> Option<&'static str> {
+        None
+    }
     /// What opens an `UPDATE`, up to the table name.
     fn update_verb(&self) -> &'static str {
         "UPDATE "

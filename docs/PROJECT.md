@@ -4427,6 +4427,11 @@ SQLite writes `UPDATE OR ABORT` and `INSERT OR ABORT`: a constraint declared
 `ON CONFLICT REPLACE` would otherwise delete another row without a word.
 *(2026-12.)*
 
+A MySQL preview with a backslash in a literal opens with a comment saying the
+literals assume default backslash escapes. SQLite page queries qualify every
+column, so a column renamed during the browse is an error rather than its old
+name read as a string. *(2026-12.)*
+
 **Execution order** is deletes, then updates, then inserts, each group in
 change-set order, so "delete the row with key 5, insert a new row with key
 5" works. Change indexes in events refer to positions in the change set as
