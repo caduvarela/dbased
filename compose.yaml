@@ -1,0 +1,63 @@
+# Manual development databases only. Never used by automated tests
+# (those use testcontainers). Credentials are throwaway and dev-only.
+# Image versions and ports come from .env.
+name: dbased-dev
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE}
+    environment:
+      POSTGRES_USER: dbased
+      POSTGRES_PASSWORD: dbased
+      POSTGRES_DB: dbased_dev
+    # @NOTE: the self-signed certificate is generated inside the container, once, into its own
+    # volume (never committed). Postgres refuses a key not owned by the server user with mode
+    # 0600, hence the chown and chmod before the stock entrypoint takes over.
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -f /var/lib/postgresql-tls/server.key ]; then
+          openssl req -new -x509 -days 3650 -nodes -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+            -keyout /var/lib/postgresql-tls/server.key -out /var/lib/postgresql-tls/server.crt
+        fi
+        chown postgres:postgres /var/lib/postgresql-tls/server.key /var/lib/postgresql-tls/server.crt
+        chmod 600 /var/lib/postgresql-tls/server.key
+        exec docker-entrypoint.sh postgres -c ssl=on \
+          -c ssl_cert_file=/var/lib/postgresql-tls/server.crt \
+          -c ssl_key_file=/var/lib/postgresql-tls/server.key
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - postgres_tls:/var/lib/postgresql-tls
+      - ./dev/seed/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dbased -d dbased_dev"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  mysql:
+    image: ${MYSQL_IMAGE}
+    environment:
+      MYSQL_ROOT_PASSWORD: dbased-root
+      MYSQL_USER: dbased
+      MYSQL_PASSWORD: dbased
+      MYSQL_DATABASE: dbased_dev
+    ports:
+      - "127.0.0.1:${MYSQL_HOST_PORT}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./dev/seed/mysql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -pdbased-root --silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  postgres_data:
+  postgres_tls:
+  mysql_data:

@@ -1,0 +1,304 @@
+use std::{collections::HashMap, path::PathBuf};
+
+use dbased_commands::{ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId};
+
+/// The dialog's "Test connection" result, straight from the request's terminal event.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum TestStatus {
+    #[default]
+    Idle,
+    Testing,
+    Success,
+    Failed(String),
+    /// The server has no TLS; the dialog offers an explicit unencrypted retry (docs/PROJECT.md 5.3).
+    TlsUnsupported(String),
+}
+
+/// Where a `SaveConnection` from the connection dialog stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SaveStatus {
+    #[default]
+    Idle,
+    Saving,
+    Saved(ConnectionId),
+    Failed(String),
+}
+
+/// Where the dialog's "Create new file" stands (docs/PROJECT.md 12.2).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum CreateFileStatus {
+    #[default]
+    Idle,
+    Creating {
+        request: RequestId,
+        path: PathBuf,
+    },
+    /// The dialog has not taken the new file's path yet.
+    Created(PathBuf),
+    Failed(String),
+}
+
+/// An `Execute` the Core refused for want of a password: replayed once connected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingExecute {
+    pub tab: TabId,
+    pub script: String,
+    pub target: ExecuteTarget,
+}
+
+/// What to carry on with once a connection that needed a password is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resume {
+    Execute(PendingExecute),
+    /// The user expanded the connection in the explorer.
+    Expand,
+}
+
+/// The password prompt (docs/PROJECT.md 5.1): shown when a Connect or an Execute fails
+/// with `PasswordRequired`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordPrompt {
+    pub connection: ConnectionId,
+    pub resume: Option<Resume>,
+}
+
+/// What a delete confirmation tells the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteConfirmation {
+    pub connection: ConnectionId,
+    pub name: String,
+    pub open_tabs: usize,
+    pub open_transactions: usize,
+}
+
+impl DeleteConfirmation {
+    pub fn message(&self) -> String {
+        let base = format!("Delete the connection \"{}\"?", self.name);
+        let tabs = match self.open_tabs {
+            0 => base,
+            1 => format!("{base} Its 1 open tab will be closed."),
+            count => format!("{base} Its {count} open tabs will be closed."),
+        };
+        if self.open_transactions == 0 {
+            return tabs;
+        }
+        format!("{tabs} {}", rollback_consequence(self.open_transactions))
+    }
+}
+
+/// What every confirmation that releases sessions says about their transactions.
+pub fn rollback_consequence(transactions: usize) -> String {
+    if transactions == 1 {
+        return "The open transaction will be rolled back.".to_string();
+    }
+    format!("{transactions} open transactions will be rolled back.")
+}
+
+/// What a request in flight was for, so its terminal event can be routed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pending {
+    Test,
+    Save,
+    /// A save the user did not see: "remember this password" from the prompt.
+    SilentSave,
+    Delete,
+    Disconnect,
+    CreateFile,
+    Connect {
+        connection: ConnectionId,
+        resume: Option<Resume>,
+    },
+    /// The save that switches a connection to unencrypted, followed by a connect.
+    AllowUnencrypted(ConnectionId),
+}
+
+/// What the state must do after a request ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Not a connection request, or nothing more to do.
+    None,
+    Replay(PendingExecute),
+    /// Load the children of the connection the user expanded.
+    Expand(ConnectionId),
+    Notice(String),
+    /// A connect failed only because the server has no TLS: notify, and offer the retry.
+    UnencryptedOffer {
+        connection: ConnectionId,
+        message: String,
+    },
+}
+
+/// Requests of the connection features and their dialogs' progress (docs/PROJECT.md
+/// 11.1), free of GPUI.
+#[derive(Debug, Default)]
+pub struct ConnectionFlow {
+    pub test: TestStatus,
+    pub save: SaveStatus,
+    pub create_file: CreateFileStatus,
+    pub password_prompt: Option<PasswordPrompt>,
+    pending: HashMap<RequestId, Pending>,
+    executes: HashMap<RequestId, PendingExecute>,
+}
+
+impl ConnectionFlow {
+    /// A fresh dialog starts without the last one's results.
+    pub fn reset_dialog(&mut self) {
+        self.test = TestStatus::Idle;
+        self.save = SaveStatus::Idle;
+        self.create_file = CreateFileStatus::Idle;
+    }
+
+    /// An edit makes the last test result stale; a test in flight is left alone.
+    pub fn clear_test_result(&mut self) {
+        if matches!(
+            self.test,
+            TestStatus::Success | TestStatus::Failed(_) | TestStatus::TlsUnsupported(_)
+        ) {
+            self.test = TestStatus::Idle;
+        }
+    }
+
+    /// The new file's path, handed out once.
+    pub fn take_created_file(&mut self) -> Option<PathBuf> {
+        let CreateFileStatus::Created(path) = &self.create_file else {
+            return None;
+        };
+        let path = path.clone();
+        self.create_file = CreateFileStatus::Idle;
+        Some(path)
+    }
+
+    /// An edit makes an earlier failure stale.
+    pub fn clear_create_failure(&mut self) {
+        if matches!(self.create_file, CreateFileStatus::Failed(_)) {
+            self.create_file = CreateFileStatus::Idle;
+        }
+    }
+
+    /// The path being created, if `request` is the one the open dialog waits for.
+    fn creating(&self, request: RequestId) -> Option<PathBuf> {
+        match &self.create_file {
+            CreateFileStatus::Creating {
+                request: waiting,
+                path,
+            } if *waiting == request => Some(path.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn track(&mut self, request: RequestId, pending: Pending) {
+        self.pending.insert(request, pending);
+    }
+
+    pub fn track_execute(&mut self, request: RequestId, execute: PendingExecute) {
+        self.executes.insert(request, execute);
+    }
+
+    pub fn execution(&self, request: RequestId) -> Option<&PendingExecute> {
+        self.executes.get(&request)
+    }
+
+    /// Forgets an execution that ended; `Some` when it was tracked.
+    pub fn take_execute(&mut self, request: RequestId) -> Option<PendingExecute> {
+        self.executes.remove(&request)
+    }
+
+    /// `Some` when the saved connection was switched to unencrypted by the user: connect it.
+    pub fn saved(&mut self, request: RequestId, id: ConnectionId) -> Option<ConnectionId> {
+        match self.pending.get(&request) {
+            Some(Pending::Save) => {
+                self.pending.remove(&request);
+                self.save = SaveStatus::Saved(id);
+                None
+            }
+            Some(Pending::AllowUnencrypted(connection)) => {
+                let connection = *connection;
+                self.pending.remove(&request);
+                Some(connection)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn completed(&mut self, request: RequestId) -> Outcome {
+        match self.pending.remove(&request) {
+            Some(Pending::Test) => {
+                self.test = TestStatus::Success;
+                Outcome::None
+            }
+            Some(Pending::CreateFile) => {
+                if let Some(path) = self.creating(request) {
+                    self.create_file = CreateFileStatus::Created(path);
+                }
+                Outcome::None
+            }
+            Some(Pending::Connect {
+                resume: Some(Resume::Execute(execute)),
+                ..
+            }) => Outcome::Replay(execute),
+            Some(Pending::Connect {
+                connection,
+                resume: Some(Resume::Expand),
+            }) => Outcome::Expand(connection),
+            _ => Outcome::None,
+        }
+    }
+
+    /// `None` when the request is not one of ours.
+    pub fn failed(&mut self, request: RequestId, error: &ErrorInfo) -> Option<Outcome> {
+        let pending = self.pending.remove(&request)?;
+        let outcome = match pending {
+            Pending::Test => {
+                self.test = if error.kind == ErrorKind::TlsUnsupported {
+                    TestStatus::TlsUnsupported(error.message.clone())
+                } else {
+                    TestStatus::Failed(error.message.clone())
+                };
+                Outcome::None
+            }
+            Pending::Save => {
+                self.save = SaveStatus::Failed(error.message.clone());
+                Outcome::None
+            }
+            Pending::CreateFile => {
+                // @NOTE: with its dialog gone, the failure still has to reach the user.
+                if self.creating(request).is_none() {
+                    return Some(Outcome::Notice(error.message.clone()));
+                }
+                self.create_file = CreateFileStatus::Failed(error.message.clone());
+                Outcome::None
+            }
+            Pending::Connect { connection, resume } => match error.kind {
+                ErrorKind::PasswordRequired => {
+                    self.ask_password(connection, resume);
+                    Outcome::None
+                }
+                ErrorKind::TlsUnsupported => Outcome::UnencryptedOffer {
+                    connection,
+                    message: error.message.clone(),
+                },
+                _ => Outcome::Notice(error.message.clone()),
+            },
+            Pending::SilentSave
+            | Pending::Delete
+            | Pending::Disconnect
+            | Pending::AllowUnencrypted(_) => Outcome::Notice(error.message.clone()),
+        };
+        Some(outcome)
+    }
+
+    /// The connection a still pending request is connecting for an explorer expansion.
+    pub fn expanding(&self, request: RequestId) -> Option<ConnectionId> {
+        match self.pending.get(&request) {
+            Some(Pending::Connect {
+                connection,
+                resume: Some(Resume::Expand),
+            }) => Some(*connection),
+            _ => None,
+        }
+    }
+
+    pub fn ask_password(&mut self, connection: ConnectionId, resume: Option<Resume>) {
+        self.password_prompt = Some(PasswordPrompt { connection, resume });
+    }
+}

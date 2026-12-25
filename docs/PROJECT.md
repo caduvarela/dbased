@@ -1,0 +1,6064 @@
+# DBased — Project Documentation
+
+Single source of truth for the DBased project: the Constitution (why, and
+what kind of project this is) and the Architecture Decisions (what was
+decided, and how it works).
+
+---
+
+## How to read this document
+
+- **Part A, Constitution.** Durable principles and philosophy. Changes
+  rarely, and only deliberately.
+- **Part B, Architecture Decisions.** Concrete technical decisions, each
+  written as **Decision / Why / Trade-off**. Grows as the project evolves.
+- If Part A and Part B ever appear to disagree, Part B wins on technical
+  specifics (it carries the detailed reasoning), and Part A wins on
+  philosophy and pillars.
+- Part B closes with **Open Decisions**, listing what is resolved and what
+  still needs a human call, and with **Part 8**, which traces every
+  philosophy in Part A to the decisions that serve it and names the places
+  where a decision knowingly trades against one.
+
+This document supersedes two earlier, separate drafts: the original
+Constitution (which specified Tauri and Preact for the UI) and a later note
+exploring Qt Widgets. Both UI directions were superseded by **GPUI plus
+gpui-component** after evaluation, documented in Part B, Part 0. Nothing
+here is silently rewritten: superseded choices are marked as such, with the
+reasoning kept, rather than deleted.
+
+### Revision log
+
+- **2026-11-15 — Ecosystem re-verification.** Every technology choice was
+  re-checked against live sources (crates.io, GitHub, release notes) because
+  the first draft was written long before implementation started. Result:
+  no core choice was overturned (GPUI + gpui-component, sqlx, Rust core), but
+  many specifics changed. Sections touched are marked
+  **(revised 2026-11)**. Summary of what changed:
+  - GPUI is now consumed from crates.io with exact pins (via the `gpui-pre`
+    snapshot that gpui-component requires), not from git commits (0.1).
+  - gpui-component moved to `longbridge/gpui-kit`; Dock is confirmed, Tiles was
+    not found in 0.9.x (0.4, 6.3).
+  - Multi-cursor now exists upstream; OPEN-6 shrinks to finishing touches.
+  - sqlx moved to 0.9: dynamic SQL needs `AssertSqlSafe`, TLS feature naming
+    changed, and cancel-safety bugs mean a cancelled connection is discarded
+    (1.2, 3.2; refined by the spike entry below).
+  - Each editor tab gets a dedicated session, not a pooled one (2.2, 9.1).
+  - SQL handling is a hybrid: an in-house tokenizer for splitting, parameters
+    and cursor position, `sqlparser` for ASTs (4.2, 9.3, new 2.7).
+  - keyring 4 split into `keyring-core` plus per-platform stores (5.1);
+    `directories` is replaced by `etcetera` (5.2).
+  - A week-one spike was added as a gate before building the real UI (Part 10).
+- **2026-11 — Week-one spike, items 6-8** (live Postgres 17 / MySQL 8.4,
+  sqlx 0.9.0). Sections marked **spike** or **revised after spike**:
+  - Cancel: explicit side-connection cancel, then drain; a session is kept after
+    a clean cancel (health-checked) and closed only on unknown protocol state.
+    This reverses "discard after every cancel" (3.2).
+  - Editor sessions are opened outside the pool (2.2, 9.1).
+  - Ad-hoc SQL runs one statement per `raw_sql` call over the text protocol
+    (1.2, 2.3, 2.5, 9.2).
+  - The in-house scanner is the only lexer; `sqlparser`'s tokenizer is a test
+    oracle (2.7).
+  - Keyring wiring decided for Linux; TLS verify modes still to verify (5.1, 5.3).
+- **2026-11 — Week-one spike, items 1-5 (GUI)** (X11, AMD GPU,
+  gpui-component 0.9.1). Sections marked **(revised 2026-11, spike)**:
+  - The Table virtualizes rows and is kept; grid frame-budget rules, loading
+    cells, and Core-driven export and sort (6.3, 3.3).
+  - Editor used as provided; `tree-sitter-sql` feature and a direct
+    `gpui-base` pin in `ui` only; large-file warning; memory is a watch item
+    (0.1, 0.4, 6.1).
+  - Dock: no Tiles, floating or detach. Result tabs stay in the bottom dock;
+    detached windows are Later (0.4, 9.2). Layout persists as an opaque JSON
+    file per workspace (5.2).
+  - Gate passed for starting the real UI, with scheduled checks left (Part 10).
+- **2026-11 — Human testing on X11/MATE.** Sections marked
+  **(revised 2026-11, human test)**:
+  - Grid end-of-list check passed; Latin input, dead keys and paste work;
+    CJK and Wayland still pending (Part 10).
+  - The editor must take focus on open and tab activation (6.1); shortcut
+    tests go through the real keymap (7.1).
+  - Emoji hotkeys depend on an XIM input method; `Ctrl+.` stays bound to
+    upstream code actions (VS Code-consistent), and a DBased emoji/symbol
+    picker is low priority, command palette only (6.1).
+- **2026-11 — Editor UX and Later features.** Sections marked
+  **(revised 2026-11, editor UX)** or **(new 2026-11)**:
+  - The default keymap preset is VS Code-like (VS Code Windows mapping on
+    every OS, confirmed), with desktop-grab notes and the upstream gap list
+    (9.4, OPEN-6).
+  - Smart multi-cursor, syntax-aware, on by default; the scanner will move to
+    a shared pure crate (9.4.1, 1.3, 2.7).
+  - Fragment debugging grows into a step-by-step debug mode with a block
+    tree, per-step row counts and read-only safety (9.5).
+  - New: SQL formatting with portable, deterministic style files (9.6).
+  - New: explain visualization over a common plan model, with rollback and
+    confirmation for `EXPLAIN ANALYZE` of non-reads (9.7).
+- **2026-11 — Core service layer.** New Part 11 **(new 2026-11)**:
+  - The MVP `Command` / `Event` contract, UI-allocated request and tab ids,
+    one terminal event per request; serde leaves `commands`, passwords travel
+    as `SecretString`.
+  - The cross-seam channel is `async-channel` (runtime-agnostic, already in
+    the tree), refining 0.3; tokio channels stay inside `core`.
+  - Dispatcher plus one actor per tab; scripts are split in the Core, so only
+    single statements reach `raw_sql`; rows stay in the Core buffer and the
+    UI pulls windows; coalesced progress events; shutdown on channel close.
+  - A pure `FakeCore` behind a `commands` feature for UI work and tests; a
+    five-step implementation plan; product calls listed in Open decisions.
+- **2026-12 — SQLite joins the MVP.** Product decision: SQLite becomes a
+  target database alongside PostgreSQL and MySQL, implemented after
+  csv-export and mysql-driver were merged into the app (done 2026-12). It
+  stays separate from the internal history store (5.2). Sections touched are
+  marked **(revised 2026-12)**; the design is the new Part 12:
+  - MVP Scope, Quick reference, Technology Stack, 1.2, 1.3, 2.1, 2.5, 2.7,
+    3.2, 5.1, 5.2, Part 7, 11.1 and 11.5 now name SQLite. Four product calls
+    are listed as OPEN-10 to OPEN-13.
+  - A connection is a file path plus a read-only flag: no host, TLS or
+    password. `ConnectionSettings` splits into a server and a file endpoint
+    (12.2).
+  - Cancel is an in-process interrupt through sqlx's safe progress handler;
+    `sqlite3_interrupt` would need `unsafe` and is not used (12.4).
+  - The driver tracks transaction state with a `BEGIN` probe and reports
+    when SQLite rolled back an open transaction by itself (12.5).
+  - Bundled SQLite, sqlx feature narrowed to `sqlite-bundled` (12.1).
+  - SQLite driver tests need no Docker and run in the default suite (12.12).
+  - Recorded in 11.2: the implementation deviations found by the execution
+    review.
+- **2026-12 — Simple row editing.** New Part 13 **(new 2026-12)** turns 2.6
+  into a mechanism: browse tabs opened from the explorer, row identity per
+  driver (SQLite `rowid` with a full-row match), text editing converted by
+  the server, staging in the UI, one previewable transaction per apply with
+  an exactly-one-row check per statement, a reload after commit, the
+  contract additions and a seven-step plan. Three product calls are listed
+  as OPEN-14 to OPEN-16.
+- **2026-12 — App wiring of SQLite and the browse contract.** 12.13 steps
+  2 to 6 and Part 13 step 1 are done (the manual SQLite run is pending),
+  OPEN-11 is implemented, metadata asked for while a connection is opening
+  now waits for it (11.2, 11.4), and a MySQL `CALL` limit is recorded (9.2).
+- **2026-12 — Global search.** New Part 14 **(new 2026-12)**: one box
+  (`Ctrl+K` / `Ctrl+P`, `Ctrl+Shift+P` for commands only) over commands, tabs,
+  connections and objects, fed by a name index per connection. `Ctrl+K` stops
+  being a chord prefix (9.4). Three product calls are listed as OPEN-17 to
+  OPEN-19.
+- **2026-12 — Autocomplete joins the MVP.** New Part 15 **(new 2026-12)**: table
+  and column names while typing, computed in memory on each edit, never waiting
+  for the database. Tables come from Part 14's index, now also loaded for editor
+  tabs; columns are loaded per table as soon as a statement names it. A tolerant
+  context finder joins `dbased-sql`, and the popup is ours, because the upstream
+  one cannot keep a selection, show a status or accept with `Tab`. Three product
+  calls are listed as OPEN-20 to OPEN-22.
+
+---
+
+## Quick reference
+
+| | |
+|---|---|
+| **Vision** | The SQL client developers enjoy using every day. Best experience, not most features. |
+| **Language** | Rust (stable, pinned by `rust-toolchain.toml`), workspace of `commands`, `core`, `ui`, `app` |
+| **UI** | GPUI + gpui-component. Native, GPU-accelerated, no webview. Contained to the `ui` crate. Exact-pinned from crates.io. |
+| **Async** | `tokio`, confined to `core` |
+| **Database access** | `sqlx` 0.9 (runtime API, `AssertSqlSafe` for user SQL), PostgreSQL + MySQL + SQLite for MVP *(revised 2026-12)* |
+| **SQL handling** | In-house tokenizer (split, parameters, cursor) + `sqlparser` (AST, DDL classification) |
+| **Config storage** | TOML (human-facing) + SQLite via sqlx (history) + OS keychain via `keyring-core` stores (credentials) |
+| **Result loading** | Ad-hoc queries: bounded buffer in Core. Table browse: keyset pagination, continuous scroll. |
+| **Editing** | Table-browse only. Tiered key resolution (PK/unique → read-only → explicit all-columns opt-in). Staged in the UI, applied in one transaction (Part 13). |
+| **Docking / Grid / Editor** | gpui-component's Dock / virtualized Table / native code editor (multi-cursor exists upstream; Ctrl+D family built in-house, upstream-first) |
+| **Status** | See Part B, Open Decisions, and Part 10 (week-one spike). |
+
+---
+
+## Table of contents
+
+**Part A — Project Constitution**
+Overview · Vision · Core Pillars · Product Philosophy · Project Organization ·
+Dependency Direction · Core Independence · Own Components · Technological
+Independence · MVP Scope · Technology Stack · High Level Architecture ·
+Workspace Model · Communication Model · Jobs · Metadata · Result Loading ·
+Drivers · Explorer · UX Guidelines · Command Palette · Search · Performance
+Goals · Logging · Configuration · Future Features · Code Style · Naming ·
+Functions · Readability · Comments · Error Handling · Architecture
+Principles · Dependencies · Testing · Commits · Commit Frequency · Pull
+Requests · Session Handoff · Refactoring · Development Behavior · Final
+Principle
+
+**Part B — Architecture Decisions**
+Part 0, UI Platform · Part 1, Foundations · Part 2, The Data Path · Part 3,
+Jobs, Cancellation, Errors · Part 4, Metadata and Explorer · Part 5,
+Persistence and Security · Part 6, Frontend (GPUI) · Part 7, Testing ·
+Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
+Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
+Part 14, Global Search · Part 15, Autocomplete · Open Decisions ·
+Part 8, Constitution and Philosophy Alignment
+
+---
+
+
+# Part A — Project Constitution
+
+> Revision note. Earlier drafts of this Constitution specified Tauri and
+> Preact for the UI layer. A later note explored Qt Widgets. Both were
+> superseded by **GPUI (the Zed framework) plus gpui-component (Longbridge)**
+> after evaluation. The reasoning, alternatives considered, and containment
+> strategy live in Part B, Part 0. This document reflects the current
+> decision throughout. Sections that changed as a result are marked
+> **(updated)**; nothing else was altered. Sections changed by the
+> 2026-11 re-verification are marked **(revised 2026-11)**, and sections
+> changed by the 2026-12 decision to add SQLite to the MVP are marked
+> **(revised 2026-12)**.
+
+## Overview
+
+You are helping build **DBased**, a modern desktop SQL client focused on **performance, simplicity and user experience**.
+
+This document is the project's constitution.
+
+Every architectural, design and implementation decision must follow these principles.
+
+When in doubt, follow this document over assumptions. Where this document and
+Part B (Architecture Decisions) appear to disagree on a technical specific,
+Part B wins, since it carries the detailed reasoning; this document wins on
+philosophy and pillars.
+
+---
+
+# Vision
+
+DBased is **not** intended to become "another DBeaver".
+
+It is intended to become the SQL client that developers actually enjoy using every day.
+
+The goal is not to have the most features.
+
+The goal is to provide the best experience.
+
+---
+
+# Core Pillars
+
+Every decision must improve at least one of these pillars without significantly harming the others.
+
+* Performance
+* Simplicity
+* User Experience
+* Maintainability
+
+If a change does not improve any pillar, it probably should not be part of the project.
+
+---
+
+# Product Philosophy
+
+## Performance First
+
+The application should feel instant.
+
+Users should never wonder whether the application froze.
+
+Loading indicators are acceptable.
+
+Frozen interfaces are not.
+
+---
+
+## Simplicity First
+
+Every feature increases complexity.
+
+New features should only exist if they improve the daily workflow.
+
+Avoid feature bloat.
+
+Avoid unnecessary configuration.
+
+---
+
+## UX First
+
+The common workflow should require as few clicks as possible.
+
+Frequently used actions should always be easy to access.
+
+Keyboard navigation should be treated as a first-class feature.
+
+---
+
+## Hidden Power
+
+Advanced features should exist without making the interface intimidating.
+
+Power should be discoverable, not constantly visible.
+
+---
+
+## No Magic
+
+Code should behave exactly as it appears.
+
+Avoid hidden side effects.
+
+Avoid unexpected automatic behaviors.
+
+Explicit is better than implicit.
+
+---
+
+## Engineering Quality Over Speed
+
+DBased is developed prioritizing engineering quality, architecture, performance,
+low resource consumption, and the project's longevity. Speed of development is
+not a decision criterion when it would compromise the quality of the solution.
+
+Every technical decision must consider the project's sustainability over the
+long term.
+
+---
+
+# Project Organization *(updated)*
+
+The project uses a **Cargo workspace (monorepo)**. Each crate has a single
+responsibility and explicit dependencies. New crates are created only when
+there is a clear architectural reason.
+
+The current crate layout is: `commands`, `core`, `ui`, `app` (package names
+`dbased-commands`, `dbased-core`, `dbased-ui`, `dbased-app`). The concrete
+structure, what belongs in each crate, and the reasoning are in Part B, 1.3.
+
+---
+
+# Dependency Direction *(updated)*
+
+Dependencies must always point toward the Core.
+
+```
+App
+
+↓
+
+UI
+
+↓
+
+Commands
+
+↓
+
+Core
+
+↓
+
+Drivers
+```
+
+No internal module may depend on the UI.
+
+Drivers must never know about the UI.
+
+The Core must never import any UI-framework library.
+
+---
+
+# Core Independence *(updated)*
+
+The Rust Core must never depend on:
+
+* GPUI
+* gpui-component
+* Any other UI framework
+
+The Core should be reusable by:
+
+* CLI
+* another GUI
+* server
+* tests
+
+without modification.
+
+---
+
+# Own Components
+
+Whenever possible, the components that define DBased's identity should be
+built by the project itself.
+
+Examples:
+
+* Data Grid
+* Connection Tree
+* SQL Editor
+* Command Palette
+* Docking Manager
+
+Generic components, such as menus, dialogs, toolbars, splitters, and status
+bar, may use what the UI framework provides directly.
+
+---
+
+# Technological Independence
+
+The Core is the project's greatest asset.
+
+The UI must be treated as a replaceable presentation layer.
+
+All business logic, connection management, query execution, cache, history,
+plugins, commands, and other functionality must remain independent of
+whichever UI technology is in use.
+
+---
+
+# MVP Scope *(revised 2026-12)*
+
+The first version should support only:
+
+* PostgreSQL
+* MySQL
+* SQLite (a local database file)
+
+Nothing else.
+
+SQLite was added by a product decision in 2026-12. It is a user-facing
+target database, separate from the SQLite file DBased uses internally for
+query history (Part B, 5.2). Items below that SQLite does not have
+(functions and procedures) are simply absent for it. Design in Part B,
+Part 12.
+
+The MVP must provide:
+
+* Connection management
+* Schema explorer
+* Tables
+* Views
+* Functions
+* Procedures
+* SQL editor
+* Autocomplete of tables and columns *(added 2026-12)*
+* Query execution
+* Query cancellation
+* Result visualization
+* Simple row editing
+* CSV export
+
+Anything beyond this belongs to future milestones. Detailed elaboration of the
+SQL editor and query execution items (tabs, multi-statement scripts, execution
+modes, parameters, keymaps) is in Part B, Part 9; autocomplete is Part 15.
+
+---
+
+# Technology Stack *(updated, revised 2026-11)*
+
+## Core
+
+Rust
+
+Responsible for:
+
+* connections
+* query execution
+* metadata
+* cache
+* drivers
+* configuration
+* logging
+* jobs
+* background jobs
+
+All business logic belongs here.
+
+---
+
+## UI
+
+**GPUI** (the Zed framework) plus **gpui-component** (Longbridge, now
+`longbridge/gpui-kit`), consumed from crates.io with exact version pins.
+
+Native, GPU-accelerated desktop UI. No webview, no separate frontend runtime.
+Desktop-first. No web version is planned.
+
+This is a deliberate high-ceiling, lower-maturity bet: GPUI is pre-1.0 and
+gpui-component depends on a snapshot crate (`gpui-pre`) published by its own
+maintainer. The bet is contained to the `ui` crate so it stays reversible; the
+Core is unaffected regardless of how the UI evolves. Full reasoning,
+alternatives considered (Qt Widgets, Slint, egui, Iced, Floem, Xilem, Freya,
+Dioxus, a Tauri-plus-web hybrid), and the containment strategy are in Part B,
+Part 0.
+
+---
+
+## SQL Editor
+
+gpui-component's native code editor (Tree-sitter highlighting, LSP support,
+multi-cursor basics), extended in-house where needed (select-next-occurrence,
+select-all-occurrences) and with configurable keymap presets. No embedded
+webview editor. Details in Part B, 6.1 and the resolved OPEN-6.
+
+---
+
+## Data Grid
+
+gpui-component's virtualized Table, fed by windowed fetches from the Core.
+
+---
+
+## Docking
+
+gpui-component's Dock, for panel arrangement, resizing, and layout
+persistence.
+
+---
+
+## Virtualization
+
+Every large collection must be virtualized.
+
+Examples:
+
+* query results
+* explorer tree
+* lists
+* history
+
+Never render thousands of components. Provided natively by gpui-component's
+virtualized Table and List.
+
+---
+
+## Database Access *(revised 2026-12)*
+
+`sqlx` 0.9, async, using its runtime query API rather than compile-time
+macros, covering PostgreSQL, MySQL and SQLite through one dependency behind
+the project's own `Driver` trait.
+
+---
+
+## Async Runtime
+
+`tokio`, confined to the Core. The UI event loop and the Core's async runtime
+are reconciled through an explicit seam. Details in Part B, 1.1 and 0.3.
+
+---
+
+# High Level Architecture *(updated)*
+
+The architecture must remain layered.
+
+```
+GPUI UI
+
+↓
+
+Commands / Events
+
+↓
+
+Rust Core
+
+↓
+
+Database Driver
+
+↓
+
+Database
+```
+
+The UI and Core now share a process, so this boundary is an in-process typed
+Rust API rather than a serialized IPC channel, but it is kept just as strict:
+the UI never calls Core internals directly, and never communicates directly
+with database drivers. Details in Part B, 0.2.
+
+---
+
+# Workspace Model
+
+Everything belongs to a Workspace.
+
+```
+Workspace
+
+├── Connections
+│
+├── Tabs
+│
+├── Layout
+│
+├── History
+│
+└── Settings
+```
+
+Tabs belong to connections.
+
+Connections belong to workspaces.
+
+Avoid global mutable state.
+
+---
+
+# Communication Model
+
+Communication should be event-driven.
+
+Example:
+
+```
+ExecuteQuery
+
+↓
+
+QueryStarted
+
+↓
+
+RowsReceived
+
+↓
+
+RowsReceived
+
+↓
+
+RowsReceived
+
+↓
+
+QueryFinished
+```
+
+Everything should work similarly.
+
+Examples:
+
+* OpenConnection
+* CloseConnection
+* RefreshMetadata
+* CancelQuery
+* ExportCsv
+
+The UI sends commands.
+
+The Core emits events.
+
+---
+
+# Jobs
+
+Every long-running operation should become a Job.
+
+Examples:
+
+* query execution
+* CSV export
+* metadata refresh
+* future imports
+* future backups
+
+Jobs expose state:
+
+* queued
+* running
+* completed
+* failed
+* cancelled
+
+---
+
+# Metadata
+
+Metadata is managed exclusively by the Core.
+
+The UI never decides:
+
+* caching
+* invalidation
+* refresh strategy
+
+Metadata includes:
+
+* schemas
+* tables
+* views
+* columns
+* indexes
+* constraints
+* foreign keys
+
+---
+
+# Result Loading
+
+Never load an entire result set.
+
+Flow:
+
+```
+Query
+
+↓
+
+Cursor
+
+↓
+
+Rust Cache
+
+↓
+
+UI
+```
+
+The UI requests pages.
+
+Example:
+
+0–200
+
+201–400
+
+401–600
+
+Never attempt to load millions of rows.
+
+---
+
+# Drivers
+
+Drivers should implement a common interface.
+
+The Query Engine should not know which database it is using.
+
+Avoid giant match expressions.
+
+Prefer traits and composition.
+
+---
+
+# Explorer
+
+Metadata should be loaded lazily.
+
+Expanding a node loads only its children.
+
+Connecting to a database must not load the entire metadata tree.
+
+---
+
+# UX Guidelines
+
+The application should resemble a modern desktop application.
+
+Reference:
+
+VS Code
+
+Avoid:
+
+Eclipse-style interfaces.
+
+Goals:
+
+* clean layout
+* generous spacing
+* minimal icons
+* keyboard-first navigation
+* responsive interactions
+
+---
+
+# Command Palette
+
+Implement early.
+
+Every major action should eventually be accessible from it.
+
+Examples:
+
+* Open Connection
+* Run Query
+* Search Table
+* Refresh Metadata
+* Toggle Theme
+* Open Settings
+
+---
+
+# Search
+
+Searching should be global.
+
+Users should not need to manually expand large trees.
+
+Search should eventually include:
+
+* schemas
+* tables
+* views
+* columns
+* functions
+
+---
+
+# Performance Goals
+
+Startup:
+
+< 1 second
+
+UI:
+
+Never blocks
+
+Scrolling:
+
+Always smooth
+
+Memory:
+
+Keep usage low
+
+Measure before optimizing.
+
+Optimize architecture first.
+
+Micro-optimizations come last.
+
+---
+
+# Logging
+
+Structured logs.
+
+Examples:
+
+* connection
+* query
+* metadata
+* ipc
+* cache
+* errors
+
+Logs should contain context. Secrets (passwords, tokens, key material) never
+appear in logs or `Debug` output.
+
+---
+
+# Configuration
+
+Human-readable configuration.
+
+Prefer:
+
+TOML
+
+or
+
+JSON
+
+Concrete storage split (TOML for human-facing config, SQLite for
+machine-managed history, OS keychain for credentials) is in Part B, 5.1
+and 5.2.
+
+---
+
+# Future Features
+
+Not part of the MVP.
+
+Examples:
+
+* SSH
+* Explain Visual
+* ERD
+* Plugins
+* AI Assistant
+* Git integration
+* Snippets
+* Sync
+* Themes
+* Import tools
+* Schema diff
+* Migration tools
+
+These should not influence the MVP architecture negatively.
+
+---
+
+# Code Style
+
+Everything must be written in English.
+
+Including:
+
+* files
+* folders
+* variables
+* functions
+* structs
+* enums
+* traits
+* commits
+* documentation
+* comments
+
+Do not mix languages.
+
+---
+
+# Naming
+
+Prefer readable names.
+
+Good:
+
+connection
+
+connectionId
+
+selectedTable
+
+databaseDriver
+
+Bad:
+
+conn
+
+db
+
+tbl
+
+tmp
+
+res
+
+Clarity is always preferred over brevity.
+
+---
+
+# Functions
+
+Functions should do one thing.
+
+Split large functions.
+
+Avoid files with thousands of lines.
+
+---
+
+# Readability
+
+Readable code is preferred over clever code.
+
+Avoid:
+
+* nested one-liners
+* unnecessarily long iterator chains
+* deeply nested logic
+* difficult-to-read expressions
+
+Prefer:
+
+* intermediate variables
+* early returns
+* small functions
+* explicit control flow
+
+---
+
+# Comments
+
+Comments explain WHY.
+
+Never explain WHAT.
+
+Use comments sparingly.
+
+Accepted formats:
+
+```rust
+// @TODO: ...
+
+// @FIXME: ...
+
+// @NOTE: ...
+```
+
+Good code should be mostly self-documenting.
+
+---
+
+# Error Handling
+
+Never panic in production.
+
+Avoid:
+
+unwrap()
+
+expect()
+
+outside tests.
+
+Return meaningful errors. The workspace enforces this with clippy lints
+(`unwrap_used`, `expect_used`) and forbids `unsafe` code.
+
+---
+
+# Architecture Principles
+
+Prefer:
+
+* composition
+* traits
+* dependency injection
+* immutable state
+
+Avoid:
+
+* singletons
+* global mutable state
+* tight coupling
+
+---
+
+# Dependencies
+
+Every dependency has a cost.
+
+Before adding one, ask:
+
+* Can the standard library solve this?
+* Is this dependency actively maintained?
+* Is the dependency worth the maintenance cost?
+
+Prefer fewer dependencies.
+
+A dependency is declared in a crate only when that crate uses it.
+
+---
+
+# Testing
+
+Business logic should be testable independently.
+
+The Rust Core must be testable without any UI.
+
+---
+
+# Commits
+
+Use Conventional Commits.
+
+Examples:
+
+```
+feat(connection): add postgres connector
+
+feat(query): implement query cancellation
+
+fix(metadata): avoid duplicated schemas
+
+refactor(cache): simplify invalidation
+
+docs(architecture): describe event flow
+
+test(query): add pagination tests
+```
+
+---
+
+# Commit Frequency
+
+Commit early.
+
+Commit often.
+
+Do not wait until an entire module is complete.
+
+Each commit should represent one logical change.
+
+Avoid large commits.
+
+Protect progress continuously.
+
+---
+
+# Pull Requests
+
+One feature per pull request.
+
+Avoid unrelated changes.
+
+---
+
+# Session Handoff *(added)*
+
+Work moves between machines and between AI sessions.
+
+The repository, not the conversation, is the source of continuity.
+
+Every working branch carries a `HANDOFF.md` at the repository root.
+
+Rules:
+
+* Update it as the work progresses, not only at the end of a session.
+* Update it at every meaningful milestone, and always before ending a session.
+* Record: what is done, what is in progress, the next concrete step, and open questions.
+* Keep it short and current. Overwrite stale content instead of appending a log.
+* Commit it with the work and push it, so another machine can pull and continue.
+* Write it in English, like everything else in the project.
+* A new session starts by reading this document and `HANDOFF.md`.
+
+`HANDOFF.md` is working state, not documentation.
+
+It never reaches the master branch.
+
+Delete it in the final squash, the one that prepares the branch for merge, and confirm that the pull request diff does not contain it.
+
+Durable decisions never live only in `HANDOFF.md`.
+
+Anything that must outlive the branch belongs in this document (Part B) or in the code documentation.
+
+---
+
+# Refactoring
+
+Do not intentionally accumulate technical debt.
+
+If a feature makes the code noticeably harder to understand, refactor before moving forward.
+
+Always leave the project cleaner than you found it.
+
+---
+
+# Development Behavior
+
+When implementing features:
+
+* Prefer maintainability over speed of implementation.
+* If a requirement is ambiguous, choose the simplest solution that respects this constitution.
+* Do not introduce unnecessary abstractions.
+* Avoid overengineering.
+* Build only what is required for the current milestone.
+* Design today's code so tomorrow's features fit naturally.
+
+Whenever proposing a significant architectural change, explain:
+
+* why it improves the project;
+* which pillar(s) it benefits;
+* what trade-offs it introduces.
+
+---
+
+# Final Principle
+
+DBased should feel like a native, modern, lightweight tool.
+
+Every interaction should communicate one idea:
+
+**Fast. Clean. Predictable.**
+
+---
+
+# Part B — Architecture Decisions
+
+Companion to Part A, the Constitution. The Constitution states *principles*.
+This part states *decisions*: the concrete, locked choices that the
+Constitution leaves open and that are expensive to change once code exists.
+
+Format of each decision:
+
+- **Decision**: what we commit to.
+- **Why**: the reasoning and which pillar it serves.
+- **Trade-off**: what we give up.
+
+When a decision conflicts with an assumption in code, this document wins on
+technical specifics; the Constitution wins on philosophy and pillars.
+Decisions marked **OPEN** in the Open Decisions section need a human call
+before the related code is written.
+
+---
+
+## Part 0: UI Platform (decided, revised 2026-11)
+
+**Decision.** The UI is built with **GPUI** (the Zed framework) plus
+**gpui-component** (Longbridge; the repository is now `longbridge/gpui-kit`).
+This is a deliberate high-ceiling, lower-maturity bet. The bet is accepted
+knowingly, on the condition that its blast radius is contained to the UI layer
+(0.1).
+
+**Re-verification result (2026-11-15).** GPUI + gpui-component was compared
+again against Slint, egui (+ egui_table / egui_dock), Iced, Xilem/Masonry,
+Floem, Dioxus (native/Blitz), Freya, Tauri 2, and Qt via cxx-qt. Among native,
+non-webview stacks only GPUI + gpui-component ships all of: a virtualized
+table, Dock, a tree-sitter editor with LSP hooks, a command palette, and
+AccessKit accessibility. Slint, egui and Iced would each require building the
+grid, dock or editor from scratch; Xilem and Floem are stalled; Freya is a
+single-maintainer project without a proven grid/dock/editor. Tauri (webview,
+best ecosystem) and Qt (most mature widgets, weak Rust ergonomics) are the
+only credible alternatives, each giving up one core requirement. Decision:
+keep GPUI + gpui-component. Closest real-world analogs built on the same
+stack: dbdelve and dbflux (both active as of this date).
+
+### 0.1 Containment: the bet must be reversible *(revised 2026-11)*
+
+**Decision.** GPUI and gpui-component are allowed **only** inside the `ui` crate.
+The `core` crate never imports `gpui`, `gpui-component`, or any of their types.
+
+Dependency sourcing: gpui-component is now published on crates.io and requires
+`gpui-pre` (a snapshot of Zed's `gpui`, published by the gpui-component
+maintainer, **not** by Zed). The official `gpui` crate on crates.io is a stale
+snapshot from October 2025 and must not be mixed in. Therefore:
+
+- every `gpui-*` crate is pinned with an exact `=x.y.z` requirement and
+  recorded in the workspace manifest;
+- upgrades are deliberate and scheduled (roughly monthly, or when a needed fix
+  lands), never automatic, and happen on their own branch;
+- *(Spike, 2026-11.)* The UI also needs two things the default set lacks:
+  gpui-component's `tree-sitter-sql` feature (SQL highlighting) and a direct
+  `gpui-base` dependency (the Dock lives there, and the `AddCursorAbove` /
+  `AddCursorBelow` actions are not re-exported by `gpui_component::input`).
+  Both are declared only in `crates/ui` (added with the first code that uses
+  them), `gpui-base` is exact-pinned to the same version as gpui-component and
+  upgraded in lockstep with it, and neither ever reaches `core`;
+- escape hatches, in order: vendor the pinned crates (`cargo vendor`);
+  switch to a git revision of Zed's `gpui` if gpui-component stays compatible;
+  the community fork `gpui-ce`; and, as a last resort, a different frontend
+  (Tauri or Qt) on the same Core.
+
+**Why.** The accepted risk is "a future rewrite of the UI", not "a rewrite of the
+project". That distinction only holds if the toolkit cannot leak past the `ui`
+crate. Exact pins contain the instability, since gpui-component ships breaking
+changes on minor versions roughly weekly.
+
+**Trade-off.** Some ergonomic friction: the UI cannot reach into Core internals
+directly and must go through the command/event API (0.2). Additionally, the
+whole UI stack depends on a snapshot maintained by one or two people backed by
+one company (bus-factor risk), accepted and mitigated by the escape hatches
+above and by the spike in Part 10.
+
+### 0.2 No IPC boundary, but keep the command/event API
+
+**Decision.** With GPUI, UI and Core are Rust in the same process, so there is no
+serialization/IPC boundary anymore (Tauri's IPC, and `tauri-specta` type
+generation, are gone). Even so, the command/event contract stays a **typed Rust
+API**: the UI sends `Command` values and consumes `Event` values through a thin
+boundary, instead of calling Core functions ad hoc. The transport is now an
+in-process channel; it used to be IPC; it could be IPC again under a different UI.
+
+**Why.** Keeping the seam explicit is what lets a future Tauri (or any other) UI
+sit on the exact same Core by adding only a thin transport adapter. Drop the seam
+and let GPUI entities call Core internals directly, and the reversibility in 0.1
+evaporates. The command/event enums survive every UI change; only the transport
+differs.
+
+**Trade-off.** A boundary that looks like overkill in a single-process app. It is
+cheap insurance for the bet.
+
+### 0.3 Runtime seam (Core tokio ↔ GPUI executor)
+
+**Decision.** Two async worlds coexist. The Core runs database I/O on its own
+multi-threaded `tokio` runtime (sqlx needs it). GPUI runs the UI event loop with
+its own executor on the main thread. They communicate by **bounded** channels
+(`async-channel`, runtime-agnostic, so `ui` needs no tokio; refined in 11.1):
+Core pushes progress/results onto a channel; the UI
+drains it with a task on the GPUI executor and applies changes to UI state on
+the GPUI event loop. Latest-state values (for example connection status)
+travel as events that carry the full new state (11.1). The UI thread never blocks on
+database work. (Exact GPUI APIs may shift while it is pre-1.0; the pattern,
+tokio for I/O plus event-loop hand-off for UI updates, is the stable part.)
+
+**Why.** Replaces the Tauri Channel mechanism. Keeps the "UI never blocks" pillar
+intact across the new toolkit and keeps tokio (and therefore sqlx) entirely inside
+Core. Bounded channels give natural backpressure.
+
+**Trade-off.** Two executors to reason about. Standard for a native UI plus an
+async I/O core.
+
+### 0.4 Superseded Tauri-era UI decisions *(revised 2026-11, spike)*
+
+These earlier decisions are replaced by their gpui-component equivalents. The
+Core-side decisions they depended on are unaffected.
+
+- **SQL editor:** Monaco (and its lazy-load, see 6.1) is replaced by
+  gpui-component's native code editor (Tree-sitter highlighting, line numbers,
+  find, soft wrap, tab config, LSP-capable). Its own docs target about 50K
+  lines; the spike opened 100K lines acceptably (Part 10, item 2). No webview,
+  so the startup-budget concern no longer applies. Honest
+  scope: this editor is *sufficient* for a SQL client, not *equivalent* to
+  Monaco. Rich find-and-replace, minimap, code folding, snippets and a VS Code
+  keymap are not provided. **Multi-cursor now exists upstream** (Alt-click,
+  add-cursor-above/below, and a public `add_selection` API merged in October
+  2026); see OPEN-6. Contained to `ui`.
+- **Data grid:** TanStack Table/Virtual is replaced by gpui-component's
+  virtualized `Table`. Its rows are virtual (the delegate reports a row count
+  and renders cells on demand; only visible rows are requested), verified at
+  5,000,000 logical rows. The grid is still always fed by windowed fetches from
+  the Core (2.3, 2.4): cell access is synchronous, so rows must already be in a
+  small UI-side window cache when painted (6.3).
+- **UI state:** Zustand is replaced by GPUI entities. The boundary in 6.2
+  (bulk result rows stay out of global app state) still holds: large row buffers
+  live in Core (2.3), not in UI entities.
+- **Docking:** gpui-component's **Dock** (in `gpui-base`; resizable panels,
+  draggable tabs, nested splits, serializable layout). Placements are only
+  left, right, bottom and center: there are **no Tiles and no floating,
+  popup or detached panels** in 0.9.x, and none are planned for the MVP.
+  Layout persists per workspace (5.2, 6.3).
+- **IPC type generation:** `tauri-specta` is not used; 0.2 replaces it.
+
+### 0.5 What this change does NOT touch
+
+Everything in Core survives the UI swap unchanged, which is the whole point and the
+reason the bet is affordable: the sqlx layer (1.2), the Driver trait (2.1), the
+pool and session model (2.2), result loading and the row buffer (2.3, 2.4), the
+Value model (2.5), editing (2.6), jobs and cancellation (3.1, 3.2), export (3.3),
+the error model (3.4), metadata caching and DDL invalidation (4.1, 4.2),
+credential storage and workspace persistence (5.1, 5.2), and the testing
+strategy (Part 7). If GPUI is abandoned in a year, this is the part that does
+not get rewritten.
+
+---
+
+## Part 1 — Foundations
+
+### 1.1 Async runtime
+
+**Decision.** The Core uses a single `tokio` multi-threaded runtime for all
+database I/O. The app starts this runtime; GPUI runs the UI event loop separately
+(see 0.3 for the seam between them). The Core exposes an async API and stays
+runtime-agnostic at its boundary. CPU-bound work (CSV serialization, large row
+encoding) runs on `tokio::task::spawn_blocking` or a dedicated thread, never on
+the I/O reactor. Cancellation uses `tokio_util::sync::CancellationToken`.
+
+**Why.** Keeping tokio (and sqlx) entirely inside Core, behind a runtime-agnostic
+API, preserves Core Independence: a CLI, test harness, or future non-GPUI UI
+provides its own way to drive it. Serves Performance and Maintainability.
+
+**Trade-off.** Two executors coexist (Core tokio + GPUI). Reconciled in 0.3. The
+Core API is async end to end, so synchronous test code must spin up a runtime.
+Acceptable.
+
+### 1.2 Database access crate *(revised 2026-11, spike)*
+
+**Decision.** Use `sqlx` 0.9 (MSRV 1.94) with the runtime query API, **not** the
+`query!` compile-time macros. Features: `runtime-tokio`, an explicit rustls
+variant with native roots (for example `tls-rustls-ring-native-roots`; the bare
+`tls-rustls` is only a compatibility alias), `postgres`, `mysql`, and
+`sqlite-bundled` rather than the umbrella `sqlite` *(revised 2026-12, see
+12.1)*. No `DATABASE_URL` at build time. Concrete rules that follow from sqlx 0.9 and from
+running arbitrary SQL:
+
+1. **User SQL is wrapped in `AssertSqlSafe`.** sqlx 0.9 requires `&'static str`
+   or `AssertSqlSafe(..)` for every query function. A SQL client executes
+   user-written SQL by definition, so the wrapper is applied at exactly one
+   place in each driver (the execution entry point), never scattered. The
+   invariant is enforced by types, not by comments: a `UserSql` newtype
+   represents SQL typed by the user, and a single conversion function per
+   driver turns `UserSql` into `AssertSqlSafe`. DBased's own statements
+   (metadata, pagination, editing) stay `&'static str` or are assembled with
+   `quote_identifier` and never become `UserSql`. The only comment lives on
+   that conversion function and is short and version-independent (why user SQL
+   is executed as-is, and that SQL we assemble ourselves must never pass
+   through it).
+2. **Ad-hoc SQL uses `raw_sql`, one statement per call** (text protocol on
+   both databases, so every value arrives as the server renders it, see 2.5).
+   Scripts are split by our tokenizer and sent statement by statement (9.2),
+   read with `fetch_many` (rows, then one `QueryResult` boundary). `sqlx::query`
+   is never used for unparameterized user SQL: on MySQL it still uses the
+   binary protocol, which turns zero-dates into NULL-lookalikes, and it rejects
+   multi-statement text. Parameterized statements (9.3) use the extended
+   protocol with `persistent(false)` / statement cache disabled, so cached
+   plans never go stale after DDL.
+3. **Never use `sqlx::Any`.** Its decoding is lossy (decimal, uuid, enums,
+   chrono). Use `PgPool` / `MySqlPool` / `SqlitePool` concretely behind the
+   `Driver` trait (SQLite raw cell access is in 12.7).
+   Raw cell access in 0.9 (`ValueRef::as_bytes()` is private) is
+   `try_get_unchecked::<Option<String>, _>` for Postgres text-format values and
+   `try_get_unchecked::<Option<&[u8]>, _>` for MySQL and binary-format values,
+   with `type_info().name()` choosing the `Value` variant (2.5). Typed
+   `try_get::<String>` is not an option: it rejects non-text types.
+4. **Never drop a sqlx future or stream to stop work** (it does not stop the
+   server, see 3.2). Editor sessions never enter the pool (2.2), and a pool
+   connection whose work was cancelled is closed, never returned (3.2).
+5. `Cargo.lock` is committed by this project; sqlx itself no longer tracks one,
+   so its transitive dependencies drift unless we pin them.
+
+**Why.** A SQL client runs arbitrary user SQL, so compile-time query checking
+is useless and the macros would force a live database at build time. sqlx gives,
+for Postgres, MySQL and SQLite in one dependency: async pooling, lazy row
+streaming with on-demand decoding, and a unified type layer. Re-verification
+compared it with `tokio-postgres` + `mysql_async` (+ deadpool), diesel-async and
+sea-orm. No alternative covers both databases in one API; the ORMs add nothing
+for arbitrary SQL. Serves Maintainability and the "fewer dependencies" rule.
+
+**Trade-off.** sqlx exposes neither a cancel token nor the backend PID, and has
+open cancel-safety issues (cancelled `begin()` / `prepare`). The spike showed
+a dropped query future does not cancel anything: the server keeps running and
+the connection's next use silently waits for it, and the pool does not stop a
+stateful connection from being reused. So cancellation is done at the SQL
+layer from a side connection, and connection hygiene is our policy (3.2). sqlx
+also releases slowly (0.8.6 in May 2025, 0.9.0 in May 2026) and fixes sit on
+`main` for months; we pin the version and accept taking a git revision if
+needed. **Escape hatch:** because every database sits behind the `Driver` trait,
+the Postgres driver alone can be reimplemented on `tokio-postgres` (native
+`CancelToken` with a real wire CancelRequest, `simple_query`, `connect_raw` for
+SSH streams, portals for batched fetch) without touching the engine. We start
+on sqlx and switch only if cancel-safety or streaming problems bite in practice.
+
+### 1.3 Cargo workspace layout *(revised 2026-11)*
+
+**Decision.** An all-Rust Cargo workspace, four crates, dependencies pointing
+toward the Core:
+
+```
+dbased/
+└── crates/
+    ├── commands/   # dbased-commands: the contract. Command / Event enums
+    │                 and shared DTOs (Value, ColumnMeta, ConnectionConfig,
+    │                 JobId, error shape). No dependency on core or gpui.
+    ├── core/       # dbased-core: business logic: sqlx, Driver trait + driver
+    │                 impls (as modules: drivers::postgres, drivers::mysql,
+    │                 drivers::sqlite), jobs, cache, metadata, SQL tokenizer,
+    │                 workspace/settings persistence, credential storage.
+    │                 No GPUI. Depends on `commands`.
+    ├── ui/         # dbased-ui: GPUI + gpui-component: panels, editor, grid,
+    │                 dock, entities (UI state). Depends on `commands` and the
+    │                 pure `sql` crate, never on `core` directly (see 0.2).
+    └── app/        # dbased-app: binary `dbased`. Depends on `ui` and `core`.
+                      Starts the tokio runtime and the GPUI event loop, and
+                      wires Core's command executor to the UI's command/event
+                      channel (the seam in 0.3).
+```
+
+`core` and `ui` both depend on `commands` and `sql`; `ui` does not depend on `core`;
+`app` depends on `ui` and `core`. Dependency direction: `app → ui → commands`
+and `app → core → commands`, so nothing points away from the Core toward the
+UI. Drivers stay as modules inside `core` until a concrete architectural need
+(for example a plugin system) justifies splitting them. *(Revised 2026-11,
+editor UX.)* One such split exists: the SQL scanner (2.7) is the pure `dbased-sql`
+crate, used by `core` and `ui` (9.4.1). Approved by the product owner (2026-11).
+
+Workspace-wide enforcement (in the root manifest): `unsafe` code is forbidden,
+clippy denies `unwrap_used` and `expect_used`, `[workspace.dependencies]`
+centralizes versions, and the toolchain is pinned by `rust-toolchain.toml`.
+The dependency rules are verified with `cargo tree` (core has no `gpui`, ui has
+no `dbased-core`).
+
+**Why.** Enforces Core Independence physically: the compiler refuses a `gpui`
+import inside `core`, and refuses a `core` import inside `ui`, since `ui`
+only ever sees the `commands` contract. That second constraint is stricter
+than strictly necessary for Core Independence alone, but it is what keeps the
+command/event boundary (0.2) real instead of aspirational. Serves
+Maintainability and Testing.
+
+**Trade-off.** Slightly more boilerplate than a single crate, and everything
+Core wants to expose to the UI must be expressed as a `commands` type.
+Worth it for the guarantee.
+
+### 1.4 Contract type safety
+
+**Decision.** Because `ui`, `core`, and `app` are all Rust in one workspace,
+the `commands` crate's `Command` and `Event` enums are used directly by both
+sides. No serialization boundary, no code generation step, no bindings to keep
+in sync.
+
+**Why.** This is a direct win from the GPUI decision (Part 0) over the earlier
+Tauri-era plan. A backend rename is now a compiler error on the `ui` side
+directly, with zero tooling. Serves Maintainability and "No Magic".
+
+**Trade-off.** None; this is strictly simpler than the IPC-era approach it
+replaces.
+
+---
+
+## Part 2 — The Data Path
+
+This is the heart of the application and where the Constitution was thinnest.
+
+### 2.1 The Driver trait *(revised 2026-11, spike)*
+
+**Decision.** One trait abstracts the database. The Query Engine talks only to
+this trait. Dialect differences live behind it, not in `match` expressions.
+`async-trait` stays: native `async fn` in traits is stable but not
+dyn-compatible, and the engine holds drivers as trait objects. (An enum of
+backends would avoid the macro, but a trait object fits the extension story
+better; the per-call boxing is irrelevant next to a network round trip.)
+
+```rust
+#[async_trait]
+pub trait Driver: Send + Sync {
+    /// Opens a driver for a saved connection. A free constructor per driver
+    /// (not part of the trait object) keeps `dyn Driver` usable.
+    // connect lives on a separate `DriverFactory` trait.
+
+    /// Opens a dedicated session (one physical connection, outside the
+    /// pool) for an editor tab. See 2.2.
+    async fn open_session(&self) -> Result<Box<dyn Session>, CoreError>;
+
+    // Metadata, loaded lazily per node (see Part 4).
+    async fn list_schemas(&self) -> Result<Vec<Schema>, CoreError>;
+    async fn list_tables(&self, schema: &str) -> Result<Vec<TableRef>, CoreError>;
+    async fn list_columns(&self, table: &TableRef) -> Result<Vec<Column>, CoreError>;
+    async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError>;
+    async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError>;
+
+    // Dialect helpers, kept tiny and pure.
+    fn rewrite_parameters(&self, tokens: &[Token]) -> RewrittenSql;
+}
+
+#[async_trait]
+pub trait Session: Send {
+    /// Backend identifier captured when the session is opened
+    /// (`pg_backend_pid()` i32 / `CONNECTION_ID()` u64, stored as u64),
+    /// used by cancellation.
+    fn session_id(&self) -> SessionId;
+
+    /// Runs ONE statement and streams its rows into the sink. Column metadata
+    /// arrives with the first row, or from a describe when there are none
+    /// (2.3). On cancel it drains to the terminal result; it never returns
+    /// with the statement still in flight (3.2).
+    async fn execute(
+        &mut self,
+        sql: UserSql,
+        sink: RowSink,
+        token: CancellationToken,
+    ) -> Result<StatementOutcome, CoreError>;
+
+    /// Cheap liveness probe (`SELECT 1`) used after a cancel. See 3.2.
+    async fn health_check(&mut self) -> Result<SessionHealth, CoreError>;
+}
+
+#[async_trait]
+pub trait Canceller: Send + Sync {
+    /// Issues a cancel from a SEPARATE connection. See 3.2.
+    async fn cancel(&self, session: SessionId) -> Result<(), CoreError>;
+}
+```
+
+(The scaffold currently carries the first draft of this trait; the Session /
+Canceller split is applied when the first real driver is written.)
+
+**Why.** Matches the Constitution's "traits and composition, not giant match".
+Postgres and MySQL each implement it once, and SQLite is the third impl
+*(revised 2026-12, Part 12)*: it fits the trait unchanged, with an
+in-process interrupt behind `Canceller` and a counter as `SessionId`.
+Adding a database is a new impl, not a change to the engine. Splitting
+`Session` from `Driver` makes the per-tab dedicated connection (2.2) a
+first-class concept instead of a pool side effect. Serves Maintainability.
+
+**Trade-off.** Some duplication between impls for similar metadata queries. We
+accept duplication over a leaky shared base.
+
+### 2.2 Connection, pool and session model *(revised 2026-11, spike)*
+
+**Decision.** Each saved Connection owns one pool (small, e.g. max 5) used for
+**stateless** work: metadata loading, table browse, export, and cancellation
+side-connections. Each **editor tab owns a dedicated session**: one physical
+connection opened directly from the same connect options (**not** checked out
+of the pool) on first run and held for the life of the tab (closed when the
+tab closes or after a configurable idle timeout). A running query borrows
+nothing extra; it runs on its tab's session. The pool is created on first use
+("Open Connection"), not at app start. Connect options are built with the
+typed sqlx builders, never as URL strings, so the password never sits in a
+formatted string.
+
+Sessions stay outside the pool because the spike showed (a) session state
+lives on the physical connection and survives a return to the pool, so a
+pooled session would leak `SET search_path` / `USE db` / temp tables into
+metadata queries, and (b) with sessions held from the pool, a full pool makes
+even the cancel side connection fail with `PoolTimedOut`. Out-of-pool sessions
+make both impossible by construction rather than by accounting.
+
+**Why.** Users expect session state to persist between executions in the same
+editor: `SET`, temporary tables, `USE database`, transactions opened by hand.
+Executing each run on an arbitrary pooled connection would silently break all
+of that. Keeping stateless work on the pool still guarantees a connection is
+never held hostage by a result grid: results are copied into the Core buffer
+(2.3) and the session is free for the next statement immediately. We still do
+**not** keep server cursors open per tab. Serves UX and Performance.
+
+**Trade-off.** One physical connection per open editor tab on top of the pool,
+so the server sees up to pool size plus open tabs; sessions get none of the
+pool's lifetime management, so idle timeout and reconnect are ours. The idle
+timeout and a clear "session released" indicator keep this bounded and
+visible (No Magic). Table-browse pagination (2.4) re-queries per portion on the
+pool, an extra round trip per page versus a held cursor; cheap, and it frees
+connections.
+
+### 2.3 Result loading: ad-hoc queries *(revised 2026-11, spike)*
+
+**Decision.** Running arbitrary SQL streams rows from `sqlx` into a **bounded**
+in-memory buffer inside the Core, then frees the session. The UI paginates
+against that Core buffer. The buffer has **two caps, whichever is reached first**:
+a maximum row count and a maximum memory budget. Both are **user-configurable**
+(defaults: 200,000 rows / 512 MB, treated as starting points to tune). When
+either cap is reached, the Core stops buffering, cancels the statement if it is
+clearly read-only (3.2.4) and drains the session (3.2; simply dropping the
+stream would let the server keep producing and stall the next run), marks the
+result `truncated`, and tells the
+UI to suggest refining the query or exporting (export streams to disk without
+buffering, see 3.3). sqlx's stream does not buffer client side (memory stayed
+flat over 2M rows), so the caps are the only buffer.
+
+Column headers come from the first row. A statement that returns no rows
+carries no column metadata through `raw_sql`, so when the statement looks
+row-returning the Core describes it (prepare only, nothing executes) to show
+headers; a describe failure just shows no headers. The row
+count shown is the rows received; `rows_affected` is shown only for
+statements without rows (Postgres reports it for `SELECT`, MySQL reports 0).
+
+```
+ad-hoc SQL → sqlx stream → Core bounded buffer → session free
+                                    ↓
+                          UI requests pages (0–200, ...)
+```
+
+The grid never receives the full buffer: it asks for the windows around the
+visible range and keeps only a small bounded cache of them (6.3). The grid was
+verified at 5,000,000 logical rows (Part 10); a row cap configured above that
+is untested for scroll precision.
+
+**Why.** Honors "never load millions of rows" while keeping paging instant
+(it reads from RAM, not the wire). Serves Performance and Simplicity.
+
+**Trade-off.** The cap means a huge ad-hoc result is shown partially. This is
+correct behavior for a desktop client and the truncation is explicit, not
+magic.
+
+### 2.4 Result loading: table browse
+
+**Decision.** Browsing a table (double-clicking it in the explorer) is a
+**separate mode** from ad-hoc SQL. It uses **keyset pagination** by default,
+re-querying per portion, and does not buffer the whole table. The default
+portion size is **200 rows, user-configurable** (shared setting with the ad-hoc
+page size).
+
+Three points this decision pins down:
+
+1. **Keyset implies continuous scroll, not numbered pages.** Keyset cannot jump
+   to an arbitrary page (`row 50,000`) directly; it walks forward from the last
+   seen key. So the grid commits to the DBeaver-style model: fetch the next
+   portion when the user scrolls to the bottom, accumulating fetched rows so
+   scrolling back up reads from memory. "Go to row N" navigates within already
+   fetched rows.
+2. **Keyset needs a deterministic total order.** It pages on the primary key (or
+   a unique index). When the user sorts by a non-unique column, the Core appends
+   the unique key as a tiebreaker so the order stays total and the cursor stays
+   correct.
+3. **No usable unique key means no keyset.** A table with no PK and no unique
+   index falls back to `LIMIT/OFFSET` (slower on deep scroll, acceptable because
+   such tables are rare and usually small). On Postgres the Core may order by
+   `ctid` as a cheaper physical-order fallback within a single browse session.
+   This is the same class of table that is read-only-by-default for editing
+   (see 2.6).
+
+**Why.** Keyset is the most optimized option and fits the app's performance
+philosophy. Serves Performance and UX.
+
+**Trade-off.** Two code paths (ad-hoc vs browse) and a slower fallback for
+keyless tables. Both are deliberate and bounded.
+
+### 2.5 The Value model *(revised 2026-11, spike)*
+
+**Decision.** Decode every cell into one common enum. Anything we do not model
+explicitly falls back to the database's text representation.
+
+```rust
+pub enum Value {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Decimal(String),   // exact; never f64
+    Text(String),
+    Bytes(Vec<u8>),    // shown as hex / size in grid
+    Timestamp(String), // as rendered by the server (DateStyle, session tz)
+    Date(String),
+    Time(String),
+    Uuid(String),
+    Json(String),      // raw JSON text, not re-parsed
+    Unknown(String),   // driver's text form for unmodeled types
+}
+```
+
+Column metadata (name, declared type, nullability) travels **once** per result.
+Rows travel as arrays of `Value`, not as objects, to avoid repeating keys.
+
+Decoding is per driver, from the raw cell plus the driver's type name (1.2,
+rule 3). Ad-hoc results use the text protocol, verified faithful in the
+spike: Postgres renders every tested type exactly (numeric, timestamptz,
+interval, ranges, arrays, enums, composites, jsonb, uuid, inet, money, xml,
+geometric, infinity; `bytea` as `\x` hex), and MySQL renders everything
+except `BIT`, `GEOMETRY`, `BLOB` / `VARBINARY`, which arrive as raw bytes and
+become `Bytes` (hex in the grid; `BIT` also as a bit string). Mapping text to
+a typed variant is an optimization: a text that does not fit its variant (for
+example `BIGINT UNSIGNED` above `i64::MAX`) falls back to `Unknown`, never
+to an error or a rounded value. The Core never rewrites user SQL to fix a
+type (no injected `ST_AsText`); table browse, whose SQL we build, may.
+
+*(Revised 2026-12.)* SQLite is dynamically typed: the storage class of each
+cell, not the column's declared type, picks the variant (12.7).
+
+Known quirks: Postgres simple mode reports enum, composite and xml type names
+as `?`, so the Core resolves unknown type OIDs through a cached `pg_type`
+lookup on the pool; MySQL `SET` columns report `CHAR`. Session settings
+(`DateStyle`, `bytea_output`, `lc_monetary`) shape Postgres text; DBased shows
+what the server rendered and does not normalize it. The binary protocol
+(parameterized statements only) needs per-type decoders for numeric,
+interval, range, array and composite, strips the jsonb version byte, and must
+render MySQL zero-dates faithfully rather than as NULL.
+
+**Why.** A SQL client must never silently corrupt data. `Decimal` and money
+types as strings prevent float rounding. `Unknown` guarantees we always render
+*something* faithful rather than erroring on an exotic type. Serves UX,
+Performance, "No Magic".
+
+**Trade-off.** The frontend formats values for display from typed-but-stringy
+data. Acceptable; display formatting is a UI concern anyway.
+
+### 2.6 Editing
+
+*(2026-12.)* The mechanism (browse entry, identity per driver, value
+binding, staging, preview, apply and the contract) is specified in Part 13.
+
+**Decision.** In the MVP, **only table-browse results are editable.** Ad-hoc
+query results are read-only. Editing resolves the row identity through a
+**three-tier key strategy**, following DBeaver's model:
+
+1. **Physical key (default, silent).** If the table has a primary key or a unique
+   index, edits use it: `UPDATE <table> SET col = $1 WHERE <key> = $2`, plus the
+   analogous `INSERT` / `DELETE`.
+2. **No key, read-only by default.** A table without any unique key is read-only
+   and the UI says so clearly (a visible indicator, not a silent failure on
+   save).
+3. **Explicit opt-in: all-columns key.** From the read-only state the user can
+   choose "edit using all columns as key". This builds a `WHERE` matching every
+   column's current value. It is never automatic; it is an explicit choice with a
+   warning that it may match more than one row.
+
+To make tier 3 safe, every all-columns edit runs inside a transaction and checks
+the affected-row count: if it is not exactly 1, the Core **rolls back** and
+reports it instead of silently changing multiple rows. (A persisted
+user-defined "virtual key" on specific columns is the natural post-MVP
+extension; not in v1.)
+
+Every edit is a single explicit statement, and the generated SQL is previewable
+before it runs.
+
+**Why.** "Simple row editing" is only simple when the row's identity is known. A
+joined `SELECT` has no single identity, so ad-hoc results stay read-only. The
+tiered fallback matches what users expect from DBeaver while the
+rollback-on-multi-row check is a safety net even DBeaver does not enforce.
+Serves Simplicity, "No Magic", and data safety.
+
+**Trade-off.** Users cannot edit query results directly in v1, and keyless
+tables need a deliberate opt-in. Both are documented limitations, not bugs, and
+keep destructive operations honest.
+
+### 2.7 SQL text handling: tokenizer plus parser *(new 2026-11, revised after spike)*
+
+**Decision.** SQL text is processed in two layers, both inside `core` (the
+scanner later moves to a pure `dbased-sql` crate shared with `ui`, 1.3, 9.4.1):
+
+1. **An in-house tokenizer** (small, dialect-aware for Postgres, MySQL and,
+   *revised 2026-12*, SQLite, whose rules are in 12.9)
+   that never fails on broken SQL. It understands line and block comments
+   (including nesting where the dialect allows it), single-quoted and
+   double-quoted strings, backtick identifiers, Postgres dollar-quoted strings
+   (`$tag$ ... $tag$`), `::` casts, and parameter markers (`:name`, `?`). It is
+   the single source for: **statement splitting** (script execution, 9.2),
+   **statement under the cursor**, **query parameter detection** (9.3), and
+   **block navigation** (9.4). Because it works at token level, half-typed SQL
+   still splits and navigates correctly.
+2. **`sqlparser`** (Postgres, MySQL and SQLite dialects) for everything that needs a real
+   AST: DDL classification and target extraction for cache invalidation (4.2),
+   CTE and subquery extraction (9.5). It is applied only to statements that
+   parse; a parse failure is a normal outcome handled by the conservative
+   fallbacks in 4.2 and 9.5, never an error shown to the user.
+
+Tree-sitter (via gpui-component's `tree-sitter-sequel` grammar) remains the
+editor's syntax-highlighting layer and may later back tolerant, syntax-aware
+editor features. It is not used by the Core. `pg_query` (exact Postgres
+grammar) is deliberately not adopted: it needs a C toolchain, covers only
+Postgres, and rejects partial SQL.
+
+**Why.** `sqlparser` is strict and returns no partial AST for incomplete input,
+which makes it the wrong tool for editor-time behavior (cursor, split,
+parameters) but the right tool for classification of complete statements.
+Splitting responsibilities puts each need on the layer that fits it, and keeps
+the "ignore `::`, strings and dollar quotes" requirement in one tested place.
+Serves Maintainability and UX.
+
+**Spike outcome (2026-11).** `sqlparser`'s tokenizer (0.64) lexes clean text
+correctly but cannot be our base: it returns an error with **no partial
+tokens** on an unterminated string, quoted identifier, block comment or
+dollar quote (the normal state while typing, and one bad statement loses the
+whole script), and its locations count chars, not bytes. The spike suggested
+wrapping it for clean text plus a tolerant scanner for broken text; that is
+rejected because two lexers would give different splits for the same script
+depending on whether a quote is closed yet. The in-house scanner is the
+**only** lexer for split, cursor, parameters and navigation; it works in byte
+offsets; strings, comments and dollar quotes, the hard part, have to be
+tolerant anyway, and the rest is trivial. `sqlparser`'s tokenizer serves as a
+**test oracle** (differential tests on complete inputs). AST spans from
+`sqlparser` (9.5, error positions) are converted with a per-line char-to-byte
+table.
+
+Dialect rules the scanner must implement (confirmed or found by the spike):
+nested block comments in Postgres only; `#` comments and backtick
+identifiers in MySQL; `E''` strings and `$tag$` quotes in Postgres. To be
+covered by the test matrix as well: MySQL `--` needs a following whitespace,
+MySQL backslash escapes in strings, MySQL `/*! ... */` executable comments
+(treated as comments for splitting, as "may hide DDL" for 4.2). Splitting on
+top-level `;` is not enough: `BEGIN ... END` bodies in MySQL `CREATE
+PROCEDURE / FUNCTION / TRIGGER / EVENT` and Postgres `BEGIN ATOMIC` bodies
+are tracked as blocks (a bare `BEGIN;` is a transaction start), and MySQL's
+client-side `DELIMITER` directive is honored by a line-level pre-pass and never
+sent to the server. SQLite has its own lexing rules (12.9): its `CREATE
+TRIGGER` ends only at `; END ;`, as in `sqlite3_complete`, and `:a`, `@a` and
+`$a` are three distinct parameters, so binding keys on the full marker text.
+
+**Trade-off.** We own and must test a tokenizer. Its scope is intentionally
+small (no grammar), and its test matrix (table-driven with `rstest`, snapshot
+with `insta`) is the place where DBeaver-style parameter bugs are prevented.
+Block tracking for compound bodies is the one piece that edges toward grammar;
+it is kept to `BEGIN`/`CASE` ... `END` nesting inside `CREATE` routine
+statements (where `END IF`, `END LOOP` and similar close their own
+constructs, not a `BEGIN`).
+
+**Blank lines separate statements** *(new 2026-12)*. As in DBeaver, `begin`,
+an empty line and a `select` are two statements for run current, run all and
+selection. A wrong split can turn a harmless statement into a destructive one
+(`explain`, blank, `delete`), so the blank line is only a candidate and
+`split_statements` cuts there when **all** of these hold:
+
+- it is whitespace at parenthesis depth 0, outside strings, quoted names,
+  comments and dollar quotes, with no compound body open and no custom
+  `DELIMITER` in force;
+- the next word, looking past comments, starts a statement in that dialect.
+  Words that can also continue one (`do`, `end`, `desc`, `lock`, `fetch`,
+  `values`, `table`, `where`, `union`, ...) never qualify;
+- the statement above is recognised and complete: its last token is not an
+  operator, a comma or a word that asks for more; `EXPLAIN`-like prefixes and
+  `WITH` lists have reached their main verb; `INSERT` has its rows and
+  `UPDATE` its `SET`; and it holds no MySQL `/*! */` comment.
+
+Comments below the blank line go with the statement below. The statement above
+has no terminator, and a cursor on the blank line still picks it. A `;` works
+as before.
+
+**Limits, on purpose.** No blank-line split after `ALTER`, `GRANT`, `REVOKE`,
+`MERGE`, `COPY`, `DECLARE`, `PREPARE`, `EXECUTE`, `DO`, `COMMENT`, `LOCK` and
+other unlisted heads; after `CREATE` of a view, routine, trigger, event, rule,
+policy or schema, or with a `DEFINER`; after MySQL `CREATE TABLE` when a query
+follows; after a statement starting with `(`; after `DESCRIBE t` or `ANALYZE t`;
+or after a statement ending in a word such as `on`. There the user adds `;`.
+The word lists are not a grammar: an unquoted alias spelled like a statement
+keyword, alone after a blank line, is read as a new statement.
+
+---
+
+## Part 3 — Jobs, Cancellation, Errors
+
+### 3.1 Job system
+
+**Decision.** Every long-running operation (query, export, metadata refresh) is
+a `Job` with a `JobId`, a state (`Queued | Running | Completed | Failed |
+Cancelled`), and a `CancellationToken`. A `JobRegistry` in Core state holds
+active jobs. The UI gets a `JobId` back immediately from the command that starts
+the work and listens on a bounded channel keyed by that id.
+
+**Why.** Matches the Constitution's Jobs section exactly and gives one uniform
+lifecycle for everything cancellable. Serves Maintainability and UX.
+
+**Trade-off.** None significant.
+
+### 3.2 Cancellation *(revised 2026-11, spike)*
+
+**Decision.** Cancel is always explicit, then the statement is driven to its
+end; a future is never dropped as a way to stop work.
+
+*(Revised 2026-12.)* Item 1 describes the server databases. SQLite has no
+server and no side connection: its cancel is an in-process interrupt flag
+read by a progress handler (12.4). Items 2 to 5 apply to it unchanged.
+
+1. **Server-side cancel.** When a session is opened the Core captures its
+   backend id (`SELECT pg_backend_pid()` / `SELECT CONNECTION_ID()`). Cancel
+   runs `SELECT pg_cancel_backend($pid)` (Postgres) or `KILL QUERY <id>`
+   (MySQL) from a **separate** pool connection (short acquire timeout,
+   falling back to a one-off connection). Cancellable pool jobs (export,
+   browse) capture their own backend id at job start. A cancel is only ever
+   issued while the Core still holds the target connection open, because
+   MySQL reuses connection ids after close: a late `KILL` could hit a stranger.
+   A failed cancel is reported, not swallowed.
+2. **Drain, then decide.** After the cancel the Core keeps reading the stream
+   (discarding rows) until the terminal result, bounded by a drain timeout. The
+   job's `CancellationToken` stops buffering, not reading. The same path
+   handles the buffer cap (2.3) and closing a tab (cancel, then close).
+3. **Session policy.** An editor session is **kept** after a clean cancel:
+   cancel acknowledged, stream drained, and a `SELECT 1` health check
+   answered. A cancel error on the health check itself means a late cancel
+   was absorbed; it is retried once. A Postgres "transaction aborted" (25P02)
+   answer counts as alive: the user's manual transaction is theirs, so the
+   tab shows "transaction aborted, ROLLBACK required" instead of silently
+   rolling it back by reconnecting. The session is **closed** (and the next
+   run opens a fresh one, with a visible "session reset" note) only when the
+   drain times out, the health check fails with an I/O or protocol error, or
+   a future was ever dropped mid-operation (a bug path, kept as a guard).
+   Until the extended protocol is verified the same way, a cancelled
+   parameterized statement (9.3) also closes the session. sqlx's `Transaction` API is never used on sessions (user transactions are
+   plain SQL), so its transaction-depth cancel bugs cannot apply there.
+4. **Pool policy.** Pool connections hold no user state, so a pool connection
+   whose work was cancelled or ended abnormally is detached and closed, never
+   returned. Short metadata queries are not cancelled; an unwanted result is
+   simply ignored.
+5. **Recording.** "Cancelled" is a Core fact, not inferred from the result:
+   after `KILL QUERY`, MySQL may return success (`SELECT SLEEP` returns 1,
+   `DO SLEEP` returns Ok) or error 1317, and Postgres 57014 also comes from
+   `statement_timeout`. A job is `Cancelled` if the Core issued a cancel before
+   the statement's terminal result arrived; the server outcome is attached
+   (for example "server reported success: the statement may have taken
+   effect"), and rows received so far are kept and marked partial.
+
+**Why.** The spike showed dropping a future leaves the server running and
+stalls the connection's next use silently (30 s for a 30 s sleep), while a
+clean server-side cancel leaves the connection usable within milliseconds with
+its session state intact (temp tables, settings). Discarding after every
+cancel would throw that state away for no safety gain; discarding only when
+the protocol state is unknown keeps both safety and the user's session. Serves
+Performance, UX and No Magic.
+
+**Trade-off.** A drain and a health-check round trip after each cancel, and
+more states to test (clean, late cancel, aborted transaction, drain timeout).
+The spike verified the clean path on simple-protocol queries only. If Postgres cancel proves fragile, the `tokio-postgres` escape hatch
+(1.2) provides a native wire-level cancel.
+
+#### 3.2.4 Postgres driver: implementation status and deviations *(new 2026-11)*
+
+Recorded after the first Postgres slice and an independent review (the
+service-layer deviations found by the execution review are in 11.2):
+
+- **Multi-statement strings run in full on the server.** `raw_sql` executes
+  every statement (`SELECT 1; DROP TABLE x` drops the table). The driver only
+  reports `extra_statements_discarded` afterwards. The caller must split
+  scripts first (9.2, needs the `dbased-sql` scanner).
+- **The pool is lazy.** `connect` opens one direct connection, then builds the
+  pool lazily, so typed connect errors surface at once. The first cancel can
+  therefore pay the pool's first connect and fall back to the one-off cancel
+  connection.
+- **Describe runs on the user's session** (Parse/Describe of the user SQL),
+  so headers reach the UI before a slow statement finishes. It runs only for
+  row-returning statements outside a transaction (a failed Parse would abort
+  an open transaction; unknown state counts as inside). Cancel during Parse
+  follows the normal cancel policy. Cost: one extra Parse round trip per
+  statement. Inside a transaction, headers still arrive with the first row.
+- **Abnormal close** (drain timeout, error, dropped future, failed health
+  check) cancels the backend while the connection is still held, then drops
+  the socket. A dropped `execute` future is only cancelled on the next call or
+  on `close()`; callers must always call `close()`.
+- **Unsupported for now:** COPY via `raw_sql` (closes the session), session
+  idle timeout and reconnect, connect timeouts, parameterized/extended
+  protocol. (`list_routines` is implemented since 2026-12, see 4.1.)
+- **Decided (2026-11), Core-initiated cancel inside a user transaction:** a
+  row cap or a gone consumer must not abort the user's `BEGIN` block. While a
+  transaction is open the driver drains and discards the remaining rows
+  instead of cancelling. An explicit user cancel still cancels. Requires
+  reliable transaction-state tracking (sqlx hides the ReadyForQuery status).
+  *Implemented:* the session tracks Idle / InTransaction / Unknown. Plain
+  DML/DDL statements keep the state without a round trip; anything else
+  (BEGIN, COMMIT, ROLLBACK, DO, CALL, scripts) gets one probe,
+  `transaction_timestamp() = statement_timestamp()`. Unknown counts as inside
+  a transaction (a false "inside" only costs time). Trade-off: a discard has
+  no drain timeout, so a huge result inside a transaction is read to the end
+  unless the user cancels. The same state is what `SessionHealth::InTransaction`
+  reports (9.1), on all three drivers.
+- **Decided (2026-12), caps and gone consumers on writing statements (all
+  three drivers):** a stop the user did not ask for (row cap, memory cap, gone
+  consumer) cancels a statement only when it is **clearly read-only** and no
+  user transaction is open. Otherwise the driver reads to the end and discards
+  the rows, so the statement finishes as written. An explicit user cancel
+  still cancels. If a discarded statement then fails, its result is `Failed`
+  with the server's error, never `Truncated` or `Cancelled`. A consumer
+  already gone before the statement was sent still means it is not run.
+  - *Clearly read-only* is one shared textual rule,
+    `dbased_sql::is_clearly_read_only`: exactly one statement, starting with
+    `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`, `DESCRIBE`, `DESC` or
+    `EXPLAIN`, with no writing word anywhere outside strings, comments and
+    quoted identifiers (`INSERT`, `UPDATE`, `DELETE`, `INTO`, `CALL`,
+    `EXECUTE`, `NEXTVAL` and the like), and no MySQL executable comment.
+    Everything else counts as a possible write.
+  - *Evidence.* With a cancel on the cap, an autocommit
+    `INSERT ... RETURNING` into a table with a deferred foreign key lost every
+    row on Postgres while reporting `Truncated`. Plain `INSERT`, `UPDATE` and
+    `DELETE ... RETURNING` and a data-modifying CTE happened to commit,
+    because the server finishes the changes before sending rows; DBased does
+    not rely on that. On MySQL a capped or abandoned `CALL` never ran the
+    statements that followed its result set.
+  - **Limit.** The text cannot tell what a function does:
+    `SELECT writes_something(x) FROM t` passes as read-only, a cap cancels it
+    and the server rolls its writes back (MySQL: on transactional tables).
+    SQLite is not exposed to this: DBased registers no functions and loads no
+    extensions. A safer mechanism, **not implemented and not verified**, would
+    ask the server from the side connection, just before cancelling, whether
+    the running transaction has written (Postgres
+    `pg_stat_activity.backend_xid`, MySQL
+    `information_schema.innodb_trx.trx_rows_modified`). It would not cover a
+    first write made after the check, or effects outside the transaction. The
+    only complete alternative is to never cancel on a cap.
+  - *Trade-off.* A discard has no drain timeout, and the rule errs on the side
+    of reading: `SELECT ... FOR UPDATE`, `PRAGMA` or `SHOW CREATE TABLE` are
+    read to the end when capped.
+- **Decided (2026-11), canceller API:** cancellation goes through a handle tied
+  to a live session, never a bare `SessionId`, so a cancel can only reach the
+  backend while the Core still holds that connection (no PID-reuse hazard).
+  *Implemented:* `Session::cancel_handle()` returns a cloneable `CancelHandle`;
+  cancel after close returns `SessionClosed`, and a lock on a "connection still
+  held" flag orders a cancel against the close.
+
+### 3.3 Export *(revised 2026-11)*
+
+**Decision.** CSV export streams directly from a fresh query to disk via a
+`spawn_blocking` writer using the `csv` crate over a buffered file. It never
+reuses the result buffer and never holds the whole file in memory. It is a Job,
+emits progress on a channel, and is cancellable like any other. The writer
+emits UTF-8 and offers an optional BOM for spreadsheet compatibility. JSON and
+NDJSON are cheap follow-ups through `serde_json`; Parquet is a later milestone.
+Export and large copy-to-clipboard are always Core jobs, never driven through
+the grid widget (its `dump` helpers call the delegate for every row, see 6.3).
+
+*(Revised 2026-12.)* An export runs the statement again, so the UI **asks for
+confirmation** before exporting a statement that is not clearly read-only, or
+onto a file that already exists. The UI uses the same
+`dbased_sql::is_clearly_read_only` as the Core, with the connection's dialect;
+a statement whose connection is gone counts as a possible write. If the file cannot be written, the Core
+cancels only a clearly read-only statement; any other one is read to the end
+with its rows discarded (3.2.4), and the export then fails with the storage
+error although the statement's changes were applied.
+
+**Why.** Export is the one operation that legitimately touches the full result
+set; it must not inherit the row cap. Streaming to disk keeps memory flat for
+arbitrarily large exports. Serves Performance.
+
+**Trade-off.** Export re-runs the query rather than reusing buffered rows. This
+is correct: the buffer is capped and possibly truncated; the export must be
+complete.
+
+### 3.4 Error model
+
+**Decision.** One `CoreError` enum built with `thiserror`, defined in `core`
+and mirrored as a stable `Event::Error { kind, message, detail? }` shape in the
+`commands` crate, where `kind` is a machine-readable variant name. No `unwrap`
+/ `expect` outside tests. The mapping from `CoreError` to the `commands` shape
+happens at the single boundary where Core executes a `Command` (0.2); no
+per-call ad hoc logic anywhere else. Database errors carry the server-reported
+position when available so the editor can underline the offending token.
+`anyhow` is allowed only at the `app` edge.
+
+**Why.** A stable `kind` lets the UI react to error *categories*
+(auth failed vs query syntax vs connection lost) without string matching.
+Serves UX, Maintainability, and the Constitution's error-handling rules.
+
+**Trade-off.** Maintaining the enum as new error sources appear. Expected cost.
+
+---
+
+## Part 4 — Metadata and Explorer
+
+### 4.1 Lazy loading
+
+**Decision.** Connecting loads nothing but the schema list. Expanding a node
+loads only its direct children, through the Driver trait's `list_*` methods.
+
+**Why.** Directly from the Constitution; a large database has thousands of
+objects and eager loading would stall the connect. Serves Performance.
+
+**Trade-off.** More round trips as the user explores. Each is small and lazy.
+
+Routines load only when a schema's "Functions" or "Procedures" folder is
+expanded. On Postgres, routines owned by an extension and routines the server
+generates for another object (such as range constructors) are hidden: they are
+not the user's and would bury the ones that are. MySQL lists the stored
+functions and procedures of `information_schema.ROUTINES`.
+
+### 4.2 Caching and invalidation *(revised 2026-12, implemented)*
+
+**Decision.** Loaded metadata is held by the explorer (the UI), not cached by
+the Core: the Core answers every `LoadChildren` from the driver, and there is no
+TTL and no polling. Two refresh paths:
+
+- **Manual.** The "Refresh metadata" action (palette, for the selected or active
+  connection) marks everything loaded stale and reloads what is on screen.
+- **Automatic, on DBased's own DDL.** When statements executed *through DBased*
+  may have changed the schema, the Core sends `Event::MetadataInvalidated {
+  connection }` and the UI does the same as for a manual refresh.
+
+*Implemented detection (Core).* Each executed statement is classified by
+`dbased_sql::schema_effect`, built on the in-house tokenizer (2.7), not on the
+first keyword alone: comments, case, quoting and strings are skipped;
+`EXPLAIN ANALYZE <ddl>` and Postgres `SELECT ... INTO new_table` count as
+changes; a text with several statements or a MySQL executable comment counts as
+a change. Clearly read-only statements (`SELECT`, `WITH`, `VALUES`, `SHOW`,
+plain `EXPLAIN`), plain DML (`INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `MERGE`),
+`SET`, `USE`, `PRAGMA`, `ANALYZE`, `VACUUM`, `PREPARE` and savepoints do not.
+`CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `RENAME`, `COMMENT`, `GRANT`, `REVOKE`,
+`ATTACH`, `DO`, `CALL`, `EXECUTE`, and anything unknown or unparseable do
+(conservative fallback).
+
+*Transactions.* The explorer reads through the pool, so it never sees an
+uncommitted change. A per-tab `SchemaChangeTracker` remembers that a change may
+sit in an open transaction (the text cannot tell whether one is open, so it
+assumes it until the next end). `COMMIT` and `END` then invalidate again;
+`ROLLBACK` (not `ROLLBACK TO`) and closing the session forget the change;
+SQLite `RELEASE` invalidates, since it commits when it releases the outermost
+savepoint. MySQL DDL commits implicitly, so its first invalidation is already
+the right one. The price is at most one extra reload after an autocommit DDL
+followed by a later `COMMIT`.
+
+*When it fires.* After a statement was sent, whatever came of it: completed,
+failed or cancelled, because it may have applied partly (scripts, MySQL implicit
+commits, procedures that commit). Coalesced to at most one event per execution,
+sent just before `ExecutionFinished`.
+
+*UI mechanics (implemented).* Every loaded node is marked stale but keeps its
+children on screen. Expanded nodes whose ancestors are all expanded reload at
+once in the background and update in place, with a subtle "refreshing..."
+marker; expansion and selection are kept. Collapsed or hidden stale nodes
+reload when next shown, showing their old children meanwhile. A node that
+vanished from its parent's new listing is dropped with its expansion (a late
+answer for it is ignored). A reload that fails keeps the old children, marks the
+node "may be outdated", shows a notice, and retries on the next expand. A newer
+invalidation supersedes a reload in flight. Disconnecting forgets everything, so
+reconnecting always starts from fresh metadata.
+
+**Scope: connection-wide.** The event names a connection, not an object. The
+explorer is lazy (4.1), so a full reload is only the few expanded nodes, small
+queries on the pool; scoping would need the `sqlparser` AST for the target
+object and buys little. *@TODO:* scoped invalidation with `sqlparser` (2.7).
+
+**Limits.**
+- Text only: `SELECT my_function()` that runs DDL, a trigger that does, and
+  other server-side effects are not detected. `CALL` and `DO` are, by being
+  treated as changes.
+- Changes from another connection or tool stay invisible without polling; the
+  manual refresh is the escape hatch. No client can guarantee zero staleness on
+  a shared database without server-side hooks, which a client must not install.
+- A server confirmation (command tag) is not available: sqlx's `QueryResult`
+  exposes only `rows_affected` (see 1.2).
+- Exports and table browse editing never run DDL, so they do not invalidate.
+
+**Why.** Stale metadata after a user's own `ALTER TABLE` is one of the most
+common DBeaver complaints. Over-invalidating is cheap because metadata is lazy
+and small (4.1). The behavior stays predictable: it only ever reacts to the
+user's own action. The FakeCore applies the same classifier and understands
+`create table <name>` and `drop table <name>` (11.4), so UI tests see tables
+appear and vanish.
+
+*Also fixed with it:* expanding a disconnected connection in the explorer now
+sends a tracked `Connect` (saved password, or the prompt when there is none) and
+loads its children once connected, instead of an untracked `Connect` plus a
+queued load that could only show a notice on `PasswordRequired`.
+
+---
+
+## Part 5 — Persistence and Security
+
+### 5.1 Credential storage *(revised 2026-11, spike)*
+
+**Decision.** Passwords are stored in the OS keychain through the `keyring`
+ecosystem. `keyring` 4.x is split into `keyring-core` (the `Entry` API) plus one
+crate per platform credential store; DBased depends on `keyring-core` and the
+stores directly, selected per target OS, rather than on the umbrella crate:
+
+- Linux: `zbus-secret-service-keyring-store` (pure Rust, no system packages)
+  with exactly one runtime feature, `rt-tokio-crypto-rust` (the store has no
+  default runtime; tokio is already in `core`). The libdbus-based store is
+  rejected: it needs `libdbus-1-dev` to build. KWallet should work through its
+  Secret Service API but is untested.
+- macOS: `apple-native-keyring-store` (resolves, not yet compiled).
+- Windows: `windows-native-keyring-store` (resolves, not yet compiled).
+
+Wiring: the store is created once at Core startup and held as injected Core
+state (entries are built from it, not from a process-wide default store).
+Every keyring call is blocking, and an unlock prompt can block indefinitely,
+so calls run on `spawn_blocking` and are never on the connect critical path:
+while a prompt is pending the UI offers "enter password instead". Errors map
+by variant (the enum is non-exhaustive, so there is a catch-all):
+`NoEntry` means no saved password, `NoStorageAccess` (locked or dismissed)
+means prompt for this connect, `PlatformFailure` (no D-Bus or no Secret
+Service) means the store is unavailable for this run, with the platform
+error's text kept as detail. The Core does not downcast to `secret_service` /
+`zbus` errors: that would need both as direct dependencies kept in lockstep
+with the store's, to change only a message.
+
+The workspace config file stores only non-secret connection metadata (host,
+port, database, user, options; for SQLite, the file path and read-only flag,
+*revised 2026-12*) plus a key referencing the keychain entry. SQLite
+connections have no password and never touch the keychain (12.2).
+Plaintext passwords are never written to disk. In DBased's own code, secrets
+are held in `secrecy::SecretString` and excluded from `Debug` and log output.
+**Known limit, stated rather than overpromised:** `secrecy` only limits copies
+on our side. `keyring-core` returns a plain `String`, D-Bus buffers hold the
+secret, and sqlx's connect options keep the password in memory for the pool's
+lifetime so it can open new connections.
+
+If no Secret Service provider is present on Linux, the app falls back to
+prompting per session, and may later offer an explicit, encrypted-file store as
+a user opt-in (not a silent default).
+
+**Why.** Secrets must never be on disk in plaintext. Taking the stores
+directly keeps the dependency tree small and per-platform. Serves UX (no
+re-typing) and security.
+
+**Trade-off.** Slightly more wiring than a single crate. Validated on Linux
+with gnome-keyring only (Part 10, item 7); macOS, Windows and KWallet are
+verified when those targets are first built.
+
+### 5.2 Configuration and workspace files *(revised 2026-11, spike)*
+
+**Decision.** Storage is split by data shape, not forced into one store:
+
+- **Human-facing config in a TOML file** (located via `etcetera`, XDG on Linux
+  and macOS, no Tauri dependency; `directories` was dropped after 10 months
+  without a release): connection metadata, settings, and the workspace (open
+  tabs and their connections). Read and written with `toml` + `serde`; rewrites
+  of an existing user-edited file use `toml_edit` so comments survive. Written
+  with atomic replace (temp file, then rename) so a crash mid-write cannot
+  corrupt it.
+- **Dock layout in a separate JSON file per workspace** *(spike, 2026-11)*.
+  The Dock serializes to a deeply nested tree with arbitrary JSON panel state
+  (`DockAreaState`), which TOML represents badly, and nobody edits it by hand.
+  The UI serializes it with `serde_json` and hands it to the Core as an opaque
+  string through a `Command`; the Core writes it atomically without knowing its
+  shape, so `core` stays free of GPUI types. A layout that fails to load (for
+  example after a gpui-component upgrade changed the format) falls back to the
+  default layout, never blocks startup, and the old file is kept as a backup.
+- **Machine-managed, append-heavy data in SQLite**: query history first (later,
+  saved snippets and cached metadata snapshots if they earn it). SQLite is
+  reused through sqlx's sqlite backend, so it is **not a new major dependency**
+  (see 1.2), and it gives durable incremental appends plus indexed search and
+  pagination over a history that grows without bound. (`rusqlite` is the
+  lighter alternative if sqlx is ever dropped.) *(Revised 2026-12.)* SQLite
+  is now also a user-facing target database (Part 12). The two never mix:
+  the history store is a Core-owned file in the app data directory, opened
+  by its own module with its own options (it may create its file and choose
+  WAL), never listed as a connection and never reachable through the
+  `Driver` trait or user SQL.
+- Credentials stay in the OS keychain (5.1), never in either store.
+
+**Why.** Config is small, mostly static, and benefits from being readable and
+diffable, which a flat file gives and a database does not. History is unbounded
+and needs indexed search and cheap incremental writes, which a flat file handles
+badly and SQLite handles well. Serves Simplicity, Performance, and the
+Constitution's human-readable-config preference.
+
+**Trade-off.** Two stores plus a layout file instead of one store. The boundary
+is unambiguous: if a human edits it, it is the TOML file; if the app appends to
+it at runtime, it is SQLite; the Dock's own tree is an opaque JSON file. TOML
+is awkward for deeply nested structures; the workspace schema must stay
+reasonably flat. The layout format belongs to gpui-component and may break on
+upgrades; losing a layout is acceptable, losing tabs or connections is not.
+
+### 5.3 Transport security *(new 2026-11, revised after spike)*
+
+**Decision.** TLS uses rustls with the operating system trust store (the sqlx
+rustls-with-native-roots feature, and `rustls-platform-verifier` where a
+non-sqlx path needs it). Connection settings expose the standard modes
+(`disable`, `prefer`, `require`, `verify-ca`, `verify-full`), a custom CA file,
+and client certificates. **The default for a new connection is `require`.**
+sqlx's own default on Postgres is `prefer`, which silently falls back to
+plaintext, so DBased always sets the mode explicitly and never inherits the
+library default. Choosing `prefer` or `disable` is an explicit user choice shown
+with a visible warning in the connection form and on the connection itself
+(No Magic: an unencrypted connection is never an accident). *(Spike, 2026-11.)* `tls-rustls-ring-native-roots`
+builds; `require` works on both databases and fails clearly against a server
+without TLS. Verification against native roots or a real CA bundle is
+**not yet tested** (the spike only had a self-signed certificate); this must
+be verified before the verify modes ship.
+
+**A server without TLS (2026-12).** The default stays `require`; `prefer` and `disable`
+stay explicit opt-ins, never an automatic fallback. When a connect or test fails only
+because the server answers the TLS request with "no TLS here" (sqlx reports the same
+message for Postgres and MySQL), the drivers map it to the dedicated
+`CoreError::TlsUnsupported` / `ErrorKind::TlsUnsupported` (stable kind
+`tls_unsupported`) instead of the generic `Tls`, so the UI never matches on message
+text. Other TLS failures (bad certificate, handshake errors) stay `Tls` and offer no
+shortcut. For `TlsUnsupported` the UI offers the explicit action "Connect without
+encryption (this connection only)" in two places: the connection dialog's test result
+and the notice shown when a connect or run fails. It opens a confirmation whose text
+says the password and all data travel unencrypted, and on confirmation sets that one
+connection's mode to `disable` and retries (the dialog changes its form and tests
+again; the notice saves the connection with `PasswordUpdate::Keep` and then connects).
+`disable`, not `prefer`: the server is known to have no TLS, and `prefer` would leave a
+silent downgrade path if its certificate later breaks. The default for new connections
+never changes, and nothing is downgraded without the confirmation. The explorer shows a
+warning badge ("unencrypted") on every server connection whose mode is not `require`.
+FakeCore simulates the failure: `require` against the host `fake::NO_TLS_HOST`
+(`no-tls.test`) fails with `TlsUnsupported`.
+
+**Dev servers.** `compose.yaml` runs the dev Postgres with `ssl=on` and a self-signed
+certificate generated inside the container on first start into the `postgres_tls`
+volume (nothing committed; the entrypoint wrapper fixes the key's owner and mode 0600,
+which Postgres insists on). MySQL 8.4 generates its own certificates. Both accept
+`require` from the app; see `dev/README.md`. Integration tests keep their own
+no-TLS containers (a stock Postgres and MySQL started with `--tls-version=`).
+
+SSH tunneling is a **post-MVP** feature. When built it uses `russh` (pure Rust,
+tokio-native, pre-1.0 so pinned) to open a local forwarded port that sqlx
+connects to (sqlx cannot accept a custom stream). Host-key verification is
+mandatory with a known-hosts store; unknown host keys are never accepted
+silently. TLS server-name verification against `127.0.0.1` is handled by an
+explicit host override. If the tunnel needs richer stream control, the
+`tokio-postgres` escape hatch (`connect_raw`) is the cleaner path for Postgres.
+
+**Why.** Defaults must be safe, and SSH must not influence the MVP while still
+having a worked-out landing place.
+
+**Trade-off.** A local forwarded port is a small local attack surface; it binds
+to loopback on an ephemeral port only.
+
+---
+
+## Part 6 — Frontend (GPUI)
+
+These sections are the GPUI-era replacements for the superseded Tauri-era UI
+decisions listed in 0.4. They live entirely in the `ui` crate.
+
+### 6.1 SQL editor *(revised 2026-11, spike, human test)*
+
+**Decision.** Use gpui-component's native code editor (`EditorState` with
+`.language("sql")`) for the SQL editor; it is used as provided, not rebuilt.
+Capabilities and honest limits are recorded in 0.4. No lazy-load gymnastics are
+needed (it is native, not a webview), so there is no startup penalty to schedule
+around. The editor is treated as a **swappable sub-component behind an
+interface** (UI exchanges SQL text, selections and completion requests), so it
+can be replaced or wrapped without touching the rest of `ui`.
+
+*(Spike, 2026-11.)* SQL highlighting needs the `tree-sitter-sql` feature and
+the multi-cursor actions need `gpui-base` (0.1). Large files: the editor's
+own docs target about 50K lines; a 100K-line file opened in about 0.3 s and
+edited at under 9 ms per keystroke, but RSS grew from 127 MB after open to
+about 295-385 MB. The editor is for scripts, not dumps: files above the
+upstream target (about 50K lines or 5 MB, to be tuned) open only after a
+warning that names the size. Editor memory is a **watch item, not a budget**,
+until it is known whether the growth is a one-time cost (highlighting, layout)
+or grows with edits; the latter would be a defect to fix upstream.
+
+*(Human test, 2026-11.)* Every editor shortcut needs keyboard focus, and the
+spike's shortcuts silently did nothing until it focused the editor. Rule: the
+editor takes focus when its tab is opened or activated, and a tab restores
+focus to its editor when the user returns to it.
+
+*(Human test, 2026-11.)* **Input methods and symbol entry.** gpui on X11 talks
+to input methods only through XIM (the `zed-xim` crate): it needs
+`XMODIFIERS=@im=<name>` and a running XIM-capable daemon (ibus, fcitx5),
+otherwise it finds no server and text arrives as plain key events. There is no
+IBus/fcitx D-Bus path, and `Window::show_character_palette()` does nothing on
+Linux. `Ctrl+.` stays bound to the upstream code actions (`ToggleCodeActions`),
+matching VS Code's Quick Fix; they become useful once an SQL language server
+is attached. An emoji and symbol picker (a command-palette entry that inserts
+text at the cursor, independent of any input method) is **low priority** and
+may be dropped. Where an input method is connected and uses `Ctrl+.` itself,
+it sees the key first and wins (to verify on XIM and Wayland). The docs list
+the environment an input method needs, because a hotkey that opens nothing is
+usually the desktop, not DBased.
+
+**Why.** Native, Tree-sitter highlighted, LSP-capable, GPU-rendered. Covers a SQL
+client's editing needs without a webview. Serves Performance and Simplicity.
+
+**Trade-off.** Below Monaco in power (see 0.4). Multi-cursor basics exist
+upstream; the VS Code-style commands built on them are tracked as OPEN-6. The
+input component exposes no IME preedit/commit callbacks (only
+`marked_text_range` and Change / PressEnter / Focus / Blur events), so IME,
+dead keys and paste quality can only be checked by a manual checklist on X11
+and Wayland (Part 10, item 3). The own picker is a small extra component, kept
+because symbol entry would otherwise depend on each user's desktop setup.
+Contained to `ui` either way.
+
+### 6.2 UI state *(revised 2026-11, spike)*
+
+**Decision.** UI state lives in GPUI entities (owned by the GPUI `App`), sliced by
+concern: connections, open tabs, explorer/metadata view-models, jobs. Large
+result-set rows do **not** live in UI entities; they stay in the Core buffer (2.3)
+and the grid reads pages from there. The only rows the UI holds are the grid's
+small, bounded window cache of display strings (6.3).
+
+**Why.** Keeping bulk rows out of UI state preserves the virtualization win and
+keeps UI updates cheap. Matches the Constitution's "keep state simple" and
+"avoid global mutable state". Serves Performance and Maintainability.
+
+**Trade-off.** Two homes for state (UI view-models vs Core buffers). The boundary
+is clear: shared UI facts in entities, bulk data in Core.
+
+### 6.3 Grid, tree, and docking *(revised 2026-11, spike)*
+
+**Decision.** The data grid is gpui-component's virtualized `Table`, kept as
+is, fed by windowed fetches (2.3); the explorer tree and history use its
+virtualized `List` / `tree`; panel arrangement uses its **Dock** (resizable
+panels, draggable tabs, nested splits, serializable layout). The grid consumes
+the columns-once / rows-as-arrays payload from 2.5 directly. Grid and editor are
+wrapped behind our own traits so a custom element built on `gpui-base`
+primitives can replace either if a limit is hit.
+
+*(Spike, 2026-11.)* Grid rules:
+
+- The `TableDelegate` reports the row count and renders each cell on demand;
+  `visible_rows_changed` requests the windows around the visible range (200
+  rows each) from the Core, and requests for windows already scrolled past are
+  dropped. The UI keeps a small LRU of windows as display-ready strings (the
+  spike used 24 windows, 4,800 rows); bulk rows stay in the Core (6.2).
+- `render_td` is O(1): a lookup and a clone, no formatting or decoding. Cells
+  of a window not yet arrived render a deliberate loading state (a muted
+  skeleton of the same height), never a layout shift.
+- **Frame budget.** The grid repaints only on change (scroll, window arrival,
+  selection, resize); an idle grid renders no frames. Scroll APIs such as
+  `scroll_to_row` are called only when the target row changes, never per frame
+  (each call notifies). Window arrivals notify once per window (cheap: about
+  100 notifies/s while flinging still gave one render per frame). The grid's
+  render cost must stay **under 8 ms of CPU per frame** on the reference
+  machine at the default window size; the spike measured 8-11 ms (including
+  its stats overlay), which leaves no headroom under CPU contention (frames
+  then fall to 30 fps). Profiling and reducing that cost is part of the grid
+  milestone; if the Table's own per-cell overhead cannot be brought under the
+  budget, that is the trigger for the custom element above.
+- **Autofit.** Double-clicking a column's resize handle (the Table's
+  `TableDelegate::fit_column` hook) or the palette's "Autosize all columns"
+  fits columns to `max(header, widest cell)`, shaped with the theme font through
+  GPUI's text system, clamped to 40-600 px of content (a floor that keeps the
+  column grabbable, a ceiling so one huge value cannot push the other columns
+  off screen) plus the Table's cell padding. Only rows in the window cache are
+  measured, and only the 64 longest strings among them, so the fit is instant
+  and can be off after scrolling loads longer values. It runs on the gesture,
+  never per frame.
+- Sorting is a delegate callback that sends a `Command` to the Core and reloads
+  the windows; export and large copies are Core jobs (3.3), never the Table's
+  `dump` / `dump_range`.
+
+Dock rules: placements are left, right, bottom and center only (0.4). Panels
+are registered with `register_panel(name, builder)` keyed by `panel_name()`,
+wrapped with `panel_handle` and added with `panel_view` / `add_panel_view`
+(plain `add_panel` loses tab titles). Layout round-trips through
+`DockArea::dump` / `load` (sizes and per-panel state included) and persists as
+the opaque per-workspace JSON file in 5.2. Unknown panel names restore as
+placeholders that keep their state. The panel registry is a library-owned
+global, accepted because it is confined to `ui`.
+
+**Why.** All three are provided and GPU-virtualized, and the spike confirmed the
+Table virtualizes rows rather than holding them. Removes the need to build or
+wire TanStack-equivalents. Serves Performance and the Constitution's
+virtualization mandate.
+
+**Trade-off.** Tied to gpui-component's component APIs, which are pre-1.0 and
+change on minor versions. Contained to `ui` and pinned per 0.1. The grid's
+fixed per-frame cost is the tightest performance margin in the UI; 120/144 Hz
+displays (6.9-8.3 ms per frame) are not reachable at today's cost.
+
+### 6.4 Theme and toolbars *(new 2026-12)*
+
+**Decision.** DBased ships Ayu Dark (default) and Ayu Light, defined in
+`crates/ui/themes/ayu.json` after `ayu-theme/ayu-colors`. Text colours that
+fall short of WCAG AA in the upstream palette (mostly light syntax colours and
+muted text) are darkened or lightened with the hue kept. The choice (`light`,
+`dark` or `system`; dark when there is none) is made from an always visible
+button at the end of the status bar *(2026-12, product owner: it was not found
+in the overflow menu)*; Ctrl+Shift+D and the palette toggle light and dark.
+`system` follows the appearance the OS reports, which on Linux comes from the
+XDG desktop portal (without one it reads as light). The choice is stored in
+`<config dir>/dbased/theme` until the Core contract carries settings, when it
+moves into the TOML config (5.2).
+
+There is no window-wide toolbar. Each toolbar belongs to what it acts on: the
+editor tab (run, run all, cancel, connection selector, session status when it
+needs attention, new tab), the browse tab (reload, add and delete row, preview, apply), the result
+tab (autosize, export) and the explorer (new connection, connect or
+disconnect, refresh). Universal actions are icon buttons whose
+tooltip names the action and its shortcut; rarer ones sit in an overflow menu
+of the same toolbar. A tab cannot change connection while it runs or after a
+failed transaction.
+
+**Why.** What a button affects is visible from where it sits, and the idle
+screen shows few controls. Serves UX and Simplicity.
+
+**Trade-off.** Icon buttons need a hover to be learned. The contract does not
+say whether a session has an open transaction, so changing connection closes
+such a session, rolling the transaction back.
+
+---
+
+## Part 7 — Testing *(revised 2026-11)*
+
+**Decision.** The Core is tested with (a) unit tests using a mock `Driver` impl
+(`mockall` at the trait boundary; hand-written fakes for stateful things such as
+an in-memory catalog), and (b) integration tests against ephemeral Postgres and
+MySQL via `testcontainers` (with `testcontainers-modules`, falling back to
+`GenericImage` if a module lags the core crate), one container per test binary
+and one database per test. The tokenizer and parser layers (2.7) use
+table-driven tests (`rstest`) and snapshot tests (`insta`). Tooling: `cargo
+nextest` for test runs (plus `cargo test --doc`), `cargo deny` for licenses,
+advisories and sources, and `cargo machete` for unused dependencies. The `app`
+crate stays thin enough to need almost no tests. The Core never needs a UI to be
+tested; the UI has its own automated layers (7.1), kept apart from the Core's.
+
+**Why.** Fulfills "the Rust Core must be testable without any UI". The mock
+driver tests the engine logic; testcontainers tests the real driver impls; the
+tokenizer is exactly the kind of component where tables and snapshots catch
+regressions cheaply. Serves Testing and Maintainability.
+
+**Standardization.**
+
+1. **Layers, separated by cost.** Unit and tokenizer tests need no Docker and
+   always run (`cargo test`). Integration tests need a container runtime and sit
+   behind an `integration` cargo feature, so a plain `cargo test` stays fast for
+   anyone without Docker. *(Revised 2026-12.)* SQLite driver tests need no
+   container (temporary files) and run in the default suite (12.12).
+2. **One source of truth for images.** Database images and versions are
+   declared once, in a test-support module of `core`. Initial matrix: Postgres 17
+   and MySQL 8.4; older supported versions (Postgres 14, MySQL 8.0) and MariaDB
+   are added as the matrix grows. The development compose file (below) reads the
+   same versions.
+3. **One runner.** `cargo nextest` with `default` and `ci` profiles, plus
+   `cargo test --doc` (nextest does not run doctests). The exact commands live in
+   `AGENTS.md`.
+4. **Automated tests never depend on a shared, long-lived database.** They use
+   `testcontainers` exclusively: one container per test binary, one database
+   per test.
+5. **Podman is supported** through testcontainers (`DOCKER_HOST`); the project
+   does not require Docker specifically.
+6. **Manual development environment.** A `compose.yaml` at the repository root
+   provides Postgres and MySQL with sample data for exploring the real app
+   (explorer, grid, editing) by hand. It is a developer convenience and is never
+   used by automated tests.
+
+**Trade-off.** Integration tests need Docker or Podman available locally and in
+CI, and are slower than tests against an already-running database because
+containers must start (reusing one container per binary limits this). Keeping both
+testcontainers and a development compose file means image versions live in two
+places; the single declaration in item 2 prevents drift.
+
+### 7.1 UI testing *(new 2026-11, revised 2026-11, human test)*
+
+**Decision.** The UI is tested automatically in layers, all in `crates/ui` (and
+`crates/app` where needed), none touching a real database (a fake command/event
+channel stands in for the Core, 0.2):
+
+1. **Logic, no UI.** Core and `commands` tests (above). SQL lexing, command
+   dispatch and result formatting stay free of GPUI.
+2. **Interaction tests, no display or GPU.** `#[gpui::test]` with
+   `TestAppContext` / `VisualTestContext`: simulated keystrokes and clicks,
+   actions, focus, keybindings, layout bounds (`debug_bounds`), deterministic
+   time (`run_until_parked`, `advance_clock`), and state of the Table, Dock and
+   editor. One shared `launch()` helper initializes `gpui_component::init`,
+   fonts, theme and keybindings and wraps the view in `gpui_component::Root`.
+   Structure dumps (the Dock layout dump, accessibility info per element) use
+   `insta` text snapshots.
+3. **Visual snapshot tests, no display server.** `gpui::HeadlessAppContext` with
+   the headless renderer (wgpu/Vulkan on Linux, Metal on macOS) and
+   `capture_screenshot`, which returns an image. It needs a Vulkan device (a real
+   GPU or the lavapipe software driver) but no X11 or Wayland. Rules: one fixed
+   window size per case, one theme per case, a **bundled font** (system fonts are
+   the main source of drift between machines), and the real asset source so icons
+   render. Baselines live in `tests/visual/baselines/<os>/` (Linux and macOS
+   never share baselines: different text rendering), compare per channel with a
+   small tolerance and a match threshold (start from Zed's 2 and 99%), write
+   `*_actual.png` and `*_diff.png` on failure, and regenerate with
+   `UPDATE_BASELINE=1`. Visual tests run with `--test-threads=1` because the wgpu
+   device is process-wide, and fail with a clear message, never silently skip,
+   when no Vulkan device exists.
+4. **Optional end-to-end on a real display (local only).** Launch the app, drive
+   it with `xdotool` (X11) or `ydotool` (Wayland), capture with `import`, `grim`
+   or a desktop-portal screenshot, compare loosely. Fragile and compositor
+   dependent, so never required in CI.
+
+*(Human test, 2026-11.)* Shortcut and multi-cursor behavior is tested through
+the real keymap, not by calling actions directly: `dispatch_keystroke` in
+layer 2, XTEST events (as `xdotool` sends them, also under Xvfb) in layer 4.
+Gap: the editor has no public getter for the selection count or the list of
+selections, so such tests can only assert through text or a DBased-side
+wrapper until upstream exposes one (OPEN-6).
+
+Not adopted: Zed's own visual runner and `VisualTestAppContext` (macOS only), and
+the `gpui-mcp` bridge (needs a patched GPUI; revisit only if it supports the
+pinned snapshot).
+
+Dev-dependencies (added when the first UI test exists, not before, to respect the
+no-unused-dependencies rule): `gpui`, `gpui-component` and `gpui-pre-platform`
+with their `test-support` features, `gpui-pre-wgpu` (exact pin, centralized in
+`[workspace.dependencies]`), `image`, and optionally `image-compare` and `insta`.
+CI on Linux installs `mesa-vulkan-drivers` and `libvulkan1` (software Vulkan);
+macOS runs its own Metal baselines.
+
+**Why.** The maintainers develop on machines with a display, so visual
+regressions should be caught automatically instead of by eye. Headless rendering
+gives deterministic, compositor-independent images, which the optional layer 4
+cannot. The first two layers cover most behavior at low cost and without a GPU.
+Serves Maintainability and UX.
+
+**Trade-off.** The headless path does not capture window chrome or the compositor.
+Baselines are per OS and need a tolerance, and the visual layer depends on a
+Vulkan device and on a bundled font. In one scene, a real GPU and lavapipe gave
+identical pixels; shadows, blur and gradients were not checked, so expect to
+tune tolerance and to re-baseline after wgpu or driver upgrades. The a11y tree is
+inactive in tests, so only per-element accessibility info can be asserted. GitHub
+runner behavior (GPU and ICD availability) is unverified and must be confirmed
+when CI is set up.
+
+---
+
+## Part 9 — Editor and session UX (DBeaver-informed)
+
+Each item is tagged **MVP** or **Later** to respect "build only what the milestone
+requires" and avoid scope creep.
+
+### 9.1 Tab and session model (MVP) *(revised 2026-11, spike)*
+
+**Decision.** Each editor tab is bound to exactly one connection (Constitution:
+tabs belong to connections) and owns a **dedicated session** (2.2), so session
+state persists across runs in that tab. A tab's editor holds multiple statements
+separated by a configurable delimiter (default `;`). Multiple tabs may target the
+same connection; each has its own session, opened from that connection's
+settings outside its pool (2.2).
+This is the DBeaver-like model: multi-tab, multi-statement per tab, one
+connection per tab.
+
+**Why.** Matches the Constitution's workspace model and the mental model the target
+users already have, and makes `SET`, temp tables and manual transactions behave as
+expected. Serves UX.
+
+**Trade-off.** One physical connection per open tab (see 2.2).
+
+**Open transactions** *(new 2026-12)*. Releasing a session rolls its
+transaction back, so the user is never allowed to do it unknowingly. After
+each statement every driver reports `SessionHealth::InTransaction` (reusable
+exactly like `Healthy`) when its tracked state is inside a transaction **or
+unknown** (3.2.4, 12.5), and the tab actor emits it as
+`SessionState::InTransaction`. In the UI:
+
+- the tab toolbar and the status bar show "In transaction";
+- the connection selector is disabled, with a tooltip saying to commit or
+  roll back first;
+- closing the tab (shortcut, palette, close button), disconnecting, deleting
+  the connection and closing the window ask first, saying the transaction
+  will be rolled back. `TransactionAborted` counts too: a savepoint can still
+  recover its work.
+
+The dock can forbid a close but not veto it, so a tab in a transaction turns
+the built-in close button off and draws its own. Editing a connection asks
+nothing: saving settings leaves open sessions, and their transactions, as
+they are.
+
+**Limits.**
+
+- Nothing can ask when the process is killed, crashes or loses the
+  connection. A quit that does not close the window (a future Quit action or
+  macOS `cmd-q`) must go through the same guard.
+- A session the Core resets itself (drain timeout, lost connection) loses its
+  transaction and only shows "Session reset".
+- MySQL: `autocommit=0` is seen once a statement's text has mentioned
+  `autocommit` and a table was then accessed. When the server default, an
+  `init_connect` script or a stored procedure turns it off without that word,
+  later plain statements are not reported until a transaction statement or a
+  `CALL` makes the driver probe again.
+
+### 9.2 Statement execution and result sets (run-current and run-all: MVP; parallel / separate-tab / detached window: Later) *(revised 2026-11, spike)*
+
+**Decision.** Execution modes: run the current statement (under cursor), run the
+selection, run the whole script (all statements). Statement boundaries come from
+the in-house tokenizer (2.7), not blank-line guessing. One execution may yield
+multiple result sets; each becomes its own result tab linked to its statement,
+pinnable. Result tabs live in the bottom dock and can be dragged between dock
+groups and splits like any panel. There are **no floating panels** (the Dock
+has none, 0.4). Detaching a result to a separate OS window is Later: the spike
+showed the same panel entity can be hosted in a second `Root` window, but its
+lifecycle, focus, persistence (the dock layout does not cover extra windows)
+and Wayland behavior are unvalidated. MVP ships run-current and run-all into
+sequential result tabs; DBeaver's "execute each statement in a separate tab, in
+parallel" is Later.
+
+*(Revised 2026-11, spike.)* Run-all sends the split statements **one at a
+time** on the tab's session, stopping at the first error (the error is tied
+to its statement), rather than one multi-statement `raw_sql` call. A
+multi-statement call ends at the first error too, but it reports results only
+as a flat stream, gives no headers for empty results, and a cancel or row cap
+on one statement would abort every statement after it. One statement per
+call keeps each result, error, cap and DDL-invalidation signal (4.2) attached
+to its statement, matching psql and DBeaver semantics (each statement
+autocommits on its own).
+
+**Known limit (2026-12).** A MySQL `CALL` (or an `EXECUTE` of a prepared
+`CALL`) whose procedure returns several result sets is accepted as one
+statement, but only the first result set is shown, and only the first is
+exported (3.3). The others are read and dropped with no warning.
+
+**Why.** DBeaver-parity for the core editing loop, without taking on parallel
+execution complexity in v1. Serves UX and Simplicity.
+
+**Trade-off.** Multiple result sets add result-area complexity; phased in.
+Run-all now depends on the splitter being right (compound bodies, `DELIMITER`,
+2.7), and costs one round trip per statement, negligible interactively.
+
+### 9.3 Query parameters (Later, near-term) *(revised 2026-11)*
+
+**Decision.** Support `:name` named parameters and opt-in anonymous `?`,
+DBeaver-style, with a bind dialog / parameters panel and remembered values.
+Detection is performed by the **in-house tokenizer** (2.7), never regex: it
+ignores `::` casts, string literals, comments, and Postgres dollar-quoted strings
+(`$tag$ ... $tag$`), which are exactly the cases where naive detection misfires
+(DBeaver has shipped bugs treating `$a` in dollar-quoted strings as a
+parameter). Values are passed as **real bound parameters** (sqlx bind), never
+interpolated into SQL, and the Core rewrites `:name` / `?` into the driver's
+native placeholders (`$1..$n` for Postgres, `?` for MySQL) through the Driver
+trait. Param values reuse the Value model (2.5). Statements with parameters run
+on the extended protocol (not `raw_sql`), so their results take the binary
+decoding path and its quirks (2.5).
+
+*(Spike, 2026-11.)* Rules confirmed or added: `?` is a jsonb operator on
+Postgres (`?`, `?|`, `?&`), so anonymous `?` stays opt-in and off by default
+there; `:name` is a parameter only when the name directly follows a single
+colon (not `::`) and the colon is not inside `[...]` (Postgres array slices
+`a[1:n]`); a native `$1` typed by the user is left untouched.
+
+**Why.** Safety (no injection), correct typing, and DBeaver-parity. Serves UX First
+and Hidden Power.
+
+**Trade-off.** The tokenizer sits in the execution path; it is small and heavily
+tested.
+
+### 9.4 Keymaps and block navigation (keymap layer: MVP-enabling; presets: Later) *(revised 2026-11, editor UX)*
+
+**Decision.** The editor has a configurable keymap layer with selectable
+presets. The **default preset is VS Code-like**; DBeaver-like and native (the
+editor's upstream per-OS bindings) stay selectable, and any binding can be
+remapped. Presets are needed because the same shortcut collides across tools:
+VS Code Alt+Up/Down *moves lines*, DBeaver Alt+Up/Down *navigates between query
+blocks*. In the default preset block navigation (which reuses the statement
+boundaries from 9.2) takes Alt+Up/Down *(2026-12, product owner: statements
+matter more here than moving lines; move line has no binding until it is built)*,
+and is always in the command palette. DBased's bindings live in its own
+`bind_keys` in the editor's `"Input"` key context.
+
+Default preset (Linux and Windows; macOS uses Cmd for Ctrl, as VS Code does):
+
+| Action | Binding | Upstream (gpui-base 0.9.1) |
+|---|---|---|
+| Select previous / next statement | Alt+Up / Down | built |
+| Move line(s) up / down | none yet | build |
+| Copy line(s) up / down | Shift+Alt+Up / Down | build |
+| Add cursor above / below | Ctrl+Alt+Up / Down | exists; rebind on Linux; smart by default (9.4.1) |
+| Add cursor at click | Alt+click, also Ctrl+Alt+click | Alt+click exists; Ctrl+Alt+click to verify |
+| Select next occurrence | Ctrl+D | build on `add_selection` |
+| Select all occurrences | Ctrl+Shift+L | build on `add_selection` |
+| Skip occurrence | to be chosen, one stroke (14.1) | build, needs upstream |
+| Undo last cursor | Ctrl+U | build, needs upstream |
+| Toggle line comment | Ctrl+/ | build |
+| Format document or selection | Shift+Alt+F | 9.6 (Later) |
+| Code actions (quick fix) | Ctrl+. | 6.1 |
+| Suggest names (Part 15) | Ctrl+Space, also Ctrl+I | build |
+
+Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
+
+| Action | Binding |
+|---|---|
+| Search everything (Part 14) | Ctrl+P, also Ctrl+K |
+| Command palette | Ctrl+Shift+P |
+| Focus explorer | Ctrl+Shift+E |
+| Focus editor | Ctrl+1 |
+| Focus results | Ctrl+2 |
+| Run current statement or selection | Ctrl+Enter |
+| Run all statements | Ctrl+Shift+Enter |
+| Cancel the running statement | Esc |
+| New tab / close tab | Ctrl+T / Ctrl+W |
+| New connection | Ctrl+Shift+N |
+| Connect / disconnect the selected connection | Ctrl+Shift+O / Ctrl+Alt+O |
+| Edit the selected connection | F4 |
+| Delete the selected connection (explorer) | Shift+Delete |
+| Refresh metadata | F5 |
+| Open the selected table (explorer) | Enter |
+| Export CSV | Ctrl+Shift+X |
+| Toggle theme | Ctrl+Shift+D |
+| Edit cell | F2 |
+| Set cell to NULL | Ctrl+Alt+N |
+| Add row / delete row | Alt+Insert / Alt+Delete |
+| Revert row | Ctrl+Alt+Z |
+| Preview / apply changes | Ctrl+Shift+S / Ctrl+S |
+| Discard all changes | Ctrl+Alt+Backspace |
+
+The keymap, the command palette and the toolbar tooltips are built from one action
+registry in `ui`: a control says its action's title and shortcut on hover, with Cmd
+for Ctrl on macOS. Add row and delete row follow DBeaver. Autosize columns and set
+cell to its default have no default binding.
+
+**This mapping is VS Code's on Windows and macOS, not on Linux.** VS Code on
+Linux uses Shift+Alt+Up/Down for *add cursor* and Ctrl+Shift+Alt+Up/Down for
+*copy line*, and upstream gpui-base binds Shift+Alt+Up/Down to add cursor on
+Linux too. DBased uses the table above on every OS (one muscle memory across
+machines), so on Linux it overrides the upstream Shift+Alt binding and adds
+Ctrl+Alt+Up/Down. Confirmed by the product owner (2026-11): the VS Code
+Windows mapping is the default on every OS; Linux users who want VS Code's
+Linux bindings remap them.
+
+**Desktop grabs (measured on MATE / marco).** The window manager takes
+Alt+click and Alt+drag (`mouse-button-modifier` = Alt), so Alt+click never
+reaches the app there; Ctrl+Alt+click is the in-app alternative, and the docs
+name the desktop setting. Ctrl+Alt+Left/Right switch workspaces there, while
+Ctrl+Alt+Up/Down are free; other desktops (GNOME and others) commonly grab
+Ctrl+Alt+Arrows, which is why upstream avoids them on Linux. A shortcut that
+does nothing is most likely grabbed by the desktop: every action stays
+reachable from the command palette and remappable. DBased never defaults to
+Ctrl+Alt+D or Ctrl+Alt+L (common desktop "show desktop" / "lock screen").
+
+**What upstream gives and what DBased builds.** Upstream has add cursor
+above/below, Alt+click, column selection (Alt+Shift+drag, Ctrl+Alt+drag on
+Linux), undo/redo, search/replace, indent/outdent, word movement, and the
+public `add_selection`, `set_selected_range`, `selected_range`, `cursor`
+and `selected_text`. Select all occurrences is built on `add_selection`
+(5,000 selections in about 75 ms in the spike). The selection list, the undo
+manager and `add_cursor_at` are private and there is no public selection-count
+getter, so multi-selection-aware move and copy line with one undo step, skip
+occurrence, undo last cursor and smart multi-cursor need upstream API first
+(OPEN-6: upstream-first, a pinned fork only until the PR merges).
+
+**Why.** VS Code is the editor most of the target users already know, and the
+Constitution names it as the UX reference. Presets still let DBeaver users keep
+their muscle memory. The keymap layer is needed anyway for the multi-cursor
+commands (OPEN-6), so it is not extra scope. Serves UX.
+
+**Trade-off.** A keymap indirection layer, required regardless by OPEN-6. The
+default differs from VS Code on Linux and from the editor's upstream Linux
+bindings, so it must be documented in the keymap help. Several commands wait on
+upstream API.
+
+#### 9.4.1 Smart multi-cursor (Later, on by default) *(new 2026-11)*
+
+**Decision.** Add cursor above / below (Ctrl+Alt+Up/Down) is context-aware by
+default, through DBased's own `SmartAddCursorAbove` / `SmartAddCursorBelow`
+actions. A setting `smart_multicursor` (default `true`) turns it off, which
+routes the binding back to the upstream actions. The behavior is inspired by
+the VS Code extension Smart Multi Cursor (`idanpa/vscode-smartmulticursor`)
+and reimplemented independently in DBased:
+
+1. Take the last cursor (the first one for "above") and look at the
+   character just before or just after it, allowing one adjacent space.
+2. If that is a trigger, and **every** existing selection stands in the same
+   relation to the same trigger, put the new cursor on the next (previous)
+   line at the same Nth occurrence of that trigger plus the same offset.
+3. Otherwise fall back to plain column insertion (visible columns, tab size,
+   full-width characters). No next line means nothing happens.
+
+The extension's triggers are the characters `" ' = : , ; . ( ) { } [ ] < > |`
+and Tab, matched by a regex, with no notion of strings or comments. DBased
+changes two things. **Triggers are SQL tokens** from the in-house scanner
+(2.7): `,`, `(`, `)`, `=` and the other comparison operators, `::`, `.`, `;`,
+string and quoted-identifier boundaries, and the keyword `AS`. **Context is
+syntax-aware**: a comma inside a string literal or a comment is not a trigger.
+The scan covers only the enclosing statement, so it stays bounded. Offsets are
+counted in characters per line (the extension counts UTF-16 columns) and
+converted to the editor's UTF-8 offsets at the boundary.
+
+The scanner lives in `core`, which `ui` must not depend on (1.3), and a cursor
+action cannot wait on a Command round trip. When this is built, the scanner
+moves into a small pure crate (`dbased-sql`: no I/O, no async, no GPUI) used
+by both `core` and `ui`, so there is still exactly one lexer (2.7). It also
+needs the upstream selection getter and line helpers (OPEN-6). No code is
+taken from the extension, so no licence obligation applies; crediting it as
+inspiration is a courtesy. If code from it were ever copied or translated, its
+MIT copyright notice must be kept, in the same commit.
+
+**Why.** Column-shaped SQL (`INSERT ... VALUES` rows, column lists, `CASE`
+branches, aligned `=` in `SET`) has lines of different lengths, where plain
+column insertion lands in the wrong place. Following the structure instead
+makes multi-cursor edits work on real SQL. Serves UX and Hidden Power.
+
+**Trade-off.** A new cursor that does not always go straight down is less
+literal than the upstream action (tension with No Magic, Part 8); the rule is
+simple, the fallback is the plain behavior, and the setting turns it off. A
+new crate, justified by the dependency rule rather than by size.
+
+### 9.5 Step-by-step query debugging (Later; best differentiator candidate) *(revised 2026-11, editor UX)*
+
+**Decision (future).** A debug mode for large nested and legacy queries: test
+them step by step, block by block, without rewriting them by hand.
+
+- **Block tree.** The Core parses the statement with `sqlparser` (2.7) and
+  builds a tree of query blocks: CTEs, sub-queries in `FROM`, `WHERE` and the
+  select list, and set-operation branches. AST spans are converted from chars
+  to bytes (2.7) to map each block to its text. If the statement does not
+  parse, the mode is simply unavailable for it.
+- **Outline and isolated runs.** An outline panel shows the tree. Any node can
+  be run alone: the Core rewrites the SQL to that node plus only the
+  dependencies it needs (for example `WITH a AS (...), b AS (...) SELECT * FROM
+  b`), and the generated SQL is **always shown before it runs** (No Magic).
+- **Row counts per step.** Each node can show rows in and rows out, which
+  finds the step where rows disappear: the differentiator. Counts run on
+  request (a count over the node), as cancellable jobs (3.1, 3.2).
+- **Per-node cache.** Results are kept per node, keyed by the node's
+  generated SQL and parameter values, labeled with when they ran, and never
+  reused after the text changes.
+- **Correlated sub-queries** cannot run alone. They are marked "not runnable
+  in isolation", or the user picks a row of the outer block and its values
+  bind as parameters. Detection is best-effort: a qualified reference to an
+  outer alias is certain, an unqualified column is ambiguous without the
+  catalog, and a server "unknown column" error is reported as "probably
+  correlated".
+- **Safety.** A CTE can modify data (Postgres `WITH x AS (INSERT ... RETURNING
+  ...)`). Any node that is not a pure read is refused before it runs (AST
+  check), and fragments run inside a `READ ONLY` transaction as a second guard
+  (it also stops functions that write). Fragments run on the tab's session
+  (2.2) so temp tables and settings apply; if that session is inside a user
+  transaction, the mode does not open its own and refuses to run.
+- **Cost.** Each step re-runs its upstream steps, so results use a visible,
+  configurable row limit. Optionally a node can be materialized into a temp
+  table on the tab's session; that is a write, so it is opt-in, previewed and
+  explicit.
+- **Parameters** (9.3) carry through to every generated fragment.
+
+Phasing: (1) CTE chains without correlation; (2) general sub-queries,
+correlation by picked outer row; (3) per-step plans with 9.7; later, predicate
+bisection ("why zero rows": drop `WHERE` predicates one at a time to find the
+one that removes every row).
+
+**Why.** Large companies run huge legacy SQL with many nested blocks, and
+debugging them today means copying fragments by hand. Built on the parser
+already in the stack. Serves UX and Hidden Power.
+
+**Trade-off.** Real complexity: rewriting has dialect edge cases, correlation
+detection is heuristic, and each step costs a query. Kept safe by refusing
+non-reads, the read-only transaction and always-visible SQL; deferred until the
+core loop is solid.
+
+### 9.6 SQL formatting with portable styles (Later) *(new 2026-11)*
+
+**Decision (future).** There is no shared standard for SQL formatting. DBased
+treats formatting as a **specification problem**: a portable style format plus
+a deterministic engine, so a team can define a style once and get the same
+output on every machine.
+
+- **Style file.** Declarative data only, never code, so importing someone
+  else's style is safe. One TOML file with a schema version, a minimum engine
+  version, a name, a description, the dialects it applies to, and its rules.
+  It may extend a bundled preset and store only the differences (presets only,
+  not other files, so a style never depends on a chain of remote files).
+  Field names are fixed with the format; for example:
+
+  ```toml
+  format = 1
+  min_engine = "1.0"
+  name = "acme"
+  dialects = ["postgres", "mysql"]
+  extends = "preset:<name>"
+  [rules]
+  keyword_case = "upper"
+  comma = "leading"
+  max_width = 100
+  ```
+
+- **Sharing.** By file, git repository or URL. Import is explicit: the file is
+  validated against its schema and stored as a local copy; a URL is fetched
+  once and never updated behind the user's back.
+- **Determinism.** Same input, same style file and same engine version give
+  the same output on any machine. The spec ships a **conformance suite**
+  (input, style, expected output snapshots) per format version; every engine
+  release passes the suites of all format versions it supports. Output
+  changes within a format version are bug fixes only, each adding a
+  conformance case and a release note; a deliberate style change needs a new
+  format version.
+- **Engine.** In the Core, on top of the in-house scanner (2.7), with a light
+  structural layer (parenthesis depth, clause keywords). It keeps every
+  comment, never touches string, quoted identifier or dollar-quote contents,
+  and leaves any region it does not understand verbatim. After formatting it
+  re-scans and checks that the token stream is unchanged except for whitespace
+  and keyword case; if not, it aborts and changes nothing. It does **not**
+  print `sqlparser`'s AST back to text, which loses comments and layout. The
+  `sqlformat` crate is only a baseline to compare against, not adopted.
+- **Rules.** A small, deliberate set: keyword case, indentation, comma
+  position, line breaks for `JOIN`, `AND` / `OR` and clauses, maximum width,
+  plus dialect handling (dollar-quoted bodies, `DELIMITER`, MySQL `ON
+  DUPLICATE KEY UPDATE`). Fewer options give more consensus (Prettier's
+  lesson) and keep Simplicity.
+- **No Magic.** Formatting runs only on command (Shift+Alt+F in the default
+  preset, 9.4), on the whole document or the selection, as one undo step.
+  Never on save or on run.
+- **CI check.** A Core-only command line entry, `dbased fmt --check`, exits
+  non-zero when files differ from the style, so a team can enforce it. A
+  connection may override the style used for its tabs.
+
+Phasing: (1) engine with one fixed default style; (2) style format v1 and 3-4
+presets (names and contents chosen later); (3) import / export; (4) the CLI
+check; (5) maybe a place to share styles. Reading sqlfluff or pgFormatter
+configs is a later step, not a goal.
+
+**Why.** Formatting debates cost teams time, and no style travels between
+tools. A portable, safe, deterministic style turns DBased into the place where
+a team's SQL style is defined. Serves UX and Maintainability (of the users'
+SQL), and fits Core Independence (the engine runs without a UI).
+
+**Trade-off.** Ambitious: a spec, a conformance suite and an engine to
+maintain, and correctness risk (a formatter must never change meaning; the
+token check guards it). Scope creep is the main danger, so the rule set stays
+small and compatibility with other tools waits.
+
+### 9.7 Explain visualization (Later) *(new 2026-11)*
+
+This is the Constitution's "Explain Visual" future feature (Part A, Future
+Features), worked out here.
+
+**Decision (future).** Show query plans, including `EXPLAIN ANALYZE`, in a
+summarized and a detailed view.
+
+- **Sources.** Postgres: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`, or
+  `EXPLAIN (FORMAT JSON)` without executing. MySQL: `EXPLAIN FORMAT=JSON`
+  for a plain plan and `EXPLAIN ANALYZE` (tree text) for actuals; whether
+  MySQL 8.4 offers JSON output for `ANALYZE` is to be verified, and is
+  preferred if so.
+- **Common plan model.** The formats differ greatly, so the Core parses each
+  into one model (like the Value model, 2.5): a tree of nodes with operation,
+  relation, estimated and actual rows, loops, time (total and self), buffers
+  and cost, plus the raw fields it does not model. The UI sees only this
+  model; the raw plan text stays one click away.
+- **Two views.** *Summary*: the slowest nodes by self time, sequential scans
+  on large tables, sorts and hashes spilling to disk, large estimate-versus-actual
+  divergence, nested loops with many iterations. *Detail*: the full tree with
+  the bottleneck highlighted.
+- **Safety.** `EXPLAIN ANALYZE` **executes** the statement. A pure read (AST
+  classification, 2.7) runs as is, with a warning that it runs to completion
+  and can be costly. Anything else, including anything that does not parse,
+  needs explicit confirmation and runs inside a transaction that is rolled
+  back. The confirmation says that a rollback cannot undo non-transactional
+  effects (sequences, MySQL non-transactional tables, external side effects
+  of functions). If the tab's session is inside a user transaction, a
+  non-read is refused. It runs on the tab's session as a cancellable job
+  (3.1, 3.2); parameters (9.3) are bound as usual.
+- Ideas, not code, come from pev2, explain.dalibo.com and explain.depesz.com.
+
+Phasing: (1) plain and analyzed plans with the slowest node highlighted; (2)
+summary and detail views; (3) per-step plans inside the debug mode (9.5).
+
+**Why.** Raw `EXPLAIN ANALYZE` output is hard to read, and the common question
+is "which node is slow, and why". A model in the Core keeps both databases
+behind one view and keeps the analysis testable without a UI. Serves UX and
+Hidden Power.
+
+**Trade-off.** Two plan parsers to maintain against changing server output
+(unmodeled fields are kept raw, never an error). Executing a statement to
+explain it is inherently risky; the rollback, the confirmation and the honest
+warning bound that risk without hiding it.
+
+---
+
+## Part 10 — Week-One Spike *(new 2026-11, revised 2026-11, spike, human test)*
+
+**Decision.** Before the real UI is built, a time-boxed spike validates the
+riskiest assumptions of the GPUI bet and of the new SQL handling. It is a gate:
+the findings are recorded here (and failures trigger the escape hatches in 0.1)
+before feature work proceeds. The spike code is throwaway or lives on its own
+branch; only conclusions enter this document.
+
+Checks:
+
+1. **Grid scale.** Scroll a table backed by 5,000,000 logical rows through
+   windowed fetches from a fake Core source. Measure scroll smoothness, memory,
+   and window-fetch latency. Pass: smooth scrolling and flat memory.
+   **DONE (2026-11, X11, AMD GPU, gpui-component 0.9.1).** Rows are virtual;
+   RSS 109 to 138 MB over 5M rows (200-row windows, 4,800-row cache). Quiet
+   machine: steady 16.7 ms frames (p95 ~16.8) at 2k-500k rows/s, fetch latency
+   up to 50 ms; under CPU contention 33 ms. The grid costs 8-11 ms CPU per
+   frame, hence the budget rules in 6.3. *Human check (2026-11, X11/MATE):*
+   scrolling to the end of the 5M rows with the mouse wheel and by dragging
+   the scrollbar was smooth to the last row with correct positions: pass.
+2. **Editor.** Open a 100,000-line SQL file; exercise highlighting, find,
+   multi-cursor (Alt-click, add-cursor above/below, `add_selection`), soft wrap.
+   **DONE (2026-11).** First render 165 ms (next frame 295 ms), insert at line
+   50,000 7.7 ms avg (p95 8.3), jump to end 17 ms; RSS 127 MB after open,
+   ~295-385 MB after edits (watch item, 6.1). Alt-click and `add_selection`
+   (select-all-occurrences) work. Needs `tree-sitter-sql` and `gpui-base` (0.1).
+   *Human test (2026-11, X11/MATE):* editor shortcuts first failed because the
+   spike never focused the editor on open; reproduced under Xvfb with XTEST
+   key events and fixed, after which Ctrl+D (the spike's select-all) gave
+   5,000 selections (its cap), Shift+Alt+Down 2 cursors, and Ctrl+Alt+Down
+   (after adding that binding) 3 cursors after two presses. Rule: the editor
+   takes focus when opened and when its tab is activated (6.1). Alt-click
+   never reached the app because the window manager grabs Alt+click (9.4);
+   the spike's help text claiming Ctrl+Alt+Arrows on Linux was wrong.
+3. **Input quality.** IME composition with CJK input, dead keys, and clipboard
+   behavior; behavior on Wayland and X11 for Linux, then macOS and Windows.
+   **PARTIAL (2026-11).** No preedit/commit callbacks exist, so this is a
+   manual checklist only (6.1). gpui picks Wayland if `WAYLAND_DISPLAY` is set,
+   else X11 if `DISPLAY` is set (`XDG_SESSION_TYPE` is ignored). *Human test
+   (2026-11, X11/MATE):* Latin input including dead keys and accents, a large
+   multi-line paste, and basic editing and undo work. The emoji hotkeys
+   (Ctrl+. / Ctrl+;) opened nothing: no input method runs on that machine,
+   and gpui on X11 talks only XIM, so this is an environment limit, not an
+   app bug (6.1). Pending: CJK composition with a real input method (XIM on
+   X11), and the whole checklist on Wayland.
+4. **Startup.** Cold start to first interactive window. Budget: under 1 second.
+   **DONE (2026-11, warm caches).** Median 136 ms (126-153, 10 runs) from
+   process start to first rendered frame, release build, empty window.
+   Re-measure cold (dropped caches) and once the real UI exists.
+5. **Dock.** Layout save and restore round-trip; detach/float of a result panel.
+   **DONE (2026-11).** `DockArea::dump` / `load` round-trips structure, sizes
+   and per-panel state. No Tiles, floating or detach in 0.9.1 (left, right,
+   bottom, center only); a second-window workaround exists. Result: 0.4, 5.2,
+   6.3, 9.2.
+6. **Tokenizer groundwork.** Behavior of `sqlparser`'s tokenizer on `:name`, `?`,
+   dollar quotes and `::`; decide how much the in-house tokenizer can reuse.
+   **DONE (2026-11).** sqlparser 0.64 lexes clean text correctly (`::`, dollar
+   quotes, dialect comments) but fails with no partial tokens on unterminated
+   input and reports char columns. Decision: the in-house scanner is the only
+   lexer, sqlparser's tokenizer is a test oracle; splitting needs compound-body
+   tracking and `DELIMITER` (2.7, 9.3).
+7. **Keyring stores.** Compile and exercise the `keyring-core` + platform store
+   wiring from 5.1, including the "no Secret Service" path on Linux.
+   **DONE (2026-11, Linux only).** `keyring-core` 1.0 + zbus store round-trips
+   against gnome-keyring with no system packages; calls block, so they run on
+   `spawn_blocking`; no-service maps to `PlatformFailure`, locked to
+   `NoStorageAccess` (5.1). KWallet, macOS and Windows untested.
+8. **Driver gotchas.** Against live Postgres and MySQL (testcontainers):
+   cancellation via side connection, discard-after-cancel, `raw_sql` multi-statement
+   results, and the Value decoding matrix from 2.5.
+   **DONE (2026-11, Postgres 17, MySQL 8.4, sqlx 0.9.0).** Side-connection cancel
+   works and leaves the session usable with its state; dropped futures do not
+   cancel and stall the next use; MySQL may return success after `KILL QUERY`.
+   Result: keep-after-clean-cancel policy, sessions outside the pool, per-statement
+   text-protocol execution (2.2, 2.3, 2.5, 3.2, 9.2). TLS verify modes untested (5.3).
+
+**Gate status (2026-11).** Passed for starting the real UI: no finding
+triggers an escape hatch (0.1), and every remaining check can only be fixed
+inside `ui` (upstream fix or contained workaround). The human checks of
+2026-11 (grid end-of-list, Latin input, editor shortcuts on X11) passed.
+Still pending, scheduled rather than blocking: CJK composition with a real
+input method (before the editor milestone closes); items 1-5 on Wayland; and
+the grid on a lower-end CPU/GPU and under GPU contention (before the first
+release). A failure there that cannot be fixed in `ui` reopens this gate.
+
+**Why.** The documentation is a plan; these are the points where the plan could
+be wrong in ways that are expensive to discover later. Serves Engineering
+Quality Over Speed.
+
+**Trade-off.** About a week before visible product progress. Cheaper than
+discovering a grid or editor limit after the UI is built.
+
+---
+
+## Part 11 — Core service layer *(new 2026-11)*
+
+The layer between the `commands` contract and the drivers: it owns
+connections, sessions and result buffers, turns `Command` values into driver
+calls, and turns driver results into `Event` values. Scope is the MVP slice
+only: connection CRUD, test, connect, disconnect; one session per tab;
+run-current, run-selection and run-all (9.2); streamed results paged from the
+Core buffer (2.3); cancel; lazy schema browse (4.1); the error shape (3.4).
+Not in this slice: table browse
+and editing (2.4, 2.6, Part 13), export (3.3), parameters (9.3), session idle timeout
+(2.2), history, workspace and layout persistence (5.2). Each lands later as
+new variants and handlers, without reshaping what is below.
+
+### 11.1 The contract: `commands` types
+
+**Decision.** The contract crate defines ids, DTOs, `Command`, `Event` and the
+channel pair. It stays free of tokio, sqlx and gpui.
+
+Ids. Who allocates an id is fixed so neither side waits for the other:
+
+| Id | Allocated by | Shape | Lifetime |
+|---|---|---|---|
+| `ConnectionId` | Core (next = max + 1 in the config file) | `u64` | persistent |
+| `TabId` | UI (process-wide counter) | `u64` | process |
+| `RequestId` | UI (process-wide counter) | `u64` | process |
+| `ResultId` | derived | `{ request: RequestId, statement: u32 }` | until released |
+
+`RequestId` replaces the scaffold's `JobId`. The UI knows every id before the
+Core replies, so a reply is matched without a round trip. Every command that
+expects an answer carries a `RequestId`, and **each request ends with exactly
+one terminal event**: its specific success event or `RequestFailed`.
+
+DTOs (connection settings never travel as a URL, 2.2; passwords only as
+`secrecy::SecretString`, 5.1):
+
+*(Revised 2026-12.)* `ConnectionSettings` below is the shape implemented
+for the server databases. Adding SQLite replaces it with a server or file
+endpoint, `DatabaseKind` gains `Sqlite`, and `ResultOutcome` gains
+`transaction_rolled_back`; the exact change is in 12.2 and 12.5.
+
+```rust
+pub enum DatabaseKind { Postgres, MySql }
+pub enum TlsMode { Disable, Prefer, Require }      // verify-* arrive with 5.3
+
+pub struct ConnectionSettings {
+    pub name: String, pub kind: DatabaseKind,
+    pub host: String, pub port: u16, pub user: String, pub database: String,
+    pub tls: TlsMode,
+}
+pub struct ConnectionSummary { pub id: ConnectionId, pub settings: ConnectionSettings,
+                               pub password_saved: bool, pub state: ConnectionState }
+pub enum ConnectionState { Disconnected, Connecting, Connected }
+
+pub enum PasswordUpdate { Keep, Save(SecretString), Forget }   // SaveConnection
+pub enum PasswordSource { Saved, Typed(SecretString), None }  // Test / Connect
+
+pub enum ExecuteTarget {
+    Current { cursor: usize },                 // byte offset into `script`
+    Selection { start: usize, end: usize },    // byte range into `script`
+    All,
+}
+pub struct StatementSpan { pub index: u32, pub start: usize, pub end: usize } // bytes into `script`
+
+pub enum MetadataNode { Connection, Schema { schema: String },
+                        Table { schema: String, name: String },
+                        Functions { schema: String },              // a schema's functions folder (4.1)
+                        Procedures { schema: String } }
+pub enum MetadataItemKind { Schema, Table, View,
+                            Function { arguments: String, return_type: String }, // arguments without parentheses;
+                            Procedure { arguments: String },                    // overloads differ here
+                            Column { type_name: String, nullable: bool } }
+pub struct MetadataItem { pub kind: MetadataItemKind, pub name: String }
+
+pub enum SessionState { NotOpen, Open, InTransaction, TransactionAborted,
+                        Reset { reason: SessionResetReason } }
+pub enum SessionResetReason { DrainTimeout, HealthCheckFailed, ConnectionError, FutureDropped }
+
+pub enum ResultStatus { Completed, Failed, Cancelled, Truncated }   // mirrors StatementStatus
+pub struct ResultOutcome {
+    pub status: ResultStatus, pub rows_received: u64, pub rows_affected: Option<u64>,
+    pub partial: bool, pub error: Option<DatabaseError>, pub cancel_error: Option<String>,
+}
+pub enum ExecutionStatus { Completed, StoppedOnError { statement: u32 },
+                           Cancelled { statement: u32 }, Aborted { statement: u32, error: ErrorInfo } }
+
+pub struct CsvOptions { pub delimiter: char, pub header: bool, pub bom: bool }  // default: ',', header, no BOM (3.3)
+pub enum ExportStatus { Completed, Cancelled }       // a cancelled export removes its partial file
+
+pub struct DatabaseError { pub sqlstate: String, pub message: String, pub detail: Option<String>,
+                           pub hint: Option<String>, pub position: Option<u32> }
+pub struct ErrorInfo { pub kind: ErrorKind, pub message: String, pub database: Option<DatabaseError> }
+```
+
+`Value` and `ColumnMeta` stay as they are (2.5). `DatabaseError.position` is
+the server's 1-based character offset into the statement; the UI adds the
+statement's `StatementSpan.start` (converting characters to bytes on that
+statement's text) to underline it.
+
+Commands:
+
+```rust
+pub enum Command {
+    // Connections
+    SaveConnection   { request: RequestId, id: Option<ConnectionId>, settings: ConnectionSettings, password: PasswordUpdate },
+    DeleteConnection { request: RequestId, id: ConnectionId },
+    TestConnection   { request: RequestId, id: Option<ConnectionId>, settings: ConnectionSettings, password: PasswordSource },
+    Connect          { request: RequestId, id: ConnectionId, password: PasswordSource },
+    Disconnect       { request: RequestId, id: ConnectionId },
+    // Tabs and execution
+    OpenTab     { tab: TabId, connection: ConnectionId },
+    CloseTab    { tab: TabId },
+    Execute     { request: RequestId, tab: TabId, script: String, target: ExecuteTarget },
+    Cancel      { tab: TabId, request: RequestId },        // the Execute request to stop
+    FetchRows   { result: ResultId, start: u64, count: u32 },
+    ReleaseResult { result: ResultId },
+    // Export (3.3): a fresh run of ONE statement streamed to `path`
+    ExportCsv    { request: RequestId, connection: ConnectionId, sql: String, path: PathBuf, options: CsvOptions },
+    CancelExport { request: RequestId },                   // the ExportCsv request; no-op when not running
+    // Metadata
+    LoadChildren { request: RequestId, connection: ConnectionId, node: MetadataNode },
+}
+```
+
+Events:
+
+```rust
+pub enum Event {
+    ConnectionsChanged { connections: Vec<ConnectionSummary> },     // full list, after load and every change
+    ConnectionStateChanged { id: ConnectionId, state: ConnectionState },
+    ConnectionSaved  { request: RequestId, id: ConnectionId },
+    RequestCompleted { request: RequestId },                        // delete, test, connect, disconnect
+    RequestFailed    { request: RequestId, error: ErrorInfo },
+    TabClosed        { tab: TabId },
+    SessionStateChanged { tab: TabId, state: SessionState },
+    ExecutionStarted  { request: RequestId, tab: TabId, statements: Vec<StatementSpan> },
+    ResultStarted     { result: ResultId, columns: Vec<ColumnMeta> },
+    ResultProgress    { result: ResultId, rows_buffered: u64 },
+    ResultFinished    { result: ResultId, outcome: ResultOutcome },
+    ExecutionFinished { request: RequestId, status: ExecutionStatus },
+    RowsWindow        { result: ResultId, start: u64, rows: Vec<Vec<Value>> },
+    ChildrenLoaded    { request: RequestId, connection: ConnectionId, node: MetadataNode, items: Vec<MetadataItem> },
+    MetadataInvalidated { connection: ConnectionId },               // not a request's answer (4.2)
+    ExportProgress    { request: RequestId, rows_written: u64, bytes_written: u64 },   // dropped when the channel is full
+    ExportFinished    { request: RequestId, status: ExportStatus, rows_written: u64, bytes_written: u64 },
+    Error             { error: ErrorInfo },                         // not tied to a request (startup, config file)
+}
+```
+
+Ordering guarantee per execution: `ExecutionStarted`, then per statement
+`ResultStarted` → `ResultProgress`* → `ResultFinished`, then, at most once and
+only when a statement may have changed the schema (4.2), `MetadataInvalidated`,
+then `ExecutionFinished`. `RowsWindow` may interleave anywhere after its
+`ResultStarted`, and may hold fewer rows than asked while the result is still
+filling or at its end. A failed statement still gets `ResultStarted` (with
+empty columns) and a `ResultFinished` carrying the database error. Failures
+before any statement runs (unknown tab, tab busy, connect failure, empty
+script) end the request with `RequestFailed` instead.
+
+Derives and dependencies: `Command` derives `Debug` and `Clone` only
+(`SecretString` redacts itself in `Debug` and has no `PartialEq`); `Event` and
+the DTOs derive `Debug`, `Clone`, `PartialEq`. **The `serde` derives are
+removed** from `Command`, `Event` and the DTOs: there is no serialization
+boundary (0.2), and a secret must not become serializable by accident. A
+future IPC transport adds serialization deliberately, with secrets handled
+explicitly. `commands` gains `secrecy` and `async-channel` and drops `serde`
+(declared only where used).
+
+The channel pair lives in `commands`:
+
+```rust
+pub fn bridge(command_capacity: usize, event_capacity: usize) -> (UiLink, CoreLink);
+pub struct UiLink   { pub commands: async_channel::Sender<Command>, pub events: async_channel::Receiver<Event> }
+pub struct CoreLink { pub commands: async_channel::Receiver<Command>, pub events: async_channel::Sender<Event> }
+```
+
+Capacities: 256 commands, 1,024 events.
+
+**Why.** UI-allocated ids make every request fire-and-forget with reliable
+matching, and "one terminal event per request" lets the UI clear a spinner
+without guessing (No Magic). `async-channel` is runtime-agnostic, so `ui` can
+await it on GPUI's executor without depending on tokio (rule: tokio stays in
+`core` and `app`), and it is already in the dependency tree through the GPUI
+stack, so it adds no crate to the binary. Serves Maintainability and
+Technological Independence.
+
+**Trade-off.** This refines 0.3: the cross-seam channel is `async-channel`, not
+`tokio::sync::mpsc` (tokio channels stay inside `core`, for example
+`RowSink`). Dropping serde means an IPC transport later needs its own
+serialization work; that is the right place to decide how secrets cross it.
+
+### 11.2 Core runtime structure
+
+**Decision.** `core` exposes one entry point, `Core::new(dependencies)` and
+`Core::run(self, link: CoreLink)`, an async function the app spawns on the
+tokio runtime. Inside, state is owned by tasks (actors), not shared behind
+locks, with two narrow exceptions named below.
+
+```
+           CoreLink.commands
+                 │
+          ┌──────▼───────┐  owns: ConnectionStore, SecretStore,
+          │  Dispatcher  │        connections: HashMap<ConnectionId, ConnectionEntry>,
+          │  (one task)  │        tabs: HashMap<TabId, TabHandle>
+          └─┬────┬────┬──┘
+   spawns   │    │    │ sends TabMessage
+  ┌─────────▼┐ ┌─▼────▼──────┐
+  │ connect /│ │ Tab actor   │ one per open tab; owns Option<Box<dyn Session>>
+  │ metadata │ │ (one task)  │ runs Execute / ReleaseSession / Close in order
+  │  tasks   │ └─────────────┘
+  └──────────┘          all tasks ─────► CoreLink.events (cloned sender)
+```
+
+- **Dispatcher.** One task, one loop, `select!` over the command receiver and
+  an internal completion channel (connect finished, disconnect finished, tab
+  actor exited). It never awaits database I/O itself: anything slower than a
+  map lookup is spawned, and the result comes back as an internal message.
+  `ConnectionEntry { settings, state, driver: Option<Arc<dyn Driver>>,
+  waiting_executes: Vec<Execute>, waiting_children: Vec<LoadChildren> }`.
+- **Connect / test / metadata tasks.** Spawned per request, holding an
+  `Arc<dyn Driver>` (metadata runs on the pool, 2.2). Short metadata queries
+  are never cancelled; a reply that arrives after a disconnect is still sent
+  and the UI drops it by `RequestId` (3.2.4).
+- **Tab actor.** Owns the tab's session, opened lazily on its first execute
+  (2.2) and reopened on the next execute after a `Reset`. Messages:
+  `Execute`, `ReleaseSession { ack }` (cancel, drain, `close()`, keep the
+  tab), `Close` (same, then release the tab's results, emit `TabClosed`, exit).
+  An `Execute` while the tab is running fails with `TabBusy`: the UI disables
+  run while a run is in flight, and the Core never queues work the user cannot
+  see.
+- **Shared exception 1: running slot.** `TabHandle` holds
+  `Arc<Mutex<Option<(RequestId, CancellationToken)>>>`, set by the actor for
+  the duration of an execution. `Cancel` is served by the dispatcher straight
+  from this slot (the actor is busy inside `execute`, so a queued message
+  would arrive too late). A cancel for a request that is not running is a
+  no-op.
+- **Shared exception 2: result store.** `ResultStore =
+  Arc<Mutex<HashMap<ResultId, Arc<RwLock<ResultBuffer>>>>>`, where
+  `ResultBuffer { columns: Vec<ColumnMeta>, rows: Vec<Vec<Value>> }`. The tab
+  actor inserts a buffer **before** emitting `ResultStarted`, so a `FetchRows`
+  that follows the event always finds it. The dispatcher serves `FetchRows`
+  by cloning the requested rows under a read lock (at most one window, 200
+  rows by default). Locks are `std::sync` and never held across an `.await`;
+  a poisoned lock maps to an `Internal` error, never a panic.
+
+**Execution flow** (one `Execute` request, inside the tab actor):
+
+1. **Split, always in Core.** `dbased_sql::split_statements(script, dialect)`
+   with the dialect from the connection's `DatabaseKind`. `Current` picks
+   `dbased_sql::statement_at(&statements, cursor)`: the statement containing
+   the cursor, else the closest one before it, else the first after it (the
+   same function drives the editor's current-statement highlight, so what is
+   highlighted is what runs). `Selection` splits only the selected slice and
+   shifts spans back into script offsets. `All` takes every statement. No
+   statement found ends the request with `RequestFailed(EmptyScript)`.
+   **Only a single `Statement` text ever becomes a `UserSql`**; the raw script
+   never reaches a driver (3.2.4). `statement_at` is added to `dbased-sql`
+   with this slice.
+2. Emit `ExecutionStarted` with the planned spans. Set the running slot.
+3. For each statement, in order, with the one request token:
+   - Create `RowSink::channel(1_024)`; run `session.execute(sql, sink, token)`
+     and the **collector** together with `tokio::join!` (never `select!`, so
+     the execute future is never dropped, 1.2 rule 4).
+   - The collector reads the sink: on `Columns`, insert the buffer and emit
+     `ResultStarted`; on rows, `recv_many` up to 1,024 messages and append them
+     under one write lock; emit `ResultProgress` on the first rows and then
+     at most every 100 ms; on `Outcome`, stop.
+   - Emit `ResultFinished` with the mapped outcome and, when the session
+     health changed, `SessionStateChanged`. If the outcome says the session
+     was closed, call `close()` on it anyway (3.2.4: callers always close),
+     drop it, and emit `Reset`.
+   - Stop the script after `Failed` (9.2) or `Cancelled`; continue after
+     `Completed` and `Truncated` (a cap is not an error). An `Err` from
+     `execute` (session-level failure) stops with `Aborted`. An outcome with
+     `extra_statements_discarded` is a splitter bug: logged, reported as an
+     `Internal` error event, and covered by tests so it cannot ship.
+4. Clear the running slot, emit `ExecutionFinished`.
+
+**Batching and backpressure.** The driver applies the row and memory caps
+itself (2.3, `SessionLimits`, from settings; defaults until settings exist).
+The collector only appends to memory, so it keeps up with any network rate
+and the `RowSink` bound (1,024) only bites if the Core task is starved. The
+UI never receives rows by push: it gets a coalesced row count (at most 10
+`ResultProgress` per second per result) and pulls windows with `FetchRows`
+for the visible range (6.3). Event sends follow one rule: **progress events
+use `try_send` and are dropped when the event channel is full** (the next
+progress or `ResultFinished` carries the truth); every other event uses
+`send().await`. A stalled UI therefore never stalls a database read through
+progress, and request-reply traffic is bounded by what the UI asks for.
+
+**Results lifetime.** A result buffer lives until `ReleaseResult` or until its
+tab closes. The UI decides which result tabs to keep (pinning, 9.2) and
+releases the rest when it replaces them. Caps are per result (2.3); a total
+budget across results is not in this slice (see Open decisions).
+
+**Connections.** `Connect` with `PasswordSource::Saved` reads the keychain on
+`spawn_blocking` (5.1); no saved password, or a locked or unavailable store,
+ends the request with `PasswordRequired` so the UI can prompt and resend with
+`Typed`. `Execute` on a tab whose connection is disconnected **connects
+first** with the saved password: the execute waits in `waiting_executes`, the
+UI sees `ConnectionStateChanged { Connecting }`, and a connect failure ends
+the execute with that error (the state change is visible, so this is not
+hidden magic).
+
+**Metadata while connecting** *(2026-12)*. A `LoadChildren` that arrives
+while its connection is `Connecting` (the explorer sends it right after
+`Connect` when a disconnected connection is expanded; an auto-connect or an
+explicit `Connect` already running counts too) waits in `waiting_children`.
+On success it loads, after the state change and the connect's own terminal
+event. If the attempt fails, panics or meets a shutdown, it ends once with
+`RequestFailed` carrying the attempt's error; deleting the connection ends
+it with `UnknownConnection`. On a `Disconnected` connection with no attempt
+running it still fails at once with `Connection` ("the connection is not
+open"): metadata never starts a connect. The rule lives in the dispatcher,
+so it holds for every driver and the UI needs no retry. `ExportCsv` does not
+wait.
+
+`Disconnect` sends `ReleaseSession` to every tab of the
+connection, waits for all acks (cancel uses the pool, so the pool must
+outlive the sessions), then calls `Driver::close()`, emits `Disconnected` and
+`RequestCompleted`; tabs stay open with `SessionState::NotOpen`.
+`DeleteConnection` disconnects, closes the connection's tabs (`TabClosed`
+each), removes the entry and the keychain secret, then emits
+`ConnectionsChanged`; the UI asks the user before sending it. `TestConnection`
+connects a throwaway driver, runs nothing else, and closes it. The default
+connector serves both Postgres and MySQL connections.
+
+**Shutdown.** The command channel closing (every `UiLink` sender dropped) is
+the shutdown signal; there is no `Shutdown` command to forget. The dispatcher
+then disconnects every connection as above (cancel, drain, `close()` on every
+session, then `Driver::close()` on every pool) and returns. Shutdown is the
+only path out of `Core::run`, so `close()` is never skipped by a normal exit.
+
+`Driver` gains `async fn close(&self)` (closes the pool). The general
+`JobRegistry` of 3.1 is not built in this slice: the running slot is the job
+state of an execution, and metadata requests are not cancellable. It arrives
+with export (3.3), the first job that is neither.
+
+Persistence in this slice: `ConnectionStore` (the `[[connections]]` table of
+the TOML config file, 5.2, atomic replace, path injected) and a
+`SecretStore` trait (`get`, `set`, `delete` keyed by `ConnectionId`) with a
+keyring implementation (5.1) and an in-memory one for tests. Both are
+injected through `CoreDependencies`; nothing is a process-wide default.
+
+**Errors (3.4).** `CoreError` stays the single error enum and grows the
+service variants: `PasswordRequired`, `UnknownConnection`, `UnknownTab`,
+`TabBusy`, `EmptyScript`, `Storage(String)`, `SecretStore(String)`,
+`Internal(String)`. `ErrorKind` in `commands` has one variant per `CoreError`
+variant, and one function in `core`, `fn error_info(&CoreError) -> ErrorInfo`, is
+the only mapping. Messages
+come from `Display`, which never includes secrets or user SQL (`UserSql` does
+not print, 1.2).
+
+**Implementation deviations (execution review, 2026-11).** The code differs
+from the description above in these points, all deliberate and covered by
+tests:
+
+- **The dispatcher claims the running slot**, not the tab actor. It plans
+  the statements and claims the slot when it accepts the `Execute`, so a
+  second `Execute` or a `Cancel` that arrives before the actor starts already
+  sees the tab as busy.
+- **Planning moves to the dispatcher.** Splitting and target selection run
+  before the slot is claimed or any auto-connect starts, so an empty script
+  or a bad range fails at once with `RequestFailed(EmptyScript)` (or
+  `Configuration` for a `Selection` range that is not valid in the script)
+  and never connects.
+- **Cancel before start.** A `Cancel` that lands after the dispatcher
+  accepted the request but before the first statement runs ends it with
+  `ExecutionStarted` then `ExecutionFinished(Cancelled { statement: 0 })`,
+  with no result events, keeping one terminal event per request.
+- **`ResultBuffer` holds rows only.** Columns travel once in
+  `ResultStarted` and are not kept in the store; `FetchRows` returns rows.
+- **`StatementSpan.index` counts within the plan** (0 for the first planned
+  statement), not within the whole script. With `Current` or `Selection`,
+  index 0 is the first statement that runs.
+- **`Disconnected` is emitted before the sessions finish closing.** The
+  dispatcher marks the connection disconnected and emits
+  `ConnectionStateChanged { Disconnected }` immediately; `RequestCompleted`
+  follows once every session and the pool are closed. A `Disconnect` while a
+  connect is still running fails with `Internal`.
+- **MySQL `Selection` loses a `DELIMITER` above the selection.** The
+  selected slice is split alone, so a `DELIMITER` directive earlier in the
+  script does not apply to it; select the directive too, or run the whole
+  script.
+
+**Why.** One owner per piece of state, with messages between owners, needs no
+locks except the two named, and makes ordering explicit (the dispatcher never
+waits on a database, a tab never runs two things at once, which is the
+session model of 2.2 and 9.1). Splitting in the Core turns "never send a
+multi-statement string to `raw_sql`" from a caller convention into a
+property of the only code path that builds `UserSql` from a script. Pull-based
+windows keep bulk rows in Core memory (6.2) and keep event volume
+independent of row rate. Serves Performance, No Magic, Maintainability.
+
+**Trade-off.** Two shared structures under locks instead of pure message
+passing; accepted because routing `Cancel` and `FetchRows` through a busy
+actor would make cancel late and scrolling stall during a long statement.
+Auto-connect on execute is a small state machine in the dispatcher.
+Per-result caps allow several large results to coexist in memory.
+
+### 11.3 App wiring
+
+**Decision.** `app` builds the multi-thread tokio runtime, creates the bridge,
+spawns the Core on the runtime, and hands the UI end to GPUI:
+
+```rust
+fn main() -> ExitCode {
+    let runtime = /* tokio multi-thread runtime; error → ExitCode::FAILURE */;
+    let (ui_link, core_link) = dbased_commands::bridge(256, 1_024);
+    let core = /* Core::new(CoreDependencies { config path (etcetera), keyring SecretStore, settings }) */;
+    let core_task = runtime.spawn(core.run(core_link));
+    dbased_ui::run(ui_link);                       // returns when GPUI quits
+    // UiLink was dropped with the GPUI app: the Core sees the closed channel and shuts down.
+    runtime.block_on(tokio::time::timeout(SHUTDOWN_BUDGET, core_task));
+    ExitCode::SUCCESS
+}
+```
+
+The parking thread in today's `main` goes away: a multi-thread runtime runs
+spawned tasks on its own workers without `block_on`. `SHUTDOWN_BUDGET` is the
+drain timeout plus a margin (12 s by default); after it the process exits and
+the servers see the sockets close.
+
+In `ui`, `run(link)` stores the command sender in a `CoreClient` entity (it
+also allocates `TabId` and `RequestId`) and starts one foreground task that
+awaits `link.events.recv()`, then drains whatever else is ready with
+`try_recv`, and applies the whole batch in one `update` (one notify per batch,
+not per event). The UI sends with `try_send`, never blocking; a full command
+channel shows "the Core is not responding" instead of freezing. `ui` still
+does not depend on `core`; `cargo tree` checks are unchanged.
+
+**Why.** Keeps tokio and sqlx out of `ui` and keeps `app` a dozen lines of
+wiring (1.3). Closing the channel as the shutdown signal works whatever the
+platform does on quit. Serves Technological Independence and UX (the UI never
+blocks).
+
+**Trade-off.** Whether GPUI's `run` returns after quit may differ by
+platform (verify on macOS and Windows when those targets are first built).
+Where it does not return, the process exits without the clean shutdown and
+the servers see the sockets close, as after a crash. The fix, if needed, is a
+quit hook in `ui` that drops the `UiLink` and waits, within the same budget,
+for a "Core stopped" signal that `app` passes in.
+
+### 11.4 Fake Core for UI development and tests
+
+**Decision.** A channel-level fake, not a trait. `commands` gets a `fake`
+cargo feature with `FakeCore`, a **pure, synchronous state machine**:
+`fn handle(&mut self, command: Command) -> Vec<Event>`, plus a
+runtime-agnostic `async fn serve(self, link: CoreLink)` loop. It holds two
+fake connections with a small fixed catalog and answers every command with
+the same event sequences and ordering guarantees as the real Core (11.1).
+Scripts drive behavior by plain text, so UI tests read naturally:
+
+- `select <n>` → one result with fixed columns and `n` rows computed on
+  demand from the row index (deterministic values covering every `Value`
+  variant, nothing stored), served by `FetchRows` like the real buffer; `n`
+  up to the 5,000,000 rows of Part 10.
+- `fail` → a `Failed` result with a `DatabaseError` carrying a position.
+- `sleep` → the statement stays running until `Cancel`, then `Cancelled`.
+- `begin` / `start transaction` → the session state becomes `InTransaction`
+  until `commit`, `rollback` (not `rollback to`) or a disconnect.
+- several statements → split with `dbased-sql` (an optional dependency
+  enabled by `fake`), one result each, stopping at `fail`.
+
+`LoadChildren` on a disconnected connection fails with `Connection`, as in
+the real Core. The fake connects within the `Connect` command, so a load
+sent right after it finds the connection open and never has to wait (11.2).
+
+No timers: time never passes inside the fake, so `#[gpui::test]` runs stay
+deterministic (7.1). UI tests construct the bridge, run `serve` on the test
+executor, and drive the real UI. For manual UI work, `app` has a `fake-core`
+cargo feature (off by default, never in release builds) that serves
+`FakeCore` instead of starting the real Core.
+
+**Why.** A fake at the channel exercises exactly the seam the UI uses, so the
+UI cannot depend on anything the real Core does not provide. A pure state
+machine needs no runtime and is trivially deterministic. Putting it in
+`commands` lets `core` run the same scripted command sequences against both
+and compare event shapes (a contract test), which keeps the fake honest.
+
+**Trade-off.** The contract crate carries a test double behind a feature, and
+the fake must be kept in step with Core behavior; the contract test is what
+catches drift.
+
+### 11.5 Implementation plan
+
+Each step is one pull request, reviewable alone, with its acceptance tests.
+Steps 2 and 3 can run in parallel with the UI shell once step 1 is merged.
+
+1. **Contract.** Ids, DTOs, `Command`, `Event`, `ErrorKind` / `ErrorInfo`,
+   `bridge()`; drop serde, add `secrecy` and `async-channel` to `commands`.
+   *Tests:* `Debug` of a `Command` with a typed password does not contain it;
+   bridge round trip; closing every sender ends the receiver. `cargo tree`
+   rules hold.
+2. **Fake Core** (`fake` feature). *Tests:* table-driven scripts →
+   expected event sequences (ordering guarantee, one terminal event per
+   request, `RowsWindow` bounds at start, middle and end, `sleep` + `Cancel`,
+   `fail` with position, `TabBusy`).
+3. **Service skeleton: connections and metadata.** `Core::run`, dispatcher,
+   `ConnectionStore` (TOML, atomic write) and `SecretStore` (in-memory
+   implementation), Save / Delete / Test / Connect / Disconnect, `LoadChildren`,
+   `Driver::close()`, `CoreError` service variants and the single error
+   mapping, shutdown on channel close. *Tests:* unit tests with a hand-written
+   fake `Driver` (Part 7): CRUD round trip through a temp-dir config file,
+   `PasswordRequired` path, metadata replies, every `CoreError` variant maps
+   to its `ErrorKind`; integration (Postgres): connect, list schemas and
+   tables, disconnect closes the pool.
+4. **Execution.** Tab actors, `statement_at` in `dbased-sql`, splitting,
+   result store, collector batching, `FetchRows`, `ReleaseResult`, `Cancel`,
+   `CloseTab`, auto-connect on execute, session state events. *Tests:* fake
+   `Session` (scripted outcomes, counts `close()` calls): two statements give
+   two results in order; `Current` runs only the statement under the cursor;
+   stop after `Failed`, continue after `Truncated`; cancel stops the script;
+   closing a tab mid-run drains and calls `close()`; dropping the command
+   sender with running tabs calls `close()` on every session; progress events
+   are dropped, not awaited, when the event channel is full. Integration
+   (Postgres): `SELECT 1; DROP TABLE t` with `Current` on the first statement
+   leaves `t` in place; cancel of `pg_sleep` in a script; error position
+   maps into the script.
+5. **Keyring and app wiring.** Keyring `SecretStore` (5.1), config path via
+   `etcetera`, `main` as in 11.3, `ui::run(link)` with the event pump and
+   `CoreClient`, the `fake-core` feature. *Tests:* contract test (same
+   scripts against `FakeCore` and the real Core with fake drivers, same event
+   shapes); manual: the app starts, connects to the dev compose Postgres, runs
+   a script, quits cleanly (sessions gone from `pg_stat_activity`).
+
+Then, outside this plan: metadata cache and DDL invalidation (4.2), session
+idle timeout (2.2), the MySQL driver (done, 2026-12), history, and
+*(revised 2026-12)* the SQLite driver (Part 12).
+
+---
+
+## Part 12 — SQLite driver *(new 2026-12)*
+
+**Product decision (2026-12).** SQLite is an MVP target database alongside
+PostgreSQL and MySQL. It is built after csv-export and mysql-driver were
+merged into the app, which is done (2026-12). It is unrelated to the internal
+history store (5.2), which keeps its own module and options.
+
+Everything not named here carries over unchanged: the `Driver`, `Session`
+and `Canceller` traits (2.1), sessions per tab outside the pool (2.2), one
+statement per `raw_sql` call after splitting in the Core (1.2, 9.2, 11.2),
+the caps and the Core buffer (2.3), the `Value` enum (2.5), the cancel policy
+of 3.2 items 2 to 5, the error shape (3.4), the export pipeline (3.3) and the
+event contract (11.1). All sqlx facts below were checked in the pinned
+sources (sqlx-sqlite 0.9.0, libsqlite3-sys 0.37.0 with SQLite 3.51.3).
+
+### 12.1 Build: bundled SQLite
+
+**Decision.** Keep the bundled SQLite that sqlx already builds, and narrow
+the workspace sqlx feature from `sqlite` to `sqlite-bundled`.
+
+Facts: sqlx 0.9.0's `sqlite` feature is `sqlite-bundled` +
+`sqlite-deserialize` + `sqlite-load-extension` + `sqlite-unlock-notify`. The
+workspace manifest already enables `sqlite`, so `libsqlite3-sys` (with
+`bundled`, compiled with `cc`) is already in `Cargo.lock`: no new crate. The
+bundled build sets `SQLITE_DEFAULT_FOREIGN_KEYS=1` and enables FTS3/FTS5,
+JSON, RTREE, column metadata and the extension-loading C API. sqlx turns
+that API on only while it loads extensions listed in the connect options;
+DBased lists none, so `load_extension()` from user SQL stays disabled.
+Deserialize and unlock-notify (shared cache) are unused. `sqlite-unbundled`
+links the system library instead and needs bindgen (clang) and
+`libsqlite3-dev` at build time.
+
+**Why.** One SQLite version on every OS, so metadata can rely on
+`pragma_table_list` (3.37) and users get `RETURNING`, `STRICT` and JSONB
+everywhere. No new build prerequisite (a C compiler is already required).
+Declaring only the features used follows the dependency rule.
+
+**Trade-off.** A clean build compiles `sqlite3.c` once, and the binary
+carries the library. SQLite security fixes arrive only through a
+`libsqlite3-sys` upgrade, which is done deliberately like the sqlx pin and
+watched through `cargo deny` advisories.
+
+### 12.2 Connection model and contract changes
+
+**Decision.** A SQLite connection is a file path plus a read-only flag. It
+has no host, port, user, database name, TLS mode or password.
+
+`commands` changes (replacing the flat `ConnectionSettings` of 11.1):
+
+```rust
+pub enum DatabaseKind { Postgres, MySql, Sqlite }     // dialect and labels
+pub enum ServerKind { Postgres, MySql }
+
+pub struct ConnectionSettings { pub name: String, pub endpoint: Endpoint }
+pub enum Endpoint { Server(ServerEndpoint), File(FileEndpoint) }
+pub struct ServerEndpoint {
+    pub kind: ServerKind, pub host: String, pub port: u16,
+    pub user: String, pub database: String, pub tls: TlsMode,
+}
+pub struct FileEndpoint { pub path: PathBuf, pub read_only: bool }
+
+impl ConnectionSettings {
+    pub fn kind(&self) -> DatabaseKind;        // derived, never stored twice
+    pub fn needs_password(&self) -> bool;      // false for File
+}
+
+// ResultOutcome gains one field (12.5):
+pub transaction_rolled_back: bool,
+```
+
+The endpoint enum makes "a SQLite connection with a TLS mode" or "a
+Postgres connection without a host" unrepresentable; the only `match` on it
+is in the connector. `Command` and `Event` are unchanged, except
+`CreateDatabaseFile` (OPEN-11).
+
+Rules:
+
+- **Path.** Absolute, valid UTF-8 (the TOML file stores it as a string),
+  not empty, not `:memory:`, and not starting with `file:` (sqlx always
+  opens with `SQLITE_OPEN_URI`, so such a string would be read as a URI).
+  The Core validates on Save, Test and Connect (`Configuration`); the
+  dialog runs the same checks for inline errors. In-memory databases are
+  out of the MVP (OPEN-10).
+- **Create if missing: never on Test or Connect.** A typo must not create
+  an empty database that then looks valid. A missing file fails with a
+  `Connection` error naming the path. Creating a file is only an explicit
+  action (OPEN-11).
+- **Read-only** opens the pool and every session with
+  `SQLITE_OPEN_READONLY`; writes fail with SQLite's own error. The explorer
+  shows a read-only badge, and editing (2.6) is disabled for such a
+  connection when it lands.
+- **No password.** For a file endpoint, Connect, Test and the auto-connect
+  of 11.2 never read the keychain and never return `PasswordRequired`;
+  `PasswordSource` is ignored; `SaveConnection` with `PasswordUpdate::Save`
+  fails with `Configuration` (it can only be a UI bug); `password_saved` is
+  always false. `DriverConnector::connect` takes `Option<SecretString>`.
+- **Connect validates the file.** SQLite opens lazily, so a file that is not
+  a database (`SQLITE_NOTADB`) or cannot be read fails only at the first
+  read. `connect` opens one direct connection and runs
+  `SELECT count(*) FROM sqlite_schema` before building the lazy pool, like
+  the eager first connection of the Postgres driver (3.2.4).
+- **Config file.** A `[[connections]]` record gains `kind = "sqlite"`,
+  `path` and `read_only`; the server fields become optional in the record
+  and required by kind when loading. Existing files load unchanged.
+
+Connection dialog (`ui`): the driver selector gains SQLite. For SQLite it
+shows a path field with **Browse…** (`App::prompt_for_paths`), a
+**Read-only** checkbox and **Create new file…** (OPEN-11)
+(`App::prompt_for_new_path`), and hides host, port, user, database, TLS
+and password. On Linux the file prompt goes through the XDG desktop portal
+and may fail where none runs; the typed path field is the fallback. The
+password prompt never opens for a SQLite connection, and the explorer shows
+the file name as the connection detail.
+
+**Why.** A file is the whole identity of a SQLite database, so asking for
+anything else would be noise (Simplicity, UX). Never creating files
+implicitly is No Magic.
+
+**Trade-off.** Every user of `ConnectionSettings` changes once (store,
+dispatcher, connector, FakeCore, dialog, tests), a mechanical, compiler-led
+change done in one step.
+
+### 12.3 Sessions, pool and connect options
+
+**Decision.** The model of 2.2 holds: each saved SQLite connection has a
+small lazy `SqlitePool` (max 2) for metadata and other stateless work, and
+each editor tab gets a dedicated `SqliteConnection` outside the pool. SQLite
+session state is per connection exactly as on a server (temp tables,
+`PRAGMA` values, `ATTACH`, an open transaction), so the reasons of 2.2
+apply. `SessionId` is a process-local counter, since there is no backend id.
+
+Connect options, built with the typed `SqliteConnectOptions` builder:
+`filename`, `read_only`, `create_if_missing(false)`, `busy_timeout(5 s)`,
+`statement_cache_capacity(0)` on sessions (the header prepare of 12.8 would
+otherwise cache every user statement), foreign keys on (sqlx's default,
+OPEN-12). Left at sqlx's defaults on purpose: no `journal_mode` (sqlx sets
+none), no `optimize_on_close`, no extensions, private cache, no `immutable`.
+**DBased never changes the user's file on its own:** no journal-mode
+switch, `VACUUM`, `PRAGMA optimize` or checkpoint unless the user runs it.
+
+Consequences, stated rather than hidden: `ATTACH` and temp objects created
+in a tab live on that tab's connection and do not appear in the explorer
+(the pool's connection does not see them); export runs on its own
+connection (3.3) and sees only committed data.
+
+**Why.** The same session semantics as the server databases, so the UI and
+the service layer need no SQLite case. Serves UX and No Magic.
+
+**Trade-off.** Several connections to one file inside DBased compete for
+SQLite's single writer lock (12.6).
+
+### 12.4 Cancellation: in-process interrupt
+
+**Facts (sqlx-sqlite 0.9.0).**
+
+- sqlx exposes no wrapper for `sqlite3_interrupt`. The only route to it is
+  `SqliteConnection::lock_handle()` → `LockedSqliteHandle::as_raw_handle()`
+  (a `NonNull<sqlite3>`) plus a direct `libsqlite3_sys` call, which needs
+  `unsafe`. The workspace forbids `unsafe_code`, so this route is **not
+  used**. It would not work anyway: `lock_handle` waits until the worker
+  thread is idle, so it cannot be taken while a statement runs.
+- A safe route exists: `LockedSqliteHandle::set_progress_handler(num_ops,
+  callback)`, a safe method (sqlx owns the FFI). SQLite calls the callback
+  every `num_ops` virtual machine instructions, also during prepare; when it
+  returns `false`, the statement ends with `SQLITE_INTERRUPT`. The handler
+  stays installed for the life of the connection.
+
+**Decision.** When a session (or an export session) opens, the driver
+takes `lock_handle()` once, while the connection is idle, and installs a
+progress handler every 1,000 instructions that returns
+`!interrupt.load(Ordering::Relaxed)` on an `Arc<AtomicBool>` owned by the
+session. The session's `Canceller` sets that flag (no side connection: the
+database is in-process); `CancelHandle` and its "connection still held" rule
+are reused as they are. The session clears the flag before each statement,
+probe and health check, then checks the request token, in that order, so a
+cancel is never lost and never hits the next statement. Everything after
+the interrupt follows 3.2: keep reading until the terminal result, record
+`Cancelled` as a Core fact, health check with `SELECT 1`, keep the session.
+
+**Limits, measured by the tests in 12.12:**
+
+- Latency is the next callback (microseconds) for normal VM work.
+- A statement waiting for a lock is not interruptible: SQLite's default busy
+  handler only sleeps and checks neither the progress handler nor the
+  interrupt flag (verified in the 3.51.3 source). The wait ends at the busy
+  timeout, so **the busy timeout (5 s) must stay below the drain timeout
+  (10 s)**; then a drain always finishes.
+- A few internal loops check only the `sqlite3_interrupt` flag, not the
+  progress handler: the whole-table `count(*)` fast path and WAL checkpoint.
+  `SELECT count(*) FROM huge_table` runs to its end before the cancel is
+  seen.
+- An interrupted write inside an explicit transaction makes SQLite roll back
+  the whole transaction; an interrupted read-only statement leaves it
+  intact (`sqlite3VdbeHalt`). 12.5 handles the consequence.
+- A cancel that arrives late in a short write may find no further callback:
+  the result is `Cancelled` with no error and **the write may have taken
+  effect** (3.2 item 5).
+
+**Why.** Real cancellation without `unsafe` and without dropping futures.
+Serves Performance, UX and the code rules.
+
+**Trade-off.** One atomic load per 1,000 instructions, and the latency gaps
+above. If sqlx later exposes a safe interrupt, the driver switches to it;
+`unsafe` in DBased's crates stays forbidden.
+
+### 12.5 Transaction state and implicit rollback
+
+**Facts.** sqlx's `Connection::is_in_transaction` counts only its own
+`Transaction` API (never used on sessions, 3.2), not a user's `BEGIN`.
+`sqlite3_get_autocommit` is reachable only through `unsafe`.
+
+**Decision.** The session tracks Idle / InTransaction / Unknown like the
+Postgres driver (3.2.4), with a SQLite probe built from DBased's own static
+SQL: run `BEGIN`. Success means the session was idle, and the driver runs
+`ROLLBACK` at once (a deferred `BEGIN` takes no lock, and the pair changes
+neither `changes()`, `last_insert_rowid()` nor `total_changes()`). An
+`SQLITE_ERROR` ("cannot start a transaction within a transaction") means
+inside. An I/O failure closes the session.
+
+The probe runs after a statement whose leading keyword can change the state
+(anything but `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `WITH`,
+`VALUES`, `CREATE`, `DROP`, `ALTER`, `PRAGMA`, `EXPLAIN`, `ANALYZE`,
+`REINDEX`, `ATTACH`, `DETACH`, `VACUUM`), and after **every** statement that
+did not complete, because SQLite errors can roll back a transaction by
+themselves (an interrupted write, `SQLITE_FULL`, I/O errors, `ON CONFLICT
+ROLLBACK`). It costs two in-process calls.
+
+Uses:
+
+1. The 3.2.4 policy applies unchanged: a Core-initiated stop (row or memory
+   cap, consumer gone) inside a transaction, or on a statement that is not
+   clearly read-only, drains and discards instead of interrupting; an
+   explicit user cancel interrupts.
+2. **Implicit rollback is reported.** When the state was InTransaction
+   before a statement and Idle after it, and the statement was not
+   `COMMIT`, `END`, `ROLLBACK` or `RELEASE`, the outcome carries
+   `transaction_rolled_back: true` (driver `StatementOutcome` and contract
+   `ResultOutcome`), and the result tab says that SQLite rolled back the
+   open transaction. The Postgres driver always reports false (it aborts
+   instead, 25P02); MySQL may set it later for deadlock rollbacks.
+
+SQLite has no aborted-transaction state, so `TransactionAborted` never
+appears for it.
+
+**Limit (found by the driver, 2026-12).** A `COMMIT` that fails and makes
+SQLite roll the transaction back (a full disk, an I/O error) is not flagged
+as an implicit rollback, because ending keywords are excluded from the rule.
+The statement still reports its own error.
+
+**Why.** A user cancel that silently discards a whole transaction is the
+worst kind of magic; SQLite does it by design, so DBased must say so.
+Serves No Magic and data safety.
+
+**Trade-off.** A probe after non-plain or unsuccessful statements, and one
+contract field.
+
+### 12.6 Locking: busy timeout and WAL
+
+**Decision.**
+
+- Busy timeout 5 s (sqlx's default) on the pool and every session.
+  `SQLITE_BUSY` ends the statement as a normal failure with SQLite's message
+  and a hint naming the usual causes (another DBased tab, the explorer, or
+  another program holds the lock). Nothing is retried silently.
+- Inside DBased each tab is its own connection, so a tab holding an open
+  write transaction makes other tabs' writes wait and then fail with
+  `SQLITE_BUSY`; in rollback-journal mode a committing or cache-spilling
+  writer briefly blocks readers too, including explorer metadata. That is
+  SQLite's concurrency model, shown and not worked around.
+- **The journal mode is never changed.** WAL persists in the file and
+  affects every other program that opens it. A file already in WAL gets
+  concurrent readers and a writer for free. WAL needs write access to the
+  `-wal` / `-shm` files even for a read-only connection; where that is
+  impossible (read-only media) the open fails with SQLite's error
+  (`immutable` mode is Later).
+
+**Why.** A client must not change how other programs see a file (No Magic),
+and a lock wait must be bounded and explained (UX).
+
+**Trade-off.** Users who want concurrency switch to WAL themselves
+(`PRAGMA journal_mode = WAL` in a tab).
+
+### 12.7 Values, column metadata and errors
+
+**Decision.** The storage class of each cell picks the `Value` variant:
+`NULL` → `Null`, `INTEGER` → `Int` (always fits `i64`), `REAL` → `Float`,
+`TEXT` → `Text`, `BLOB` → `Bytes`. The declared type never changes the
+variant: a `1` in a `BOOLEAN` column stays `Int`, text in a `DATETIME`
+column stays `Text`, because SQLite stores no booleans or dates and DBased
+shows what is stored. Mixed storage classes in one column are normal and
+each cell keeps its own. `TEXT` that is not valid UTF-8 becomes `Bytes`
+(hex), never an error or a lossy replacement. Floats use Rust's shortest
+round-trip form (`0.1 + 0.2` shows `0.30000000000000004`, where the sqlite3
+shell rounds to 15 digits).
+
+Raw access: `try_get_raw` and `ValueRef::type_info()`, which for a non-NULL
+value is that value's storage class, then `try_get_unchecked` as `i64`,
+`f64`, `String` or `Vec<u8>` (`Vec<u8>` also after a failed UTF-8 decode).
+The value-matrix test proves the fallback path.
+
+Column metadata: sqlx derives column types from the declared type only
+coarsely (`INTEGER`, `TEXT`, `REAL`, `BLOB`, `BOOLEAN`, `DATE`, `TIME`,
+`DATETIME`) and reports `NULL` for expressions and for declared types it
+does not recognize (`DECIMAL(10,2)`). The driver maps `NULL` to an empty
+type name; the exact declared type is shown in the explorer (12.10).
+`nullable` is `None`.
+
+`rows_affected`: sqlx reports `sqlite3_changes()`, which is the count of
+the connection's **last** `INSERT` / `UPDATE` / `DELETE`, not of this
+statement (stale after DDL). The driver reports it only for statements
+without result columns whose leading keyword is `INSERT`, `UPDATE`,
+`DELETE` or `REPLACE`; otherwise `None`.
+
+Errors: SQLite has no SQLSTATE. `DatabaseError.sqlstate` carries the
+extended result code as decimal text (`2067` is a unique-constraint
+violation), `position` is `None` (sqlx exposes no error offset), and the
+driver fills `hint` for busy (5 and its extended codes) and read-only (8)
+errors. Interrupt (9) is the cancel outcome. `WorkerCrashed`, I/O errors,
+`SQLITE_CORRUPT` (11) and `SQLITE_NOTADB` (26) lead to the health check and,
+when it fails, to a session reset.
+
+**Why.** Faithful values over pretty ones (2.5, No Magic).
+
+**Trade-off.** Dates and booleans look like the text and integers they are.
+Grid formatting by declared type is a possible later refinement in `ui`,
+never in the stored value.
+
+### 12.8 Execution differences
+
+**Decision.** Headers always come first: the session prepares the
+statement (`Executor::prepare`, which runs nothing) and sends `Columns`
+before executing it, inside or outside a transaction, since preparing
+touches no transaction state in SQLite. A prepare failure is the
+statement's error and the statement is not run. Execution then uses
+`raw_sql` with `fetch_many` as on the other drivers. `raw_sql` on SQLite
+also runs every statement in a string, so splitting in the Core (11.2)
+remains the guard; the dialect is `Dialect::Sqlite`.
+
+Found while building the driver (2026-12):
+
+- Preparing is not entirely free of effects: SQLite applies some `PRAGMA`
+  statements while preparing them, so such a pragma takes effect even if the
+  run is stopped right after.
+- A statement containing a NUL byte is refused before it reaches SQLite, which
+  would stop parsing there without consuming it, and sqlx would retry forever.
+
+**Why.** Prepare is local and cheap here, so the Postgres compromise
+(headers early only outside a transaction, 3.2.4) is not needed.
+
+**Trade-off.** Each statement is parsed twice, a cost of microseconds.
+
+### 12.9 Scanner dialect
+
+**Decision.** `dbased-sql` has `Dialect::Sqlite`, following SQLite's own
+`tokenize.c`:
+
+- `--` starts a comment with no whitespace rule; `/* */` does not nest and
+  `/*! */` is an ordinary comment; no `#` comments; an unterminated block
+  comment runs to the end.
+- `'...'` strings with `''` escapes, no backslash escapes and no `E''` form.
+  `X'..'` blob literals are one string token that ends at the first quote.
+- Quoted identifiers: `"..."`, `` `...` `` and `[...]` (no escape, ends at
+  the first `]`), so `[a;b]` never splits.
+- Numbers include `1.`, and trailing word characters stay in the number
+  token. A byte order mark is whitespace. SQLite has its own operator table,
+  so `<@x` is `<` followed by a parameter. `]`, `{`, `}`, `#` and `^` are
+  unknown tokens.
+- `$` never starts a dollar quote. Parameters are `?` (anonymous), `?NNN`
+  (numbered) and `:name`, `@name`, `$name` (named); they are tokenized now so
+  they never break other tokens, and binding them stays in 9.3. A name may
+  start with a digit, contain `::` and end in a `(...)` suffix without
+  whitespace (Tcl variables). `:a`, `@a` and `$a` are **distinct**
+  parameters: the reported name drops the prefix, so binding must key on the
+  full marker text.
+- The only compound body is `[EXPLAIN [QUERY PLAN]] CREATE [TEMP | TEMPORARY]
+  TRIGGER`, and its end follows the state machine of `sqlite3_complete`: only
+  `; END ;` ends it (comments and whitespace aside). `BEGIN` and `CASE ...
+  END` are not counted, so columns named `begin` or `end` do not confuse the
+  split. There is no `BEGIN ATOMIC`, `END IF` or `DELIMITER`. A bare `BEGIN;`
+  or `END;` is a transaction statement.
+
+**Why.** Matching the engine's own rules means the splitter cuts a script
+where SQLite would, including on half-typed input. Serves No Magic.
+
+**Trade-off.** An unfinished trigger swallows the rest of the script until a
+`; END ;` appears, exactly as in the `sqlite3` shell.
+
+Tests: table-driven cases for each rule and the lossless round trip. The
+differential oracle against `sqlparser`'s `SQLiteDialect` (2.7) is not built
+yet. 4.2 will use the same `sqlparser` dialect when it lands.
+
+### 12.10 Metadata
+
+**Decision.** Metadata runs on the pool with static SQL and bound values
+(no identifier quoting needed):
+
+| Trait method | SQL |
+|---|---|
+| `list_schemas` | `pragma_database_list` without `temp` (in practice `main`) |
+| `list_tables` | tables of `main.sqlite_schema`, virtual ones included, without `sqlite_%` and shadow tables (14.3) |
+| `list_views` | views of `main.sqlite_schema` |
+| `list_columns` | `pragma_table_xinfo(?table, ?schema)` without hidden virtual-table columns, by `cid`, with the exact declared type |
+| `list_routines` | empty: SQLite has no stored functions or procedures |
+
+The explorer keeps the uniform connection → schema → table shape, with the
+single `main` node expanded automatically. Indexes and triggers are not in
+the MVP explorer. Identifiers are quoted with `"`, doubled when embedded, as on
+Postgres. For table browse and editing (2.4, 2.6,
+not built yet for any driver), rowid tables raise OPEN-13.
+
+### 12.11 CSV export
+
+No SQLite-specific code. `open_export_session` opens a dedicated uncapped
+connection with its own interrupt flag (12.4), the encoder of 3.3 writes
+the values of 12.7, and cancel works as for a session. The export sees only
+committed data, and a writer holding the lock can make it wait up to the
+busy timeout, then fail with the 12.6 message.
+
+### 12.12 Fake Core and tests
+
+- **FakeCore** gains a third fake connection, "Local SQLite", with a file
+  endpoint it never opens, a catalog with one `main` schema, and the SQLite
+  dialect for splitting. Its scripts are unchanged.
+- **Driver tests need no Docker.** They run in the default suite
+  (`cargo test`, `cargo nextest run`), not behind `integration`, each on its
+  own file in a `tempfile` directory (already a dev-dependency). Lock tests
+  use two connections on one file with a short busy timeout. Cancel tests
+  use an endless CPU-bound query, for example
+  `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c)
+  SELECT max(x) FROM c`.
+- **Contract test over a real driver.** The FakeCore-versus-real-Core
+  scenarios (11.4) also run against the real Core with the SQLite driver,
+  giving the first end-to-end Core test in the default suite.
+
+### 12.13 Implementation plan
+
+Precondition, met (2026-12): csv-export and mysql-driver are merged into
+the app and MySQL is wired. One pull request per step, each with its
+acceptance tests:
+
+1. **Scanner dialect** (`dbased-sql`). *Done (2026-12).* *Tests:*
+   table-driven splits for every rule of 12.9 (`[a;b]`, backticks, `--x`
+   as a comment, non-nesting comments, no backslash escapes, `$a$` not a quote, `?NNN` / `@a` / `$a`
+   as parameters, trigger bodies with `CASE ... END` and columns named
+   `begin` / `end`, `CREATE TEMP TRIGGER IF NOT EXISTS`, bare `BEGIN;` and
+   `END TRANSACTION;`); `statement_at` on a trigger body.
+2. **Contract, store and connector.** *Done (2026-12).* `Endpoint`, `DatabaseKind::Sqlite`,
+   `ResultOutcome.transaction_rolled_back` (always false for now),
+   `DriverConnector` with `Option<SecretString>`, the no-password paths in
+   the dispatcher, path validation, the TOML record, FakeCore's SQLite
+   connection; `ui` compiles with SQLite not yet selectable. *Tests:* TOML
+   round trip for both endpoints and an old-format file loading unchanged;
+   Connect and Test of a file endpoint with `PasswordSource::Saved` never
+   call the `SecretStore` (counting fake); `PasswordUpdate::Save` on a file
+   endpoint fails with `Configuration`; each invalid path fails with
+   `Configuration`; FakeCore splits with the SQLite dialect.
+3. **Driver: connect, metadata, execute, values, errors**, and the
+   `sqlite-bundled` feature. *Done (2026-12).* *Tests (no Docker):* missing file fails and
+   creates nothing; a text file fails with not-a-database at connect;
+   read-only rejects an `INSERT`; metadata lists tables, views, virtual
+   tables and exact declared types, and hides `sqlite_%`; value matrix
+   (one column holding each storage class, invalid UTF-8, `i64` limits,
+   float round trip); headers for an empty result; `rows_affected` after
+   DDL is `None`; a two-statement string is rejected by the split guard;
+   `cargo tree -e features` shows no `sqlite-load-extension`.
+4. **Cancel, caps, transaction state, locking.** *Done (2026-12).* *Tests:* cancel of the
+   endless query returns `Cancelled` within 100 ms and the session passes
+   its health check; cancel before start; a row cap outside a transaction
+   interrupts, inside one drains and keeps the transaction; a user cancel of
+   a long `INSERT ... SELECT` inside `BEGIN` reports
+   `transaction_rolled_back`; probe results after `BEGIN`, `SAVEPOINT`,
+   `RELEASE`, `COMMIT`, `END` and a failed statement; `last_insert_rowid()`
+   and `changes()` are unchanged by the probe; `SQLITE_BUSY` with the hint
+   after the busy timeout when another connection holds `BEGIN IMMEDIATE`.
+5. **Wiring and export.** *Done (2026-12).* `DefaultConnector`, `open_export_session`, the
+   contract test over the real SQLite Core. *Tests:* contract scenarios
+   pass; export of 200,000 rows and a cancelled export (partial file
+   removed); closing a tab mid-statement interrupts and closes.
+6. **UI.** *Done (2026-12); the manual run on a real file is pending.* Dialog fields, file prompts, read-only badge, file name in the
+   explorer, the rolled-back notice in the result tab, `main` expanded
+   automatically. *Tests:* `#[gpui::test]` for switching the driver to
+   SQLite (server fields hidden, path validation inline), saving sends a
+   file endpoint, connecting never opens the password prompt; manual run on
+   a real file.
+
+---
+
+## Part 13 — Simple row editing (MVP) *(new 2026-12)*
+
+The MVP item "Simple row editing", built on 2.4 (table browse) and 2.6
+(three-tier row identity). 2.6 stays the policy; this part is the
+mechanism: how a table is opened for browsing, how each driver identifies
+a row, which values can be edited, how changes are staged, previewed and
+applied, and what crosses the `commands` contract.
+
+**In scope.** Opening a table or view from the explorer in a browse tab;
+continuous scroll over it; editing cells, inserting rows and deleting rows
+of **one table**; a preview of the generated SQL; applying all staged
+changes in one transaction with affected-row checks.
+
+**Out of scope (Later).** Editing ad-hoc results (2.6); sorting and filtering
+a browse (2.4 point 2 already fixes the tiebreaker for when they land);
+editing views, virtual tables and binary values; a persisted virtual key
+(2.6); multi-row paste; a record (form) view; undo beyond reverting staged
+changes; cancelling a running apply; restoring browse tabs on restart.
+
+Everything not named here carries over: pool for stateless work (2.2), the
+caps of 2.3, the `Value` model (2.5), the error shape (3.4), one terminal
+event per request (11.1), the dispatcher that never awaits database I/O
+(11.2), and the SQLite rules of Part 12.
+
+### 13.1 Browse mode: entry and loading
+
+**Decision.**
+
+- **Entry.** Double-click or `Enter` on a table or view in the explorer, or
+  the palette command "Open Table…" on the selected node, opens a **browse
+  tab** in the center dock, titled `schema.table`. A browse tab is not an
+  editor tab: it has no session (2.2) and runs nothing typed by the user.
+  Opening a table that already has a browse tab on that connection focuses
+  it. Browse tabs are not persisted in the workspace in the MVP.
+- **MySQL `ENUM` and `SET` keys** sort by their number but compare with a
+  string as text, so the keyset condition compares `column + 0` with the
+  number of the last value. That condition cannot seek in the index.
+  *(2026-12.)*
+- **Shape first.** The Core describes the table (columns in table order,
+  declared types, nullability, defaults, generated and identity columns, the
+  row identity of 13.2) on the pool, then loads the first portion.
+- **MySQL pool connections set `autocommit = 1`**, so a server configured
+  without it cannot serve a browse or the explorer from an old snapshot. Tab
+  sessions keep the server's setting. *(2026-12.)*
+- **Loading.** Keyset pagination on the row identity, as 2.4 decides:
+  `ORDER BY` the key columns, `WHERE (k1, k2, …) > (…)` from the last loaded
+  row, `LIMIT portion + 1` (the extra row only tells whether more exist).
+  Portion size is the shared 200-row setting. Tables and views with no row
+  identity page with `LIMIT` / `OFFSET` (Postgres tables order by `ctid`,
+  2.4 point 3); rows may repeat or be skipped there if the table changes
+  between portions, which the UI does not hide.
+- **Buffer.** Loaded rows live in the Core's result store (11.2) under a
+  `ResultId`, so the grid pages them with `FetchRows` exactly like a query
+  result (6.3). Loading more is an explicit `BrowseMore` command the grid
+  sends when the visible range nears the end of the loaded rows; nothing
+  loads on its own. The 2.3 caps apply to the accumulated rows; reaching
+  one ends the browse with "cap reached" (refine or export instead).
+- **MySQL `FLOAT` is the exception:** the browse reads it widened to
+  `DOUBLE` (`CAST(c + 0e0 AS CHAR)`) and matches it as such, because the
+  server renders a `FLOAT` with about six digits, which hit the wrong row on
+  a key and missed conflicts. A browse therefore shows `0.10000000149011612`
+  where `SELECT *` shows `0.1`. *(2026-12.)*
+- **Values: one rendering for ad-hoc and browse.** Browse statements carry
+  bound values, so on Postgres and MySQL they run on the extended / binary
+  protocol, whose decoding differs from the text protocol of ad-hoc SQL
+  (2.5). To keep one value pipeline, the browse `SELECT` casts every
+  non-binary column to its text rendering (`CAST(c AS text)` on Postgres,
+  `CAST(c AS CHAR)` on MySQL; binary columns stay raw), and the driver
+  decodes it with the same text decoder as ad-hoc results, keyed by the
+  column's catalog type instead of the result's type (domains resolved to
+  their base type). SQLite needs no cast: storage classes decode as in
+  12.7. The rule this must satisfy, tested on the 2.5 type matrix: **a cell
+  shows the same `Value` in a browse as in `SELECT * FROM t`.** The cast
+  form is pinned by that test, not by this text. *(Settled 2026-12.)*
+  Postgres reads `text`, `varchar`, `bpchar`, `name` and `bytea` raw
+  (a cast would change nothing, and `bpchar` padding must survive) and
+  casts the rest with `CAST(c AS text)`; `CAST(bool AS text)` renders
+  `true` / `false`, so the browse decoder reads that form (the extended
+  protocol's own `t` / `f` never reaches it). The keyset and `ORDER BY`
+  name key columns as `"table"."column"`: an unqualified name would
+  match a cast select item of the same name and sort `n` as text.
+- **One request at a time per browse.** `BrowseMore`, `PreviewChanges` and
+  `ApplyChanges` on a browse with a request in flight fail with
+  `BrowseBusy`; the UI disables those actions meanwhile. This keeps a
+  reload after apply from racing an append.
+- **Connection state.** A browse needs its connection open; there is no
+  auto-connect (the explorer that opened it was connected). After a
+  disconnect, loaded rows stay readable and staged changes stay in the UI;
+  `BrowseMore` and `ApplyChanges` fail with the `Connection` error of
+  `LoadChildren` ("the connection is not open") and the UI offers Connect.
+  `Disconnect` waits for a running apply to finish (bounded by the lock
+  timeout of 13.6) before closing the pool; it never interrupts one.
+  `DeleteConnection` closes the connection's browses (`BrowseClosed`).
+- **A save that changes where the connection leads** (kind, host, port,
+  user, database, file path or read-only flag; not the name or the TLS
+  mode) closes the open connection exactly like `Disconnect`, so no tab,
+  explorer node or export keeps running on the old target, and marks its
+  browses stale (`BrowseStale`). A stale browse keeps its rows readable;
+  `BrowseMore`, `PreviewChanges` and `ApplyChanges` fail with
+  `StaleBrowse` until it is opened again. A connect attempt that was
+  running with the replaced settings fails instead of being installed.
+  Because closing rolls open transactions back, the UI refuses such a save
+  while a tab of the connection holds one. *(2026-12.)*
+
+**Why.** A browse is stateless work, so it belongs on the pool (2.2) and
+needs no session. Reusing the result store and `FetchRows` gives the grid
+one data path for both modes. Explicit "load more" keeps work visible (No
+Magic). Serves Performance and UX.
+
+**Trade-off.** Casting to text in the browse `SELECT` costs server CPU per
+cell and hides the result's own type names, which the catalog replaces.
+Keyless tables page with `OFFSET`, slower on deep scroll (2.4).
+
+### 13.2 Row identity per driver
+
+**Decision.** `describe_table` returns one row identity per table, chosen in
+this order. It is tier 1 of 2.6 when found, tier 2 (read-only until the
+all-columns opt-in) when not.
+
+| | Postgres | MySQL | SQLite |
+|---|---|---|---|
+| 1 | primary key | primary key | primary key (always present in `WITHOUT ROWID` tables) |
+| 2 | unique index: not partial, no expressions, every column `NOT NULL`, valid and ready; fewest columns, then name | unique index: no functional key parts, every column `NOT NULL`; fewest columns, then name | unique index: not partial, no expressions, every column `NOT NULL`; fewest columns, then name |
+| 3 | none (tier 2) | none (tier 2) | `rowid`, for rowid tables (OPEN-13 recommendation) |
+| never | views, foreign tables | views | views, virtual tables |
+
+Rules:
+
+- **MySQL `TIMESTAMP` identifies a row only in a fixed time zone.** It is an
+  instant shown as local time, so two rows an hour apart read the same when
+  the clock goes back, and an edit would hit the wrong one. Unless the
+  session time zone is a fixed offset or UTC, keys with a `TIMESTAMP` column
+  are not identities, and a table with a `TIMESTAMP` column and no other
+  identity is read-only. A `SYSTEM` zone is trusted only when the server calls
+  it `UTC`: it reports a mere abbreviation, and `GMT` is also London in winter.
+  Named zones are not trusted even if they have no
+  daylight saving today. *(2026-12.)*
+- **Nullable unique indexes are not identities**: several rows may hold
+  `NULL` there, so a match could not be exact.
+- **SQLite `rowid`** is selected as a hidden column (whichever of `rowid`,
+  `_rowid_`, `oid` is not shadowed by a real column; if all three are, the
+  table has no identity). Because `VACUUM` may renumber rowids of a table
+  without an `INTEGER PRIMARY KEY`, a `rowid` identity is **always combined
+  with a full-row match** (13.5): an edit can never land on a renumbered
+  row, it fails as a conflict instead. If OPEN-13 is decided against the
+  recommendation, such tables fall to tier 2 and the table above loses
+  row 3.
+- **SQLite primary keys that may hold `NULL`** (a `PRIMARY KEY` of a rowid
+  table that is not `INTEGER PRIMARY KEY` and has no `NOT NULL`) are not an
+  exact identity, so they fall through to tier 2 and then to the `rowid`,
+  like a nullable unique index. *(Deviation from the table above, which
+  lists the primary key as always tier 1.)*
+- **Tier 2 is read-only for inserts too.** Every change set needs a key
+  mode, and `Identity` is refused on a table without an identity, so even
+  an insert into a keyless table waits for the all-columns opt-in.
+- **Postgres `ctid`** orders keyless pages (13.1) but is never an identity:
+  it changes on every update.
+- **A Postgres table with inheritance children has no identity:** its
+  primary key does not hold across them. Each row is loaded with its
+  `tableoid`, and an all-columns match includes it, so an edit cannot land on
+  a look-alike in another table. Keyless tables (partitioned ones too) order
+  by `tableoid, ctid`. A child attached while the browse is open is not
+  noticed. *(2026-12.)*
+- **Read-only browses**, whatever the identity: views (MVP), virtual and
+  foreign tables, SQLite connections opened read-only (12.2), and MySQL
+  tables whose engine is not InnoDB, NDB or RocksDB (MyISAM, MERGE and the
+  like ignore `ROLLBACK`, so a stopped apply would stay half written;
+  partitioned InnoDB tables are fine). A trigger that writes into such a
+  table from an InnoDB one is not detected. The
+  reason travels in the contract so the UI can say it.
+- **Tier 3, all-columns key (2.6).** Offered only when the identity is
+  none and the browse is not read-only otherwise. The user turns it on per
+  browse tab after a warning; it is not persisted and resets when the tab
+  closes. Every `UPDATE` and `DELETE` then matches every column's loaded
+  value (13.5), and the 13.6 count check rolls back anything but one row.
+
+**Why.** Each rule keeps the `WHERE` of an edit pointing at exactly one row
+the user saw. Serves data safety and No Magic.
+
+**Trade-off.** Tables whose only unique index allows `NULL` stay read-only
+by default, as 2.6 intends. The full-row match on SQLite rowid tables makes
+those edits fail when another program changed any column of that row since
+it was loaded, which is the safe direction.
+
+### 13.3 Editable values
+
+**Decision.** The user edits **text**; the server, not DBased, converts it
+to the column's type, with the same rules as a typed SQL literal. The Core
+never parses dates, numbers or JSON.
+
+- **Edit actions per cell:** type a value, **Set NULL** (distinct from the
+  empty string), and, in a new row only, **Default** (the column is left
+  out of the `INSERT`). A new row starts with every cell at Default.
+- **Initial text** is the cell's full value, not its grid display (the grid
+  cache holds truncated, single-line text, 6.3): starting an edit fetches
+  that row with a one-row `FetchRows`. The editor preserves line breaks.
+- **MySQL specifics:** `ZEROFILL` columns are matched as numbers, `BIT`
+  keys and values are bound as integers, and a `TINYINT(1)` accepts `true`
+  and `false` as well as `1` and `0`. *(2026-12.)*
+- **Read-only columns** (the cell cannot be edited, the column is left out
+  of inserts): generated columns (Postgres `GENERATED ALWAYS AS … STORED`,
+  MySQL `VIRTUAL` / `STORED GENERATED`, SQLite hidden columns 2 and 3 of
+  `table_xinfo`), Postgres `GENERATED ALWAYS AS IDENTITY`, **binary
+  columns** (Postgres `bytea`, MySQL `BINARY`, `VARBINARY`, `BLOB` family,
+  `BIT`) and MySQL spatial types. On SQLite, where types are per cell, a
+  cell holding a `BLOB` is read-only (its row can still be deleted).
+  Binary editing is OPEN-16. Binary columns still serve as key columns
+  (a `BINARY(16)` UUID key works).
+- **Everything else is editable as text,** including types the `Value`
+  model leaves as `Unknown` (arrays, intervals, ranges, enums, MySQL
+  `BIGINT UNSIGNED` beyond `i64`), because the server parses the text.
+- **Binding per driver** (values are always bound, never interpolated,
+  1.2 rule 1):
+
+| | Postgres | MySQL | SQLite |
+|---|---|---|---|
+| assigned value (`SET`, `VALUES`) | text, `CAST($n AS t)` | text, no cast: the column's own assignment conversion applies | text, so the column's affinity converts it; a column without affinity gets `INTEGER` / `REAL` for a canonical number and `TEXT` otherwise |
+| key match | `k = CAST($n AS t)` | `k = CAST(? AS ct)`; binary keys bind bytes | `k IS ?` with the loaded storage class |
+| value match (13.5) | `CAST(c AS text) IS NOT DISTINCT FROM CAST(CAST($n AS t) AS text)` | `CAST(c AS CHAR) COLLATE utf8mb4_0900_bin <=> CAST(CAST(? AS ct) AS CHAR)`; binary columns `c <=> ?` with bytes | `c IS ?` with the loaded storage class |
+
+  `t` is the Postgres type **without its modifier**
+  (`format_type(atttypid, NULL)`), so the column's own assignment rules
+  still apply: a too-long `varchar(10)` value fails instead of being cut by
+  the cast. `ct` is the MySQL `CAST` target derived from the column type
+  (`SIGNED` / `UNSIGNED` for integers, `DECIMAL(p,s)`, `DATETIME(n)`,
+  `DATE`, `TIME(n)`, `DOUBLE` (also for `FLOAT`), `JSON`; string types are compared
+  without a cast, under their own collation). MySQL compares a string with
+  a number as `DOUBLE`, which is wrong above 2^53, hence the cast; it is
+  not applied to assignments because a `DECIMAL(p,s)` cast clips with only
+  a warning. The value match compares **renderings**, normalized through
+  the type, so it works for types without an equality operator (Postgres
+  `json`, `point`) and for floats rendered differently by Rust and the
+  server. The connection charset is utf8mb4 (sqlx's default). Each form
+  is pinned by the type-matrix integration tests of 13.11.
+
+  *(Settled 2026-12, by those tests.)* Postgres: `format_type(…, NULL)`
+  gives `character` and `bit`, which `CAST` reads as `char(1)` and
+  `bit(1)` and silently truncates, so the cast target maps them to
+  `bpchar` and `bit varying` (and their array forms); domains, nested ones too, resolve to
+  their base type without a modifier, so the assignment into the column
+  still raises `22001` instead of the cast cutting the value. MySQL: the value match compares under `utf8mb4_0900_bin`,
+  a `NO PAD` collation, because `utf8mb4_bin` is `PAD SPACE` and would call
+  `'abc '` equal to `'abc'`; an unsigned `BIGINT` key casts to
+  `DECIMAL(20,0)`, since `CAST(? AS UNSIGNED)` saturates a bound string above
+  2^63 - 1 in a prepared statement; `TINYINT(1)` decodes as boolean like the
+  result set names it; `STRICT_ALL_TABLES` makes an out-of-range value fail
+  (`1264`) instead of clipping. SQLite: typed text binds as `TEXT` wherever the column has an affinity
+(`TEXT`, `INTEGER`, `REAL`, `NUMERIC`), which then converts it as it would a
+literal; guessing the class in DBased stored `3e25` typed into a text column
+as `3.0e+25`. Only a column without affinity (no declared type, `BLOB`,
+`ANY`) takes `INTEGER` or `REAL`, and only for the canonical spelling of that
+number (`7`, `1.5`, never `007`, `1e3` or `-0`), so a cell edited to its own
+text keeps its value; a column that holds the text `'7'` becomes the integer
+`7` when its cell is set to `7`, a known limit of binding without the cell's
+stored class. *(Revised 2026-12.)*
+
+**Exact matching under collations.** A key match keeps the plain term, so
+the index is used, and adds the exact one: `COLLATE BINARY` on SQLite,
+`COLLATE "C"` on the text rendering on Postgres (which also covers
+nondeterministic collations) and `utf8mb4_0900_bin` on MySQL string keys.
+Value matches are exact in the same way. SQLite keyset paging orders and
+compares each key column under the collation of the index that makes it
+unique, which can be stricter than the column's own. *(2026-12.)*
+
+**Why.** The text the server renders is the text it parses back, so typing
+over it is lossless without DBased knowing every type, and errors come from
+the server with its own message. Serves Simplicity and No Magic.
+
+**Trade-off.** No date pickers or typed widgets in the MVP. In a SQLite
+column without affinity the text `007` stays text but `7` becomes an
+integer, as an SQL literal would. A text-rendering comparison cannot use an index; it
+only ever runs next to an indexed key match, or on keyless tables, which
+are small by assumption (2.4).
+
+### 13.4 Staged changes
+
+**Decision.** Edits are **staged in the UI** and sent as one change set;
+nothing is written until Apply.
+
+- The browse's UI state holds, per tab: edited cells per loaded row (row
+  index into the browse buffer, column index, `EditValue`), rows marked for
+  deletion, and new rows in creation order. Row indexes are stable while
+  changes are staged: only `BrowseMore` changes the buffer, and it only
+  appends.
+- **Collapsing:** editing a cell back to its loaded value removes that edit;
+  deleting an edited row drops its edits; deleting a new row removes it;
+  editing a new row changes its insert. So a row appears at most once in a
+  change set.
+- **Display:** edited cells are highlighted, deleted rows are struck
+  through, new rows are pinned **above** the loaded rows (appends from
+  `BrowseMore` never move them), and the tab title and status bar show a
+  count of pending changes.
+- **Revert row** and **Discard all** undo staging. Closing a browse tab
+  with staged changes asks Apply / Discard / Cancel; so does quitting the
+  app.
+- The Core is stateless about staging: preview and apply both receive the
+  full change set, and the Core reads the loaded (original) values from its
+  own buffer, never from the UI.
+
+**Why.** Staging is a UI concern (6.2); SQL generation needs driver
+knowledge and the original values, both in the Core (Part A, Core
+Independence). Sending the whole set twice keeps the Core free of
+per-tab editing state and makes preview and apply the same function of
+the same input.
+
+**Trade-off.** A large change set crosses the channel twice (preview and
+apply). It is in-process and small next to a result window.
+
+### 13.5 Generated SQL and preview
+
+**Decision.** One statement per change, built by the Core from its
+identifiers (`quote_identifier`) and placeholders; never `UserSql`.
+
+- `UPDATE t SET c = <assigned>, … WHERE <identity match> [AND <value
+  match of each edited column>]`
+- `DELETE FROM t WHERE <identity match> [AND <value match of every other
+  column>]`
+- `INSERT INTO t (c, …) VALUES (<assigned>, …)`; a row left entirely at
+  Default is `INSERT INTO t DEFAULT VALUES` (Postgres, SQLite) or
+  `INSERT INTO t () VALUES ()` (MySQL).
+
+The identity match is the key match on the key columns (13.2). With a
+SQLite `rowid` identity or the all-columns opt-in it is the value match of
+**every** column (plus `rowid` for SQLite). The extra value match of the
+edited columns on `UPDATE` is the conflict check of 13.6 (OPEN-15).
+
+**A delete matches the whole loaded row,** not only its key: removing a row
+also discards whatever someone else just wrote into any column, so any
+difference is a conflict. No column is left out: each type compares through
+its text rendering or its bytes. On MySQL, dates and times compare with the
+loaded text itself (zero dates cannot be cast back under strict mode) and
+`YEAR` as a number; on SQLite, a value loaded as bytes compares the
+column's bytes, since text that is not valid UTF-8 is loaded that way. Text
+that had to be decoded lossily (a Postgres `SQL_ASCII` database, a
+mismatched MySQL column charset) never matches, so such a row is refused
+rather than deleted. *(Decided by the product owner, 2026-12.)*
+
+SQLite writes `UPDATE OR ABORT` and `INSERT OR ABORT`: a constraint declared
+`ON CONFLICT REPLACE` would otherwise delete another row without a word.
+*(2026-12.)*
+
+A MySQL preview with a backslash in a literal opens with a comment saying the
+literals assume default backslash escapes. SQLite page queries qualify every
+column, so a column renamed during the browse is an error rather than its old
+name read as a string. *(2026-12.)*
+
+**Execution order** is deletes, then updates, then inserts, each group in
+change-set order, so "delete the row with key 5, insert a new row with key
+5" works. Change indexes in events refer to positions in the change set as
+sent.
+
+**Preview** (`PreviewChanges`) returns the same statements with values
+rendered as literals, wrapped in `BEGIN;` … `COMMIT;`, with a `-- expects
+1 row` comment on each statement. Preview and apply share one builder: it
+produces a template plus values, and preview renders the values while
+apply binds them, so they cannot drift. The preview is valid SQL under
+default server settings, for reading and copying; what runs is the bound
+form. The browse tab shows it in a read-only editor with a **Copy** action
+and an **Apply** button.
+
+**Why.** 2.6 promises previewable SQL; literals read better than `$1`
+lists, and a single builder keeps that promise honest. Serves No Magic and
+Hidden Power.
+
+**Trade-off.** Two renderings (literal and bound) of one template; the
+builder's snapshot tests cover both.
+
+### 13.6 Apply: transaction, verification and conflicts
+
+**Decision.** `ApplyChanges` runs the whole change set as **one
+transaction** on one pool connection, all or nothing:
+
+1. **Validate** the change set against the browse (13.7): read-only browse,
+   key mode not allowed, row index not loaded, column not editable,
+   `Default` outside an insert, a row named twice, an empty set. Any
+   violation fails the request with `InvalidChange` before any SQL runs
+   (these are UI bugs, not user errors).
+2. **Begin.** Postgres: `BEGIN`, then `SET LOCAL lock_timeout = '5s'`.
+   MySQL: `SET SESSION innodb_lock_wait_timeout = 5` and `SET SESSION
+   sql_mode` with `STRICT_ALL_TABLES` added, then `BEGIN`; because this
+   changes session state, the connection is **detached from the pool and
+   closed** afterwards (3.2 item 4: pool connections never carry state).
+   SQLite: `BEGIN IMMEDIATE` (takes the write lock up front, so a busy
+   database fails at once with the 12.6 hint instead of after some
+   statements); the busy timeout (5 s) bounds the wait.
+3. **Run each statement and check `rows_affected` is exactly 1.** All three
+   drivers report matched rows: Postgres and SQLite count rows matched by
+   the `WHERE`, and sqlx's MySQL client sets `CLIENT_FOUND_ROWS`
+   (checked in sqlx-mysql 0.9.0), so an `UPDATE` that sets a value to
+   itself still counts 1. The first statement that errors or counts
+   anything else stops the apply.
+4. **Commit,** or `ROLLBACK` on any stop. A failed `ROLLBACK` or an I/O
+   error closes the connection instead of returning it. A `COMMIT` that
+   fails (for example a deferred constraint) is reported against no
+   single change.
+   **A lost answer is not a failure.** When the `COMMIT` was sent and no
+   answer says what happened (the connection dropped, the server is shutting
+   down or killed the session, a SQLite I/O error, a crash of the apply
+   task), the outcome is `Unknown`: saying "failed" would invite a retry that
+   duplicates an insert. The browse becomes stale (13.1), and the UI keeps
+   the staged edits visible, says the outcome is unknown and asks for a
+   Refresh before another apply. *(2026-12.)*
+5. **Reload.** After a commit, the Core reloads the browse from its first
+   portion up to the number of rows that were loaded (capped as in 13.1),
+   replacing the buffer under the same `ResultId`, then sends the terminal
+   event. The UI drops its window cache and refetches the visible range.
+
+Outcomes, all reported in the terminal `ChangesApplied`:
+
+- **Applied:** counts of updated, inserted and deleted rows. If the reload
+  fails, the outcome still says Applied (the data is committed) and carries
+  the reload error; the tab offers Refresh.
+- **Conflict, 0 rows:** "the row was deleted or changed since it was
+  loaded" (a trigger that skips the row looks the same, and the message
+  says so). The staged changes stay, the conflicting row is marked, and
+  the user can revert that row and apply the rest, or Refresh, which asks
+  to discard every staged change first (row indexes do not survive a
+  reload).
+  An insert that writes no row is worded as such, since nothing was deleted
+  or changed. A SQLite database that is busy at `BEGIN IMMEDIATE` fails the
+  request (`RequestFailed`, with the busy hint): no transaction started.
+- **Conflict, more than 1 row:** only possible with the all-columns key or
+  a full-row match: "N rows match; this row cannot be told apart from
+  others". Rolled back.
+- **Database error:** the server's error (constraint, type, permission,
+  lock timeout with a hint naming open transactions in editor tabs),
+  attached to its change and cell when the column is known.
+
+Nothing is cancellable in the MVP: each statement waits at most the lock
+timeout, and a set of edits a person made by hand is small.
+
+**Why.** All or nothing means the table never holds half of what the user
+meant, and the exact-one check turns every surprise (deleted row, changed
+value, duplicate rows) into a visible rollback instead of a silent wrong
+write; 2.6 asks this for tier 3, and here it applies to every statement.
+Reloading instead of patching the buffer shows server-side effects
+(defaults, triggers, sequences, generated columns, normalized values) and
+puts inserted rows in their key order, with no per-driver read-back
+(`RETURNING` would come back in binary format on Postgres, and MySQL has
+none). Serves data safety, No Magic and Simplicity.
+
+**Trade-off.** A reload re-reads every loaded row; on a browse scrolled
+deep this costs a few round trips and moves rows by the number inserted.
+Edits are committed on a pool connection, independent of any transaction
+open in an editor tab, and wait for (or time out on) its locks. The 5 s
+lock timeout is fixed in the MVP.
+
+### 13.7 Contract additions (`commands`)
+
+```rust
+pub struct BrowseId(pub u64);                   // allocated by the UI, process lifetime
+
+pub struct TableName { pub schema: String, pub name: String }
+
+pub struct BrowseInfo {
+    pub result: ResultId,                       // rows are read with FetchRows
+    pub columns: Vec<BrowseColumn>,             // table order
+    pub identity: RowIdentity,
+    pub read_only: Option<BrowseReadOnly>,      // None: editable (tier 1) or tier 2 when identity is None
+}
+pub struct BrowseColumn {
+    pub meta: ColumnMeta,                       // name, declared type, nullable
+    pub has_default: bool,
+    pub read_only: Option<ColumnReadOnly>,
+}
+pub enum RowIdentity {
+    PrimaryKey { columns: Vec<u32> },
+    UniqueIndex { name: String, columns: Vec<u32> },
+    RowId,                                      // SQLite, 13.2
+    None,                                       // tier 2; AllColumns may be chosen
+}
+pub enum BrowseReadOnly { View, VirtualTable, ForeignTable, ReadOnlyConnection, InexactKey, NonTransactional }
+pub enum ColumnReadOnly { Generated, IdentityAlways, Binary, Unsupported }
+
+pub struct LoadedRows { pub count: u64, pub end: BrowseEnd }
+pub enum BrowseEnd { MoreAvailable, EndOfTable, CapReached }
+
+pub enum KeyMode { Identity, AllColumns }
+pub struct ChangeSet { pub key: KeyMode, pub changes: Vec<RowChange> }
+pub enum RowChange {
+    Update { row: u64, cells: Vec<CellEdit> },  // row: index in the browse buffer
+    Insert { cells: Vec<CellEdit> },            // columns not named take their default
+    Delete { row: u64 },
+}
+pub struct CellEdit { pub column: u32, pub value: EditValue }
+pub enum EditValue { Text(String), Null, Default }
+
+pub struct ChangeCounts { pub updated: u64, pub inserted: u64, pub deleted: u64 }
+pub enum ApplyOutcome {
+    Applied { counts: ChangeCounts, rows: Option<LoadedRows>, reload_error: Option<ErrorInfo> },
+    RolledBack { change: Option<u32>, reason: ChangeRejection },   // None: the COMMIT failed
+    Unknown { error: ErrorInfo },               // 13.6: the COMMIT may or may not have happened
+}
+pub enum ChangeRejection { Conflict { matched: u64 }, Database(DatabaseError) }
+```
+
+Commands:
+
+```rust
+OpenBrowse     { request: RequestId, browse: BrowseId, connection: ConnectionId, table: TableName },
+BrowseMore     { request: RequestId, browse: BrowseId },
+CloseBrowse    { browse: BrowseId },                    // frees the buffer; no reply needed
+PreviewChanges { request: RequestId, browse: BrowseId, changes: ChangeSet },
+ApplyChanges   { request: RequestId, browse: BrowseId, changes: ChangeSet },
+```
+
+Events (each the terminal event of its request, or `RequestFailed`):
+
+```rust
+BrowseOpened   { request: RequestId, browse: BrowseId, info: BrowseInfo, rows: LoadedRows },
+BrowseRows     { request: RequestId, browse: BrowseId, rows: LoadedRows },   // BrowseMore
+ChangesPreview { request: RequestId, browse: BrowseId, sql: String },
+ChangesApplied { request: RequestId, browse: BrowseId, outcome: ApplyOutcome },
+BrowseClosed   { browse: BrowseId },                    // DeleteConnection closed it
+BrowseStale    { browse: BrowseId },                    // 13.1: only a new OpenBrowse helps
+```
+
+`ErrorKind` and `CoreError` gain `UnknownBrowse`, `BrowseBusy`,
+`StaleBrowse` and `InvalidChange`. A conflict or a database error during apply is **not** a
+`RequestFailed`: the request did what it was asked (try, and roll back
+when unsafe), and `ChangesApplied` carries the change index the UI needs.
+`RequestFailed` is for everything before the transaction starts: unknown
+browse, busy, invalid change set, connection not open, connect or
+describe errors. `OpenBrowse` reusing a live `BrowseId` replaces it
+(Refresh); `CloseBrowse` for an unknown id is a no-op. Derives follow
+11.1 (`Debug`, `Clone`, `PartialEq` on events and DTOs).
+
+**Why.** Same id discipline as 11.1 (UI-allocated, no round trip), and one
+terminal event per request keeps spinners honest. Reusing `ResultId` and
+`FetchRows` avoids a second paging path. Serves Maintainability.
+
+**Trade-off.** Seventeen new types in the contract. All are plain data.
+
+### 13.8 Core responsibilities
+
+- **Dispatcher** keeps `browses: HashMap<BrowseId, BrowseEntry>` with the
+  connection, `TableName`, the described table, the `ResultId`, the paging
+  cursor (last key values, or an offset), the SQLite hidden `rowid` per
+  loaded row, and a busy flag. Each request is a spawned task holding an
+  `Arc<dyn Driver>` (11.2); its completion clears the busy flag. Disconnect
+  waits for running applies like it waits for exports.
+- **Driver trait** gains, per driver:
+  - `describe_table(&TableRef) -> TableShape` (13.2, 13.3 column facts);
+  - `fetch_browse_page(&TableShape, &PageCursor, limit) -> Vec<BrowseRow>`;
+  - `apply_edits(&EditPlan) -> ApplyReport` (13.6 steps 2 to 4; the only
+    method that writes);
+  - an `EditDialect` (pure, no I/O): placeholders, the assigned / key /
+    value match forms of 13.3, the default-values insert, and literal
+    rendering for preview.
+- **Pure modules in `core`** (no driver, no I/O, unit-tested): change-set
+  validation, ordering, and the generic statement builder that turns a
+  `ChangeSet` plus the loaded rows into an `EditPlan` (statements, binds,
+  expected count 1) through an `EditDialect`. One builder, three dialects:
+  composition rather than three copies of `UPDATE` assembly.
+- **Never `UserSql`.** Every browse and edit statement is DBased's own SQL
+  (1.2 rule 1). Fixed statements (`BEGIN`, `SET LOCAL …`) are
+  `&'static str`; statements with identifiers are assembled with sqlx's
+  `QueryBuilder` (`push` for fixed text and quoted identifiers,
+  `push_bind` for every value), which wraps its own text for sqlx
+  (checked in sqlx-core 0.9.0). DBased code therefore still applies
+  `AssertSqlSafe` only to `UserSql`, and no value is ever interpolated.
+
+### 13.9 UI responsibilities
+
+- **Explorer:** the open gesture and palette command of 13.1; a key icon on
+  key columns in the column list is Later.
+- **Browse panel** (center dock): toolbar with Refresh, Add Row, Delete
+  Row, Set NULL, Preview, Apply, Discard; a banner when read-only, naming
+  the reason, and for tier 2 the **Edit using all columns as key…** action
+  (a confirmation that states it may match several rows and that such
+  edits are rolled back); key column headers marked; the pending-change
+  count; conflict and error markers on the affected row and cell.
+- **Grid:** the same virtualized `Table` and window cache as results
+  (6.3), with new rows pinned on top and the staged overlay applied at
+  render time (still O(1) per cell: one map lookup). The cell editor is our
+  element, rendered by `render_td` for the active cell. Whether the pinned
+  Table offers cell-level focus is verified in step 5; if not, the panel
+  tracks the active cell itself.
+- **Keyboard:** `Enter` / `F2` or typing starts an edit, `Escape` cancels
+  it, `Enter` / `Tab` commits it to the staging; Apply is `Ctrl+S` in the
+  browse context; every action is in the registry and the palette (9.4).
+- **State** (`ui::state`): `BrowseState` per tab with the info, loaded-row
+  count and staging of 13.4, pure and tested without GPUI; it produces the
+  `ChangeSet` in canonical order.
+
+### 13.10 FakeCore and tests
+
+- **FakeCore** browses its catalog with fixed shapes: `public.users`
+  (primary key `id`), `public.orders` (unique index, no primary key),
+  `sales.invoices` (no identity, tier 2), `public.active_users` (view,
+  read-only). Rows are computed from the row index as for `select <n>`;
+  applied changes go to an overlay (edited cells, deleted indexes,
+  appended inserts) that the reload reads, so the UI sees its edits
+  persist. Scripted text values drive outcomes: a cell set to `conflict`
+  rejects with `Conflict { matched: 0 }`, `duplicate` with `matched: 2`,
+  `fail` with a `DatabaseError`, and `lost` ends with an unknown outcome. Preview returns a deterministic text.
+  *(2026-12.)* Two choices made while building it: `public.sleep`, a table
+  the explorer does not list, keeps its `BrowseMore` in flight until the
+  browse or the connection is closed, so `BrowseBusy` can be exercised
+  without timers; and the reload after an apply loads the larger of the
+  previously loaded row count and one portion (200).
+- **Contract test** (11.4) gains browse scenarios: open, more, preview,
+  apply success, apply conflict, busy, invalid change set. *(2026-12.)*
+  Done for Postgres in `crates/core/tests/contract.rs` (feature
+  `integration`): the same script of open, more to the end, reopen,
+  preview, apply, insert, every invalid change set, opening a keyless table
+  and a view, a missing table and a closed browse runs against FakeCore and
+  the real Core and the event shapes must agree. Conflicts and `BrowseBusy`
+  need a second writer or a held lock, which the fake scripts differently,
+  so the per-driver integration tests cover them instead. FakeCore and the
+  Core agree that an update with no cells, or a column named twice in one
+  change, is `InvalidChange`.
+- **Snapshots are plain assertions.** The workspace has no `insta`, so the
+  builder tests (`crates/core/src/browse/tests.rs`) compare literal SQL
+  strings; the per-driver integration tests also run the preview text
+  against a real server.
+
+### 13.11 Implementation plan
+
+Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
+(its driver); each step below says which. One pull request per step.
+
+1. **Contract and FakeCore.** *Done (2026-12); the real Core answers the
+   browse commands as not implemented until step 2.* The 13.7 types, commands, events and error
+   kinds; FakeCore browse and apply. *Tests:* table-driven FakeCore
+   sequences (one terminal event each; `BrowseBusy` while a `BrowseMore`
+   is in flight; invalid change sets rejected; conflict and duplicate
+   scripts; reload reflects applied edits); `Debug` and derives compile.
+2. **Describe and browse (Postgres, MySQL).** *Done (2026-12), SQLite
+   included.* `describe_table`,
+   `fetch_browse_page`, the dispatcher's browse entries, `OpenBrowse`,
+   `BrowseMore`, `CloseBrowse`, caps. *Tests (integration):* identity choice
+   for primary key, composite key, unique index with and without nullable
+   columns, partial and expression indexes ignored; keyset over a composite
+   key returns every row once in order across portions; keyless table pages
+   with `OFFSET`; view is read-only; generated and identity-always columns
+   flagged; **browse values equal ad-hoc values over the 2.5 type matrix**;
+   `BIGINT` keys above 2^53 page correctly on MySQL.
+3. **Builder and preview.** *Done (2026-12), all three dialects.* Validation, ordering, the generic builder, the
+   Postgres and MySQL `EditDialect`s, `PreviewChanges`. *Tests (unit,
+   `insta` snapshots):* update, insert, default-values insert and delete
+   per dialect, quoting of odd identifiers, literal escaping (quotes,
+   backslashes, line breaks), the all-columns form, execution order, every
+   `InvalidChange` case.
+4. **Apply (Postgres, MySQL).** *Done (2026-12), SQLite included.* `apply_edits`, `ApplyChanges`, reload.
+   *Tests (integration):* update, insert and delete round trip; a row
+   deleted by another connection gives `Conflict { matched: 0 }` and leaves
+   the other changes unapplied; an edited column changed by another
+   connection gives a conflict; all-columns key on two identical rows
+   gives `matched: 2` and rolls back; a constraint violation reports its
+   change; a row locked by another transaction fails after the lock
+   timeout with the hint; MySQL strict mode rejects an out-of-range value
+   instead of clipping it, and the apply connection is not returned to
+   the pool; setting a value to itself counts 1 on MySQL; a too-long
+   `varchar(10)` value fails on Postgres; type matrix: editing each
+   editable type to its own text leaves the stored value unchanged.
+5. **UI, read-only browse.** *Done (2026-12).* Explorer entry, browse panel, grid, load more,
+   read-only banners, Refresh, against FakeCore. Can start after step 1.
+   *Tests (`#[gpui::test]`):* double-click on a table opens one browse tab,
+   a second double-click focuses it; scrolling to the end sends one
+   `BrowseMore`; the view shows its read-only reason.
+6. **UI, editing.** *Done (2026-12); choices in the note after 13.11.* Cell editor, Set NULL, Default, add and delete rows,
+   staging and collapsing, preview dialog, apply, conflict and error
+   markers, the all-columns opt-in, the close guard. *Tests:* pure
+   `BrowseState` tests for every collapsing rule and the canonical change
+   set; `#[gpui::test]`: typing in a cell and pressing `Enter` stages it,
+   `Escape` does not; `Ctrl+S` sends `ApplyChanges`; a `conflict` result
+   marks the row and keeps the staging; closing with pending changes asks.
+7. **SQLite** (after 12.13 step 3). *Done (2026-12) with steps 2 to 4.*
+   `describe_table` with the `rowid` rule,
+   paging, its `EditDialect` and `apply_edits` with `BEGIN IMMEDIATE`.
+   *Tests (no Docker):* `rowid` identity on a table without a key, shadowed
+   `rowid` names fall to tier 2; `WITHOUT ROWID` uses its key; a row whose
+   rowid was reused after `VACUUM` is rejected by the full-row match; the
+   numeric binding rule in a column without affinity and in a `STRICT`
+   table; a `BLOB` cell is read-only; a read-only connection gives a
+   read-only browse; `SQLITE_BUSY` from `BEGIN IMMEDIATE` while another
+   connection writes.
+
+*(2026-12, step 6.)* Choices made while building the editing UI, where 13.4 and
+13.9 left room:
+
+- **Starting an edit** (Enter, F2, double click, or typing on a selected cell)
+  fetches the row with a one-row `FetchRows`, unless the row already has staged
+  edits (their loaded values are kept). Typing starts the edit seeded with what was
+  typed; the fetched answer opens the field. A new row's cells need no fetch.
+- **The field** is a multi-line text field; `Enter` commits, `Shift+Enter` inserts a
+  line break, `Escape` cancels, and leaving the field (click elsewhere, Apply)
+  commits. `Tab` is not bound to commit: it keeps its meaning inside the field. A
+  field that was opened and left untouched changes nothing, so opening a `NULL`
+  cell and pressing `Enter` does not turn it into an empty string.
+- **Collapsing** compares the new text with the loaded value as text (booleans as
+  `true` / `false`), so a staged cell put back to its loaded text is unstaged.
+- **Binary cells** (SQLite `BLOB`) refuse an edit with a notice; binary and generated
+  columns refuse it from the column flags. `Set NULL` on a `NOT NULL` column is
+  refused in the UI with a notice; `Default` outside a new row likewise.
+- **Marks:** a rejected change marks its row (cell borders) and its message is the
+  status line; the contract carries no column for a database error, so the whole
+  row is marked, not a cell. Editing or reverting the row clears its mark; a new
+  apply clears all marks first.
+- **Row selection** for Delete, Revert and Set NULL is the grid's selected cell
+  (cell selection is on, the row header is off). Deleting a deleted row does nothing;
+  Revert row undoes it.
+- **New rows** are numbered by creation order and pinned on top; a new row's
+  grid index shifts every loaded row's, which the grid maps with the new-row count.
+- **Close guard:** Ctrl+W and the palette ask "Discard and close"; the tab's own
+  close button is hidden while changes are staged, because the dock offers no hook to
+  intercept it. Refresh asks "Discard and reload". The Apply / Discard / Cancel
+  choice of 13.4 is reduced to a discard confirmation; Apply stays one keystroke
+  away. Quitting the app is not guarded yet.
+- **Apply** (Ctrl+S, the Apply button, or the preview dialog's Apply) commits an open
+  field first, asks for no confirmation, and every edit, add, delete and discard is
+  refused while any request of the browse is in flight.
+- **Discard all** asks nothing.
+- **Preview** opens a dialog with the SQL, a Copy button, Apply and Close.
+- **After a commit** the grid drops its window cache and refetches the visible
+  range; the status line reports the counts. A reload that failed is shown in the
+  status line and the tab offers Refresh.
+
+---
+
+## Part 14 — Global search: one box for commands and objects *(new 2026-12)*
+
+Turns "Command Palette" and "Search" of Part A into one mechanism: a box
+opened with `Ctrl+K` or `Ctrl+P` that finds commands, open tabs, connections,
+schemas, tables, views and routines. It replaces the command palette dialog
+and serves UX First (keyboard-first, no tree to expand), Performance First
+and No Magic. Not in the first version: columns (OPEN-18), names of
+disconnected connections (OPEN-19), search inside data, query history,
+recents kept across restarts.
+
+### 14.1 The box
+
+**Decision.** One dialog, one list, one prefix.
+
+| Key | Opens |
+|---|---|
+| `Ctrl+P`, `Ctrl+K` | The box, empty: everything is searched |
+| `Ctrl+Shift+P` | The same box with `>` typed: commands only |
+
+- **`>` is the only prefix.** Deleting it turns the box into the full search;
+  typing it first turns it into the command list. `Ctrl+Shift+P` therefore
+  keeps its meaning. With `>`, unavailable commands are listed disabled, as
+  today; without it they are left out.
+- **One flat ranked list** once something is typed, not one group per kind, so
+  the best match is always the first row and `Enter` is predictable. Each row
+  shows the kind's icon (the explorer's), the name with the matched letters
+  highlighted, and a muted detail on the right: `schema · connection` for
+  objects, the connection for schemas and tabs, the endpoint and
+  "not connected" for connections, the shortcut for commands. The icon has a
+  tooltip naming the kind.
+- **Empty box:** groups **Recent** (up to 5), **Open tabs** (up to 10),
+  **Connections** (up to 10), then **Commands** (all available ones, in registry
+  order), so the box also teaches what exists. Recent holds the last objects
+  opened in a browse tab or picked in the box, in memory, for this session; an
+  object whose connection is not connected is not listed.
+- **At most 50 rows** are shown for a query. The footer says "50 of 3,250" when
+  there are more.
+- `Esc` clears the text, then closes (the `Command` component's behavior).
+  Closing returns the focus to where it was.
+
+*Keys, checked in the pinned sources (gpui-base and gpui-component 0.9.1,
+gpui-pre 0.3.12).* Neither crate binds `Ctrl+K`, `Ctrl+P` or their Cmd forms,
+in inputs, editor, lists or dialogs, so nothing upstream is lost. All three
+shortcuts use the registry's `ANYWHERE_IN_WORKSPACE` contexts, so they work in
+the editor and the grid, and not while another dialog is open. The one
+conflict is ours: 9.4 planned the chord `Ctrl+K Ctrl+D` (skip occurrence).
+GPUI holds a key that both is a binding and starts a chord for 1 second
+(`PENDING_INPUT_TIMEOUT`) when the chord was bound last, and never reaches
+the chord when it was bound first. **`Ctrl+K` therefore never starts a chord in
+the default preset**, and skip occurrence gets a single-stroke default when it
+is built (OPEN-17).
+
+*Registry.* `Shortcut` gains `alternates: &'static [&'static str]`, bound like
+`keys` but never shown; `ActionId::Search` ("Search everything") has `Ctrl+P`
+with the alternate `Ctrl+K`. `ActionId::CommandPalette` stays. Neither is
+listed in the box. The uniqueness test covers alternates.
+
+**Why.** VS Code users expect exactly this split, and one box means one thing to
+learn. A second prefix per kind (`#`, `@`) would be syntax to memorize for what
+ranking and icons already do.
+
+**Trade-off.** A command and a table can compete for a word such as "run"; the
+table wins a tie (14.4), and `Ctrl+Shift+P` is the unambiguous way to a command.
+
+### 14.2 What is searched
+
+| Kind | Source | Searched text |
+|---|---|---|
+| Command | action registry | title |
+| Editor tab | UI state | tab title |
+| Browse tab | UI state | table name, `schema.table` |
+| Connection | UI state, connected or not | connection name |
+| Schema | name index | schema name |
+| Table, view (materialized too) | name index | name, `schema.name` |
+| Function, procedure | name index | name, `schema.name`; overloads are one row |
+
+- **All connected connections** are searched together, not only the active
+  one; the active tab's connection wins ties. A table that has an open browse
+  tab is listed once, as the tab.
+- **A disconnected connection appears only as itself**, marked "not connected";
+  its objects are not searched, and the footer says so ("2 connections are not
+  connected"). Typing never connects anything (No Magic).
+- **System schemas are left out**, by the same rule as the explorer (4.1).
+- **No columns in the first version.** In the test catalogs (14.3) they
+  multiply the entries by about ten: 505,000 columns against 55,000 objects on
+  Postgres, 800 ms and 16 MB of names instead of 60 ms and 1.5 MB. They also
+  bury the answer: `id` matches every table. A column search is worth having as
+  its own scoped query later (OPEN-18).
+
+### 14.3 Where the names come from: a name index per connection
+
+**Decision.** The UI keeps a compact **name index** per connected connection,
+loaded whole by one Core request the first time the box needs it. Typing never
+touches the database.
+
+- **Load on demand.** Opening the box sends `LoadObjectNames` for every
+  connected connection with no index, or a stale one, and no load in flight.
+  Connecting still loads nothing but schemas (4.1). A connection that becomes
+  connected while the box is open is loaded then.
+- **At most one load per connection is in flight**, so at most one of the
+  pool's connections (2.2) is busy with it, for one short burst.
+- **The SQL editor loads it too** *(Part 15)*: an active editor tab on a
+  connected connection loads a missing index, and an edit there reloads a stale one
+  (15.3). Same index, same single load in flight.
+- **Invalidation.** `MetadataInvalidated` (4.2) and the manual "Refresh
+  metadata" mark the index stale. A stale index stays searchable and is
+  reloaded when the box is next opened, or at once if it is open: a migration
+  of 200 statements costs one reload, not 200. If the mark arrives during a
+  load, the answer is used but stays stale, and is loaded again by the same rule.
+- **Disconnecting drops the index**, like the explorer's metadata. A late answer
+  is ignored by its `RequestId`.
+- **Cap: 100,000 objects per connection** (tables, views and routines). Past it
+  the event says `truncated` and the footer says "Only the first 100,000 names
+  of `<connection>` are searched".
+
+*Compared with a catalog query per keystroke* (debounced, cancelled,
+`LIMIT 50`), measured on 50,000 tables, 5,000 views and 5,000 functions in 20
+schemas (one schema in SQLite). Local Postgres 17 and MySQL 8.4 in throwaway
+containers on tmpfs; SQLite file, timed with 3.40.1. Times include fetching:
+
+| | Index load, tables and views | Index load, routines | One keystroke query | All columns |
+|---|---|---|---|---|
+| Postgres 17 | 60 ms (180 ms with `ORDER BY`, which spilled to disk) | 21-27 ms | 37-47 ms | 800-840 ms |
+| MySQL 8.4 | 180-230 ms | 10-20 ms | 20-40 ms | 1.0-1.1 s (3 columns per table) |
+| SQLite, schema already read | 50-70 ms | none | 12-15 ms | not measured |
+| SQLite, first statement of a connection | 3.2-5.8 s | none | 3.4-4.7 s | not measured |
+
+| Concern | Query per keystroke | Name index (chosen) |
+|---|---|---|
+| Slow link | A round trip per pause in typing | One transfer, then none: about 2.6 MB for 55,000 names, 2 s at 10 Mbit/s (computed) |
+| Pool | A pool connection per search per connection, plus a side connection to cancel each stale one (3.2) | One pool connection, once |
+| Several connections | N queries per pause, answers arrive one by one and reorder the list | One local search |
+| Ranking and fuzzy | Only what `LIKE` can say; three dialects | One matcher (14.4) |
+| Huge catalogs | Scales with the server | Capped at 100,000, and says so |
+| Freshness | Always current | As fresh as the explorer (4.2) |
+| Core rules | Every keystroke needs a cancel; a sqlx future must not be dropped (1.2) | Nothing to cancel |
+
+**Why.** A keystroke query is affordable for the server, but it pays latency,
+pool use and cancellation on every pause to get worse ranking. The index pays
+once, is about 1.5 MB of names, and fits the existing rule that the UI holds
+metadata and the Core caches none (4.2).
+
+**Trade-off.** The first search on a large database waits for the load, with
+commands, tabs and connections usable meanwhile. Objects created by another tool
+are missing until a refresh, the same limit as the explorer.
+
+**Queries.** Static SQL on the pool, no `ORDER BY` (the box ranks). `LIMIT` is the
+cap plus one, which tells whether there were more. Schemas come from the existing
+`list_schemas`, so empty schemas are found too.
+
+Postgres, relations then routines:
+
+```sql
+SELECT n.nspname, c.relname, c.relkind IN ('v', 'm')
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm')
+  AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+LIMIT $1;
+
+SELECT DISTINCT n.nspname, p.proname, p.prokind = 'p'
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+  AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+                    AND d.deptype IN ('e', 'i'))
+LIMIT $1;
+```
+
+MySQL (casts as in the driver's other catalog queries):
+
+```sql
+SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME AS CHAR), TABLE_TYPE = 'VIEW'
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
+  AND TABLE_TYPE IN ('BASE TABLE', 'VIEW')
+LIMIT ?;
+
+SELECT CAST(ROUTINE_SCHEMA AS CHAR), CAST(ROUTINE_NAME AS CHAR), ROUTINE_TYPE = 'PROCEDURE'
+FROM information_schema.ROUTINES
+WHERE ROUTINE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
+  AND ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE')
+LIMIT ?;
+```
+
+SQLite (no routines):
+
+```sql
+SELECT name, type = 'view',
+       CASE WHEN type = 'table' AND rootpage = 0 THEN sql END   -- set for a virtual table
+FROM main.sqlite_schema
+WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!';
+```
+
+- **SQLite does not use `pragma_table_list`**, here or in the explorer (12.10).
+  On its first use in a connection that pragma resolves every view and restarts
+  its scan of all tables after each one, so it is quadratic: 20 to 24 s for this
+  catalog, against 3.2 to 3.8 s for `sqlite_schema` in the same run. The bundled
+  3.51.3 still has that code. `sqlite_schema` does not mark shadow tables, so the
+  driver reads the module of each virtual table and drops the table `V_suffix`
+  for the suffixes that module owns (FTS3/4, FTS5, R-Tree). The names are read
+  without `LIMIT`, since shadow tables are dropped after the query and SQLite
+  already holds the whole schema in memory.
+- The seconds of a first SQLite statement are SQLite reading the whole schema;
+  any statement pays them once per connection.
+- **Permissions, verified.** Postgres' `pg_class` lists every object whatever the
+  role may read (a role without grants saw all 50,000 tables;
+  `information_schema.tables` showed it none), so the box can list a table that
+  then fails to open, exactly as the explorer does; the browse tab shows the
+  server's error. MySQL filters by privilege itself: a user granted one schema saw
+  only that schema's objects.
+
+### 14.4 Matching and ranking
+
+**Decision.** One pure matcher in `ui` (`state/matcher.rs`) for every kind. It
+replaces `state/fuzzy.rs`, whose tests it must keep passing.
+
+*Normalizing.* Query and names are lowercased (Unicode, no accent folding); case
+never matters. White space in the query is dropped, so `order item` finds
+`order_item`. Underscores are ordinary characters that can be typed or skipped.
+
+*Tiers*, best first. A word start is the first character, or one after a
+character that is neither a letter nor a digit:
+
+| Tier | Meaning | Example |
+|---|---|---|
+| Exact | the whole name | `orders` → `orders` |
+| Prefix | the name starts with it | `ord` → `orders` |
+| WordStart | contained, at a word start | `item` → `order_item` |
+| WordRuns | in order, every run starting at a word start | `oi`, `ordit` → `order_item` |
+| Inside | contained anywhere else | `oi` → `invoice` |
+| Scattered | in order, anywhere | `odtm` → `order_item` |
+
+Runs are found greedily: continue the current run if the next character matches,
+else jump to the next word start with that character, else to its next
+occurrence. No backtracking.
+
+*Order.* By tier; then recent objects first; then kind (tab, table or view,
+connection or schema, routine, command); then position (WordStart, Inside) or
+number of runs (WordRuns, Scattered); then shorter name; then name; then the
+active connection first; then connection and schema name. The order is total, so
+the same text always gives the same list.
+
+*`schema.table`.* When the query has a dot, the part before the first dot must
+match the schema (any tier) and the part after it the object name; the tier is
+the name's. `sales.` lists the objects of the matching schemas. Tabs that are not
+browse tabs, connections, schemas and commands are matched against the whole
+text, dot included.
+
+*Highlight.* The matched ranges are computed only for the rows shown, on the
+original name, and drawn with `StyledText::with_highlights`.
+
+*Index layout.* Per connection: the names as received, one lowercased text buffer
+with a byte range and a schema number per entry, and the lowercased schema names.
+A schema is matched once per query, not once per table. The index is built on
+GPUI's background executor when the event arrives and then swapped in.
+
+**Performance budget: p50 under 5 ms and p99 under 16 ms for 50,000 names on the
+UI thread, release build.** The search therefore runs synchronously on each
+change, with no debounce and no stale answers. A prototype of this algorithm,
+keeping the best 50 with `select_nth_unstable`, on a desktop CPU that was busy with other
+work (single p99 peaks reached 16 ms, so the budget test needs a quiet machine):
+
+| | 50,000 names | 200,000 names |
+|---|---|---|
+| This matcher, p50 by query | 2.2-4.8 ms | 6-14 ms |
+| Today's `fuzzy.rs` | 45-111 ms | not measured |
+| Building the index (background) | 18 ms | 64-74 ms |
+
+*@TODO:* move the search to the background executor, dropping answers for old
+text, if real use passes 200,000 names over all connections.
+
+**Why.** Tiers are explainable ("starts with" beats "contains"), unlike a single
+score, and cheap: most names fail on the first scan.
+
+**Trade-off.** Greedy runs can miss the best alignment of an odd abbreviation; it
+still matches, one tier lower. No typo tolerance.
+
+### 14.5 What Enter does
+
+| Row | `Enter` | `Ctrl+Enter` (Cmd on macOS) |
+|---|---|---|
+| Command | run it, as today | none |
+| Tab | focus it | none |
+| Table, view | open its browse tab, or focus the open one (13.1) | insert the name |
+| Schema | reveal in the explorer, expanded | insert the name |
+| Function, procedure | reveal in the explorer (the first overload) | insert the name |
+| Connection, connected | reveal in the explorer, expanded | none |
+| Connection, not connected | connect (password prompt as usual) and reveal | none |
+
+- The box closes first, then the action runs, so an action that moves the focus or
+  opens a dialog wins (the palette's rule today).
+- **Insert the name** replaces the selection of the active editor with the
+  qualified name (`EditorState::replace`, one undo step) and focuses the editor. It is
+  offered, with a hint in the footer, only when an editor tab **of the same
+  connection** is active: a name from another database would be a silent mistake.
+- **Quoting.** `dbased_sql::quote_if_needed(name, dialect)`, new and pure: a name is
+  written bare when it is `[a-z_][a-z0-9_]*` (upper case too on MySQL and SQLite) and
+  not a reserved word, else quoted with doubled quotes (`"` or a backtick on MySQL).
+  Reserved words are one list for all dialects, since extra quotes are harmless:
+  Postgres' `pg_get_keywords()` with `catcode` `R` or `T` (101), MySQL's
+  `information_schema.KEYWORDS` with `RESERVED = 1` (259), and SQLite's documented
+  keywords. Names are written `schema.name`; SQLite's `main` is left out.
+- **Reveal** is new in `ExplorerModel`: `reveal(target)` expands the ancestors,
+  sending the usual `LoadChildren` for what is not loaded, and remembers the target;
+  each `ChildrenLoaded` continues it, and once the row exists it is selected,
+  scrolled to and focused. A click or key in the tree, another reveal, or a failed
+  load ends it. A target missing from the loaded list ends it with the notice
+  "`name` no longer exists" and marks the index stale.
+- `Ctrl+Enter` is bound in the context `SearchBox > Input`, deeper than the input's
+  own secondary Enter.
+
+### 14.6 Contract additions (`commands`)
+
+```rust
+pub enum ObjectKind { Table, View, Function, Procedure }
+pub struct ObjectName { pub kind: ObjectKind, pub name: String }
+pub struct SchemaObjects { pub schema: String, pub objects: Vec<ObjectName> }   // may be empty
+pub struct ObjectNames {
+    pub schemas: Vec<SchemaObjects>,
+    pub truncated: bool,                     // the cap was reached; which names are missing is unspecified
+    pub routines_error: Option<ErrorInfo>,   // tables and views are complete, routines are missing
+}                                            // 15.6 adds `search_path`
+
+// Command
+LoadObjectNames { request: RequestId, connection: ConnectionId },
+// Event: the terminal event of LoadObjectNames when it did not fail
+ObjectNamesLoaded { request: RequestId, connection: ConnectionId, names: ObjectNames },
+```
+
+- **One terminal event** (11.1): `ObjectNamesLoaded` or `RequestFailed`. No progress
+  events: one message moves the vector without copying it.
+- **No search command and no cancel command.** Searches are local, so none can be
+  stale. A load is a short metadata query, never cancelled (11.2), and stays useful
+  after the box closes.
+- **Core.** The dispatcher spawns it like `LoadChildren`, through a new
+  `Driver::object_names(limit) -> Result<ObjectNames, CoreError>`: schemas, relations,
+  routines, one after another, so one pool connection at a time. Routines get what is
+  left of the cap, and are skipped when nothing is. A failure of the first two fails the
+  request; a failure of the routines alone goes to `routines_error`. The limit is a
+  constant of `commands`, `OBJECT_NAME_LIMIT = 100_000` (the fake and the UI's
+  footer need it too), passed in so tests can lower it.
+- **State rules.** An unknown connection fails with `UnknownConnection`; one that is not
+  connected fails with `Connection`. It does not wait for a connect in progress, unlike
+  `LoadChildren`: the UI sends it only for connected connections.
+- **FakeCore** builds the answer from its catalog and overlay (the same source as
+  `LoadChildren`, so `create table x` then a reload finds `x`), with overloads
+  collapsed. Two constructors for tests: `with_generated_tables(count)` adds a schema
+  `generated` to each server connection, visible to `LoadChildren` too, and sets
+  `truncated` past the cap; `with_failing_object_names(connection)` answers
+  `RequestFailed`.
+
+### 14.7 Loading, partial and failed states
+
+The list always shows what is known. The footer has one status line, the first that
+applies:
+
+| State | List | Status line |
+|---|---|---|
+| First load running | commands, tabs, connections, loaded indexes | "Loading names of `prod`…" and the input's spinner |
+| Load failed, no index | the same | "Names of `prod` could not be loaded: message" |
+| Reload failed | the old names | "Names of `prod` may be outdated: message" |
+| `routines_error` | all but its routines | "Functions of `prod` could not be loaded: message" |
+| Truncated | what is indexed | "Only the first 100,000 names of `prod` are searched" |
+| Some connections not connected | as above | "2 connections are not connected" |
+| No connections saved | commands, "New connection" first | none |
+| Nothing matches | "No matches" and the text searched | as above |
+
+- A failed load is retried when the box is next opened, not in a loop.
+- **Connection lost.** The names stay until the connection is reported disconnected;
+  `Enter` opens the browse tab, which shows its own error (13.1). When the event
+  arrives while the box is open, the rows of that connection disappear.
+- **Late rows never steal Enter.** `Command` keeps its highlight by position, not by
+  item. When the list changes without a change of text, the box selects the previously
+  highlighted item again by identity if the user had moved the highlight; otherwise the
+  first row stays highlighted.
+- `Command` lays out every row whenever its rows change, not only the visible ones. The
+  50-row cap is what keeps that cheap, so it is not to be raised without measuring.
+
+### 14.8 Implementation plan
+
+One pull request per step. After step 1, C and U can run in parallel; the UI works
+against FakeCore. File names are those of today; follow any later move.
+
+1. **Contract and FakeCore.** 14.6 types, command, event and fake; the real Core answers
+   `NotImplemented` until C1. *Tests:* one terminal event per request; the overlay is
+   reflected; overloads collapsed; not connected and unknown connections fail; both
+   constructors.
+2. **C1, Core.** `Driver::object_names` for the three drivers and the dispatcher handler.
+   *Tests:* unit, with the scripted driver: `routines_error`, relations failing, the cap.
+   SQLite (no Docker): tables, views, a virtual table without its shadow tables, a
+   broken view does not fail the load, truncation with a limit of 2. Integration,
+   Postgres and MySQL: names in two schemas, an empty schema, a materialized view and a
+   partitioned table (Postgres), overloads as one entry, extension functions absent,
+   system schemas absent, MySQL privileges filter. The contract test compares shapes with
+   FakeCore.
+3. **C2, `dbased-sql`.** `quote_if_needed` and the reserved words. *Tests:* `user` and
+   `order` are quoted, `users` is not, mixed case per dialect, embedded quotes, a leading
+   digit, an empty name.
+4. **U1, matcher and index** (pure). *Tests:* the tier table above; today's `fuzzy.rs`
+   tests; `schema.table`, `sales.`; total order; non-ASCII names and highlight ranges;
+   an ignored benchmark test with 50,000 names that asserts the budget in release.
+5. **U2, the box** (after U1). `search_box.rs` replaces `command_palette.rs`; registry
+   alternates, the three shortcuts, the empty state, index life cycle, status line,
+   `Enter` for commands, tabs, tables, views and disconnected connections. *Tests
+   (`#[gpui::test]`, real keymap):* the acceptance list below.
+6. **U3, reveal and insert** (after U2; insert needs C2). `ExplorerModel::reveal`,
+   `Ctrl+Enter`. *Tests:* reveal through unloaded levels, reveal of a routine, a click
+   ends a pending reveal, a missing target; insert with quoting, not offered for another
+   connection.
+
+**Acceptance tests** (FakeCore, U2 unless marked):
+
+- `Ctrl+K` and `Ctrl+P` open the same empty box from the editor, the grid and the
+  explorer, at once (no chord delay); `Ctrl+Shift+P` opens it with `>` and lists every
+  command, and all existing palette tests pass.
+- Connect, open the box, type `ord`, `Enter`: the browse tab of `public.orders` opens
+  without the explorer ever being expanded. Doing it again focuses the same tab.
+- `sales.inv` finds `invoices`, and `public.inv` does not.
+- With two connected connections, `users` is found in both, the active one first.
+- Opening the box twice sends one `LoadObjectNames` per connection; after
+  `create table audit` the next opening sends one more and finds it; typing sends none.
+- A disconnected connection is found by name, `Enter` connects it, and its tables are
+  found on the next opening; a missing saved password shows the prompt.
+- A failed load shows the status line, commands still run, and reopening retries.
+- Disconnecting while the box is open removes its rows; a late answer is ignored.
+- Rows arriving after the user moved the highlight do not change the highlighted item.
+- Reveal (U3): `Enter` on `order_total` expands `public` and Functions and selects it.
+- Manual: a real 50,000-table database, typing without a dropped frame.
+
+---
+
+## Part 15 — Autocomplete of tables and columns (MVP) *(new 2026-12)*
+
+Offers table and column names while the user types SQL. Two hard requirements
+from the product owner decide everything below: **it always appears when it
+should**, and **typing never waits for the database**. Serves Performance
+First, UX First and No Magic. It reuses Part 14's name index and matcher.
+Not in the first version: keywords and functions (OPEN-21), temporary tables,
+join conditions from foreign keys, `*` expansion, snippets, routine bodies.
+
+The shape in one paragraph: each edit runs one synchronous, pure computation on
+the UI thread: scanner → context → candidates from memory → ranked rows. The
+popup is updated in the same update as the edit, before the next frame. The
+database is only used beside it, to fill the memory the computation reads.
+
+### 15.1 When it opens, and the keys
+
+**Decision.** The popup opens by itself after an edit when **all** hold:
+
+- the edit inserted one typed character at one cursor. Pasting, undo, redo and
+  accepting do not open it. `InputEditsEvent` gives the length of the edit, and one
+  edit per cursor when there are several; undo and redo are seen with
+  `capture_action`. A composed input method commit is reported as a replacement of
+  the whole text, so it only updates an open popup;
+- the cursor is at the end of a word with at least one character, or right
+  after a `.` that follows a name;
+- the context (15.2) takes a table or a column;
+- there is a row to show, or a reason why there is none (15.5).
+
+Deleting updates an open popup, also when it goes back to the `.`, and never opens a
+closed one.
+
+**It never opens by itself** in strings, comments, dollar quotes, numbers and
+parameters (`:name`); where a new name is being written (an alias, `AS x`, a CTE
+name, `CREATE TABLE x`, a type after `::`); after a complete expression, where only a
+keyword or an alias can follow (`where a = 1 an`); and when the word is a reserved
+word that no candidate is named exactly.
+
+| Key | Popup with rows | Popup with only a reason, or closed |
+|---|---|---|
+| `Ctrl+Space`, also `Ctrl+I` | nothing | opens it for the word at the cursor, even empty |
+| `Tab` | accepts the highlighted row, or the first when none is | indents, as today |
+| `Enter` | accepts **only a highlighted row** (below), else a line break | line break |
+| `Up` / `Down` | move the highlight, stopping at the ends | move the cursor |
+| `Esc` | closes, and nothing else | closes a reason; when closed, as today |
+| Any other typed character | typed; the popup follows the word or closes | typed |
+| `Ctrl+Enter`, `Alt+Up/Down`, other shortcuts | close it, then act; never accept | act |
+
+*Enter never accepts by accident.* A row is highlighted without the user's help only
+when at least one character is typed and the first row matches at a word start (tiers
+Exact to WordRuns, 14.4). So nothing is highlighted right after a `.`, after
+`Ctrl+Space` on an empty word, or when the best match is only Inside or Scattered;
+`Down` highlights. When accepting would change nothing (the word is already what
+would be inserted), `Enter` is a line break. Space, `,`, `(`, `;` and `=` never accept.
+
+*Esc* also keeps the popup closed for that word: it opens again for the next word, after
+a `.`, or on `Ctrl+Space`. While a query runs, `Esc` closes an open popup first and
+cancels on the next press.
+
+*Closing.* Moving the cursor out of the word, a selection, losing focus, a click, the word
+scrolling out of view, switching tabs. The editor has no cursor event, so the panel
+observes the editor entity and compares `cursor()` with the last one it saw.
+
+*Undo.* Accepting is one undo step that gives back the typed text with the cursor after
+it, and never merges with typing before or after it (15.7).
+
+*Several cursors.* Not offered: accepting would drop the extra ones (upstream has no public
+multi-cursor edit). It is the one deliberate silence; `Ctrl+Space` works and leaves one
+cursor.
+
+`Ctrl+Space` is the convention, but input methods (fcitx) and macOS often take it, hence the
+alternate, which is VS Code's too. Neither is bound upstream in 0.9.1. Both are the
+registry action "Suggest names" (`Shortcut.alternates`, 14.1) in the editor context.
+
+**Why.** An automatic popup is only trusted if the keys keep their usual meaning whenever the
+user did not ask for the list. One rule ("Enter takes what is highlighted") is explainable.
+
+**Trade-off.** After `u.` the first column needs `Tab`, or `Down` then `Enter`.
+
+### 15.2 The context: a tolerant finder in `dbased-sql`
+
+**Decision.** A pure function reads the tokens of the current statement, before **and after**
+the cursor (`select | from users` needs the part after), in one pass with a stack of
+parentheses. No grammar, no error, no `sqlparser` (it returns nothing for half-typed SQL, 2.7).
+
+```rust
+pub fn completion_context(statement: &str, cursor: usize, dialect: Dialect) -> CompletionContext;
+
+pub struct CompletionContext {
+    pub place: Place,
+    pub word: Span,                // what accepting replaces, quotes included; empty at the cursor
+    pub typed: String,             // the word before the cursor, without its opening quote
+    pub quoted: bool,              // the user opened a quote
+    pub qualifier: Vec<Name>,      // `a.` or `a.b.`
+    pub scopes: Vec<Scope>,        // innermost first
+}
+pub enum Place { Never, Table, Column, TargetColumn, NewName, Unknown }
+pub struct Scope { pub relations: Vec<Relation> }
+pub struct Relation { pub alias: Option<Name>, pub source: Source }
+pub enum Source { Table { schema: Option<Name>, name: Name }, Query(Vec<Output>) }  // CTE or subquery
+pub enum Output { Column(Name), AllOf(Option<Name>), Relations(Vec<Relation>) }      // `*`, `u.*`, what they read
+pub struct Name { pub text: String, pub quoted: bool }
+```
+
+| Cursor | Place | Offered |
+|---|---|---|
+| after `FROM`, `JOIN`, `INTO`, `UPDATE`, `DELETE FROM`, a comma in `FROM`; `ALTER` / `DROP` / `TRUNCATE TABLE` | `Table` | CTEs, tables and views, schemas |
+| `SELECT` list, `WHERE`, `ON`, `HAVING`, `GROUP BY`, `ORDER BY`, `RETURNING`, function arguments, `CASE`, right of `SET x =` | `Column` | columns in scope, then aliases |
+| `INSERT INTO t (`, `ON CONFLICT (`, left of `=` in `SET` | `TargetColumn` | columns of the target not listed yet |
+| `JOIN b USING (` | `TargetColumn` | columns both sides have |
+| after `x.` | as above | columns of `x` if it is an alias, table or CTE in scope; else the tables of schema `x` |
+| `excluded.` in `ON CONFLICT` | `Column` | columns of the target |
+| after a table, an alias or a whole expression; `AS` | `NewName` | nothing |
+| a statement the finder does not know | `Unknown` | nothing unqualified; `x.` works |
+
+`Ctrl+Space` in `NewName` and `Unknown` offers everything known (tables, and columns in scope):
+the finder can be wrong, the user asked. In `Never` it says why there is nothing.
+
+*Which statement.* The one `split_statements` gives at the cursor; after a terminator, a new
+empty one. Completion then cuts softer than execution does (2.7): a second `SELECT` at the same
+level, with no set operator between, starts anew, so a half-typed `select |` above another query
+does not take its tables. A wrong guess here costs a poor list, not a wrong run.
+
+*Rules the finder must hold*, each one a required test. A prototype run on over 50 cases missed
+the first, second and fifth:
+
+- **A dot at the cursor ends the name.** In `select u.| from users u` the next word is the clause
+  `from`, not a column called `from`. This is the most common state of all.
+- **An unterminated quoted name ends at the cursor**, or `select "Na| from t` swallows its `from`.
+- **The table being typed is not a relation yet**: `from us|` must not ask for `us`.
+- `UNION`, `INTERSECT` and `EXCEPT` start a new branch: relations are not shared, CTEs are.
+- A target is visible in its own column list, `SET`, `WHERE` and `RETURNING`, not in the
+  `VALUES` or `SELECT` of an `INSERT`.
+- A subquery sees the scopes around it (correlation), innermost first; a CTE is visible in later CTEs.
+
+*Subqueries and CTEs* give the names in their select list: `a`, `t.a`, `expr AS a`, a CTE column
+list `x(a, b)`, and `*` as the columns of what they read. An unnamed expression gives nothing.
+
+**Deliberately not understood:** bodies of routines, triggers and `DO` blocks; columns of table
+functions; `LATERAL` order; `NATURAL` merging; window names; output aliases in `ORDER BY`;
+`MERGE` beyond its two tables; the client meaning of parameters. The fallback is always the
+same: relations found anywhere in the statement stay usable through `x.`, unqualified text is
+`Unknown`, and `Ctrl+Space` offers everything.
+
+**Cost, measured** (release build, desktop CPU busy with other work): 0.13 ms for a statement of
+2.8 KB; `split_statements` 0.16 ms for 16 KB, 2.9 ms for 256 KB, 11.6 ms for 1 MB, 58 ms for 5 MB.
+So up to 256 KB the script is split on every edit. Above, the panel remembers where the current
+statement starts and calls the new `statement_from(script, start, cursor, dialect)`, which
+stops at that statement's end; the start is found once on the background executor, and again
+when an edit touches text before it, the cursor leaves the statement, or the script uses
+MySQL's `DELIMITER`.
+
+**Why.** The same lexer as execution, so what is completed is what runs; pure, so it is testable
+as a table.
+
+**Trade-off.** A heuristic we own. Its errors are bounded: a missing or extra row, never a wait or a
+changed text.
+
+### 15.3 Where the names come from
+
+**Decision.** Table names: the name index (14.3), whole. Columns: **per table, loaded as soon as the
+statement names it**, in batches, kept in the UI. Nothing is asked for by a keystroke as such.
+
+*Tables.* The index is loaded when an editor tab is active and its connection is connected, not
+at the first `FROM`: by then the 60 to 230 ms have passed. A stale index is reloaded at the next
+edit in such a tab, at most one load in flight, so 200 migration statements still cost one. The box
+and the editor share one index and one life cycle; whichever is built first builds it.
+Connecting without an editor tab still loads only schemas (4.1).
+
+*System schemas* are not in the index, yet `information_schema.tables` is everyday SQL. Their names
+(`information_schema`, `pg_catalog`; on MySQL also `mysql`, `performance_schema`, `sys`) are offered
+last among the schemas, and `x.` on one loads its tables once with the existing
+`LoadChildren { Schema }`. MySQL's `list_views` must then also accept `SYSTEM VIEW`, the type of all
+78 tables of its `information_schema`.
+
+*Columns, compared.* Local servers in throwaway containers on tmpfs; server time, fetching included,
+except MySQL (server time only). Postgres 17: 20,000 tables, 200,000 columns; MySQL 8.4: 10,000 and
+100,000; SQLite 3.40.1 file: 20,000 and 200,000.
+
+| | 1 table | 5 tables | 20 tables | 50 tables | All columns |
+|---|---|---|---|---|---|
+| Postgres | 0.4-1.8 ms | 0.7 ms | 1.0 ms | 1.7 ms | 280-310 ms |
+| MySQL, `JSON_TABLE` join | 1.0-1.1 ms | 1.4 ms | 3.3 ms | 5.6 ms | 890 ms |
+| MySQL, `(schema, name) IN (...)` | 0.6-1.0 ms | 14 ms | 18 ms | 21 ms | |
+| SQLite, schema already read | 0.1-0.4 ms | 0.4-0.6 ms | 1.1 ms | 2 ms | 580-670 ms |
+
+| Concern | Bulk load | Per table, ahead of time (chosen) |
+|---|---|---|
+| First use | Seconds on a slow link: tens of MB for 500,000 columns (computed) | One round trip, usually over before the alias is typed |
+| Memory | Everything, for the few tables in use | What the statements name |
+| After `ALTER TABLE` | Reload everything | Reload the tables on screen |
+| Truncated index | Columns missing too | Works for any table that is named |
+
+- **What is asked for:** every table named in the current statement whose name the cursor has left,
+  resolved as below, that is neither held nor in flight. `from users |` already asks, so
+  `where u.` finds the answer waiting. Moving the cursor into another statement asks for its tables.
+- **Batching.** One `LoadColumns` per connection in flight, up to 50 tables; what is needed
+  meanwhile goes in the next one, sent when the answer arrives. No debounce: typing inside a word
+  names no new table.
+- **Pool.** So autocomplete holds at most two pool connections, one for names and one for columns,
+  briefly. A running query does not matter: it is on its tab's own session (2.2). Verified: an
+  open `ALTER TABLE` transaction (Postgres) and an `ALTER` waiting for a metadata lock (MySQL)
+  do not block the column query. An exclusive SQLite writer does, even with the schema already
+  read: the load fails after the 5 s busy timeout and typing goes on with a reason (15.5).
+- **Cache** (UI, per connection): `(schema, table)` → columns, or "not found". Dropped on
+  disconnect. At most 1,000 tables, least recently used out first.
+- **Invalidation.** As 4.2: `MetadataInvalidated` and the manual refresh mark all entries stale. A
+  stale entry is still offered and is reloaded when the statement being edited names it. "Not
+  found" entries are dropped at once. An answer to a request older than the mark is used and stays
+  stale.
+- **A failed load** is retried on `Ctrl+Space`, on the next statement that needs the table, or after
+  10 s at the next edit; never in a loop.
+
+*Resolving an unqualified name:* a CTE of that name; else, along the **search path**, the first schema
+that has it in the index; else, if exactly one schema has it, that one; else it is asked for in each
+schema of the path (plus `pg_catalog` on Postgres), which covers a truncated or missing index. Names
+compare exactly after the dialect's folding (Postgres lowercases unquoted names), then ignoring case.
+
+*Search path and current database.* They belong to the tab's session (2.2), so the pool cannot see
+them change.
+
+- The default comes with the index: `ObjectNames.search_path`, from `current_schemas(false)`,
+  `DATABASE()` or `main`.
+- A tab's own path is reported by its actor: `dbased_sql::SearchPathTracker`, fed with each executed
+  statement like `SchemaChangeTracker` (4.2), says when it may have changed. On MySQL the text is
+  enough: a completed `USE x`. On Postgres (any statement naming `search_path`, `SET SCHEMA`,
+  `SET ROLE`, `RESET ALL`, `DISCARD ALL`, and the end of a transaction after one of these) the
+  actor runs `SHOW search_path` on the session, before `ExecutionFinished`, and sends
+  `SearchPathChanged`.
+- It must be `SHOW`: verified, a `SELECT current_schemas(false)` inside the user's transaction makes a
+  later `SET TRANSACTION ISOLATION LEVEL` fail, and `SHOW` does not. `"$user"` is replaced by the
+  connection's user. In an aborted transaction it is skipped until the `ROLLBACK`.
+- A session that closes or resets goes back to the default. `set_config()` inside other SQL is missed
+  unless its text names `search_path`; then ranking and qualification are off, not the names.
+
+*Temporary tables* live in the tab's session, invisible to the pool, and are not offered: asking
+the session would mean queries inside the user's transaction or waiting for a running one. Aliases
+and CTEs still work, and the popup says the table was not found. *@TODO:* describe them from the
+session after a `CREATE TEMP TABLE`.
+
+**Why.** Names must be complete to be searched, columns are only ever needed for tables already
+named. The table is always typed before its columns are, or completed when the cursor returns.
+
+**Trade-off.** Before `FROM` is written there are no columns to offer: `select na|` alone opens
+nothing, and `Ctrl+Space` says why.
+
+**Queries** (static SQL, on the pool):
+
+```sql
+-- Postgres; columns of system relations and materialized views included
+SELECT wanted.schema_name, wanted.table_name, a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull
+FROM unnest($1::text[], $2::text[]) AS wanted(schema_name, table_name)
+JOIN pg_namespace n ON n.nspname = wanted.schema_name
+JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = wanted.table_name
+JOIN pg_attribute a ON a.attrelid = c.oid
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY c.oid, a.attnum;
+
+-- MySQL 8.0+; the parameter is a JSON array of [schema, table] pairs
+SELECT CAST(c.TABLE_SCHEMA AS CHAR), CAST(c.TABLE_NAME AS CHAR), CAST(c.COLUMN_NAME AS CHAR),
+       CAST(c.COLUMN_TYPE AS CHAR), c.IS_NULLABLE = 'YES'
+FROM JSON_TABLE(?, '$[*]' COLUMNS (s VARCHAR(64) PATH '$[0]', t VARCHAR(64) PATH '$[1]')) wanted
+JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = wanted.s AND c.TABLE_NAME = wanted.t
+ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION;
+```
+
+SQLite runs the driver's existing `list_columns` once per table (50 took 3 ms, in process).
+
+### 15.4 Candidates and ranking
+
+**Decision.** Part 14's matcher and tiers, over candidates in groups. Order: tier; then group; then
+the order below; then shorter name; then name. With nothing typed, tier is equal and the group and its
+order decide. At most 100 rows; Scattered matches only when there is nothing better.
+
+| Place | Groups, in order | Order inside |
+|---|---|---|
+| `Table` | CTEs; tables and views on the search path; other schemas' tables; schemas; system schemas | tables already in the statement last; name |
+| `Column` | columns of the innermost scope; columns of outer scopes; aliases and tables in scope | relation order in the statement, then column position |
+| `TargetColumn` | columns of the target | column position |
+
+Keywords and functions are not offered (OPEN-21). The list then means one thing, names from *this*
+database, opens less often, and `Enter` is safer; keywords are short and need no lookup. Built-in
+functions would need a catalog per dialect and version.
+
+*What is inserted.*
+
+- **Tables:** the bare name when the search path finds that very table first, else `schema.name`. Only
+  the name when the schema is already typed.
+- **Columns:** bare when one relation in scope has that name; when several do (a self join, `id`), one
+  row per relation, inserted as `u.id` and showing its relation. Columns still loading cannot be
+  counted; a bare insert is then the user's to qualify.
+- **Schemas and aliases** (as rows) insert `name.` and the popup continues with their content.
+- **No alias is ever added** after a table, and no space, comma or parenthesis (No Magic).
+- **Quoting:** `dbased_sql::quote_if_needed` (14.5) on each part, catalog case kept. If the user
+  opened a quote, the name is always quoted and the editor's automatic closing quote is replaced.
+  In MySQL a `"` starts a string, so only a backtick counts.
+- Accepting in the middle of a word replaces the whole word; only the part before the cursor is
+  matched.
+
+*Rows:* kind icon with a tooltip (as in the explorer), the name with the matched letters
+highlighted, and muted on the right the column type (and the relation when there are several) or
+the table's schema.
+
+### 15.5 What the user sees when names are missing
+
+**Decision.** The popup's last line is a status, shown under the rows or alone. **Alone it opens by
+itself only where a name is certainly expected** (`Table`, or after `x.`), and in `Column` while a
+table in scope is loading; everywhere else only `Ctrl+Space` shows it. Alone it takes no key but
+`Esc`.
+
+| State | Status |
+|---|---|
+| Names loading, no index | "Loading names of `prod`…" |
+| Names failed | "Names of `prod` could not be loaded: message" |
+| Index or columns stale and the reload failed | "Names may be outdated: message" |
+| Index truncated and nothing found | "Only the first 100,000 names of `prod` are known" |
+| Columns loading | "Loading columns of `users`…" |
+| Columns failed | "Columns of `users` could not be loaded: message" |
+| Table not found | "`tmp_x` was not found (temporary tables are not listed)" |
+| `x.` is nothing known | "`x` is not a table, alias or schema here" |
+| Not connected | "Not connected: only names in this statement are known" |
+| `Ctrl+Space`, no table yet | "No table in this statement yet" |
+| `Ctrl+Space` in a string, comment, number | "No names inside a string" (comment, number) |
+| `Ctrl+Space`, nothing matches | "No match for `xyz`" |
+
+- Typing in a disconnected tab never connects (OPEN-22); aliases, CTEs and subquery columns still
+  work, since they come from the text.
+- An automatic popup whose text matches nothing closes: that is an answer, not a silence.
+- **Late rows never move anything.** When an answer arrives with the popup open, its rows are
+  added **below** the existing ones, the highlight stays on its item, and if nothing was highlighted
+  nothing becomes so. The next typed character ranks everything together. A status-only popup is filled
+  the same way, with nothing highlighted.
+- **The popup does not move while a word is typed.** It is anchored to the start of the word, has a
+  fixed width (420 px, less in a narrow window), and chooses its side once, when it opens: below if
+  eight rows fit in the window, else above.
+
+### 15.6 Contract additions (`commands`)
+
+```rust
+pub struct ColumnInfo { pub name: String, pub type_name: String, pub nullable: bool }
+pub struct TableColumns { pub table: TableName, pub columns: Vec<ColumnInfo> }
+
+// Command
+LoadColumns { request: RequestId, connection: ConnectionId, tables: Vec<TableName> },
+// Events
+ColumnsLoaded { request: RequestId, connection: ConnectionId, tables: Vec<TableColumns> },  // terminal
+SearchPathChanged { tab: TabId, schemas: Vec<String> },   // not a request's answer; before ExecutionFinished
+// Added to ObjectNames (14.6)
+pub search_path: Vec<String>,
+```
+
+- **A table that was asked for and is not in the answer does not exist** or is not visible. It is not an
+  error, and one missing table does not fail the others. `TableName` in the answer is spelled as
+  asked.
+- One terminal event: `ColumnsLoaded` or `RequestFailed`. Unknown and not connected connections fail as
+  in 14.6. Never cancelled (11.2).
+- **Core.** The dispatcher spawns it like `LoadChildren`, through
+  `Driver::columns_of(&[TableRef]) -> Result<Vec<(TableRef, Vec<Column>)>, CoreError>`. The default
+  implementation loops over `list_columns` and skips empty answers. `Session::search_path()` returns
+  `Ok(None)` by default and is implemented by Postgres.
+- **FakeCore** answers from the catalog and overlay of `LoadChildren { Table }`; tables of
+  `with_generated_tables` get ten columns. It sends `SearchPathChanged` for `set search_path to a, b`
+  and `use a`; its default path is `public` (`main` for SQLite).
+  `with_failing_columns(connection)` answers `RequestFailed`. It never delays: tests of late
+  answers call `FakeCore::handle` themselves and hold its events back.
+
+### 15.7 The popup: ours, on top of the upstream editor
+
+**Decision.** An own popup in `ui`, drawn by `EditorPanel`. No `CompletionProvider`, no fork.
+
+*Checked in the source of gpui-base and gpui-component 0.9.1 and gpui-pre 0.3.12:*
+
+| Need | `CompletionProvider` and its menu |
+|---|---|
+| Opens in the same frame | No. Every edit closes the menu, and the answer, even a ready one, is applied by a spawned task. `present_completion_items` is synchronous and public, but goes to the same menu |
+| Keep the highlighted item | No. Each new list selects row 0; the menu type is private, so the host can neither read nor set the selection |
+| Nothing highlighted | No. Row 0 is always selected, and `Enter` and `Shift+Enter` accept it |
+| `Tab` accepts | No. Only `Up`, `Down`, `Enter`, `Escape` reach the menu; `Tab` indents (it accepts only inline ghost text) |
+| Loading or error line | No. An empty list closes it; a fake item could be accepted |
+| Icons | No. Label and an italic detail; `kind` is ignored |
+| Stable position | No. Anchored to the caret, so it slides with each letter; never flips above, so it leaves the window at the bottom |
+| Ordering, filtering | Host's job: the list is shown as given (`sort_text` and `filter_text` do not sort or filter) |
+| Highlight of matched letters | Yes, `set_completion_highlighter` |
+
+Working around the first five would replace the menu anyway.
+
+*What the editor gives us, all public:*
+
+- `InputEditsEvent` then `InputEvent::Change`, delivered in the same flush as the edit, before the
+  next frame. The computation runs in that handler.
+- `range_to_bounds(word_start..word_start)`: window bounds of the word, from the last painted frame.
+  The start of the word was painted before its first letter was typed. `None` closes the popup.
+- **Keys.** The panel wraps the editor in the key context `Suggesting` while the popup has rows (plus
+  `SuggestingReason` when it has only a status) and binds `Suggesting > Input` for `tab`, `enter`,
+  `up`, `down`, `escape`, and `SuggestingReason > Input` for `escape`. They match at the same depth as
+  the editor's own bindings and `Running > Input`, and the last bound wins a tie, so they are bound
+  after the registry's. An `Enter` that does not accept calls `cx.propagate()`, and the editor's
+  own binding runs next.
+- **Accepting:** `set_selected_range(cursor..cursor)`, then gpui's
+  `EntityInputHandler::replace_text_in_range(Some(word), name)`, then `set_selected_range` at the new
+  cursor. The calls around it close the undo steps before and after (a move ends typing coalescing);
+  without them an accept after `u.` merges with the dot and with what is typed next. The trait takes
+  UTF-16 offsets (`RopeExt::offset_to_offset_utf16`). Not `replace()` on a selected word: undo would
+  leave the word selected, and the next letter would erase it.
+
+*Drawing.* `deferred(anchored().attach(word_bounds, corner))` with a `uniform_list` of at most eight
+visible rows, so 100 rows cost eight. The mouse accepts on click; hovering does not move the
+highlight. Focus never leaves the editor.
+
+**Why.** Six of nine needs are missing, and they are the two hard requirements. The popup is a small
+list; the hard parts (context, ranking, data) are ours in either case.
+
+**Trade-off.** We own about 300 lines of popup. Inside `ui`, behind the editor interface of 6.1.
+
+*@TODO:* propose upstream a public cursor event and a multi-cursor edit (OPEN-6 has the same need).
+
+### 15.8 Latency budget
+
+**From the edit event to the rows ready to draw, on the UI thread, release build:**
+
+| Case | p50 | p99 |
+|---|---|---|
+| Typical: 16 KB script, 2,000 tables, 5 tables in the statement | under 1 ms | under 3 ms |
+| Worst supported: 256 KB script, 50,000 tables, table position | under 8 ms | under 16 ms |
+| Columns: 256 KB script, 30 tables of 100 columns in scope | under 4 ms | under 8 ms |
+
+The worst case adds up measured parts: splitting (2.9 ms), context (0.13 ms) and the matcher
+on 50,000 names (2.2 to 4.8 ms, 14.4). If it is missed: when a word only grew, search only the previous matches.
+
+*Enforced by two tests.*
+
+- **By structure, in every run:** a `#[gpui::test]` types a character and asserts the popup's rows
+  *before* `run_until_parked`, with no Core serving the channel. Any wait, task or debounce fails it.
+- **By time:** an ignored test like 14.8's, run in release on a quiet machine, asserts the table above
+  over 1,000 edits through the pure entry point `suggest(script, cursor, &Names) -> Suggestions`.
+
+The scripts are not copied more than once per edit: `EditorState::value()` builds a new string, so the
+handler takes it once and passes it down.
+
+### 15.9 Implementation plan
+
+One pull request per step. File names are those of today; follow any later move.
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| A1 contract and fake | 14.8 step 1 | A2 |
+| A2 context finder | nothing | A1, A3, A5 |
+| A3 Core: columns | A1 | A2, A4, A5 |
+| A4 Core: search path | A1, 14.8 C1 | A2, A3, A5 |
+| A5 popup shell | nothing | A2, A3, A4 |
+| A6 suggestions | A1, A2, 14.8 U1 and C2 | A3, A4 |
+| A7 wiring | A5, A6 | A3, A4 |
+
+1. **A1, contract and FakeCore** (15.6). The real Core answers `NotImplemented` until A3. *Tests:* one
+   terminal event; a missing table is left out; overlay tables; path events before
+   `ExecutionFinished`; unknown and not connected connections fail.
+2. **A2, `dbased-sql`:** `completion_context`, `statement_from`, `SearchPathTracker`. *Tests:* one row
+   per line of the table in 15.2 and per rule under it, each for the three dialects where they
+   differ; every prefix of ten real queries never panics and keeps byte offsets on character
+   boundaries; `statement_from` equals `split_statements` for every cursor of the splitter's own
+   test scripts.
+3. **A3, Core:** `columns_of` for the three drivers, the handler, MySQL's `SYSTEM VIEW`. *Tests:* SQLite
+   without Docker; integration on Postgres and MySQL: a batch over two schemas, a missing table, a view,
+   a materialized view, `information_schema.tables`, `pg_class`, mixed case and quoted names, an open
+   `ALTER TABLE` elsewhere does not block it. Contract test against FakeCore.
+4. **A4, Core:** default path in `object_names`, `Session::search_path`, the actor's event. *Tests:*
+   `SET`, `SET LOCAL` then `ROLLBACK`, `"$user"`, `USE`, an aborted transaction; after `BEGIN; SET
+   search_path ...` a `SET TRANSACTION ISOLATION LEVEL` still works; other statements run no extra
+   query.
+5. **A5, popup shell:** `editor_panel/suggestions.rs`, fed with fixed rows. *Tests (`#[gpui::test]`, real
+   keymap):* every cell of the key table in 15.1; accept then undo gives the typed text and an empty
+   selection; accept after `u.` undoes alone; the side is chosen once; late rows go below and keep the
+   highlight; `Esc` with a running query.
+6. **A6, suggestions** (pure, `state/suggest/`): column store with batching, stale and LRU rules,
+   resolution, ranking, inserted text, status line, the timed test. The name index gains an exact lookup
+   by lowercased name, built with it in the background.
+7. **A7, wiring:** edit handler, index life cycle for editor tabs, loads, registry action, structural
+   test. *Tests:* the list below.
+
+**Acceptance tests** (FakeCore, A7):
+
+- Connect, open a tab, type `select * from us`: `users` is highlighted; `Enter` inserts it; typing
+  ` u where u.` lists `id, email, nickname` with nothing highlighted; `em` and `Tab` give `u.email`.
+- `select | from users`: typing `ni` offers `nickname`.
+- `from inv` inserts `sales.invoices`; after `set search_path to sales` it inserts `invoices`.
+- `from users a join users b on ` then `id` offers `a.id` and `b.id`.
+- `insert into users (id, ` offers `email` and `nickname`, not `id`.
+- `with x as (select id, total from orders) select x.` offers `id` and `total`, also when
+  disconnected.
+- Two statements without a terminator, split by a blank line: only the current one's tables count.
+- In `'us`, `-- us`, `:us`, `1`, and after `from users ` nothing opens; `Ctrl+Space` there says why, or
+  offers everything in `NewName`.
+- `select 1` and `Enter` is a line break; so is `from users` and `Enter`.
+- Typing 200 characters sends one `LoadObjectNames` and one `LoadColumns` per new table, none per
+  keystroke.
+- A held-back answer: "Loading columns of `users`…" shows, typing goes on, then the rows appear in
+  place; with the popup closed they are there at the next letter.
+- `alter table users add x int` marks columns stale; the next edit naming `users` reloads once.
+- Failed names and failed columns show their message; `Ctrl+Space` retries.
+- `drop table`, disconnect and closing the tab leave no popup and ignore late answers.
+- Manual: `information_schema.` on real servers; a remote database with 200 ms latency; ibus and fcitx
+  with `Ctrl+Space`; 50,000 tables without a dropped frame.
+
+---
+
+## Open decisions
+
+### Resolved
+
+- **OPEN-1 (Ad-hoc result cap).** Decided in 2.3: two caps, row count and memory
+  budget, whichever first, user-configurable.
+- **OPEN-2 (Page size).** Decided in 2.4: 200 rows, user-configurable.
+- **OPEN-3 (Browse pagination).** Decided in 2.4: keyset by default (implies
+  continuous scroll), `LIMIT/OFFSET` fallback for keyless tables.
+- **OPEN-4 (DDL invalidation).** Decided in 4.2: automatic on DBased's own DDL,
+  detected by tokenizer + AST parsing with conservative over-invalidation, not
+  by keyword matching. Manual refresh covers external changes.
+- **OPEN-5 (No-PK tables).** Decided in 2.6: read-only by default, explicit
+  all-columns opt-in with a rollback-on-multi-row safety net.
+- **OPEN-6 (SQL editor multi-cursor).** Decided and **reduced in scope
+  (2026-11)**: build on the multi-cursor support that now exists upstream. Plan
+  below.
+- **OPEN-7 (SQL parsing strategy).** Decided (2026-11): hybrid of an in-house
+  tokenizer and `sqlparser` (2.7).
+- **OPEN-8 (Dependency sourcing for the UI).** Decided (2026-11): crates.io with
+  exact pins, scheduled upgrades, escape hatches in 0.1.
+- **OPEN-9 (UI de-risking).** Decided (2026-11): week-one spike gate (Part 10).
+- **Keyring store wiring and the Linux fallback.** Decided by the spike
+  (2026-11): `keyring-core` + `zbus-secret-service-keyring-store`
+  (`rt-tokio-crypto-rust`), blocking calls on `spawn_blocking`, prompt-per-session
+  fallback on `PlatformFailure` / `NoStorageAccess` (5.1).
+
+### OPEN-6 detail: multi-cursor plan (revised 2026-11)
+
+**Original plan** (before verification): build multi-cursor natively because the
+editor had a single `Selection { start, end }`.
+
+**Current state.** The editor now has a normalized multi-selection model with
+Alt-click, `AddCursorAbove` / `AddCursorBelow` actions, and a public
+`InputBaseState::add_selection(range, cx)` API (merged October 2026), which is
+the programmatic equivalent of Alt-clicking another cursor.
+
+**Remaining work, in order:**
+1. Verify behavior (Part 10). *Spike, 2026-11:* Alt-click and
+   `add_selection` work, including select-all-occurrences on a 100K-line file
+   (capped at 5,000 selections in the spike). Still to check by hand: undo
+   atomicity across cursors and multi-cursor painting.
+2. Build **select-next-occurrence** (Ctrl+D) and **select-all-occurrences**
+   (Ctrl+Shift+L) in `ui` on top of `add_selection`, as keymap-layer actions
+   (9.4), then skip occurrence, undo last cursor, move and copy line, and
+   toggle line comment. *(Revised 2026-11, editor UX.)* The full default
+   mapping and what each command needs from upstream are in 9.4.
+3. Smart multi-cursor (9.4.1), on by default.
+4. Multi-cursor-aware completion (primary-cursor only until then).
+5. Anything missing or buggy is fixed **upstream first**: open a design
+   issue, follow the project's contribution rules, carry a pinned fork/branch
+   (0.1) only until the PR merges. Known upstream asks: a public getter for
+   the selections (also needed by tests, 7.1), atomic multi-selection edits
+   for one undo step, removing the last added selection, and adding a cursor
+   at a position without a click.
+
+The editor stays behind the swappable sub-component interface (6.1), so the
+fallback paths (a wrapped or custom editor element) remain available.
+
+### Still open
+
+- Emoji/symbol picker (6.1): low priority, command palette only; may be dropped.
+- Formatting presets (9.6): names and contents of the 3-4 bundled presets,
+  chosen by the product owner when phase 2 is scheduled.
+- Documentation strategy is being defined separately and, once agreed, becomes
+  its own standard (and likely a Constitution pillar).
+- Part 10 remaining checks (gate status there): CJK composition with a real
+  input method, Wayland runs, lower-end hardware and GPU contention.
+- Detaching a result tab to its own OS window (9.2, Later): whether the
+  second-`Root`-window technique is acceptable is a product call, to be made
+  when the feature is scheduled.
+- **Core service (Part 11), product calls: decided 2026-11** (all six follow
+  the recommendation):
+  - Running in a disconnected tab connects automatically with the saved
+    password, showing "Connecting".
+  - Re-running in a tab replaces its unpinned result tabs and releases their
+    buffers.
+  - Per-result caps stay; total result memory is shown in the status bar; a
+    global budget only if real use shows a need.
+  - Run-all continues after a truncated statement (a cap is not an error).
+  - Deleting a connection with open tabs asks, then closes those tabs.
+  - "Save password" is checked by default (OS keychain, 5.1).
+- **SQLite driver (Part 12), product calls** *(new 2026-12)*:
+  *Decided 2026-12 by the product owner: OPEN-11 to OPEN-13 follow their
+  recommendations. OPEN-10 was decided later (2026-12): out of the MVP.*
+  - **OPEN-10, in-memory databases.** `:memory:` is private to one
+    connection, so every tab and the explorer would each see a different,
+    empty database that vanishes on disconnect. *Recommendation:* out of the
+    MVP; a scratch database is a temporary file the user creates.
+    *Decided (2026-12):* out of the MVP, as recommended; revisit after the MVP.
+  - **OPEN-11, creating database files.** Connect never creates a file
+    (12.2). Should the dialog offer an explicit "Create new file…" (save
+    prompt, then the Core creates an empty database through a new
+    `CreateDatabaseFile { request, path }` command answered by
+    `RequestCompleted`)? *Recommendation:* yes; it is small, explicit, and
+    saves a trip to the sqlite3 shell.
+    *Implemented (2026-12)* as recommended, through `CreateDatabaseFile`; an
+    existing file is never opened or overwritten.
+  - **OPEN-12, foreign keys.** sqlx turns `PRAGMA foreign_keys` on for every
+    connection (and the bundled build defaults it on), while the sqlite3
+    shell and many tools leave it off, so a `DELETE` the shell allows can
+    fail in DBased. *Recommendation:* keep it on (data safety), document
+    it, and let users run `PRAGMA foreign_keys = OFF` in a tab; no setting
+    in the MVP.
+  - **OPEN-13, rowid as row identity.** For browse and editing (2.4, 2.6), a
+    rowid table without a primary key still has a stable `rowid` (it can be
+    renumbered only by `VACUUM` when no `INTEGER PRIMARY KEY` aliases it).
+    *Recommendation:* use `rowid` for keyset paging and as the tier-1 key of
+    such tables, so they are editable like in other SQLite tools; `WITHOUT
+    ROWID` tables always have a primary key anyway. The alternative keeps
+    them read-only by default as in 2.6.
+    *(2026-12.)* Part 13 is written with this recommendation (13.2); the
+    alternative only removes the `rowid` row of its identity table.
+- **Simple row editing (Part 13), product calls** *(new 2026-12)*:
+  *Decided 2026-12 by the product owner: OPEN-14 to OPEN-16 follow their
+  recommendations.*
+  - **OPEN-14, confirming an apply.** Should Apply (`Ctrl+S`) write at
+    once, or always show the preview and ask first? *Recommendation:*
+    write at once, like DBeaver's Save; the preview is one action away,
+    every apply is one transaction that rolls back on any surprise, and
+    the risky mode (all-columns key) already asks when it is turned on.
+  - **OPEN-15, what counts as a conflict.** Key match only (last writer
+    wins, as in DBeaver), or key match plus the loaded value of each
+    edited column, so a concurrent change to the same cell is caught?
+    *Recommendation:* key plus edited columns (13.5): it prevents silent
+    lost updates at the cost of a rare false conflict, which is safe (the
+    apply rolls back and says so).
+    **Revised 2026-12:** a delete matches the whole loaded row (13.5).
+  - **OPEN-16, binary values.** Binary columns and SQLite `BLOB` cells are
+    read-only in the MVP (13.3). The alternative is typing hex (`\x…`).
+    *Recommendation:* read-only for the MVP; binary editing belongs with
+    "load from file / save to file", which is Later.
+- **Global search (Part 14), product calls** *(new 2026-12)*:
+  - **OPEN-17, `Ctrl+K` as a direct key.** In VS Code `Ctrl+K` starts two-key
+    shortcuts, such as the planned `Ctrl+K Ctrl+D` (skip occurrence). It cannot
+    do both without a one-second wait (14.1). *Recommendation:* `Ctrl+K` opens
+    the search; two-key shortcuts, if ever needed, use another first key.
+  - **OPEN-18, searching columns.** About ten times more names, and common ones
+    such as `id` match everywhere (14.2). *Recommendation:* not in the first
+    version; later as a separate scoped search ("which tables have
+    `customer_id`"), one server query on request.
+  - **OPEN-19, objects of disconnected connections.** Remembering their names
+    would let the box find a table and connect on `Enter`, but it means saving
+    schema names on disk and showing possibly outdated ones. *Recommendation:*
+    no; they appear as connections, one `Enter` away from being searchable.
+- **Autocomplete (Part 15), product calls** *(new 2026-12)*:
+  - **OPEN-20, `Enter` accepts.** `Enter` takes the highlighted row, as in VS Code and
+    DBeaver, but a row is highlighted by itself only when the typed letters start one of
+    its words (15.1). The alternative is `Tab` only, which can never swallow a line break.
+    *Recommendation:* `Enter` and `Tab`, with that rule.
+  - **OPEN-21, keywords and functions.** Offering `select`, `where`, `coalesce` makes the
+    list open on almost every word and mixes them with the names (15.4).
+    *Recommendation:* not in the first version; next, functions first, ranked below columns.
+  - **OPEN-22, typing in a disconnected tab.** Running there connects with the saved
+    password; typing could do the same to have names ready. *Recommendation:* no, typing
+    never opens a connection; the popup says "Not connected".
+
+---
+
+## Part 8 — Constitution and philosophy alignment
+
+This section exists so every philosophy in the Constitution is traceable to the
+decisions, and so the places where a decision knowingly trades against a
+philosophy are named out loud rather than hidden.
+
+### Each philosophy, and where it is served
+
+- **Performance First / Performance.** 1.1 (UI never blocks on I/O), 1.2
+  (streaming decode), 2.2 (stateless work on the pool, sessions free after
+  fetch), 2.3 (pages served from RAM, windowed grid), 2.4 (keyset + continuous
+  scroll), 2.5 (compact columns-once payload), 3.2 (true server-side
+  cancellation), 3.3 (streaming export), 4.1 (lazy metadata), 6.1 and 6.3
+  (GPU-native editor and virtualized grid), Part 10 (measured, not assumed).
+- **Simplicity First / Simplicity.** 1.2 (one DB crate, not two native drivers),
+  2.3 (one bounded buffer), 2.6 (editing scoped to browse mode), MVP scope held.
+  Tension named below.
+- **UX First / User Experience.** 2.2 and 9.1 (session state behaves as users
+  expect), 2.4 (continuous scroll), 2.6 (SQL preview and a visible read-only
+  indicator), 3.1 (command returns a job id immediately), 4.2 (no stale schema
+  after the user's own DDL). Editor-shortcut gap named below.
+- **Hidden Power.** The all-columns edit (2.6) is power kept behind an explicit
+  opt-in rather than on the surface. The command palette (a Constitution item)
+  is the main vehicle here and remains a UI-design task, not yet a locked
+  decision. Later: the step-by-step debug mode (9.5), smart multi-cursor
+  (9.4.1) and explain visualization (9.7).
+- **No Magic / explicit over implicit.** 2.5 (faithful values, `Unknown`
+  fallback, never silent corruption), 2.6 (previewable SQL, explicit opt-in, no
+  silent multi-row writes), 0.2 (explicit command/event boundary even in-process),
+  3.2 ("cancelled" is recorded by the Core, never inferred; a session reset is
+  shown, an aborted transaction is reported rather than silently rolled back),
+  9.5 and 9.7 (generated SQL shown before it runs, writes only by explicit
+  confirmation), 9.6 (formatting only on command, never on save or run).
+  Tensions named below.
+- **Maintainability.** 1.3 (workspace physically enforces independence), 2.1
+  (driver trait, no giant match), 2.7 (each SQL need on the layer that fits it),
+  3.4 (typed error categories), Part 7 (Core testable without UI), 0.1 and 0.2
+  (containment and clean seam).
+- **Engineering quality and longevity over development speed.** The whole document
+  favors the durable choice over the fast one, including the Part 10 gate and the
+  2026-11 re-verification. Central tension named below.
+- **Low resource use.** GPU-native UI with no webview baseline, bounded buffers
+  (2.3), lazy metadata (4.1), sessions released on idle (2.2). Improved versus
+  the earlier webview plan.
+- **Technological independence (Core is the asset, UI is replaceable).** 0.1, 0.2,
+  0.5, 1.3. This is the spine that makes the GPUI bet affordable.
+- **Avoid global mutable state; prefer composition and DI.** 6.2 (GPUI entities
+  are owned, not ambient globals), 2.1 (traits over singletons), 1.3 (crate
+  boundaries that inject rather than reach).
+
+### Conscious tensions (named on purpose)
+
+- **GPUI maturity vs longevity.** The biggest one. A pre-1.0 UI stack whose
+  gpui-component layer depends on a snapshot (`gpui-pre`) maintained by one or two
+  people at one company is in tension with "longevity". Resolved, not ignored, by
+  0.1 (blast radius limited to `ui`, exact pins, scheduled upgrades, ordered
+  escape hatches), 0.5 (Core untouched) and Part 10 (validated early). The
+  accepted worst case is a UI rewrite, not a project rewrite.
+- **Automatic DDL invalidation vs No Magic.** 4.2 trades a strict reading of "No
+  Magic" for correctness. Acceptable because it reacts only to the user's own
+  action and evicts a cache rather than silently mutating visible state.
+- **Dedicated sessions vs Low resource use.** 2.2 holds one physical connection
+  per open tab to keep session state correct. Bounded by idle release and made
+  visible in the UI.
+- **sqlx convenience vs sqlx cancel-safety.** 1.2 and 3.2 accept sqlx's gaps
+  (no cancel token, dropped futures that stall instead of cancel, a pool that
+  does not enforce hygiene) and neutralize them by policy: explicit cancel,
+  drain, health check, sessions outside the pool, cancelled pool connections
+  closed. The cost is a policy we must test ourselves; `tokio-postgres` stays
+  the prepared escape hatch.
+- **Formatting styles vs Simplicity.** 9.6 adds configuration, which Simplicity
+  First warns against. Bounded by a small rule set, presets, and one portable
+  file instead of a settings sprawl; the payoff is less configuration across a
+  team, not more.
+- **Smart multi-cursor on by default vs No Magic.** 9.4.1 places a new cursor
+  by structure, not straight down. Bounded by one simple, documented rule, a
+  plain fallback, and a setting that turns it off.
+- **Session preservation vs simplicity of recovery.** 3.2 keeps a session
+  after a clean cancel instead of always reconnecting, to preserve the user's
+  temp tables and settings. Closing is reserved for unknown protocol state.
+- **This document's depth vs Simplicity First.** The planning is detailed; the
+  product is not. This is write-once reference material, not runtime complexity,
+  so it does not violate the pillar. Worth rereading rarely, not constantly.
+- **Grid render cost vs Performance.** 6.3 keeps gpui-component's Table even
+  though it uses 8-11 ms of CPU per frame and drops to 30 fps under CPU
+  contention. Bounded by an explicit budget and a named trigger for a custom
+  grid element, instead of building one up front.
+- **Editor below Monaco vs UX First.** 0.4 and 6.1 accept a weaker editor (rich
+  find-and-replace, minimap, folding, snippets, VS Code keymap absent) as the
+  price of the GPUI bet. Contained to `ui`. The VS Code-like keymap is rebuilt
+  in-house (9.4), partly waiting on upstream API.
+- **Dependency count vs "fewer dependencies".** GPUI, gpui-component, sqlx,
+  sqlparser, the keyring stores, etcetera and the later russh each carry weight.
+  Each is justified at its decision; the GPUI stack specifically is the cost of
+  the UI bet, accepted knowingly.

@@ -1,0 +1,1050 @@
+mod browse;
+mod connections;
+mod metadata;
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_channel::{Receiver, Sender};
+use dbased_commands::BrowseId;
+use dbased_commands::{
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
+    Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, PasswordSource, RequestId, ResultId,
+    TabId,
+};
+use secrecy::SecretString;
+use tokio::sync::oneshot;
+use tokio::task::{Id as TaskId, JoinError, JoinSet};
+use tokio_util::sync::CancellationToken;
+
+use self::browse::{BrowseCompletion, BrowseEntry, PendingOpen};
+use self::connections::check_file;
+use self::metadata::PendingChildren;
+use super::error_info::error_info;
+use super::export::{ExportJob, run_export};
+use super::results::ResultStore;
+use super::tab::{
+    PendingExecute, RunningSlot, TabHandle, TabMessage, dialect_of, new_tab, plan_statements,
+};
+use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
+use crate::drivers::sqlite::create_database_file;
+use crate::{CoreError, Driver};
+
+struct ConnectionEntry {
+    settings: ConnectionSettings,
+    password_saved: bool,
+    state: ConnectionState,
+    driver: Option<Arc<dyn Driver>>,
+    // @NOTE: executes that arrived while the connection was down or connecting; each one holds
+    // its tab's running slot, so the tab already reports busy.
+    waiting_executes: Vec<PendingExecute>,
+    // @NOTE: explicit `Connect` requests that arrived while an attempt was running; they join it
+    // and end with its result.
+    joined_connects: Vec<RequestId>,
+    // @NOTE: metadata asked for while an attempt was running, so expanding a disconnected
+    // connection works; it loads once connected or fails with the attempt's error.
+    waiting_children: Vec<PendingChildren>,
+}
+
+impl ConnectionEntry {
+    fn new(settings: ConnectionSettings, password_saved: bool) -> Self {
+        Self {
+            settings,
+            password_saved,
+            state: ConnectionState::Disconnected,
+            driver: None,
+            waiting_executes: Vec::new(),
+            joined_connects: Vec::new(),
+            waiting_children: Vec::new(),
+        }
+    }
+
+    fn open_driver(&self) -> Result<Arc<dyn Driver>, CoreError> {
+        self.driver
+            .clone()
+            .ok_or_else(|| CoreError::Connection("the connection is not open".to_owned()))
+    }
+}
+
+/// What a spawned task serves, so a panic can still end its request (11.1: one terminal event).
+enum TaskRole {
+    Connect {
+        id: ConnectionId,
+        request: Option<RequestId>,
+    },
+    Close {
+        request: Option<RequestId>,
+    },
+    /// A task that emits its own terminal event.
+    Request(RequestId),
+    /// Emits its own terminal event and owns an entry in `exports`.
+    Export(RequestId),
+    Tab {
+        tab: TabId,
+        generation: u64,
+        running: RunningSlot,
+    },
+    /// Emits no event itself: the dispatcher answers from the completion.
+    Browse {
+        request: RequestId,
+        browse: BrowseId,
+        generation: u64,
+        applying: bool,
+    },
+}
+
+/// What a spawned task hands back to the dispatcher. Tasks that only emit their own terminal
+/// event return `Done`.
+enum Completion {
+    Connected {
+        // @NOTE: `None` for the connect an execute starts on its own.
+        request: Option<RequestId>,
+        id: ConnectionId,
+        /// What the attempt connected with, which a save may have replaced meanwhile.
+        settings: Box<ConnectionSettings>,
+        result: Result<Arc<dyn Driver>, CoreError>,
+    },
+    Closed {
+        request: Option<RequestId>,
+    },
+    ExportEnded {
+        request: RequestId,
+    },
+    Browse(BrowseCompletion),
+    Done,
+}
+
+/// A running export (docs/PROJECT.md 3.1). `finished` resolves when its task ends, so a
+/// disconnect can wait for the dedicated session to close before the pool does.
+struct ExportEntry {
+    connection: ConnectionId,
+    token: CancellationToken,
+    finished: oneshot::Receiver<()>,
+}
+
+/// One task owns all service state. It never awaits database I/O: anything slower than a map
+/// lookup runs in `tasks` and reports back through a `Completion`.
+// @NOTE: the exception is the config file and the secret store, which are awaited inline (off
+// the thread, via `blocking`), so a keychain prompt can stall the dispatcher until it resolves.
+pub(super) struct Dispatcher {
+    store: Arc<ConnectionStore>,
+    secrets: Arc<dyn SecretStore>,
+    connector: Arc<dyn DriverConnector>,
+    events: Sender<Event>,
+    connections: BTreeMap<ConnectionId, ConnectionEntry>,
+    tabs: HashMap<TabId, TabHandle>,
+    exports: HashMap<RequestId, ExportEntry>,
+    results: ResultStore,
+    browses: HashMap<BrowseId, BrowseEntry>,
+    opening: HashMap<BrowseId, PendingOpen>,
+    // @NOTE: set when the config file could not be read, so a save never overwrites it blindly.
+    storage_blocked: Option<String>,
+    tasks: JoinSet<Completion>,
+    roles: HashMap<TaskId, TaskRole>,
+    next_generation: u64,
+    shutting_down: bool,
+}
+
+impl Dispatcher {
+    pub(super) fn new(dependencies: CoreDependencies, events: Sender<Event>) -> Self {
+        Self {
+            store: Arc::new(dependencies.connection_store),
+            secrets: dependencies.secret_store,
+            connector: dependencies.connector,
+            events,
+            connections: BTreeMap::new(),
+            tabs: HashMap::new(),
+            exports: HashMap::new(),
+            results: ResultStore::default(),
+            browses: HashMap::new(),
+            opening: HashMap::new(),
+            storage_blocked: None,
+            tasks: JoinSet::new(),
+            roles: HashMap::new(),
+            next_generation: 0,
+            shutting_down: false,
+        }
+    }
+
+    pub(super) async fn run(mut self, commands: Receiver<Command>) {
+        self.load_connections().await;
+        loop {
+            tokio::select! {
+                command = commands.recv() => match command {
+                    Ok(command) => self.handle(command).await,
+                    Err(_) => break,
+                },
+                Some(joined) = self.tasks.join_next_with_id() => self.complete(joined).await,
+            }
+        }
+        self.shut_down().await;
+    }
+
+    async fn load_connections(&mut self) {
+        let store = self.store.clone();
+        let loaded = blocking(move || store.load()).await;
+        match loaded {
+            Ok(stored) => {
+                for connection in stored {
+                    let entry =
+                        ConnectionEntry::new(connection.settings, connection.password_saved);
+                    self.connections.insert(connection.id, entry);
+                }
+            }
+            Err(error) => {
+                self.storage_blocked = Some(error.to_string());
+                self.emit(Event::Error {
+                    error: error_info(&error),
+                })
+                .await;
+            }
+        }
+        self.emit_connections_changed().await;
+    }
+
+    async fn handle(&mut self, command: Command) {
+        match command {
+            Command::SaveConnection {
+                request,
+                id,
+                settings,
+                password,
+            } => self.save_connection(request, id, settings, password).await,
+            Command::DeleteConnection { request, id } => self.delete_connection(request, id).await,
+            Command::TestConnection {
+                request,
+                id,
+                settings,
+                password,
+            } => self.test_connection(request, id, settings, password),
+            Command::Connect {
+                request,
+                id,
+                password,
+            } => self.connect(request, id, password).await,
+            Command::Disconnect { request, id } => self.disconnect(request, id).await,
+            Command::LoadChildren {
+                request,
+                connection,
+                node,
+            } => self.load_children(request, connection, node).await,
+            Command::LoadObjectNames {
+                request,
+                connection,
+            } => self.load_object_names(request, connection).await,
+            Command::OpenTab { tab, connection } => self.open_tab(tab, connection).await,
+            Command::CloseTab { tab } => self.close_tab(tab).await,
+            Command::Execute {
+                request,
+                tab,
+                script,
+                target,
+            } => self.execute(request, tab, script, target).await,
+            Command::Cancel { tab, request } => self.cancel(tab, request).await,
+            Command::ExportCsv {
+                request,
+                connection,
+                sql,
+                path,
+                options,
+            } => {
+                self.export_csv(request, connection, sql, path, options)
+                    .await;
+            }
+            Command::CancelExport { request } => {
+                if let Some(entry) = self.exports.get(&request) {
+                    entry.token.cancel();
+                }
+            }
+            Command::FetchRows {
+                result,
+                start,
+                count,
+            } => self.fetch_rows(result, start, count).await,
+            Command::ReleaseResult { result } => self.results.release(result),
+            Command::CreateDatabaseFile { request, path } => {
+                self.create_database(request, path);
+            }
+            Command::OpenBrowse {
+                request,
+                browse,
+                connection,
+                table,
+            } => self.open_browse(request, browse, connection, table).await,
+            Command::BrowseMore { request, browse } => self.browse_more(request, browse).await,
+            Command::CloseBrowse { browse } => self.close_browse(browse),
+            Command::PreviewChanges {
+                request,
+                browse,
+                changes,
+            } => self.preview_changes(request, browse, changes).await,
+            Command::ApplyChanges {
+                request,
+                browse,
+                changes,
+            } => self.apply_changes(request, browse, changes).await,
+        }
+    }
+
+    fn spawn_task(
+        &mut self,
+        role: TaskRole,
+        task: impl Future<Output = Completion> + Send + 'static,
+    ) {
+        let handle = self.tasks.spawn(task);
+        self.roles.insert(handle.id(), role);
+    }
+
+    async fn emit(&self, event: Event) {
+        // @NOTE: a closed event channel means the UI is gone; the shutdown path handles the rest.
+        self.events.send(event).await.ok();
+    }
+
+    async fn fail(&self, request: RequestId, error: &CoreError) {
+        self.fail_with(request, error_info(error)).await;
+    }
+
+    async fn fail_with(&self, request: RequestId, error: ErrorInfo) {
+        self.emit(Event::RequestFailed { request, error }).await;
+    }
+
+    /// Commands without a request id (`OpenTab`, `FetchRows`) report problems here.
+    async fn report(&self, error: &CoreError) {
+        self.emit(Event::Error {
+            error: error_info(error),
+        })
+        .await;
+    }
+
+    async fn emit_connections_changed(&self) {
+        let connections = self
+            .connections
+            .iter()
+            .map(|(id, entry)| ConnectionSummary {
+                id: *id,
+                settings: entry.settings.clone(),
+                password_saved: entry.password_saved,
+                state: entry.state,
+            })
+            .collect();
+        self.emit(Event::ConnectionsChanged { connections }).await;
+    }
+
+    /// Waits for the tabs first: cancels use the pool, so it must outlive every session (11.2).
+    fn spawn_close(
+        &mut self,
+        driver: Option<Arc<dyn Driver>>,
+        request: Option<RequestId>,
+        tabs_released: Vec<oneshot::Receiver<()>>,
+    ) {
+        let task = async move {
+            futures_util::future::join_all(tabs_released).await;
+            if let Some(driver) = driver {
+                driver.close().await;
+            }
+            Completion::Closed { request }
+        };
+        self.spawn_task(TaskRole::Close { request }, task);
+    }
+
+    /// Cancels what is running and asks every tab of the connection to close its session.
+    fn release_sessions(&mut self, connection: ConnectionId) -> Vec<oneshot::Receiver<()>> {
+        let mut released = self.cancel_exports_of(connection);
+        for handle in self
+            .tabs
+            .values()
+            .filter(|tab| tab.connection == connection)
+        {
+            handle.running.cancel_current();
+            let (done, acknowledged) = oneshot::channel();
+            if handle
+                .messages
+                .send(TabMessage::ReleaseSession { done })
+                .is_ok()
+            {
+                released.push(acknowledged);
+            }
+        }
+        released
+    }
+
+    /// Cancels the connection's exports and hands back what resolves when they have ended.
+    fn cancel_exports_of(&mut self, connection: ConnectionId) -> Vec<oneshot::Receiver<()>> {
+        let requests: Vec<RequestId> = self
+            .exports
+            .iter()
+            .filter(|(_, entry)| entry.connection == connection)
+            .map(|(request, _)| *request)
+            .collect();
+        requests
+            .into_iter()
+            .filter_map(|request| self.exports.remove(&request))
+            .map(|entry| {
+                entry.token.cancel();
+                entry.finished
+            })
+            .collect()
+    }
+
+    fn close_tabs_of(&mut self, connection: ConnectionId) -> Vec<oneshot::Receiver<()>> {
+        let tab_ids: Vec<TabId> = self
+            .tabs
+            .iter()
+            .filter(|(_, handle)| handle.connection == connection)
+            .map(|(tab, _)| *tab)
+            .collect();
+        let handles: Vec<TabHandle> = tab_ids
+            .iter()
+            .filter_map(|tab| self.tabs.remove(tab))
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| self.close_handle(handle))
+            .collect()
+    }
+
+    /// Cancels and asks the actor to close (it emits `TabClosed`). The actor's task lives in
+    /// `tasks`, so shutdown waits for it.
+    fn close_handle(&self, handle: TabHandle) -> oneshot::Receiver<()> {
+        handle.running.cancel_current();
+        let (done, acknowledged) = oneshot::channel();
+        handle.messages.send(TabMessage::Close { done }).ok();
+        acknowledged
+    }
+
+    async fn open_tab(&mut self, tab: TabId, connection: ConnectionId) {
+        if !self.connections.contains_key(&connection) {
+            self.report(&CoreError::UnknownConnection).await;
+            return;
+        }
+        if self.tabs.contains_key(&tab) {
+            self.report(&CoreError::Internal("the tab is already open".into()))
+                .await;
+            return;
+        }
+        self.next_generation += 1;
+        let generation = self.next_generation;
+        let (handle, actor) = new_tab(
+            tab,
+            generation,
+            connection,
+            self.events.clone(),
+            self.results.clone(),
+        );
+        let role = TaskRole::Tab {
+            tab,
+            generation,
+            running: handle.running.clone(),
+        };
+        self.spawn_task(role, async move {
+            actor.await;
+            Completion::Done
+        });
+        self.tabs.insert(tab, handle);
+    }
+
+    async fn close_tab(&mut self, tab: TabId) {
+        let Some(handle) = self.tabs.remove(&tab) else {
+            self.report(&CoreError::UnknownTab).await;
+            return;
+        };
+        let waiting = self
+            .connections
+            .get_mut(&handle.connection)
+            .map(|entry| take_waiting_of(entry, tab))
+            .unwrap_or_default();
+        for pending in waiting {
+            self.fail(pending.request, &CoreError::UnknownTab).await;
+        }
+        self.close_handle(handle);
+    }
+
+    async fn execute(
+        &mut self,
+        request: RequestId,
+        tab: TabId,
+        script: String,
+        target: ExecuteTarget,
+    ) {
+        if let Err(error) = self.try_execute(request, tab, script, target).await {
+            self.fail(request, &error).await;
+        }
+    }
+
+    async fn try_execute(
+        &mut self,
+        request: RequestId,
+        tab: TabId,
+        script: String,
+        target: ExecuteTarget,
+    ) -> Result<(), CoreError> {
+        let handle = self.tabs.get(&tab).ok_or(CoreError::UnknownTab)?;
+        let connection = handle.connection;
+        let entry = self
+            .connections
+            .get_mut(&connection)
+            .ok_or(CoreError::UnknownConnection)?;
+        let dialect = dialect_of(entry.settings.kind());
+        // @NOTE: planned before the slot is claimed or any connect starts, so an empty script
+        // or a bad selection costs nothing.
+        let plan = plan_statements(&script, target, dialect)?;
+        let token = CancellationToken::new();
+        handle.running.begin(request, token.clone())?;
+        let pending = PendingExecute {
+            request,
+            tab,
+            script,
+            plan,
+            dialect,
+            token,
+        };
+        let connected = match (&entry.driver, entry.state) {
+            (Some(driver), ConnectionState::Connected) => Some(driver.clone()),
+            _ => None,
+        };
+        let Some(driver) = connected else {
+            let must_connect = entry.state == ConnectionState::Disconnected;
+            entry.waiting_executes.push(pending);
+            if must_connect {
+                // @NOTE: the Connecting state is visible to the UI, so this is not hidden magic.
+                self.begin_connect(connection, None, PasswordSource::Saved)
+                    .await;
+            }
+            return Ok(());
+        };
+        self.forward(pending, driver).await;
+        Ok(())
+    }
+
+    /// A request still waiting for its connection never reached the tab actor, so the
+    /// dispatcher ends it. Cancelling before the start ends like cancelling at statement 0.
+    async fn cancel(&mut self, tab: TabId, request: RequestId) {
+        let Some(handle) = self.tabs.get(&tab) else {
+            return;
+        };
+        let waiting = self
+            .connections
+            .get_mut(&handle.connection)
+            .and_then(|entry| take_waiting_request(entry, tab, request));
+        let Some(pending) = waiting else {
+            handle.running.cancel(request);
+            return;
+        };
+        handle.running.finish();
+        for event in pending.cancelled_events() {
+            self.emit(event).await;
+        }
+    }
+
+    async fn forward(&self, pending: PendingExecute, driver: Arc<dyn Driver>) {
+        let request = pending.request;
+        let Some(handle) = self.tabs.get(&pending.tab) else {
+            self.fail(request, &CoreError::UnknownTab).await;
+            return;
+        };
+        let message = TabMessage::Execute {
+            job: pending,
+            driver,
+        };
+        if handle.messages.send(message).is_err() {
+            handle.running.finish();
+            let error = CoreError::Internal("the tab stopped".into());
+            self.fail(request, &error).await;
+        }
+    }
+
+    async fn fail_waiting(&self, waiting: Vec<PendingExecute>, error: &ErrorInfo) {
+        for pending in waiting {
+            if let Some(handle) = self.tabs.get(&pending.tab) {
+                handle.running.finish();
+            }
+            self.fail_with(pending.request, error.clone()).await;
+        }
+    }
+
+    async fn fetch_rows(&self, result: ResultId, start: u64, count: u32) {
+        match self.results.window(result, start, count) {
+            Ok(Some(rows)) => {
+                self.emit(Event::RowsWindow {
+                    result,
+                    start,
+                    rows,
+                })
+                .await;
+            }
+            // @NOTE: released while the fetch was in flight; the UI no longer wants it.
+            Ok(None) => {}
+            Err(error) => self.report(&error).await,
+        }
+    }
+
+    fn test_connection(
+        &mut self,
+        request: RequestId,
+        id: Option<ConnectionId>,
+        settings: ConnectionSettings,
+        password: PasswordSource,
+    ) {
+        let secrets = self.secrets.clone();
+        let connector = self.connector.clone();
+        let events = self.events.clone();
+        let task = async move {
+            let outcome = async {
+                let driver = open_driver(secrets, connector, id, &settings, password).await?;
+                driver.close().await;
+                Ok::<(), CoreError>(())
+            }
+            .await;
+            events.send(terminal_event(request, outcome)).await.ok();
+            Completion::Done
+        };
+        self.spawn_task(TaskRole::Request(request), task);
+    }
+
+    async fn connect(&mut self, request: RequestId, id: ConnectionId, password: PasswordSource) {
+        let Some(entry) = self.connections.get_mut(&id) else {
+            self.fail(request, &CoreError::UnknownConnection).await;
+            return;
+        };
+        match entry.state {
+            ConnectionState::Connected => {
+                self.emit(Event::RequestCompleted { request }).await;
+                return;
+            }
+            ConnectionState::Connecting => {
+                entry.joined_connects.push(request);
+                return;
+            }
+            ConnectionState::Disconnected => {}
+        }
+        self.begin_connect(id, Some(request), password).await;
+    }
+
+    async fn begin_connect(
+        &mut self,
+        id: ConnectionId,
+        request: Option<RequestId>,
+        password: PasswordSource,
+    ) {
+        let Some(entry) = self.connections.get_mut(&id) else {
+            return;
+        };
+        entry.state = ConnectionState::Connecting;
+        let settings = entry.settings.clone();
+        self.emit(Event::ConnectionStateChanged {
+            id,
+            state: ConnectionState::Connecting,
+        })
+        .await;
+
+        let secrets = self.secrets.clone();
+        let connector = self.connector.clone();
+        let task = async move {
+            let result = open_driver(secrets, connector, Some(id), &settings, password).await;
+            Completion::Connected {
+                request,
+                id,
+                settings: Box::new(settings),
+                result,
+            }
+        };
+        self.spawn_task(TaskRole::Connect { id, request }, task);
+    }
+
+    async fn disconnect(&mut self, request: RequestId, id: ConnectionId) {
+        let Some(entry) = self.connections.get_mut(&id) else {
+            self.fail(request, &CoreError::UnknownConnection).await;
+            return;
+        };
+        if entry.state == ConnectionState::Connecting {
+            let error = CoreError::Internal("a connection attempt is still running".into());
+            self.fail(request, &error).await;
+            return;
+        }
+        if entry.driver.is_none() {
+            self.emit(Event::RequestCompleted { request }).await;
+            return;
+        }
+        self.close_connection(id, Some(request)).await;
+    }
+
+    /// Releases every session of an open connection, then closes its driver.
+    async fn close_connection(&mut self, id: ConnectionId, request: Option<RequestId>) {
+        let Some(entry) = self.connections.get_mut(&id) else {
+            return;
+        };
+        let Some(driver) = entry.driver.take() else {
+            return;
+        };
+        entry.state = ConnectionState::Disconnected;
+        let mut released = self.release_sessions(id);
+        released.extend(self.apply_waiters_of(id));
+        self.emit(Event::ConnectionStateChanged {
+            id,
+            state: ConnectionState::Disconnected,
+        })
+        .await;
+        self.spawn_close(Some(driver), request, released);
+    }
+
+    fn create_database(&mut self, request: RequestId, path: PathBuf) {
+        let events = self.events.clone();
+        let task = async move {
+            let file = FileEndpoint {
+                path,
+                read_only: false,
+            };
+            let outcome = match check_file(&file) {
+                Ok(()) => blocking(move || create_database_file(&file.path)).await,
+                Err(error) => Err(error),
+            };
+            events.send(terminal_event(request, outcome)).await.ok();
+            Completion::Done
+        };
+        self.spawn_task(TaskRole::Request(request), task);
+    }
+
+    async fn export_csv(
+        &mut self,
+        request: RequestId,
+        connection: ConnectionId,
+        sql: String,
+        path: PathBuf,
+        options: CsvOptions,
+    ) {
+        if self.exports.contains_key(&request) {
+            let error = CoreError::Internal("the export request id is already running".into());
+            self.fail(request, &error).await;
+            return;
+        }
+        let Some(entry) = self.connections.get(&connection) else {
+            self.fail(request, &CoreError::UnknownConnection).await;
+            return;
+        };
+        let driver = match entry.open_driver() {
+            Ok(driver) => driver,
+            Err(error) => {
+                self.fail(request, &error).await;
+                return;
+            }
+        };
+        let token = CancellationToken::new();
+        let (done, finished) = oneshot::channel();
+        self.exports.insert(
+            request,
+            ExportEntry {
+                connection,
+                token: token.clone(),
+                finished,
+            },
+        );
+        let job = ExportJob {
+            request,
+            sql,
+            path,
+            options,
+            dialect: dialect_of(entry.settings.kind()),
+            token,
+            events: self.events.clone(),
+        };
+        let events = self.events.clone();
+        self.spawn_task(TaskRole::Export(request), async move {
+            let terminal = run_export(driver, job).await;
+            events.send(terminal).await.ok();
+            done.send(()).ok();
+            Completion::ExportEnded { request }
+        });
+    }
+
+    async fn complete(&mut self, joined: Result<(TaskId, Completion), JoinError>) {
+        let completion = match joined {
+            Ok((task, completion)) => {
+                self.roles.remove(&task);
+                completion
+            }
+            Err(error) => {
+                let role = self.roles.remove(&error.id());
+                self.task_failed(role).await;
+                return;
+            }
+        };
+        match completion {
+            Completion::Done => {}
+            Completion::ExportEnded { request } => {
+                self.exports.remove(&request);
+            }
+            Completion::Closed { request } => self.complete_closed(request).await,
+            Completion::Browse(done) => self.complete_browse(done).await,
+            Completion::Connected {
+                request,
+                id,
+                settings,
+                result,
+            } => {
+                let result = self.still_wanted(id, &settings, result).await;
+                self.finish_connect(request, id, result).await;
+            }
+        }
+    }
+
+    /// Refuses a driver opened with settings that no longer say where the connection leads.
+    async fn still_wanted(
+        &self,
+        id: ConnectionId,
+        used: &ConnectionSettings,
+        result: Result<Arc<dyn Driver>, CoreError>,
+    ) -> Result<Arc<dyn Driver>, CoreError> {
+        let replaced = self
+            .connections
+            .get(&id)
+            .is_some_and(|entry| !entry.settings.same_target(used));
+        match result {
+            Ok(driver) if replaced => {
+                driver.close().await;
+                Err(CoreError::Connection(
+                    "the connection settings changed while connecting".to_owned(),
+                ))
+            }
+            other => other,
+        }
+    }
+
+    async fn complete_closed(&self, request: Option<RequestId>) {
+        if let Some(request) = request {
+            self.emit(Event::RequestCompleted { request }).await;
+        }
+    }
+
+    /// A panicked task still owes its request a terminal event and its state a clean-up.
+    async fn task_failed(&mut self, role: Option<TaskRole>) {
+        let error = CoreError::Internal("a background task panicked".into());
+        match role {
+            None => {}
+            Some(TaskRole::Connect { id, request }) => {
+                self.finish_connect(request, id, Err(error)).await;
+            }
+            // @NOTE: the pool may be left open; completing the request keeps the UI unstuck.
+            Some(TaskRole::Close { request }) => self.complete_closed(request).await,
+            Some(TaskRole::Request(request)) => self.fail(request, &error).await,
+            Some(TaskRole::Export(request)) => {
+                self.exports.remove(&request);
+                self.fail(request, &error).await;
+            }
+            Some(TaskRole::Tab {
+                tab,
+                generation,
+                running,
+            }) => self.tab_died(tab, generation, &running, &error).await,
+            Some(TaskRole::Browse {
+                request,
+                browse,
+                generation,
+                applying,
+            }) => {
+                self.browse_task_failed(request, browse, generation, applying)
+                    .await;
+            }
+        }
+    }
+
+    async fn tab_died(
+        &mut self,
+        tab: TabId,
+        generation: u64,
+        running: &RunningSlot,
+        error: &CoreError,
+    ) {
+        let still_listed = self
+            .tabs
+            .get(&tab)
+            .is_some_and(|handle| handle.generation == generation);
+        let removed = if still_listed {
+            self.tabs.remove(&tab)
+        } else {
+            None
+        };
+        let waiting = removed
+            .and_then(|handle| self.connections.get_mut(&handle.connection))
+            .map(|entry| take_waiting_of(entry, tab))
+            .unwrap_or_default();
+        let mut failed: Vec<RequestId> = Vec::new();
+        for pending in waiting {
+            failed.push(pending.request);
+            self.fail(pending.request, error).await;
+        }
+        if let Some(request) = running.take()
+            && !failed.contains(&request)
+        {
+            self.fail(request, error).await;
+        }
+        self.results.release_tab(tab, generation);
+        self.emit(Event::TabClosed { tab }).await;
+    }
+
+    async fn finish_connect(
+        &mut self,
+        request: Option<RequestId>,
+        id: ConnectionId,
+        result: Result<Arc<dyn Driver>, CoreError>,
+    ) {
+        let Some(entry) = self.connections.get_mut(&id) else {
+            // @NOTE: the connection was deleted while connecting; its waiting executes were
+            // already failed by the delete.
+            if let Ok(driver) = result {
+                driver.close().await;
+            }
+            // @NOTE: joined connects were already failed by the delete.
+            if let Some(request) = request {
+                self.fail(request, &CoreError::UnknownConnection).await;
+            }
+            return;
+        };
+        let waiting = std::mem::take(&mut entry.waiting_executes);
+        let children = std::mem::take(&mut entry.waiting_children);
+        let requests: Vec<RequestId> = request
+            .into_iter()
+            .chain(std::mem::take(&mut entry.joined_connects))
+            .collect();
+        match result {
+            Ok(driver) if self.shutting_down => {
+                entry.state = ConnectionState::Disconnected;
+                driver.close().await;
+                let error = CoreError::Connection("the core is shutting down".into());
+                for request in requests {
+                    self.fail(request, &error).await;
+                }
+                self.fail_children(children, &error_info(&error)).await;
+                self.fail_waiting(waiting, &error_info(&error)).await;
+            }
+            Ok(driver) => {
+                entry.driver = Some(driver.clone());
+                entry.state = ConnectionState::Connected;
+                self.emit(Event::ConnectionStateChanged {
+                    id,
+                    state: ConnectionState::Connected,
+                })
+                .await;
+                for request in requests {
+                    self.emit(Event::RequestCompleted { request }).await;
+                }
+                for pending in children {
+                    self.spawn_children(id, pending, driver.clone());
+                }
+                for pending in waiting {
+                    self.forward(pending, driver.clone()).await;
+                }
+            }
+            Err(error) => {
+                entry.state = ConnectionState::Disconnected;
+                self.emit(Event::ConnectionStateChanged {
+                    id,
+                    state: ConnectionState::Disconnected,
+                })
+                .await;
+                for request in requests {
+                    self.fail(request, &error).await;
+                }
+                self.fail_children(children, &error_info(&error)).await;
+                self.fail_waiting(waiting, &error_info(&error)).await;
+            }
+        }
+    }
+
+    /// Closes every tab session first, then every pool (11.2).
+    async fn shut_down(&mut self) {
+        self.shutting_down = true;
+        for entry in self.exports.values() {
+            entry.token.cancel();
+        }
+        let handles: Vec<TabHandle> = self.tabs.drain().map(|(_, handle)| handle).collect();
+        for handle in handles {
+            self.close_handle(handle);
+        }
+        while let Some(joined) = self.tasks.join_next_with_id().await {
+            self.complete(joined).await;
+        }
+        let drivers: Vec<Arc<dyn Driver>> = self
+            .connections
+            .values_mut()
+            .filter_map(|entry| entry.driver.take())
+            .collect();
+        let closing = drivers.iter().map(|driver| driver.close());
+        futures_util::future::join_all(closing).await;
+    }
+}
+
+fn take_waiting_of(entry: &mut ConnectionEntry, tab: TabId) -> Vec<PendingExecute> {
+    let (mine, others) = std::mem::take(&mut entry.waiting_executes)
+        .into_iter()
+        .partition(|pending| pending.tab == tab);
+    entry.waiting_executes = others;
+    mine
+}
+
+fn take_waiting_request(
+    entry: &mut ConnectionEntry,
+    tab: TabId,
+    request: RequestId,
+) -> Option<PendingExecute> {
+    let position = entry
+        .waiting_executes
+        .iter()
+        .position(|pending| pending.tab == tab && pending.request == request)?;
+    Some(entry.waiting_executes.remove(position))
+}
+
+/// Validates the endpoint, fetches the password it needs, if any, and connects.
+async fn open_driver(
+    secrets: Arc<dyn SecretStore>,
+    connector: Arc<dyn DriverConnector>,
+    id: Option<ConnectionId>,
+    settings: &ConnectionSettings,
+    source: PasswordSource,
+) -> Result<Arc<dyn Driver>, CoreError> {
+    if let Endpoint::File(file) = &settings.endpoint {
+        check_file(file)?;
+    }
+    let password = if settings.needs_password() {
+        resolve_password(secrets, id, source).await?
+    } else {
+        None
+    };
+    connector.connect(settings, password).await
+}
+
+fn terminal_event(request: RequestId, outcome: Result<(), CoreError>) -> Event {
+    match outcome {
+        Ok(()) => Event::RequestCompleted { request },
+        Err(error) => Event::RequestFailed {
+            request,
+            error: error_info(&error),
+        },
+    }
+}
+
+// @NOTE: runs blocking work (file and keychain calls) off the async threads. The caller still
+// awaits it, so the dispatcher itself waits.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, CoreError> + Send + 'static,
+) -> Result<T, CoreError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| CoreError::Internal(format!("blocking task failed: {error}")))?
+}
+
+async fn resolve_password(
+    secrets: Arc<dyn SecretStore>,
+    id: Option<ConnectionId>,
+    source: PasswordSource,
+) -> Result<Option<SecretString>, CoreError> {
+    match source {
+        PasswordSource::Typed(password) => Ok(Some(password)),
+        PasswordSource::None => Ok(None),
+        PasswordSource::Saved => {
+            let id = id.ok_or(CoreError::PasswordRequired)?;
+            let saved = blocking(move || secrets.get(id)).await?;
+            saved.map(Some).ok_or(CoreError::PasswordRequired)
+        }
+    }
+}

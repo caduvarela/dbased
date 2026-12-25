@@ -1,0 +1,32 @@
+//! View models of the UI, free of GPUI so they can be unit tested (docs/PROJECT.md 6.2, 7.1).
+
+mod browse;
+mod column_fit;
+mod connection_flow;
+mod connection_form;
+mod connections;
+mod error_marker;
+mod explorer;
+mod export;
+mod format;
+mod fuzzy;
+mod ids;
+mod results;
+mod staging;
+mod tabs;
+mod ui_state;
+mod window_cache;
+
+pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
+pub use connection_flow::{CreateFileStatus, SaveStatus, TestStatus, rollback_consequence};
+pub use connection_form::{ConnectionForm, FormErrors, tls_label, tls_warning};
+pub use connections::{kind_label, state_label};
+pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind};
+pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
+pub use format::{display_edit_value, is_numeric_type};
+pub use fuzzy::rank;
+pub use results::ResultModel;
+pub use staging::{RowRef, original_row};
+pub use tabs::TabStatus;
+pub use ui_state::{SendFailure, UiState};
+pub use window_cache::{CellLookup, FetchRequest, WindowCache};

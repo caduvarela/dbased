@@ -1,0 +1,68 @@
+//! The Core service: turns `Command` values into driver calls and driver results into `Event`
+//! values (docs/PROJECT.md Part 11): connections, metadata, and per-tab execution with
+//! streamed, pageable results.
+
+mod connector;
+mod dispatcher;
+mod error_info;
+mod export;
+mod keychain;
+mod results;
+mod secrets;
+mod store;
+mod tab;
+
+#[cfg(test)]
+mod execution_tests;
+#[cfg(test)]
+mod export_tests;
+#[cfg(test)]
+mod file_tests;
+#[cfg(test)]
+mod invalidation_tests;
+#[cfg(test)]
+mod metadata_tests;
+#[cfg(test)]
+mod object_names_tests;
+#[cfg(test)]
+mod scripted_session;
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use dbased_commands::CoreLink;
+
+pub use self::connector::{DefaultConnector, DriverConnector};
+pub(crate) use self::error_info::database_error;
+pub use self::error_info::error_info;
+pub use self::keychain::KeychainSecretStore;
+pub use self::secrets::{InMemorySecretStore, SecretStore};
+pub use self::store::{ConnectionStore, StoredConnection};
+
+/// Everything the Core needs from the outside; nothing is a process-wide default.
+pub struct CoreDependencies {
+    pub connection_store: ConnectionStore,
+    pub secret_store: Arc<dyn SecretStore>,
+    pub connector: Arc<dyn DriverConnector>,
+}
+
+pub struct Core {
+    dependencies: CoreDependencies,
+}
+
+impl Core {
+    pub fn new(dependencies: CoreDependencies) -> Self {
+        Self { dependencies }
+    }
+
+    /// Runs until every command sender is dropped, then closes every driver and returns.
+    /// That is the only way out, so a normal exit never skips `Driver::close()`.
+    pub async fn run(self, link: CoreLink) {
+        dispatcher::Dispatcher::new(self.dependencies, link.events)
+            .run(link.commands)
+            .await;
+    }
+}

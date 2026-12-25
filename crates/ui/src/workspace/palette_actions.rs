@@ -1,0 +1,293 @@
+//! What the workspace does for the actions that arrived with the command palette.
+
+use dbased_commands::{ConnectionId, ConnectionState};
+use gpui::{App, Context, Entity, InteractiveElement, Window};
+use gpui_component::ActiveTheme as _;
+
+use super::Workspace;
+use crate::{
+    actions::{
+        AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, DeleteRow,
+        DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
+        EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
+        OpenCommandPalette, OpenSelectedTable, PreviewChanges, RefreshMetadata, RevertRow,
+        SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ToggleTheme,
+    },
+    browse_panel::BrowsePanel,
+    command_palette,
+    editor_panel::Step,
+    registry::ActionId,
+    results_panel::ResultPanel,
+    theme::ThemeChoice,
+};
+
+impl Workspace {
+    pub(super) fn register_palette_actions<E: InteractiveElement>(
+        element: E,
+        cx: &mut Context<Self>,
+    ) -> E {
+        element
+            .on_action(
+                cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
+                    workspace.open_command_palette(window, cx);
+                }),
+            )
+            .on_action(cx.listener(|workspace, _: &NewConnection, window, cx| {
+                workspace.open_connection_dialog(None, window, cx);
+            }))
+            .on_action(
+                cx.listener(|workspace, _: &EditSelectedConnection, window, cx| {
+                    if let Some(connection) = workspace.selected_connection(cx) {
+                        workspace.open_connection_dialog(Some(connection), window, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|workspace, _: &DeleteSelectedConnection, window, cx| {
+                    if let Some(connection) = workspace.selected_connection(cx) {
+                        workspace.confirm_delete(connection, window, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|workspace, _: &ConnectSelected, _, cx| {
+                if let Some(connection) = workspace.selected_connection(cx) {
+                    workspace.connect(connection, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|workspace, _: &DisconnectSelected, window, cx| {
+                    if let Some(connection) = workspace.selected_connection(cx) {
+                        workspace.disconnect(connection, window, cx);
+                    }
+                }),
+            )
+            .on_action(cx.listener(|workspace, _: &OpenSelectedTable, window, cx| {
+                let table = workspace.explorer.read(cx).selected_table(cx);
+                let Some((connection, table)) = table else {
+                    // @NOTE: Enter on any other row is left to whoever else binds it.
+                    cx.propagate();
+                    return;
+                };
+                workspace.open_table(connection, table, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &RefreshMetadata, _, cx| {
+                workspace.refresh_metadata(cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ExportCsv, window, cx| {
+                if let Some(panel) = workspace.shown_result(cx) {
+                    panel.update(cx, |panel, cx| panel.open_export(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &AutosizeColumns, window, cx| {
+                if let Some(panel) = workspace.active_browse(cx) {
+                    panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
+                } else if let Some(panel) = workspace.shown_result(cx) {
+                    panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &ToggleTheme, window, cx| {
+                workspace.toggle_theme(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &SetCellNull, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.set_cell_null(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &SetCellDefault, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.set_cell_default(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &AddRow, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.add_row(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &DeleteRow, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.delete_row(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &RevertRow, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.revert_row(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &DiscardChanges, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.discard_changes(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &PreviewChanges, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.preview_changes(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &ApplyChanges, window, cx| {
+                workspace.on_browse(cx, |panel, cx| panel.apply_changes(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &FocusExplorer, window, cx| {
+                workspace
+                    .explorer
+                    .update(cx, |explorer, cx| explorer.focus_tree(window, cx));
+            }))
+            .on_action(cx.listener(|workspace, _: &FocusEditor, window, cx| {
+                if let Some(editor) = workspace.active_editor(cx) {
+                    editor.update(cx, |editor, cx| editor.focus(window, cx));
+                }
+            }))
+            .on_action(
+                cx.listener(|workspace, _: &SelectPreviousStatement, window, cx| {
+                    workspace.select_statement(Step::Previous, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|workspace, _: &SelectNextStatement, window, cx| {
+                    workspace.select_statement(Step::Next, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|workspace, _: &FocusResults, window, cx| {
+                workspace.focus_results(window, cx);
+            }))
+    }
+
+    /// Only for the editor on screen: a browse tab's cell editor binds the same keys.
+    fn select_statement(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.read(cx).browses.active().is_some() {
+            return;
+        }
+        if let Some(editor) = self.active_editor(cx) {
+            editor.update(cx, |editor, cx| editor.select_statement(step, window, cx));
+        }
+    }
+
+    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = if cx.theme().is_dark() {
+            ThemeChoice::Light
+        } else {
+            ThemeChoice::Dark
+        };
+        self.choose_theme(next, window, cx);
+    }
+
+    fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let enabled: Vec<ActionId> = crate::registry::ACTIONS
+            .iter()
+            .map(|spec| spec.id)
+            .filter(|id| self.is_available(*id, cx))
+            .collect();
+        let palette = command_palette::open(
+            self.focus_handle.clone(),
+            |id| enabled.contains(&id),
+            window,
+            cx,
+        );
+        self.command_palette = palette.downgrade();
+    }
+
+    fn is_available(&self, id: ActionId, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        let active = state.tabs.active_id();
+        let editing = state.browses.active().is_none();
+        let selected = self.selected_connection(cx);
+        let selected_state = state.connections.state_of(selected);
+        match id {
+            ActionId::CommandPalette
+            | ActionId::NewConnection
+            | ActionId::ToggleTheme
+            | ActionId::FocusExplorer => true,
+            ActionId::NewTab => state.default_connection().is_some(),
+            ActionId::CloseTab => active.is_some() || !editing,
+            ActionId::FocusEditor => active.is_some(),
+            ActionId::SelectPreviousStatement | ActionId::SelectNextStatement => {
+                editing && active.is_some()
+            }
+            ActionId::RunCurrent | ActionId::RunAll => {
+                editing && active.is_some_and(|tab| state.can_run(tab))
+            }
+            ActionId::Cancel => editing && active.is_some_and(|tab| state.can_cancel(tab)),
+            ActionId::OpenTable => {
+                let table = self.explorer.read(cx).selected_table(cx);
+                table.is_some_and(|(connection, _)| {
+                    state.connections.state_of(Some(connection)) == Some(ConnectionState::Connected)
+                })
+            }
+            ActionId::EditConnection | ActionId::DeleteConnection => selected.is_some(),
+            ActionId::Connect => selected_state == Some(ConnectionState::Disconnected),
+            ActionId::Disconnect => {
+                selected_state.is_some_and(|state| state != ConnectionState::Disconnected)
+            }
+            ActionId::RefreshMetadata => {
+                let target = self.metadata_target(cx);
+                state.connections.state_of(target) == Some(ConnectionState::Connected)
+            }
+            ActionId::FocusResults => !self.results.is_empty(),
+            ActionId::AutosizeColumns => match self.active_browse(cx) {
+                Some(panel) => panel.read(cx).has_grid(),
+                None => self
+                    .shown_result(cx)
+                    .is_some_and(|panel| panel.read(cx).has_grid()),
+            },
+            ActionId::EditCell
+            | ActionId::SetCellNull
+            | ActionId::SetCellDefault
+            | ActionId::AddRow
+            | ActionId::DeleteRow
+            | ActionId::RevertRow => self.browse_can_edit(cx),
+            ActionId::DiscardChanges | ActionId::PreviewChanges | ActionId::ApplyChanges => {
+                let Some(browse) = state.browses.active() else {
+                    return false;
+                };
+                let staged = state.staged_change_count(browse) > 0;
+                let can_send = id == ActionId::DiscardChanges || self.browse_can_edit(cx);
+                staged && can_send && !state.browse(browse).is_some_and(|model| model.is_busy())
+            }
+            ActionId::ExportCsv => self
+                .shown_result(cx)
+                .is_some_and(|panel| panel.read(cx).can_export(cx)),
+        }
+    }
+
+    /// Runs `act` on the browse tab on screen, if there is one.
+    fn on_browse(
+        &mut self,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut BrowsePanel, &mut Context<BrowsePanel>),
+    ) {
+        if let Some(panel) = self.active_browse(cx) {
+            panel.update(cx, act);
+        }
+    }
+
+    fn browse_can_edit(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        state
+            .browses
+            .active()
+            .is_some_and(|browse| state.browse_can_edit(browse))
+    }
+
+    fn selected_connection(&self, cx: &App) -> Option<ConnectionId> {
+        self.explorer.read(cx).selected_connection(cx)
+    }
+
+    /// The connection selected in the explorer, else the active tab's.
+    fn metadata_target(&self, cx: &App) -> Option<ConnectionId> {
+        self.selected_connection(cx)
+            .or_else(|| self.state.read(cx).default_connection())
+    }
+
+    fn refresh_metadata(&mut self, cx: &mut Context<Self>) {
+        let Some(connection) = self.metadata_target(cx) else {
+            return;
+        };
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.refresh_metadata(connection)
+        });
+        self.dispatch(commands, cx);
+    }
+
+    fn shown_result(&self, cx: &App) -> Option<Entity<ResultPanel>> {
+        self.results
+            .iter()
+            .find(|panel| panel.read(cx).is_shown())
+            .or_else(|| self.results.last())
+            .cloned()
+    }
+
+    fn focus_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(panel) = self.shown_result(cx) {
+            panel.update(cx, |panel, cx| panel.focus(window, cx));
+        }
+    }
+}

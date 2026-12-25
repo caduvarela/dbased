@@ -1,0 +1,760 @@
+use std::collections::{HashMap, HashSet};
+
+use dbased_commands::{
+    Command, ConnectionId, ConnectionState, DatabaseKind, Endpoint, ErrorInfo, MetadataItem,
+    MetadataItemKind, MetadataNode, PasswordSource, RequestId, TlsMode,
+};
+
+use super::{
+    connections::{ConnectionsModel, kind_label, state_label},
+    ids::IdAllocator,
+};
+
+const SQLITE_MAIN_SCHEMA: &str = "main";
+
+/// Identifies one expandable node of the explorer tree.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum NodeKey {
+    Connection(ConnectionId),
+    Schema {
+        connection: ConnectionId,
+        schema: String,
+    },
+    Table {
+        connection: ConnectionId,
+        schema: String,
+        name: String,
+    },
+    Functions {
+        connection: ConnectionId,
+        schema: String,
+    },
+    Procedures {
+        connection: ConnectionId,
+        schema: String,
+    },
+}
+
+impl NodeKey {
+    pub fn connection(&self) -> ConnectionId {
+        match self {
+            NodeKey::Connection(connection)
+            | NodeKey::Schema { connection, .. }
+            | NodeKey::Table { connection, .. }
+            | NodeKey::Functions { connection, .. }
+            | NodeKey::Procedures { connection, .. } => *connection,
+        }
+    }
+
+    pub fn metadata_node(&self) -> MetadataNode {
+        match self {
+            NodeKey::Connection(_) => MetadataNode::Connection,
+            NodeKey::Schema { schema, .. } => MetadataNode::Schema {
+                schema: schema.clone(),
+            },
+            NodeKey::Table { schema, name, .. } => MetadataNode::Table {
+                schema: schema.clone(),
+                name: name.clone(),
+            },
+            NodeKey::Functions { schema, .. } => MetadataNode::Functions {
+                schema: schema.clone(),
+            },
+            NodeKey::Procedures { schema, .. } => MetadataNode::Procedures {
+                schema: schema.clone(),
+            },
+        }
+    }
+
+    fn from_node(connection: ConnectionId, node: &MetadataNode) -> Self {
+        match node {
+            MetadataNode::Connection => NodeKey::Connection(connection),
+            MetadataNode::Schema { schema } => NodeKey::Schema {
+                connection,
+                schema: schema.clone(),
+            },
+            MetadataNode::Table { schema, name } => NodeKey::Table {
+                connection,
+                schema: schema.clone(),
+                name: name.clone(),
+            },
+            MetadataNode::Functions { schema } => NodeKey::Functions {
+                connection,
+                schema: schema.clone(),
+            },
+            MetadataNode::Procedures { schema } => NodeKey::Procedures {
+                connection,
+                schema: schema.clone(),
+            },
+        }
+    }
+
+    /// Stable id for the tree widget.
+    pub fn tree_id(&self) -> String {
+        format!("{self:?}")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeKind {
+    Connection {
+        database: DatabaseKind,
+        state: ConnectionState,
+        /// A database file opened without write access (docs/PROJECT.md 12.2).
+        read_only: bool,
+        /// TLS is `prefer` or `disable`: shown as a warning badge (docs/PROJECT.md 5.3).
+        unencrypted: bool,
+    },
+    Schema,
+    Table,
+    View,
+    /// The "Functions" or "Procedures" folder of a schema.
+    RoutineGroup,
+    Function,
+    Procedure,
+    Column {
+        nullable: bool,
+    },
+    /// A row that is not data: "Loading...", "(empty)" or an error message.
+    Placeholder,
+}
+
+/// One node of the tree as the view draws it; the view never needs to know the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExplorerNode {
+    pub id: String,
+    /// Present for the nodes the user can expand.
+    pub key: Option<NodeKey>,
+    pub label: String,
+    pub detail: Option<String>,
+    pub kind: NodeKind,
+    pub expanded: bool,
+    pub activity: NodeActivity,
+    pub children: Vec<ExplorerNode>,
+}
+
+impl ExplorerNode {
+    /// What the row's icon stands for; `None` for a row that has no icon.
+    pub fn description(&self) -> Option<String> {
+        let description = match &self.kind {
+            NodeKind::Connection {
+                database, state, ..
+            } => format!(
+                "Connection · {} · {}",
+                kind_label(*database),
+                state_label(*state)
+            ),
+            NodeKind::Schema => "Schema".to_string(),
+            NodeKind::Table => "Table".to_string(),
+            NodeKind::View => "View".to_string(),
+            NodeKind::RoutineGroup => format!("Folder of {}", self.label.to_lowercase()),
+            NodeKind::Function => "Function".to_string(),
+            NodeKind::Procedure => "Procedure".to_string(),
+            NodeKind::Column { nullable } => {
+                let type_name = self.detail.as_deref().unwrap_or("unknown type");
+                let nullability = if *nullable { "nullable" } else { "not null" };
+                format!("Column · {type_name} · {nullability}")
+            }
+            NodeKind::Placeholder => return None,
+        };
+        Some(description)
+    }
+}
+
+/// What the tree shows for one node's children (docs/PROJECT.md 4.1, 4.2).
+#[derive(Debug, Clone)]
+enum LoadState {
+    /// Expanding a disconnected connection sent a `Connect`; the load follows its success.
+    Connecting,
+    Loading(RequestId),
+    Loaded(Loaded),
+    Failed(String),
+}
+
+/// Children on screen. After an invalidation they stay on screen, and are replaced in place
+/// when the reload answers.
+#[derive(Debug, Clone)]
+struct Loaded {
+    items: Vec<MetadataItem>,
+    freshness: Freshness,
+}
+
+#[derive(Debug, Clone)]
+enum Freshness {
+    Fresh,
+    /// The schema may have changed: reload when the node is next on screen.
+    Stale,
+    Refreshing(RequestId),
+    RefreshFailed,
+}
+
+/// What the row of an expandable node says about its children.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeActivity {
+    Idle,
+    /// A reload is in flight; the children shown may be out of date.
+    Refreshing,
+    /// The last reload failed; the children shown may be out of date.
+    RefreshFailed,
+}
+
+/// What a failed request meant for the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadFailure {
+    /// A first load failed; the node shows the message.
+    Shown,
+    /// A reload failed; the node keeps its children and the user should be told.
+    RefreshFailed,
+    /// The answer was no longer wanted.
+    Superseded,
+}
+
+/// Expansion and lazy-loaded children of the explorer tree (docs/PROJECT.md 4.1).
+#[derive(Debug, Default)]
+pub struct ExplorerModel {
+    expanded: HashSet<NodeKey>,
+    loads: HashMap<NodeKey, LoadState>,
+    // @NOTE: expanded on its own only once, so a schema the user collapsed stays collapsed.
+    default_schema_opened: HashSet<ConnectionId>,
+    // @NOTE: requests whose answer is no longer wanted, so their failure raises no notice.
+    superseded: HashSet<RequestId>,
+}
+
+impl ExplorerModel {
+    pub fn is_expanded(&self, key: &NodeKey) -> bool {
+        self.expanded.contains(key)
+    }
+
+    /// Expands or collapses a node; expanding loads (or reloads) what is on screen under it.
+    pub fn toggle(
+        &mut self,
+        key: &NodeKey,
+        connections: &ConnectionsModel,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        if self.expanded.remove(key) {
+            return Vec::new();
+        }
+        self.expanded.insert(key.clone());
+        if let NodeKey::Connection(id) = key
+            && let Some(connection) = connections.get(*id)
+            && connection.state == ConnectionState::Disconnected
+        {
+            return self.connect_for(key, *id, ids);
+        }
+        self.reloads_under(key, ids)
+    }
+
+    /// The Core answers `PasswordRequired` when the saved password is missing, and the prompt
+    /// takes over; the load follows the connection (see `connected`).
+    fn connect_for(
+        &mut self,
+        key: &NodeKey,
+        id: ConnectionId,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        if matches!(self.loads.get(key), Some(LoadState::Connecting)) {
+            return Vec::new();
+        }
+        self.loads.insert(key.clone(), LoadState::Connecting);
+        vec![Command::Connect {
+            request: ids.request(),
+            id,
+            password: PasswordSource::Saved,
+        }]
+    }
+
+    /// The connection an expansion asked for is open: load its children, unless the user
+    /// collapsed it meanwhile. After a password prompt the node was forgotten, so it opens.
+    pub fn connected(&mut self, connection: ConnectionId, ids: &mut IdAllocator) -> Vec<Command> {
+        let root = NodeKey::Connection(connection);
+        match self.loads.get(&root) {
+            Some(LoadState::Connecting) => {
+                self.loads.remove(&root);
+            }
+            None => {
+                self.expanded.insert(root.clone());
+            }
+            Some(_) => return Vec::new(),
+        }
+        self.reloads_under(&root, ids)
+    }
+
+    /// Requests whatever is on screen under `key` and not up to date: first loads, failed
+    /// ones, and stale or failed reloads. Hidden nodes wait until they are shown.
+    fn reloads_under(&mut self, key: &NodeKey, ids: &mut IdAllocator) -> Vec<Command> {
+        let mut commands = Vec::new();
+        self.collect_reloads(key, ids, &mut commands);
+        commands
+    }
+
+    fn collect_reloads(&mut self, key: &NodeKey, ids: &mut IdAllocator, out: &mut Vec<Command>) {
+        if !self.expanded.contains(key) {
+            return;
+        }
+        let needs_request = match self.loads.get(key) {
+            None | Some(LoadState::Failed(_)) => true,
+            Some(LoadState::Loaded(loaded)) => {
+                matches!(
+                    loaded.freshness,
+                    Freshness::Stale | Freshness::RefreshFailed
+                )
+            }
+            Some(LoadState::Connecting | LoadState::Loading(_)) => false,
+        };
+        if needs_request {
+            let request = ids.request();
+            match self.loads.get_mut(key) {
+                Some(LoadState::Loaded(loaded)) => {
+                    loaded.freshness = Freshness::Refreshing(request);
+                }
+                _ => {
+                    self.loads.insert(key.clone(), LoadState::Loading(request));
+                }
+            }
+            out.push(Command::LoadChildren {
+                request,
+                connection: key.connection(),
+                node: key.metadata_node(),
+            });
+        }
+        for child in self.child_keys(key) {
+            self.collect_reloads(&child, ids, out);
+        }
+    }
+
+    /// The expandable children of a loaded node.
+    fn child_keys(&self, key: &NodeKey) -> Vec<NodeKey> {
+        let Some(LoadState::Loaded(loaded)) = self.loads.get(key) else {
+            return Vec::new();
+        };
+        let connection = key.connection();
+        let mut keys: Vec<NodeKey> = loaded
+            .items
+            .iter()
+            .filter_map(|item| match (&item.kind, key) {
+                (MetadataItemKind::Schema, _) => Some(NodeKey::Schema {
+                    connection,
+                    schema: item.name.clone(),
+                }),
+                (
+                    MetadataItemKind::Table | MetadataItemKind::View,
+                    NodeKey::Schema { schema, .. },
+                ) => Some(NodeKey::Table {
+                    connection,
+                    schema: schema.clone(),
+                    name: item.name.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        if let NodeKey::Schema { schema, .. } = key {
+            keys.push(NodeKey::Functions {
+                connection,
+                schema: schema.clone(),
+            });
+            keys.push(NodeKey::Procedures {
+                connection,
+                schema: schema.clone(),
+            });
+        }
+        keys
+    }
+
+    /// A SQLite database has one schema worth showing, `main`, so it opens along with its
+    /// connection (docs/PROJECT.md 12.10). Called after the children of `node` arrived.
+    pub fn open_default_schema(
+        &mut self,
+        connection: ConnectionId,
+        node: &MetadataNode,
+        connections: &ConnectionsModel,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        let is_sqlite = connections
+            .get(connection)
+            .is_some_and(|summary| summary.settings.kind() == DatabaseKind::Sqlite);
+        if !is_sqlite || *node != MetadataNode::Connection {
+            return Vec::new();
+        }
+        let root = NodeKey::Connection(connection);
+        let has_main = matches!(
+            self.loads.get(&root),
+            Some(LoadState::Loaded(loaded)) if loaded.items.iter().any(|item| {
+                item.kind == MetadataItemKind::Schema && item.name == SQLITE_MAIN_SCHEMA
+            })
+        );
+        if !has_main || !self.default_schema_opened.insert(connection) {
+            return Vec::new();
+        }
+        let main = NodeKey::Schema {
+            connection,
+            schema: SQLITE_MAIN_SCHEMA.to_string(),
+        };
+        if self.is_expanded(&main) {
+            return Vec::new();
+        }
+        self.toggle(&main, connections, ids)
+    }
+
+    /// The schema of `connection` may have changed. Everything loaded stays on screen, marked
+    /// stale; what is visible reloads now and updates in place, the rest on its next expand
+    /// (docs/PROJECT.md 4.2).
+    pub fn invalidate(&mut self, connection: ConnectionId, ids: &mut IdAllocator) -> Vec<Command> {
+        let mut dropped = Vec::new();
+        for (key, load) in &mut self.loads {
+            if key.connection() != connection {
+                continue;
+            }
+            match load {
+                LoadState::Loaded(loaded) => {
+                    if let Freshness::Refreshing(request) = loaded.freshness {
+                        self.superseded.insert(request);
+                    }
+                    loaded.freshness = Freshness::Stale;
+                }
+                // @NOTE: a first load in flight may have read the old schema.
+                LoadState::Loading(request) => {
+                    self.superseded.insert(*request);
+                    dropped.push(key.clone());
+                }
+                LoadState::Failed(_) => dropped.push(key.clone()),
+                LoadState::Connecting => {}
+            }
+        }
+        for key in dropped {
+            self.loads.remove(&key);
+        }
+        self.reloads_under(&NodeKey::Connection(connection), ids)
+    }
+
+    /// Returns true when the event answered a pending load or reload.
+    pub fn apply_children(
+        &mut self,
+        request: RequestId,
+        connection: ConnectionId,
+        node: &MetadataNode,
+        items: Vec<MetadataItem>,
+    ) -> bool {
+        if self.superseded.remove(&request) {
+            return false;
+        }
+        let key = NodeKey::from_node(connection, node);
+        let answers = match self.loads.get(&key) {
+            Some(LoadState::Loading(pending)) => *pending == request,
+            Some(LoadState::Loaded(loaded)) => {
+                matches!(loaded.freshness, Freshness::Refreshing(pending) if pending == request)
+            }
+            _ => false,
+        };
+        if !answers {
+            return false;
+        }
+        self.prune_vanished(&key, &items);
+        self.loads.insert(
+            key,
+            LoadState::Loaded(Loaded {
+                items,
+                freshness: Freshness::Fresh,
+            }),
+        );
+        true
+    }
+
+    /// Forgets what was open under items that the new listing of `parent` no longer has.
+    fn prune_vanished(&mut self, parent: &NodeKey, items: &[MetadataItem]) {
+        let has_schema = |name: &str| {
+            items
+                .iter()
+                .any(|item| item.kind == MetadataItemKind::Schema && item.name == name)
+        };
+        let has_table = |name: &str| {
+            items.iter().any(|item| {
+                matches!(item.kind, MetadataItemKind::Table | MetadataItemKind::View)
+                    && item.name == name
+            })
+        };
+        let vanished = |key: &NodeKey| match (parent, key) {
+            (
+                NodeKey::Connection(_),
+                NodeKey::Schema { schema, .. }
+                | NodeKey::Table { schema, .. }
+                | NodeKey::Functions { schema, .. }
+                | NodeKey::Procedures { schema, .. },
+            ) => !has_schema(schema),
+            (
+                NodeKey::Schema {
+                    schema: parent_schema,
+                    ..
+                },
+                NodeKey::Table { schema, name, .. },
+            ) => schema == parent_schema && !has_table(name),
+            _ => false,
+        };
+        let connection = parent.connection();
+        self.expanded
+            .retain(|key| key.connection() != connection || !vanished(key));
+        let gone: Vec<NodeKey> = self
+            .loads
+            .keys()
+            .filter(|key| key.connection() == connection && vanished(key))
+            .cloned()
+            .collect();
+        for key in gone {
+            match self.loads.remove(&key) {
+                Some(LoadState::Loading(request)) => {
+                    self.superseded.insert(request);
+                }
+                Some(LoadState::Loaded(Loaded {
+                    freshness: Freshness::Refreshing(request),
+                    ..
+                })) => {
+                    self.superseded.insert(request);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `None` when the failed request was not a load of the tree.
+    pub fn apply_failure(&mut self, request: RequestId, error: &ErrorInfo) -> Option<LoadFailure> {
+        if self.superseded.remove(&request) {
+            return Some(LoadFailure::Superseded);
+        }
+        let message = error.message.clone();
+        for load in self.loads.values_mut() {
+            match load {
+                LoadState::Loading(pending) if *pending == request => {
+                    *load = LoadState::Failed(message);
+                    return Some(LoadFailure::Shown);
+                }
+                LoadState::Loaded(loaded) if matches!(loaded.freshness, Freshness::Refreshing(pending) if pending == request) =>
+                {
+                    loaded.freshness = Freshness::RefreshFailed;
+                    return Some(LoadFailure::RefreshFailed);
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Drops everything cached for a connection (it went away or disconnected).
+    pub fn forget_connection(&mut self, connection: ConnectionId) {
+        self.expanded.retain(|key| key.connection() != connection);
+        self.loads.retain(|key, _| key.connection() != connection);
+        self.default_schema_opened.remove(&connection);
+    }
+
+    pub fn retain_connections(&mut self, connections: &ConnectionsModel) {
+        self.expanded
+            .retain(|key| connections.get(key.connection()).is_some());
+        self.loads
+            .retain(|key, _| connections.get(key.connection()).is_some());
+        self.default_schema_opened
+            .retain(|connection| connections.get(*connection).is_some());
+    }
+
+    /// The whole tree, ready to draw.
+    pub fn nodes(&self, connections: &ConnectionsModel) -> Vec<ExplorerNode> {
+        connections
+            .items()
+            .iter()
+            .map(|connection| {
+                let key = NodeKey::Connection(connection.id);
+                let mut node = self.expandable(
+                    key,
+                    connection.settings.name.clone(),
+                    NodeKind::Connection {
+                        database: connection.settings.kind(),
+                        state: connection.state,
+                        read_only: is_read_only(&connection.settings.endpoint),
+                        unencrypted: is_unencrypted(&connection.settings.endpoint),
+                    },
+                );
+                node.detail = Some(endpoint_detail(&connection.settings.endpoint));
+                node
+            })
+            .collect()
+    }
+
+    fn expandable(&self, key: NodeKey, label: String, kind: NodeKind) -> ExplorerNode {
+        let expanded = self.is_expanded(&key);
+        let children = self.children_of(&key);
+        let activity = self.activity_of(&key);
+        ExplorerNode {
+            id: key.tree_id(),
+            key: Some(key),
+            label,
+            detail: None,
+            kind,
+            expanded,
+            activity,
+            children,
+        }
+    }
+
+    fn activity_of(&self, key: &NodeKey) -> NodeActivity {
+        match self.loads.get(key) {
+            Some(LoadState::Loaded(loaded)) => match loaded.freshness {
+                Freshness::Refreshing(_) => NodeActivity::Refreshing,
+                Freshness::RefreshFailed => NodeActivity::RefreshFailed,
+                Freshness::Fresh | Freshness::Stale => NodeActivity::Idle,
+            },
+            _ => NodeActivity::Idle,
+        }
+    }
+
+    fn children_of(&self, key: &NodeKey) -> Vec<ExplorerNode> {
+        let placeholder = |text: &str| {
+            vec![ExplorerNode {
+                id: format!("{}/placeholder", key.tree_id()),
+                key: None,
+                label: text.to_string(),
+                detail: None,
+                kind: NodeKind::Placeholder,
+                expanded: false,
+                activity: NodeActivity::Idle,
+                children: Vec::new(),
+            }]
+        };
+        match self.loads.get(key) {
+            None | Some(LoadState::Connecting | LoadState::Loading(_)) => placeholder("Loading..."),
+            Some(LoadState::Failed(message)) => placeholder(&format!("Failed: {message}")),
+            Some(LoadState::Loaded(loaded)) => {
+                let mut children: Vec<ExplorerNode> = loaded
+                    .items
+                    .iter()
+                    .map(|item| self.child_node(key, item))
+                    .collect();
+                children.extend(self.routine_groups(key));
+                if children.is_empty() {
+                    return placeholder("(empty)");
+                }
+                children
+            }
+        }
+    }
+
+    /// Every schema offers these folders; their content is only asked for when one is expanded.
+    fn routine_groups(&self, parent: &NodeKey) -> Vec<ExplorerNode> {
+        let NodeKey::Schema { connection, schema } = parent else {
+            return Vec::new();
+        };
+        let functions = NodeKey::Functions {
+            connection: *connection,
+            schema: schema.clone(),
+        };
+        let procedures = NodeKey::Procedures {
+            connection: *connection,
+            schema: schema.clone(),
+        };
+        [(functions, "Functions"), (procedures, "Procedures")]
+            .into_iter()
+            .map(|(key, label)| self.expandable(key, label.to_string(), NodeKind::RoutineGroup))
+            .collect()
+    }
+
+    fn child_node(&self, parent: &NodeKey, item: &MetadataItem) -> ExplorerNode {
+        let connection = parent.connection();
+        match &item.kind {
+            MetadataItemKind::Schema => self.expandable(
+                NodeKey::Schema {
+                    connection,
+                    schema: item.name.clone(),
+                },
+                item.name.clone(),
+                NodeKind::Schema,
+            ),
+            MetadataItemKind::Table | MetadataItemKind::View => {
+                let kind = if item.kind == MetadataItemKind::Table {
+                    NodeKind::Table
+                } else {
+                    NodeKind::View
+                };
+                let schema = match parent {
+                    NodeKey::Schema { schema, .. } => schema.clone(),
+                    _ => String::new(),
+                };
+                self.expandable(
+                    NodeKey::Table {
+                        connection,
+                        schema,
+                        name: item.name.clone(),
+                    },
+                    item.name.clone(),
+                    kind,
+                )
+            }
+            MetadataItemKind::Function {
+                arguments,
+                return_type,
+            } => routine_node(
+                parent,
+                &item.name,
+                arguments,
+                Some(return_type.clone()),
+                NodeKind::Function,
+            ),
+            MetadataItemKind::Procedure { arguments } => {
+                routine_node(parent, &item.name, arguments, None, NodeKind::Procedure)
+            }
+            MetadataItemKind::Column {
+                type_name,
+                nullable,
+            } => ExplorerNode {
+                id: format!("{}/column/{}", parent.tree_id(), item.name),
+                key: None,
+                label: item.name.clone(),
+                detail: Some(type_name.clone()),
+                kind: NodeKind::Column {
+                    nullable: *nullable,
+                },
+                expanded: false,
+                activity: NodeActivity::Idle,
+                children: Vec::new(),
+            },
+        }
+    }
+}
+
+/// The label carries the arguments, so overloads read (and are identified) as distinct rows.
+fn routine_node(
+    parent: &NodeKey,
+    name: &str,
+    arguments: &str,
+    return_type: Option<String>,
+    kind: NodeKind,
+) -> ExplorerNode {
+    let signature = format!("{name}({arguments})");
+    ExplorerNode {
+        id: format!("{}/routine/{signature}", parent.tree_id()),
+        key: None,
+        label: signature,
+        detail: return_type,
+        kind,
+        expanded: false,
+        activity: NodeActivity::Idle,
+        children: Vec::new(),
+    }
+}
+
+fn is_unencrypted(endpoint: &Endpoint) -> bool {
+    matches!(endpoint, Endpoint::Server(server) if server.tls != TlsMode::Require)
+}
+
+fn is_read_only(endpoint: &Endpoint) -> bool {
+    matches!(endpoint, Endpoint::File(file) if file.read_only)
+}
+
+/// The server address, or the file name of a SQLite database.
+fn endpoint_detail(endpoint: &Endpoint) -> String {
+    match endpoint {
+        Endpoint::Server(server) => format!("{}:{}", server.host, server.port),
+        Endpoint::File(file) => {
+            let name = file.path.file_name().unwrap_or(file.path.as_os_str());
+            name.to_string_lossy().into_owned()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,622 @@
+mod browse_edit_intents;
+mod browse_intents;
+mod connection_intents;
+mod export_intents;
+
+#[cfg(test)]
+mod browse_edit_tests;
+#[cfg(test)]
+mod browse_tests;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+
+use dbased_commands::{
+    ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
+    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus, MetadataItem,
+    MetadataNode, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId,
+};
+use dbased_sql::Dialect;
+
+use super::{
+    browse::BrowsesModel,
+    connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
+    connections::{ConnectionsModel, kind_label},
+    error_marker::ErrorMarkers,
+    explorer::{ExplorerModel, LoadFailure, NodeKey},
+    export::{ExportsModel, ResultOrigin},
+    ids::IdAllocator,
+    results::ResultModel,
+    tabs::{Activity, LastRun, TabModel, TabStatus, TabsModel},
+};
+
+/// Why a command could not be handed to the Core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendFailure {
+    Full,
+    /// The Core end is gone.
+    Closed,
+}
+
+/// All view models of the UI (docs/PROJECT.md 6.2), free of GPUI. User intents and Core
+/// events go in; the `Command`s to send come out.
+#[derive(Debug, Default)]
+pub struct UiState {
+    pub connections: ConnectionsModel,
+    pub explorer: ExplorerModel,
+    pub tabs: TabsModel,
+    pub flow: ConnectionFlow,
+    pub markers: ErrorMarkers,
+    pub exports: ExportsModel,
+    pub browses: BrowsesModel,
+    results: HashMap<ResultId, ResultModel>,
+    /// The latest problem worth telling the user about.
+    pub notice: Option<String>,
+    /// The connection whose TLS failure the notice reports: the notice offers to retry it
+    /// unencrypted (docs/PROJECT.md 5.3).
+    pub notice_offer: Option<ConnectionId>,
+    /// True once the Core's event channel closed.
+    pub core_stopped: bool,
+    ids: IdAllocator,
+    first_tab_opened: bool,
+}
+
+impl UiState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn result(&self, id: ResultId) -> Option<&ResultModel> {
+        self.results.get(&id)
+    }
+
+    /// The SQL dialect of the connection `tab` runs on.
+    pub fn tab_dialect(&self, tab: TabId) -> Option<Dialect> {
+        let connection = self.tabs.get(tab)?.connection;
+        self.connection_dialect(connection)
+    }
+
+    fn connection_dialect(&self, connection: ConnectionId) -> Option<Dialect> {
+        let kind = self.connections.get(connection)?.settings.kind();
+        Some(match kind {
+            DatabaseKind::Postgres => Dialect::Postgres,
+            DatabaseKind::MySql => Dialect::MySql,
+            DatabaseKind::Sqlite => Dialect::Sqlite,
+        })
+    }
+
+    /// What the result tab says when the database ended the user's transaction by itself
+    /// (docs/PROJECT.md 12.5).
+    pub fn rollback_notice(&self, result: ResultId) -> Option<String> {
+        let model = self.results.get(&result)?;
+        if !model.outcome.as_ref()?.transaction_rolled_back {
+            return None;
+        }
+        let database = self
+            .tabs
+            .get(model.tab)
+            .and_then(|tab| self.connections.get(tab.connection))
+            .map_or("The database", |connection| {
+                kind_label(connection.settings.kind())
+            });
+        Some(format!(
+            "{database} rolled back the open transaction: its uncommitted changes are gone."
+        ))
+    }
+
+    pub fn tab_status(&self, tab: TabId) -> Option<TabStatus> {
+        let tab = self.tabs.get(tab)?;
+        let connection = self.connections.get(tab.connection).map(|item| item.state);
+        Some(TabStatus::derive(tab.activity, tab.session, connection))
+    }
+
+    /// The connection and state of whatever tab is on screen, for the status bar.
+    pub fn status_text(&self) -> String {
+        if let Some(browse) = self.browses.active().and_then(|id| self.browses.get(id)) {
+            let connection = self
+                .connections
+                .get(browse.connection)
+                .map(|item| item.state);
+            let status = TabStatus::derive(Activity::Idle, SessionState::NotOpen, connection);
+            return self.connection_status(browse.connection, status);
+        }
+        let shown = self.tabs.active().and_then(|tab| {
+            let status = self.tab_status(tab.id)?;
+            Some(self.connection_status(tab.connection, status))
+        });
+        shown.unwrap_or_else(|| "No open tab".to_string())
+    }
+
+    fn connection_status(&self, connection: ConnectionId, status: TabStatus) -> String {
+        format!("{} · {}", self.connections.name(connection), status.label())
+    }
+
+    pub fn can_run(&self, tab: TabId) -> bool {
+        self.tabs
+            .get(tab)
+            .is_some_and(|tab| !tab.activity.is_busy())
+    }
+
+    /// Why the tab cannot move to another connection right now. Moving closes its session.
+    // @TODO: also refuse an open transaction once the contract reports one.
+    pub fn connection_switch_block(&self, tab: TabId) -> Option<&'static str> {
+        let tab = self.tabs.get(tab)?;
+        if tab.activity.is_busy() {
+            return Some("Wait for the running statement, or cancel it, to change connection");
+        }
+        match tab.session {
+            SessionState::InTransaction => {
+                Some("Commit or roll back the transaction before changing connection")
+            }
+            SessionState::TransactionAborted => {
+                Some("Roll back the failed transaction before changing connection")
+            }
+            SessionState::NotOpen | SessionState::Open | SessionState::Reset { .. } => None,
+        }
+    }
+
+    pub fn tab_in_transaction(&self, tab: TabId) -> bool {
+        self.tabs.get(tab).is_some_and(TabModel::in_transaction)
+    }
+
+    /// How many tabs of `connection` hold a transaction that releasing them would roll back.
+    pub fn transaction_count_of(&self, connection: ConnectionId) -> usize {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.connection == connection && tab.in_transaction())
+            .count()
+    }
+
+    pub fn transaction_count(&self) -> usize {
+        self.tabs.iter().filter(|tab| tab.in_transaction()).count()
+    }
+
+    pub fn can_cancel(&self, tab: TabId) -> bool {
+        self.tabs
+            .get(tab)
+            .is_some_and(|tab| matches!(tab.activity, Activity::Starting(_) | Activity::Running(_)))
+    }
+
+    pub fn dismiss_notice(&mut self) {
+        self.notice = None;
+        self.notice_offer = None;
+    }
+
+    /// Replaces the notice; any retry offer belonged to the old one.
+    pub(super) fn show_notice(&mut self, message: String) {
+        self.notice = Some(message);
+        self.notice_offer = None;
+    }
+
+    pub(super) fn offer_unencrypted(&mut self, connection: ConnectionId, message: String) {
+        self.notice = Some(message);
+        self.notice_offer = Some(connection);
+    }
+
+    pub fn send_failed(&mut self, failure: SendFailure) {
+        self.show_notice(match failure {
+            SendFailure::Full => "The Core is not responding.".to_string(),
+            SendFailure::Closed => "The Core is not available.".to_string(),
+        });
+    }
+
+    pub fn core_stopped(&mut self) {
+        self.core_stopped = true;
+        self.exports.fail_active("the Core stopped");
+        self.show_notice("The Core stopped.".to_string());
+    }
+
+    /// Opens a tab bound to `connection`.
+    pub fn open_tab(&mut self, connection: ConnectionId) -> Option<(TabId, Vec<Command>)> {
+        self.connections.get(connection)?;
+        let tab = self.ids.tab();
+        self.tabs.open(tab, connection);
+        Some((tab, vec![Command::OpenTab { tab, connection }]))
+    }
+
+    /// The connection a new tab should use: the active tab's, else the first one.
+    pub fn default_connection(&self) -> Option<ConnectionId> {
+        self.tabs
+            .active()
+            .map(|tab| tab.connection)
+            .or_else(|| self.connections.first_id())
+    }
+
+    pub fn close_tab(&mut self, tab: TabId) -> Vec<Command> {
+        let Some(closed) = self.tabs.close(tab) else {
+            return Vec::new();
+        };
+        for result in closed.results {
+            self.results.remove(&result);
+        }
+        self.markers.forget(tab);
+        vec![Command::CloseTab { tab }]
+    }
+
+    /// Moves a tab to another connection. The tab gets a new id because the Core binds a
+    /// tab to its connection for good (docs/PROJECT.md 9.1). Refused while it runs.
+    pub fn rebind_tab(
+        &mut self,
+        tab: TabId,
+        connection: ConnectionId,
+    ) -> Option<(TabId, Vec<Command>)> {
+        self.connections.get(connection)?;
+        let current = self.tabs.get(tab)?;
+        if self.connection_switch_block(tab).is_some() || current.connection == connection {
+            return None;
+        }
+        let fresh = self.ids.tab();
+        let old = self.tabs.rebind(tab, fresh, connection)?;
+        self.markers.forget(tab);
+        for result in old.results {
+            self.results.remove(&result);
+        }
+        let commands = vec![
+            Command::CloseTab { tab },
+            Command::OpenTab {
+                tab: fresh,
+                connection,
+            },
+        ];
+        Some((fresh, commands))
+    }
+
+    pub fn execute(&mut self, tab: TabId, script: String, target: ExecuteTarget) -> Vec<Command> {
+        let request = self.ids.request();
+        let Some(model) = self.tabs.get_mut(tab) else {
+            return Vec::new();
+        };
+        if model.activity.is_busy() {
+            return Vec::new();
+        }
+        self.flow.track_execute(
+            request,
+            PendingExecute {
+                tab,
+                script: script.clone(),
+                target,
+            },
+        );
+        self.markers.submitted(request, tab, script.clone());
+        let stale = std::mem::take(&mut model.results);
+        model.statements.clear();
+        model.last_run = None;
+        model.activity = Activity::Starting(request);
+        let mut commands = Vec::new();
+        for result in stale {
+            self.results.remove(&result);
+            commands.push(Command::ReleaseResult { result });
+        }
+        commands.push(Command::Execute {
+            request,
+            tab,
+            script,
+            target,
+        });
+        commands
+    }
+
+    pub fn cancel(&mut self, tab: TabId) -> Vec<Command> {
+        let Some(model) = self.tabs.get_mut(tab) else {
+            return Vec::new();
+        };
+        let request = match model.activity {
+            Activity::Starting(request) | Activity::Running(request) => request,
+            Activity::Idle | Activity::Cancelling(_) => return Vec::new(),
+        };
+        model.activity = Activity::Cancelling(request);
+        vec![Command::Cancel { tab, request }]
+    }
+
+    /// The user closed a result panel.
+    pub fn release_result(&mut self, result: ResultId) -> Vec<Command> {
+        if self.results.remove(&result).is_none() {
+            return Vec::new();
+        }
+        for tab in self.tabs.iter_ids() {
+            if let Some(model) = self.tabs.get_mut(tab) {
+                model.results.retain(|known| *known != result);
+            }
+        }
+        vec![Command::ReleaseResult { result }]
+    }
+
+    pub fn toggle_node(&mut self, key: &NodeKey) -> Vec<Command> {
+        let commands = self.explorer.toggle(key, &self.connections, &mut self.ids);
+        // @NOTE: tracked, so a missing password opens the prompt like a Connect from the toolbar.
+        for command in &commands {
+            if let Command::Connect { request, id, .. } = command {
+                self.flow.track(
+                    *request,
+                    Pending::Connect {
+                        connection: *id,
+                        resume: Some(Resume::Expand),
+                    },
+                );
+            }
+        }
+        commands
+    }
+
+    /// Reloads what the explorer shows of a connected connection, in place (docs/PROJECT.md
+    /// 4.2). Also what an invalidation from the Core does.
+    pub fn refresh_metadata(&mut self, connection: ConnectionId) -> Vec<Command> {
+        let state = self.connections.state_of(Some(connection));
+        if state != Some(ConnectionState::Connected) {
+            return Vec::new();
+        }
+        self.explorer.invalidate(connection, &mut self.ids)
+    }
+
+    pub fn apply(&mut self, event: Event) -> Vec<Command> {
+        // @NOTE: only the arms that answer with commands return early.
+        match event {
+            Event::ConnectionsChanged { connections } => {
+                return self.connections_changed(connections);
+            }
+            Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
+            Event::RequestCompleted { request } => {
+                return self.connection_request_completed(request);
+            }
+            Event::ChildrenLoaded {
+                request,
+                connection,
+                node,
+                items,
+            } => return self.children_loaded(request, connection, &node, items),
+            Event::MetadataInvalidated { connection } => {
+                return self.refresh_metadata(connection);
+            }
+            Event::ConnectionStateChanged { id, state } => self.connection_state_changed(id, state),
+            Event::RequestFailed { request, error } => self.request_failed(request, error),
+            // @NOTE: a close the UI asked for was already applied when it was sent.
+            Event::TabClosed { tab } => {
+                self.close_tab(tab);
+            }
+            Event::SessionStateChanged { tab, state } => self.session_state_changed(tab, state),
+            Event::ExecutionStarted {
+                request,
+                tab,
+                statements,
+            } => self.execution_started(request, tab, statements),
+            Event::ResultStarted { result, columns } => self.result_started(result, columns),
+            Event::ResultProgress {
+                result,
+                rows_buffered,
+            } => self.result_progress(result, rows_buffered),
+            Event::ResultFinished { result, outcome } => self.result_finished(result, outcome),
+            Event::ExecutionFinished { request, status } => {
+                self.execution_finished(request, status);
+            }
+            Event::BrowseOpened {
+                request,
+                browse,
+                info,
+                rows,
+            } => self.browse_opened(request, browse, info, rows),
+            Event::BrowseRows {
+                request,
+                browse,
+                rows,
+            } => self.browse_rows(request, browse, rows),
+            Event::BrowseStale { browse } => self.browse_stale(browse),
+            Event::BrowseClosed { browse } => {
+                self.browses.close(browse);
+            }
+            Event::ChangesPreview {
+                request,
+                browse,
+                sql,
+            } => self.changes_previewed(request, browse, sql),
+            Event::ChangesApplied {
+                request,
+                browse,
+                outcome,
+            } => self.changes_applied(request, browse, outcome),
+            // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
+            Event::RowsWindow { .. } => {}
+            // @TODO: the search box will keep these (docs/PROJECT.md 14.3).
+            Event::ObjectNamesLoaded { .. } => {}
+            Event::ExportProgress {
+                request,
+                rows_written,
+                bytes_written,
+            } => self.exports.progress(request, rows_written, bytes_written),
+            Event::ExportFinished {
+                request,
+                status,
+                rows_written,
+                bytes_written,
+            } => self
+                .exports
+                .finished(request, status, rows_written, bytes_written),
+            Event::Error { error } => self.show_notice(error.message),
+        }
+        Vec::new()
+    }
+
+    fn connection_saved(&mut self, request: RequestId, id: ConnectionId) -> Vec<Command> {
+        match self.flow.saved(request, id) {
+            Some(connection) => self.connect(connection),
+            None => Vec::new(),
+        }
+    }
+
+    fn connection_state_changed(&mut self, id: ConnectionId, state: ConnectionState) {
+        self.connections.set_state(id, state);
+        if state == ConnectionState::Disconnected {
+            self.explorer.forget_connection(id);
+        }
+    }
+
+    fn children_loaded(
+        &mut self,
+        request: RequestId,
+        connection: ConnectionId,
+        node: &MetadataNode,
+        items: Vec<MetadataItem>,
+    ) -> Vec<Command> {
+        if !self
+            .explorer
+            .apply_children(request, connection, node, items)
+        {
+            return Vec::new();
+        }
+        self.explorer
+            .open_default_schema(connection, node, &self.connections, &mut self.ids)
+    }
+
+    fn session_state_changed(&mut self, tab: TabId, state: SessionState) {
+        if let Some(model) = self.tabs.get_mut(tab) {
+            model.session = state;
+        }
+    }
+
+    fn result_progress(&mut self, result: ResultId, rows_buffered: u64) {
+        if let Some(model) = self.results.get_mut(&result) {
+            model.rows_buffered = rows_buffered;
+        }
+    }
+
+    fn result_finished(&mut self, result: ResultId, outcome: ResultOutcome) {
+        if let Some(error) = &outcome.error {
+            self.mark_error(result, error);
+        }
+        if let Some(model) = self.results.get_mut(&result) {
+            model.outcome = Some(outcome);
+        }
+    }
+
+    fn execution_finished(&mut self, request: RequestId, status: ExecutionStatus) {
+        self.flow.take_execute(request);
+        self.markers.finished(request);
+        if let Some(model) = self.tabs.by_request_mut(request) {
+            model.activity = Activity::Idle;
+            model.last_run = Some(LastRun::from_status(&status));
+        }
+    }
+
+    fn connections_changed(&mut self, connections: Vec<ConnectionSummary>) -> Vec<Command> {
+        self.connections.replace(connections);
+        self.explorer.retain_connections(&self.connections);
+        if self.first_tab_opened {
+            return Vec::new();
+        }
+        let Some(first) = self.connections.first_id() else {
+            return Vec::new();
+        };
+        self.first_tab_opened = true;
+        self.open_tab(first)
+            .map(|(_, commands)| commands)
+            .unwrap_or_default()
+    }
+
+    fn request_failed(&mut self, request: RequestId, error: ErrorInfo) {
+        if self.exports.failed(request, &error.message) {
+            return;
+        }
+        if self.browse_request_failed(request, &error) {
+            return;
+        }
+        // @NOTE: an expansion that could not connect leaves its node closed, as the Core's
+        // `Disconnected` does, so the next expand starts over.
+        if let Some(connection) = self.flow.expanding(request) {
+            self.explorer.forget_connection(connection);
+        }
+        match self.flow.failed(request, &error) {
+            Some(Outcome::Notice(message)) => self.show_notice(message),
+            Some(Outcome::UnencryptedOffer {
+                connection,
+                message,
+            }) => self.offer_unencrypted(connection, message),
+            Some(_) => {}
+            None => self.execution_request_failed(request, error),
+        }
+    }
+
+    fn execution_request_failed(&mut self, request: RequestId, error: ErrorInfo) {
+        let execute = self.flow.take_execute(request);
+        self.markers.finished(request);
+        if let Some(model) = self.tabs.by_request_mut(request) {
+            if error.kind == ErrorKind::PasswordRequired
+                && let Some(execute) = execute
+            {
+                model.activity = Activity::Idle;
+                let connection = model.connection;
+                self.flow
+                    .ask_password(connection, Some(Resume::Execute(execute)));
+                return;
+            }
+            model.activity = Activity::Idle;
+            let connection = model.connection;
+            model.last_run = Some(LastRun::from_error(&error));
+            if error.kind == ErrorKind::TlsUnsupported {
+                self.offer_unencrypted(connection, error.message);
+            }
+            return;
+        }
+        match self.explorer.apply_failure(request, &error) {
+            Some(LoadFailure::RefreshFailed) => {
+                self.show_notice(format!("Could not refresh the explorer: {}", error.message));
+            }
+            Some(_) => {}
+            None => self.show_notice(error.message),
+        }
+    }
+
+    fn execution_started(
+        &mut self,
+        request: RequestId,
+        tab: TabId,
+        statements: Vec<StatementSpan>,
+    ) {
+        let Some(model) = self.tabs.get_mut(tab) else {
+            return;
+        };
+        if model.activity.request() != Some(request) {
+            return;
+        }
+        if let Activity::Starting(_) = model.activity {
+            model.activity = Activity::Running(request);
+        }
+        model.statements = statements;
+    }
+
+    fn mark_error(&mut self, result: ResultId, error: &DatabaseError) {
+        let Some(tab) = self.tabs.by_request_mut(result.request) else {
+            return;
+        };
+        let statement = tab
+            .statements
+            .iter()
+            .find(|statement| statement.index == result.statement);
+        if let Some(statement) = statement {
+            self.markers.failed(result.request, *statement, error);
+        }
+    }
+
+    fn result_started(&mut self, result: ResultId, columns: Vec<ColumnMeta>) {
+        let Some(tab) = self.tabs.by_request_mut(result.request) else {
+            return;
+        };
+        let mut model = ResultModel::new(result, tab.id, columns);
+        model.origin = result_origin(tab, &self.flow, result);
+        tab.results.push(result);
+        self.results.insert(result, model);
+    }
+}
+
+/// The text of the statement behind `result`, cut from the script that was submitted.
+fn result_origin(tab: &TabModel, flow: &ConnectionFlow, result: ResultId) -> Option<ResultOrigin> {
+    let statement = tab
+        .statements
+        .iter()
+        .find(|statement| statement.index == result.statement)?;
+    let script = &flow.execution(result.request)?.script;
+    let sql = script.get(statement.start..statement.end)?;
+    Some(ResultOrigin {
+        connection: tab.connection,
+        sql: sql.to_string(),
+    })
+}

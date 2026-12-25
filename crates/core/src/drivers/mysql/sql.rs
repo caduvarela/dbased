@@ -1,0 +1,65 @@
+use dbased_sql::{Dialect, first_keyword, split_statements};
+
+/// Cheap guess whether a statement returns rows, used only to decide if a
+/// prepare is worth it to get headers for an empty result (docs/PROJECT.md 2.3).
+pub(super) fn looks_row_returning(sql: &str) -> bool {
+    matches!(
+        first_keyword(sql, Dialect::MySql).as_str(),
+        "select" | "with" | "values" | "table" | "show" | "explain" | "describe" | "desc"
+    )
+}
+
+/// Whether the server may answer this text with several results although it is one statement: a
+/// procedure sends one per result set plus its own status. Any other text that yields a second
+/// result carried a second statement.
+pub(super) fn may_return_several_results(sql: &str) -> bool {
+    // @NOTE: `EXECUTE` may run a prepared `CALL`.
+    matches!(
+        first_keyword(sql, Dialect::MySql).as_str(),
+        "call" | "execute"
+    ) && split_statements(sql, Dialect::MySql).len() == 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_row_returning_statements() {
+        for sql in [
+            "select 1",
+            "  SELECT 1",
+            "(select 1)",
+            "-- note\nwith x as (select 1) select * from x",
+            "# note\nselect 1",
+            "/* c */ values row(1)",
+            "show tables",
+            "describe t",
+        ] {
+            assert!(looks_row_returning(sql), "{sql}");
+        }
+    }
+
+    #[test]
+    fn only_a_lone_procedure_call_may_return_several_results() {
+        assert!(may_return_several_results("CALL report()"));
+        assert!(may_return_several_results("/* c */ call report();"));
+        assert!(may_return_several_results("EXECUTE prepared_call"));
+        assert!(!may_return_several_results("SELECT 1"));
+        assert!(!may_return_several_results("CALL report(); DROP TABLE t"));
+        assert!(!may_return_several_results("SELECT 1; CALL report()"));
+    }
+
+    #[test]
+    fn rejects_statements_without_rows() {
+        for sql in [
+            "insert into t values (1)",
+            "create table t(a int)",
+            "call p()",
+            "",
+            "-- only comment",
+        ] {
+            assert!(!looks_row_returning(sql), "{sql}");
+        }
+    }
+}

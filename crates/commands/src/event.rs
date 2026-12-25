@@ -1,0 +1,132 @@
+use crate::{
+    ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
+    ConnectionSummary, ErrorInfo, ExecutionStatus, ExportStatus, LoadedRows, MetadataItem,
+    MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan,
+    TabId, Value,
+};
+
+/// Notifications the Core sends back to the UI.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// Full list, after load and every change.
+    ConnectionsChanged {
+        connections: Vec<ConnectionSummary>,
+    },
+    ConnectionStateChanged {
+        id: ConnectionId,
+        state: ConnectionState,
+    },
+    ConnectionSaved {
+        request: RequestId,
+        id: ConnectionId,
+    },
+    /// Terminal event of delete, test, connect and disconnect.
+    RequestCompleted {
+        request: RequestId,
+    },
+    RequestFailed {
+        request: RequestId,
+        error: ErrorInfo,
+    },
+    TabClosed {
+        tab: TabId,
+    },
+    SessionStateChanged {
+        tab: TabId,
+        state: SessionState,
+    },
+    ExecutionStarted {
+        request: RequestId,
+        tab: TabId,
+        statements: Vec<StatementSpan>,
+    },
+    ResultStarted {
+        result: ResultId,
+        columns: Vec<ColumnMeta>,
+    },
+    ResultProgress {
+        result: ResultId,
+        rows_buffered: u64,
+    },
+    ResultFinished {
+        result: ResultId,
+        outcome: ResultOutcome,
+    },
+    ExecutionFinished {
+        request: RequestId,
+        status: ExecutionStatus,
+    },
+    RowsWindow {
+        result: ResultId,
+        start: u64,
+        rows: Vec<Vec<Value>>,
+    },
+    ChildrenLoaded {
+        request: RequestId,
+        connection: ConnectionId,
+        node: MetadataNode,
+        items: Vec<MetadataItem>,
+    },
+    /// Terminal event of a `LoadObjectNames` that did not fail.
+    ObjectNamesLoaded {
+        request: RequestId,
+        connection: ConnectionId,
+        names: ObjectNames,
+    },
+    BrowseOpened {
+        request: RequestId,
+        browse: BrowseId,
+        info: BrowseInfo,
+        rows: LoadedRows,
+    },
+    /// Terminal event of `BrowseMore`.
+    BrowseRows {
+        request: RequestId,
+        browse: BrowseId,
+        rows: LoadedRows,
+    },
+    ChangesPreview {
+        request: RequestId,
+        browse: BrowseId,
+        sql: String,
+    },
+    /// Also reports a conflict or a database error of the apply: those are not
+    /// `RequestFailed`.
+    ChangesApplied {
+        request: RequestId,
+        browse: BrowseId,
+        outcome: ApplyOutcome,
+    },
+    /// The browse no longer reflects what its connection points to: its rows stay readable,
+    /// and it takes nothing but a new `OpenBrowse` or a close.
+    BrowseStale {
+        browse: BrowseId,
+    },
+    /// The Core closed the browse because its connection was deleted.
+    BrowseClosed {
+        browse: BrowseId,
+    },
+    /// Dropped when the event channel is full; `ExportFinished` carries the final counts.
+    ExportProgress {
+        request: RequestId,
+        rows_written: u64,
+        bytes_written: u64,
+    },
+    /// Terminal event of an export that did not fail.
+    ExportFinished {
+        request: RequestId,
+        status: ExportStatus,
+        rows_written: u64,
+        bytes_written: u64,
+    },
+    /// Statements run on the connection may have changed its schema, so metadata loaded
+    /// before is stale. At most one per execution, sent before `ExecutionFinished`; also sent
+    /// when a commit publishes a change made earlier in the same tab (docs/PROJECT.md 4.2).
+    MetadataInvalidated {
+        connection: ConnectionId,
+    },
+    /// Not tied to a request (startup, config file).
+    Error {
+        error: ErrorInfo,
+    },
+}

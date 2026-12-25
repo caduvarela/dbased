@@ -1,0 +1,19 @@
+[package]
+name = "dbased-commands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel.workspace = true
+secrecy.workspace = true
+
+# @NOTE: the fake splits scripts with the same splitter the real Core uses.
+dbased-sql = { workspace = true, optional = true }
+
+[features]
+fake = ["dep:dbased-sql"]
+
+[lints]
+workspace = true

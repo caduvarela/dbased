@@ -1,0 +1,60 @@
+use gpui::{App, KeyBinding, actions};
+
+use crate::registry::ACTIONS;
+
+actions!(
+    dbased,
+    [
+        OpenCommandPalette,
+        RunCurrent,
+        RunAll,
+        CancelExecution,
+        ExportCsv,
+        AutosizeColumns,
+        NewTab,
+        CloseActiveTab,
+        NewConnection,
+        EditSelectedConnection,
+        DeleteSelectedConnection,
+        ConnectSelected,
+        DisconnectSelected,
+        RefreshMetadata,
+        OpenSelectedTable,
+        ToggleTheme,
+        FocusExplorer,
+        FocusEditor,
+        SelectPreviousStatement,
+        SelectNextStatement,
+        FocusResults,
+        EditCell,
+        SetCellNull,
+        SetCellDefault,
+        AddRow,
+        DeleteRow,
+        RevertRow,
+        DiscardChanges,
+        PreviewChanges,
+        ApplyChanges
+    ]
+);
+
+pub const EXPLORER_CONTEXT: &str = "Explorer";
+pub const WORKSPACE_CONTEXT: &str = "Workspace";
+/// Key context of a browse tab's grid, cell editor included.
+pub const BROWSE_GRID_CONTEXT: &str = "BrowseGrid";
+/// Added to the workspace context while the active tab runs, so Esc cancels only then.
+pub const RUNNING_CONTEXT: &str = "Running";
+
+/// Binds the default keymap from the action registry (docs/PROJECT.md 9.4).
+/// Must be called after `gpui_component::init`: the editor binds some of the same keys
+/// in its own context, and later bindings win a tie.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(ACTIONS.iter().flat_map(|spec| spec.key_bindings()));
+    // @NOTE: F2 is the registry's shortcut; Enter edits only with the grid focused, where
+    // the cell editor's own Enter binding is deeper and wins.
+    cx.bind_keys([KeyBinding::new(
+        "enter",
+        EditCell,
+        Some(BROWSE_GRID_CONTEXT),
+    )]);
+}

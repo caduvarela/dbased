@@ -1,0 +1,871 @@
+//! Fake Core for UI development and tests (docs/PROJECT.md 11.4): a synchronous state
+//! machine behind the same `Command`/`Event` contract. Time never passes inside it.
+
+mod browse;
+mod browse_tables;
+mod catalog;
+pub mod contract;
+mod export;
+mod object_names;
+mod rows;
+mod script;
+
+#[cfg(test)]
+mod browse_tests;
+#[cfg(test)]
+mod object_names_tests;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use dbased_sql::{SchemaChangeTracker, first_keyword};
+
+use crate::{
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
+    DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
+    ExecutionStatus, FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, PathProblem,
+    RequestId, ResultId, ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, TlsMode,
+    Value,
+};
+pub use browse::BROWSE_PORTION;
+use browse::BrowseStore;
+pub use rows::MAX_ROWS;
+
+/// A server at this host has no TLS: `require` against it fails with `TlsUnsupported`.
+pub const NO_TLS_HOST: &str = "no-tls.test";
+use rows::{select_columns, select_row};
+use script::{Cue, ScriptStatement, dialect_of, parse_cue, resolve_statements};
+
+struct Running {
+    request: RequestId,
+    statement: u32,
+    result: ResultId,
+}
+
+struct TabState {
+    connection: ConnectionId,
+    session_open: bool,
+    in_transaction: bool,
+    running: Option<Running>,
+    schema_changes: SchemaChangeTracker,
+    // @NOTE: a script still running when it changed the schema; reported when it ends.
+    invalidates: bool,
+}
+
+struct ResultState {
+    tab: TabId,
+    rows: u64,
+}
+
+pub struct FakeCore {
+    connections: Vec<ConnectionSummary>,
+    tabs: HashMap<TabId, TabState>,
+    results: HashMap<ResultId, ResultState>,
+    // @NOTE: exports that stay running until cancelled, with the connection they belong to.
+    exports: HashMap<RequestId, ConnectionId>,
+    // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
+    created_files: HashSet<PathBuf>,
+    browsing: BrowseStore,
+    // @NOTE: what scripts created or dropped, per connection.
+    overlays: HashMap<ConnectionId, catalog::Overlay>,
+    generated_tables: usize,
+    failing_object_names: Option<ConnectionId>,
+}
+
+impl Default for FakeCore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FakeCore {
+    pub fn new() -> Self {
+        Self {
+            connections: catalog::initial_connections(),
+            tabs: HashMap::new(),
+            results: HashMap::new(),
+            exports: HashMap::new(),
+            created_files: HashSet::new(),
+            browsing: BrowseStore::default(),
+            overlays: HashMap::new(),
+            generated_tables: 0,
+            failing_object_names: None,
+        }
+    }
+
+    /// A fake with no saved connections, for the first-run screen.
+    pub fn without_connections() -> Self {
+        Self {
+            connections: Vec::new(),
+            ..Self::new()
+        }
+    }
+
+    /// What the real Core sends once its configuration is loaded.
+    pub fn initial_events(&self) -> Vec<Event> {
+        vec![self.connections_changed()]
+    }
+
+    /// Runs until the UI drops its command sender or its event receiver.
+    pub async fn serve(mut self, link: CoreLink) {
+        for event in self.initial_events() {
+            if link.events.send(event).await.is_err() {
+                return;
+            }
+        }
+        while let Ok(command) = link.commands.recv().await {
+            for event in self.handle(command) {
+                if link.events.send(event).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+
+    pub fn handle(&mut self, command: Command) -> Vec<Event> {
+        match command {
+            Command::SaveConnection {
+                request,
+                id,
+                settings,
+                password,
+            } => self.save_connection(request, id, settings, password),
+            Command::DeleteConnection { request, id } => self.delete_connection(request, id),
+            Command::TestConnection {
+                request,
+                id,
+                settings,
+                password,
+            } => self.test_connection(request, id, &settings, &password),
+            Command::Connect {
+                request,
+                id,
+                password,
+            } => self.connect(request, id, &password),
+            Command::Disconnect { request, id } => self.disconnect(request, id),
+            Command::OpenTab { tab, connection } => self.open_tab(tab, connection),
+            Command::CloseTab { tab } => self.close_tab(tab),
+            Command::Execute {
+                request,
+                tab,
+                script,
+                target,
+            } => self.execute(request, tab, &script, target),
+            Command::Cancel { tab, request } => self.cancel(tab, request),
+            Command::FetchRows {
+                result,
+                start,
+                count,
+            } => self.fetch_rows(result, start, count),
+            Command::ReleaseResult { result } => {
+                self.results.remove(&result);
+                Vec::new()
+            }
+            Command::OpenBrowse {
+                request,
+                browse,
+                connection,
+                table,
+            } => self.open_browse(request, browse, connection, table),
+            Command::BrowseMore { request, browse } => self.browse_more(request, browse),
+            Command::CloseBrowse { browse } => self.close_browse(browse),
+            Command::PreviewChanges {
+                request,
+                browse,
+                changes,
+            } => self.preview_changes(request, browse, &changes),
+            Command::ApplyChanges {
+                request,
+                browse,
+                changes,
+            } => self.apply_changes(request, browse, &changes),
+            Command::ExportCsv {
+                request,
+                connection,
+                sql,
+                options,
+                ..
+            } => self.export_csv(request, connection, &sql, options),
+            Command::CancelExport { request } => self.cancel_export(request),
+            Command::LoadChildren {
+                request,
+                connection,
+                node,
+            } => self.load_children(request, connection, node),
+            Command::LoadObjectNames {
+                request,
+                connection,
+            } => self.load_object_names(request, connection),
+            Command::CreateDatabaseFile { request, path } => {
+                self.create_database_file(request, path)
+            }
+        }
+    }
+
+    fn create_database_file(&mut self, request: RequestId, path: PathBuf) -> Vec<Event> {
+        let file = FileEndpoint {
+            path,
+            read_only: false,
+        };
+        if let Err(problem) = file.check_path() {
+            return vec![failed(request, ErrorKind::Configuration, problem.message())];
+        }
+        let exists = self.created_files.contains(&file.path)
+            || self.connections.iter().any(|connection| {
+                matches!(&connection.settings.endpoint, Endpoint::File(known) if known.path == file.path)
+            });
+        if exists {
+            let message = "a file already exists at that path; it was left untouched";
+            return vec![failed(request, ErrorKind::Storage, message)];
+        }
+        self.created_files.insert(file.path);
+        vec![Event::RequestCompleted { request }]
+    }
+
+    fn connections_changed(&self) -> Event {
+        Event::ConnectionsChanged {
+            connections: self.connections.clone(),
+        }
+    }
+
+    fn connection_mut(&mut self, id: ConnectionId) -> Option<&mut ConnectionSummary> {
+        self.connections
+            .iter_mut()
+            .find(|connection| connection.id == id)
+    }
+
+    fn save_connection(
+        &mut self,
+        request: RequestId,
+        id: Option<ConnectionId>,
+        settings: ConnectionSettings,
+        password: PasswordUpdate,
+    ) -> Vec<Event> {
+        if let Some(message) = file_problem(&settings) {
+            return vec![failed(request, ErrorKind::Configuration, message)];
+        }
+        if !settings.needs_password() && matches!(password, PasswordUpdate::Save(_)) {
+            let message = "a database file has no password to save";
+            return vec![failed(request, ErrorKind::Configuration, message)];
+        }
+        let mut invalidated = Vec::new();
+        let saved_id = match id {
+            Some(id) => {
+                let Some(existing) = self.connection_mut(id) else {
+                    return vec![failed(
+                        request,
+                        ErrorKind::UnknownConnection,
+                        "unknown connection",
+                    )];
+                };
+                let repointed = !existing.settings.same_target(&settings);
+                let connected = existing.state == ConnectionState::Connected;
+                existing.settings = settings;
+                apply_password_update(existing, &password);
+                if repointed {
+                    if connected {
+                        invalidated = self.close_connection(id);
+                    }
+                    invalidated.extend(self.invalidate_browses_of(id));
+                }
+                id
+            }
+            None => {
+                let next = self
+                    .connections
+                    .iter()
+                    .map(|connection| connection.id.0)
+                    .max()
+                    .unwrap_or(0)
+                    + 1;
+                let mut created = ConnectionSummary {
+                    id: ConnectionId(next),
+                    settings,
+                    password_saved: false,
+                    state: ConnectionState::Disconnected,
+                };
+                apply_password_update(&mut created, &password);
+                self.connections.push(created);
+                ConnectionId(next)
+            }
+        };
+        invalidated.extend([
+            self.connections_changed(),
+            Event::ConnectionSaved {
+                request,
+                id: saved_id,
+            },
+        ]);
+        invalidated
+    }
+
+    fn delete_connection(&mut self, request: RequestId, id: ConnectionId) -> Vec<Event> {
+        let before = self.connections.len();
+        self.connections.retain(|connection| connection.id != id);
+        if self.connections.len() == before {
+            return vec![unknown_connection(request)];
+        }
+        let mut events = self.cancel_exports_of(id);
+        events.extend(self.close_browses_of(id));
+        events.push(self.connections_changed());
+        events.push(Event::RequestCompleted { request });
+        events
+    }
+
+    fn test_connection(
+        &self,
+        request: RequestId,
+        id: Option<ConnectionId>,
+        settings: &ConnectionSettings,
+        password: &PasswordSource,
+    ) -> Vec<Event> {
+        if let Some(message) = file_problem(settings) {
+            return vec![failed(request, ErrorKind::Configuration, message)];
+        }
+        if let Some(event) = tls_unsupported(settings, request) {
+            return vec![event];
+        }
+        let reads_saved = settings.needs_password() && matches!(password, PasswordSource::Saved);
+        if reads_saved && !self.has_saved_password(id) {
+            return vec![password_required(request)];
+        }
+        vec![Event::RequestCompleted { request }]
+    }
+
+    fn has_saved_password(&self, id: Option<ConnectionId>) -> bool {
+        self.connections
+            .iter()
+            .any(|connection| Some(connection.id) == id && connection.password_saved)
+    }
+
+    fn connect(
+        &mut self,
+        request: RequestId,
+        id: ConnectionId,
+        password: &PasswordSource,
+    ) -> Vec<Event> {
+        let Some(known) = self
+            .connections
+            .iter()
+            .find(|connection| connection.id == id)
+        else {
+            return vec![unknown_connection(request)];
+        };
+        if let Some(event) = tls_unsupported(&known.settings, request) {
+            return vec![event];
+        }
+        let reads_saved =
+            known.settings.needs_password() && matches!(password, PasswordSource::Saved);
+        if reads_saved && !known.password_saved {
+            return vec![password_required(request)];
+        }
+        let mut events = self.set_state(id, ConnectionState::Connecting);
+        events.extend(self.set_state(id, ConnectionState::Connected));
+        events.push(Event::RequestCompleted { request });
+        events
+    }
+
+    fn disconnect(&mut self, request: RequestId, id: ConnectionId) -> Vec<Event> {
+        if !self
+            .connections
+            .iter()
+            .any(|connection| connection.id == id)
+        {
+            return vec![unknown_connection(request)];
+        }
+        let mut events = self.close_connection(id);
+        events.push(Event::RequestCompleted { request });
+        events
+    }
+
+    fn close_connection(&mut self, id: ConnectionId) -> Vec<Event> {
+        let mut events = self.set_state(id, ConnectionState::Disconnected);
+        events.extend(self.release_sessions(id));
+        events.extend(self.cancel_exports_of(id));
+        events.extend(self.interrupt_browses_of(id));
+        events
+    }
+
+    fn release_sessions(&mut self, connection: ConnectionId) -> Vec<Event> {
+        let mut released = Vec::new();
+        for (tab, state) in &mut self.tabs {
+            if state.connection != connection || !state.session_open {
+                continue;
+            }
+            state.session_open = false;
+            state.in_transaction = false;
+            released.push(Event::SessionStateChanged {
+                tab: *tab,
+                state: SessionState::NotOpen,
+            });
+        }
+        released
+    }
+
+    fn set_state(&mut self, id: ConnectionId, state: ConnectionState) -> Vec<Event> {
+        if let Some(connection) = self.connection_mut(id) {
+            connection.state = state;
+        }
+        vec![Event::ConnectionStateChanged { id, state }]
+    }
+
+    fn open_tab(&mut self, tab: TabId, connection: ConnectionId) -> Vec<Event> {
+        if !self.connections.iter().any(|known| known.id == connection) {
+            return vec![Event::Error {
+                error: error_info(ErrorKind::UnknownConnection, "unknown connection"),
+            }];
+        }
+        self.tabs.insert(
+            tab,
+            TabState {
+                connection,
+                session_open: false,
+                in_transaction: false,
+                running: None,
+                schema_changes: SchemaChangeTracker::default(),
+                invalidates: false,
+            },
+        );
+        Vec::new()
+    }
+
+    fn close_tab(&mut self, tab: TabId) -> Vec<Event> {
+        let Some(state) = self.tabs.remove(&tab) else {
+            return vec![Event::Error {
+                error: error_info(ErrorKind::UnknownTab, "unknown tab"),
+            }];
+        };
+        self.results.retain(|_, result| result.tab != tab);
+        let connection = state.connection;
+        let mut events = state.running.map(cancelled_events).unwrap_or_default();
+        if state.invalidates && !events.is_empty() {
+            insert_invalidation(&mut events, connection);
+        }
+        events.push(Event::TabClosed { tab });
+        events
+    }
+
+    fn cancel(&mut self, tab: TabId, request: RequestId) -> Vec<Event> {
+        let Some(state) = self.tabs.get_mut(&tab) else {
+            return Vec::new();
+        };
+        let matches_request = state
+            .running
+            .as_ref()
+            .is_some_and(|running| running.request == request);
+        if !matches_request {
+            return Vec::new();
+        }
+        let connection = state.connection;
+        let invalidates = std::mem::take(&mut state.invalidates);
+        let mut events = state
+            .running
+            .take()
+            .map(cancelled_events)
+            .unwrap_or_default();
+        if invalidates {
+            insert_invalidation(&mut events, connection);
+        }
+        events
+    }
+
+    fn execute(
+        &mut self,
+        request: RequestId,
+        tab: TabId,
+        script: &str,
+        target: ExecuteTarget,
+    ) -> Vec<Event> {
+        let Some(state) = self.tabs.get(&tab) else {
+            return vec![failed(request, ErrorKind::UnknownTab, "unknown tab")];
+        };
+        if state.running.is_some() {
+            return vec![failed(
+                request,
+                ErrorKind::TabBusy,
+                "the tab is already running",
+            )];
+        }
+        let connection_id = state.connection;
+        let Some(connection) = self
+            .connections
+            .iter()
+            .find(|connection| connection.id == connection_id)
+        else {
+            return vec![unknown_connection(request)];
+        };
+        let kind = connection.settings.kind();
+        let statements = resolve_statements(script, target, kind);
+        if statements.is_empty() {
+            return vec![failed(
+                request,
+                ErrorKind::EmptyScript,
+                "nothing to execute",
+            )];
+        }
+        let needs_connect = connection.state != ConnectionState::Connected;
+
+        let mut events = Vec::new();
+        if needs_connect {
+            events.extend(self.set_state(connection_id, ConnectionState::Connecting));
+            events.extend(self.set_state(connection_id, ConnectionState::Connected));
+        }
+        if let Some(state) = self.tabs.get_mut(&tab)
+            && !state.session_open
+        {
+            state.session_open = true;
+            events.push(Event::SessionStateChanged {
+                tab,
+                state: SessionState::Open,
+            });
+        }
+        let was_in_transaction = state_in_transaction(&self.tabs, tab);
+        let mut run = run_statements(request, tab, kind, &statements, was_in_transaction);
+        let invalidated = self.observe_schema(connection_id, tab, kind, &statements, run.attempted);
+        if invalidated && run.running.is_none() {
+            insert_invalidation(&mut run.events, connection_id);
+        }
+        events.extend(run.events);
+        for (result, rows) in run.results {
+            self.results.insert(result, ResultState { tab, rows });
+        }
+        if let Some(state) = self.tabs.get_mut(&tab) {
+            state.invalidates = invalidated && run.running.is_some();
+            state.running = run.running;
+            state.in_transaction = run.in_transaction;
+        }
+        events
+    }
+
+    /// Applies the script's tables to the catalog and says whether it may have changed the
+    /// schema. `fail` and `sleep` are cues of the fake, not SQL, so they never count.
+    fn observe_schema(
+        &mut self,
+        connection: ConnectionId,
+        tab: TabId,
+        kind: DatabaseKind,
+        statements: &[ScriptStatement],
+        attempted: usize,
+    ) -> bool {
+        let dialect = dialect_of(kind);
+        let mut invalidated = false;
+        for statement in statements.iter().take(attempted) {
+            if matches!(parse_cue(&statement.text), Cue::Fail { .. } | Cue::Sleep) {
+                continue;
+            }
+            self.overlays
+                .entry(connection)
+                .or_default()
+                .apply(kind, &statement.text);
+            if let Some(state) = self.tabs.get_mut(&tab) {
+                invalidated |= state.schema_changes.observe(&statement.text, dialect, true);
+            }
+        }
+        invalidated
+    }
+
+    fn fetch_rows(&self, result: ResultId, start: u64, count: u32) -> Vec<Event> {
+        if let Some(rows) = self.browsing.window(result, start, count) {
+            return vec![Event::RowsWindow {
+                result,
+                start,
+                rows,
+            }];
+        }
+        let Some(state) = self.results.get(&result) else {
+            return vec![Event::Error {
+                error: error_info(ErrorKind::Internal, "unknown result"),
+            }];
+        };
+        let first = start.min(state.rows);
+        let end = start.saturating_add(u64::from(count)).min(state.rows);
+        let rows: Vec<Vec<Value>> = (first..end).map(select_row).collect();
+        vec![Event::RowsWindow {
+            result,
+            start,
+            rows,
+        }]
+    }
+
+    fn load_children(
+        &self,
+        request: RequestId,
+        connection: ConnectionId,
+        node: MetadataNode,
+    ) -> Vec<Event> {
+        let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
+            return vec![unknown_connection(request)];
+        };
+        // @NOTE: connecting is instant here, so a load sent right after `Connect` already
+        // finds the connection open; the real Core makes it wait instead.
+        if known.state != ConnectionState::Connected {
+            let message = "the connection is not open";
+            return vec![failed(request, ErrorKind::Connection, message)];
+        }
+        let items = self.catalog_children(connection, known.settings.kind(), &node);
+        vec![Event::ChildrenLoaded {
+            request,
+            connection,
+            node,
+            items,
+        }]
+    }
+}
+
+fn state_in_transaction(tabs: &HashMap<TabId, TabState>, tab: TabId) -> bool {
+    tabs.get(&tab).is_some_and(|state| state.in_transaction)
+}
+
+/// Whether a transaction is open after `statement` succeeded.
+fn transaction_after(open: bool, statement: &str, kind: DatabaseKind) -> bool {
+    let keyword = first_keyword(statement, dialect_of(kind));
+    let to_savepoint = statement
+        .split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("to"));
+    match keyword.as_str() {
+        "begin" | "start" => true,
+        "commit" => false,
+        "rollback" if !to_savepoint => false,
+        _ => open,
+    }
+}
+
+struct Run {
+    in_transaction: bool,
+    events: Vec<Event>,
+    /// How many statements were started, the failing or sleeping one included.
+    attempted: usize,
+    results: Vec<(ResultId, u64)>,
+    running: Option<Running>,
+}
+
+/// Plays the whole script: it ends at the first `fail` or `sleep`, else completes.
+fn run_statements(
+    request: RequestId,
+    tab: TabId,
+    kind: DatabaseKind,
+    statements: &[ScriptStatement],
+    in_transaction: bool,
+) -> Run {
+    let spans = statements
+        .iter()
+        .enumerate()
+        .map(|(index, statement)| StatementSpan {
+            index: index as u32,
+            start: statement.start,
+            end: statement.end,
+        })
+        .collect();
+    let mut run = Run {
+        events: vec![Event::ExecutionStarted {
+            request,
+            tab,
+            statements: spans,
+        }],
+        results: Vec::new(),
+        running: None,
+        attempted: 0,
+        in_transaction,
+    };
+    for (index, statement) in statements.iter().enumerate() {
+        run.attempted = index + 1;
+        let index = index as u32;
+        let result = ResultId {
+            request,
+            statement: index,
+        };
+        match parse_cue(&statement.text) {
+            Cue::Select { rows } => {
+                let (outcome_status, count) = if rows > MAX_ROWS {
+                    (ResultStatus::Truncated, MAX_ROWS)
+                } else {
+                    (ResultStatus::Completed, rows)
+                };
+                run.results.push((result, count));
+                run.events.push(Event::ResultStarted {
+                    result,
+                    columns: select_columns(),
+                });
+                run.events.push(Event::ResultProgress {
+                    result,
+                    rows_buffered: count,
+                });
+                run.events.push(Event::ResultFinished {
+                    result,
+                    outcome: ResultOutcome {
+                        status: outcome_status,
+                        rows_received: count,
+                        rows_affected: None,
+                        partial: outcome_status == ResultStatus::Truncated,
+                        error: None,
+                        cancel_error: None,
+                        transaction_rolled_back: false,
+                    },
+                });
+            }
+            Cue::Other => {
+                run.events.push(started_without_columns(result));
+                run.events.push(Event::ResultFinished {
+                    result,
+                    outcome: ResultOutcome {
+                        status: ResultStatus::Completed,
+                        rows_received: 0,
+                        rows_affected: Some(0),
+                        partial: false,
+                        error: None,
+                        cancel_error: None,
+                        transaction_rolled_back: false,
+                    },
+                });
+                let open = transaction_after(run.in_transaction, &statement.text, kind);
+                if open != run.in_transaction {
+                    run.in_transaction = open;
+                    let state = if open {
+                        SessionState::InTransaction
+                    } else {
+                        SessionState::Open
+                    };
+                    run.events.push(Event::SessionStateChanged { tab, state });
+                }
+            }
+            Cue::Fail { position } => {
+                run.events.push(started_without_columns(result));
+                run.events.push(Event::ResultFinished {
+                    result,
+                    outcome: ResultOutcome {
+                        status: ResultStatus::Failed,
+                        rows_received: 0,
+                        rows_affected: None,
+                        partial: false,
+                        error: Some(DatabaseError {
+                            sqlstate: "42601".to_string(),
+                            message: "syntax error".to_string(),
+                            detail: None,
+                            hint: None,
+                            position: Some(position),
+                        }),
+                        cancel_error: None,
+                        transaction_rolled_back: false,
+                    },
+                });
+                run.events.push(Event::ExecutionFinished {
+                    request,
+                    status: ExecutionStatus::StoppedOnError { statement: index },
+                });
+                return run;
+            }
+            Cue::Sleep => {
+                run.events.push(started_without_columns(result));
+                run.running = Some(Running {
+                    request,
+                    statement: index,
+                    result,
+                });
+                return run;
+            }
+        }
+    }
+    run.events.push(Event::ExecutionFinished {
+        request,
+        status: ExecutionStatus::Completed,
+    });
+    run
+}
+
+/// `MetadataInvalidated` comes just before the execution's terminal event (11.1).
+fn insert_invalidation(events: &mut Vec<Event>, connection: ConnectionId) {
+    let at = events
+        .iter()
+        .rposition(|event| matches!(event, Event::ExecutionFinished { .. }))
+        .unwrap_or(events.len());
+    events.insert(at, Event::MetadataInvalidated { connection });
+}
+
+fn started_without_columns(result: ResultId) -> Event {
+    Event::ResultStarted {
+        result,
+        columns: Vec::new(),
+    }
+}
+
+fn cancelled_events(running: Running) -> Vec<Event> {
+    vec![
+        Event::ResultFinished {
+            result: running.result,
+            outcome: ResultOutcome {
+                status: ResultStatus::Cancelled,
+                rows_received: 0,
+                rows_affected: None,
+                partial: false,
+                error: None,
+                cancel_error: None,
+                transaction_rolled_back: false,
+            },
+        },
+        Event::ExecutionFinished {
+            request: running.request,
+            status: ExecutionStatus::Cancelled {
+                statement: running.statement,
+            },
+        },
+    ]
+}
+
+fn tls_unsupported(settings: &ConnectionSettings, request: RequestId) -> Option<Event> {
+    let Endpoint::Server(server) = &settings.endpoint else {
+        return None;
+    };
+    if server.host != NO_TLS_HOST || server.tls != TlsMode::Require {
+        return None;
+    }
+    let message = "the server does not support TLS, so an encrypted connection could not be made";
+    Some(failed(request, ErrorKind::TlsUnsupported, message))
+}
+
+fn file_problem(settings: &ConnectionSettings) -> Option<&'static str> {
+    let Endpoint::File(file) = &settings.endpoint else {
+        return None;
+    };
+    file.check_path().err().map(PathProblem::message)
+}
+
+fn apply_password_update(connection: &mut ConnectionSummary, update: &PasswordUpdate) {
+    if !connection.settings.needs_password() {
+        connection.password_saved = false;
+        return;
+    }
+    match update {
+        PasswordUpdate::Keep => {}
+        PasswordUpdate::Save(_) => connection.password_saved = true,
+        PasswordUpdate::Forget => connection.password_saved = false,
+    }
+}
+
+fn error_info(kind: ErrorKind, message: &str) -> ErrorInfo {
+    ErrorInfo {
+        kind,
+        message: message.to_string(),
+        database: None,
+    }
+}
+
+fn failed(request: RequestId, kind: ErrorKind, message: &str) -> Event {
+    Event::RequestFailed {
+        request,
+        error: error_info(kind, message),
+    }
+}
+
+fn unknown_connection(request: RequestId) -> Event {
+    failed(request, ErrorKind::UnknownConnection, "unknown connection")
+}
+
+fn password_required(request: RequestId) -> Event {
+    failed(
+        request,
+        ErrorKind::PasswordRequired,
+        "a password is required",
+    )
+}

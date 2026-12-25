@@ -1,0 +1,211 @@
+//! MySQL driver (docs/PROJECT.md 2.1, 2.2, 3.2).
+
+mod browse;
+mod canceller;
+mod config;
+mod dialect;
+mod errors;
+mod metadata;
+mod session;
+mod sql;
+mod transaction;
+mod values;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use dbased_commands::ObjectNames;
+use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
+use sqlx::{Connection, MySqlConnection};
+
+use self::canceller::MysqlCanceller;
+use self::errors::map_sqlx_error;
+use self::session::MysqlSession;
+use super::session_support::SessionSettings;
+use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
+use crate::{
+    CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
+    SessionLimits, TableRef, ViewRef,
+};
+
+pub use self::config::MysqlConfig;
+
+/// @NOTE: must never derive `Debug`; `MySqlConnectOptions` holds the password (guarded by a test).
+pub struct MysqlDriver {
+    options: MySqlConnectOptions,
+    pool: MySqlPool,
+    canceller: Arc<MysqlCanceller>,
+    settings: SessionSettings,
+}
+
+#[async_trait]
+impl DriverFactory for MysqlDriver {
+    type Config = MysqlConfig;
+
+    async fn connect(config: MysqlConfig) -> Result<Box<dyn Driver>, CoreError> {
+        let options = config.connect_options();
+        // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
+        MySqlConnection::connect_with(&options)
+            .await
+            .map_err(map_sqlx_error)?
+            .close()
+            .await
+            .ok();
+        let pool = MySqlPoolOptions::new()
+            .max_connections(config.pool_max_connections)
+            .acquire_timeout(Duration::from_secs(10))
+            // @NOTE: on a server with `autocommit = 0` a pooled connection would keep reading
+            // the snapshot of its first statement. Tab sessions keep the server's setting.
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    sqlx::raw_sql("SET autocommit = 1")
+                        .execute(connection)
+                        .await?;
+                    Ok(())
+                })
+            })
+            .connect_lazy_with(options.clone());
+        let canceller = Arc::new(MysqlCanceller::new(
+            pool.clone(),
+            options.clone(),
+            config.cancel_acquire_timeout,
+        ));
+        Ok(Box::new(Self {
+            options,
+            pool,
+            canceller,
+            settings: SessionSettings {
+                limits: config.limits,
+                drain_timeout: config.drain_timeout,
+                health_check_timeout: config.health_check_timeout,
+            },
+        }))
+    }
+}
+
+impl MysqlDriver {
+    async fn open_with(&self, settings: SessionSettings) -> Result<Box<dyn Session>, CoreError> {
+        // @NOTE: sessions are opened outside the pool so session state never leaks into pooled work.
+        let options = self.options.clone().statement_cache_capacity(0);
+        let mut connection = MySqlConnection::connect_with(&options)
+            .await
+            .map_err(map_sqlx_error)?;
+        // @NOTE: sqlx always advertises the client capability IGNORE_SPACE, which makes the server
+        // add that flag to the session's `sql_mode`. A SQL client must run user SQL under the
+        // server's own mode, so the session is put back on the global one.
+        sqlx::raw_sql("SET SESSION sql_mode = @@GLOBAL.sql_mode")
+            .execute(&mut connection)
+            .await
+            .map_err(map_sqlx_error)?;
+        let connection_id = sqlx::query_scalar::<_, u64>("SELECT CONNECTION_ID()")
+            .fetch_one(&mut connection)
+            .await
+            .map_err(map_sqlx_error)?;
+        let session_id = SessionId(connection_id);
+        // @TODO: idle timeout and automatic reconnect for sessions (docs/PROJECT.md 2.2).
+        Ok(Box::new(MysqlSession::new(
+            session_id,
+            connection,
+            CancelHandle::new(session_id, self.canceller.clone()),
+            settings,
+        )))
+    }
+}
+
+#[async_trait]
+impl Driver for MysqlDriver {
+    async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
+        self.open_with(self.settings.clone()).await
+    }
+
+    async fn open_export_session(&self) -> Result<Box<dyn Session>, CoreError> {
+        self.open_with(self.settings.unlimited()).await
+    }
+
+    async fn list_schemas(&self) -> Result<Vec<Schema>, CoreError> {
+        metadata::list_schemas(&self.pool).await
+    }
+
+    async fn list_tables(&self, schema: &str) -> Result<Vec<TableRef>, CoreError> {
+        metadata::list_tables(&self.pool, schema).await
+    }
+
+    async fn list_columns(&self, table: &TableRef) -> Result<Vec<Column>, CoreError> {
+        metadata::list_columns(&self.pool, table).await
+    }
+
+    async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError> {
+        metadata::list_views(&self.pool, schema).await
+    }
+
+    async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError> {
+        metadata::list_routines(&self.pool, schema).await
+    }
+
+    async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
+        metadata::object_names(&self.pool, limit).await
+    }
+
+    async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
+        browse::describe_table(&self.pool, table).await
+    }
+
+    async fn fetch_browse_page(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        limit: u64,
+    ) -> Result<BrowsePage, CoreError> {
+        browse::fetch_page(&self.pool, shape, cursor, limit).await
+    }
+
+    async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {
+        browse::apply_edits(&self.pool, plan).await
+    }
+
+    fn edit_dialect(&self) -> Option<&'static dyn EditDialect> {
+        Some(&dialect::DIALECT)
+    }
+
+    fn session_limits(&self) -> SessionLimits {
+        self.settings.limits
+    }
+
+    async fn close(&self) {
+        self.pool.close().await;
+    }
+}
+
+fn quote_identifier(identifier: &str) -> String {
+    format!("`{}`", identifier.replace('`', "``"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Compile-time guard: the macro fails to build if the type ever implements `Debug`.
+    trait AmbiguousIfDebug<A> {
+        fn probe() {}
+    }
+    impl<T: ?Sized> AmbiguousIfDebug<()> for T {}
+    impl<T: ?Sized + std::fmt::Debug> AmbiguousIfDebug<u8> for T {}
+    macro_rules! assert_not_debug {
+        ($type:ty) => {
+            let _ = <$type as AmbiguousIfDebug<_>>::probe;
+        };
+    }
+
+    #[test]
+    fn types_holding_connect_options_do_not_implement_debug() {
+        assert_not_debug!(MysqlDriver);
+        assert_not_debug!(MysqlCanceller);
+    }
+
+    #[test]
+    fn quotes_identifiers_and_doubles_embedded_backticks() {
+        assert_eq!(quote_identifier("users"), "`users`");
+        assert_eq!(quote_identifier("we`ird"), "`we``ird`");
+    }
+}

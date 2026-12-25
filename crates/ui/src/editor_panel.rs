@@ -1,0 +1,434 @@
+use dbased_commands::{ConnectionId, ConnectionState, ExecuteTarget, TabId};
+use gpui::{
+    Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    dock::{BasePanel, Panel, PanelEvent},
+    h_flex,
+    input::{Editor, EditorState},
+    menu::{DropdownMenu as _, PopupMenuItem},
+    v_flex,
+};
+use gpui_kit_assets::IconName;
+
+use crate::{
+    actions::{CancelExecution, NewTab, RunAll, RunCurrent},
+    client::{self, CommandSink},
+    icons::with_hint,
+    registry::ActionId,
+    state::{TabStatus, UiState, kind_label, state_label},
+    toolbar,
+};
+
+mod error_underline;
+mod statement_selection;
+mod word_motion;
+
+pub use statement_selection::Step;
+
+/// The connection dot colour, label and engine shown by the selector.
+struct ConnectionRow {
+    id: ConnectionId,
+    name: String,
+    engine: &'static str,
+    state: ConnectionState,
+}
+
+impl ConnectionRow {
+    fn render(&self, cx: &App) -> Div {
+        let dot = match self.state {
+            ConnectionState::Connected => cx.theme().success,
+            ConnectionState::Connecting => cx.theme().warning,
+            ConnectionState::Disconnected => cx.theme().muted_foreground,
+        };
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(with_hint(
+                ("connection-dot", self.id.0),
+                state_label(self.state),
+                div().size(px(8.0)).rounded_full().bg(dot),
+            ))
+            .child(SharedString::from(self.name.clone()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.engine),
+            )
+    }
+}
+
+fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
+    state
+        .connections
+        .items()
+        .iter()
+        .map(|connection| ConnectionRow {
+            id: connection.id,
+            name: connection.settings.name.clone(),
+            engine: kind_label(connection.settings.kind()),
+            state: connection.state,
+        })
+        .collect()
+}
+
+/// What the user asked of a tab's editor that the workspace must act on.
+pub enum EditorPanelEvent {
+    ConnectionPicked(ConnectionId),
+    /// The close button of a tab in a transaction, which must ask first.
+    CloseRequested,
+}
+
+/// Which part of the script a run covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunMode {
+    /// The selection if there is one, else the statement under the cursor.
+    Current,
+    All,
+}
+
+/// One SQL editor tab (docs/PROJECT.md 6.1, 9.1): its execution toolbar over the editor.
+pub struct EditorPanel {
+    tab: TabId,
+    state: Entity<UiState>,
+    sink: CommandSink,
+    editor: Entity<EditorState>,
+    /// Serial of the error marker last applied to the editor.
+    shown_error: Option<u64>,
+    _subscriptions: [Subscription; 2],
+}
+
+impl EditorPanel {
+    pub fn new(
+        tab: TabId,
+        state: Entity<UiState>,
+        sink: CommandSink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("sql")
+                .line_number(true)
+        });
+        let observe_state = cx.observe(&state, |panel, _, cx| panel.sync_error_underline(cx));
+        let observe_edits = cx.subscribe(&editor, |panel, _, event, cx| {
+            panel.on_editor_event(event, cx);
+        });
+        Self {
+            tab,
+            state,
+            sink,
+            editor,
+            shown_error: None,
+            _subscriptions: [observe_state, observe_edits],
+        }
+    }
+
+    pub fn tab(&self) -> TabId {
+        self.tab
+    }
+
+    pub fn set_tab(&mut self, tab: TabId) {
+        self.tab = tab;
+    }
+
+    #[cfg(test)]
+    pub fn editor(&self) -> &Entity<EditorState> {
+        &self.editor
+    }
+
+    #[cfg(any(test, feature = "scenarios"))]
+    pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.editor
+            .update(cx, |editor, cx| editor.set_value(text, window, cx));
+    }
+
+    /// Docs/PROJECT.md 6.1: the editor takes keyboard focus when its tab opens or activates.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.editor
+            .update(cx, |editor, cx| editor.focus(window, cx));
+    }
+
+    #[cfg(test)]
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.editor.read(cx).focus_handle(cx).is_focused(window)
+    }
+
+    pub fn run_request(&self, mode: RunMode, cx: &App) -> (String, ExecuteTarget) {
+        let editor = self.editor.read(cx);
+        let script = editor.value().to_string();
+        let target = match mode {
+            RunMode::All => ExecuteTarget::All,
+            RunMode::Current => {
+                let selection = editor.selected_range();
+                if selection.start == selection.end {
+                    ExecuteTarget::Current {
+                        cursor: editor.cursor(),
+                    }
+                } else {
+                    ExecuteTarget::Selection {
+                        start: selection.start,
+                        end: selection.end,
+                    }
+                }
+            }
+        };
+        (script, target)
+    }
+
+    fn connection_picker(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.state.read(cx);
+        let current = state.tabs.get(self.tab).map(|tab| tab.connection);
+        let selected = connection_rows(state)
+            .into_iter()
+            .find(|row| Some(row.id) == current);
+        let blocked = state.connection_switch_block(self.tab);
+        let button = Button::new(("connection-picker", self.tab.0))
+            .small()
+            .outline()
+            .dropdown_caret(true)
+            .map(|button| match &selected {
+                Some(row) => button.child(row.render(cx)),
+                None => button.label("No connection"),
+            });
+        if let Some(reason) = blocked {
+            return button.disabled(true).tooltip(reason).into_any_element();
+        }
+        let panel = cx.weak_entity();
+        let app_state = self.state.clone();
+        button
+            .tooltip("Connection of this tab")
+            .dropdown_menu(move |menu, _window, cx| {
+                let rows = connection_rows(app_state.read(cx));
+                rows.into_iter().fold(menu, |menu, row| {
+                    let panel = panel.clone();
+                    let id = row.id;
+                    menu.item(
+                        PopupMenuItem::element(move |_, cx| row.render(cx))
+                            .checked(Some(id) == current)
+                            .on_click(move |_: &ClickEvent, _window, cx| {
+                                panel
+                                    .update(cx, |_, cx| {
+                                        cx.emit(EditorPanelEvent::ConnectionPicked(id));
+                                    })
+                                    .ok();
+                            }),
+                    )
+                })
+            })
+            .into_any_element()
+    }
+
+    /// Sends a toolbar action for this tab, even when another split had the focus.
+    fn act(&mut self, action: Box<dyn Action>, window: &mut Window, cx: &mut Context<Self>) {
+        self.make_active(cx);
+        self.focus(window, cx);
+        window.dispatch_action(action, cx);
+    }
+
+    fn make_active(&self, cx: &mut Context<Self>) {
+        let tab = self.tab;
+        self.state.update(cx, |state, cx| {
+            state.tabs.set_active(tab);
+            state.browses.clear_active();
+            cx.notify();
+        });
+    }
+
+    /// Only for states that need attention: the selector's dot already says "connected".
+    fn status_chip(&self, cx: &App) -> Option<Div> {
+        let status = self.state.read(cx).tab_status(self.tab)?;
+        if !status.needs_attention() {
+            return None;
+        }
+        let color = match status {
+            TabStatus::Running | TabStatus::Connecting | TabStatus::Cancelling => cx.theme().info,
+            TabStatus::Connected => cx.theme().success,
+            TabStatus::InTransaction => cx.theme().warning,
+            TabStatus::TransactionAborted | TabStatus::SessionReset(_) => cx.theme().danger,
+            TabStatus::NotConnected => cx.theme().muted_foreground,
+        };
+        let chip = div()
+            .px_2()
+            .py_0p5()
+            .rounded_full()
+            .text_xs()
+            .text_color(color)
+            .bg(color.opacity(0.08))
+            .child(status.label());
+        Some(chip)
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let state = self.state.read(cx);
+        let blank = self.editor.read(cx).value().trim().is_empty();
+        let can_run = state.can_run(self.tab) && !blank;
+        let can_cancel = state.can_cancel(self.tab);
+        let last_run = state
+            .tabs
+            .get(self.tab)
+            .and_then(|tab| tab.last_run.as_ref())
+            .map(|run| run.label());
+        toolbar::bar(cx)
+            .child(toolbar::tagged(
+                "run-current",
+                toolbar::icon_button("run-current", IconName::Play, ActionId::RunCurrent)
+                    .primary()
+                    .disabled(!can_run)
+                    .on_click(cx.listener(|panel, _, window, cx| {
+                        panel.act(RunCurrent.boxed_clone(), window, cx);
+                    })),
+            ))
+            .child(
+                toolbar::icon_button("run-all", IconName::FastForward, ActionId::RunAll)
+                    .disabled(!can_run)
+                    .on_click(cx.listener(|panel, _, window, cx| {
+                        panel.act(RunAll.boxed_clone(), window, cx);
+                    })),
+            )
+            .child(
+                toolbar::icon_button("cancel", IconName::Square, ActionId::Cancel)
+                    .disabled(!can_cancel)
+                    .on_click(cx.listener(|panel, _, window, cx| {
+                        panel.act(CancelExecution.boxed_clone(), window, cx);
+                    })),
+            )
+            .child(toolbar::divider(cx))
+            .child(self.connection_picker(cx))
+            .children(self.status_chip(cx))
+            .children(last_run.map(|label| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(SharedString::from(label))
+            }))
+            .child(div().flex_1())
+            .child(
+                toolbar::icon_button("new-tab", IconName::FilePlus, ActionId::NewTab).on_click(
+                    cx.listener(|panel, _, window, cx| {
+                        panel.act(NewTab.boxed_clone(), window, cx);
+                    }),
+                ),
+            )
+    }
+}
+
+impl EventEmitter<PanelEvent> for EditorPanel {}
+impl EventEmitter<EditorPanelEvent> for EditorPanel {}
+
+impl Focusable for EditorPanel {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.editor.read(cx).focus_handle(cx)
+    }
+}
+
+impl BasePanel for EditorPanel {
+    fn panel_name(&self) -> &'static str {
+        "editor"
+    }
+
+    fn zoomable(&self, _cx: &App) -> bool {
+        false
+    }
+
+    // @NOTE: the dock cannot veto a close, only forbid it, so a tab in a transaction loses the
+    // built-in close button and draws its own, which asks.
+    fn closable(&self, cx: &App) -> bool {
+        !self.state.read(cx).tab_in_transaction(self.tab)
+    }
+
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !active {
+            return;
+        }
+        self.make_active(cx);
+        self.focus(window, cx);
+    }
+
+    fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let tab = self.tab;
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.close_tab(tab)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+}
+
+impl Panel for EditorPanel {
+    fn tab_name(&self, cx: &App) -> Option<SharedString> {
+        let state = self.state.read(cx);
+        // @NOTE: without a name the dock draws `title`, which carries the close button.
+        state
+            .tabs
+            .get(self.tab)
+            .filter(|tab| !tab.in_transaction())
+            .map(|tab| SharedString::from(tab.title.clone()))
+    }
+
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.state.read(cx);
+        let title = state
+            .tabs
+            .get(self.tab)
+            .map(|tab| tab.title.clone())
+            .unwrap_or_else(|| "Query".to_string());
+        let close = state.tab_in_transaction(self.tab).then(|| {
+            toolbar::tagged(
+                "close-transaction-tab",
+                Button::new(("close-transaction-tab", self.tab.0))
+                    .icon(IconName::Close)
+                    .xsmall()
+                    .ghost()
+                    .tooltip("Close tab")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(EditorPanelEvent::CloseRequested);
+                    })),
+            )
+        });
+        h_flex()
+            .gap_1()
+            .items_center()
+            .child(SharedString::from(title))
+            .children(close)
+    }
+
+    fn inner_padding(&self, _cx: &App) -> bool {
+        false
+    }
+}
+
+impl Render for EditorPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .child(self.render_toolbar(cx))
+            .child(
+                Self::capture_word_actions(div(), cx)
+                    .flex_1()
+                    .min_h_0()
+                    .child(Editor::new(&self.editor).size_full()),
+            )
+    }
+}
+
+#[cfg(test)]
+pub fn tab_title_for_tests(panel: &EditorPanel, cx: &App) -> Option<String> {
+    panel
+        .state
+        .read(cx)
+        .tabs
+        .get(panel.tab)
+        .map(|tab| tab.title.clone())
+}
