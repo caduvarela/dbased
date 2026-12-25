@@ -499,7 +499,7 @@ async fn the_preview_is_valid_sql_with_escaped_literals() {
          BEGIN;\n\
              \n\
              -- expects 1 row\n\
-             DELETE FROM `{schema}`.`items` WHERE `id` = CAST('2' AS SIGNED);\n\
+             DELETE FROM `{schema}`.`items` WHERE `id` = CAST('2' AS SIGNED) AND CAST(`name` AS CHAR) COLLATE utf8mb4_0900_bin <=> CAST('two' AS CHAR) AND CAST(`qty` AS CHAR) COLLATE utf8mb4_0900_bin <=> CAST(CAST('20' AS SIGNED) AS CHAR);\n\
              \n\
              -- expects 1 row\n\
              UPDATE `{schema}`.`items` SET `name` = 'uno' WHERE `id` = CAST('1' AS SIGNED) \
@@ -1151,5 +1151,83 @@ async fn zerofill_bit_and_boolean_columns_match_what_was_loaded() {
         matches!(outcome, ApplyOutcome::Applied { .. }),
         "{outcome:?}"
     );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn a_delete_is_refused_when_any_loaded_value_changed() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE notes (id INT PRIMARY KEY, title VARCHAR(20), ratio FLOAT, flag BIT(1))",
+            "INSERT INTO notes VALUES (1, 'a', 1.000001, b'1'), (2, 'b', NULL, NULL), \
+             (3, 'c', 1, b'0')",
+        ])
+        .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    rig.open_ok(1, connection, &database.name, "notes").await;
+    database
+        .setup(&[
+            "UPDATE notes SET ratio = 1.000002 WHERE id = 1",
+            "UPDATE notes SET flag = b'0' WHERE id = 2",
+            "UPDATE notes SET title = 'C' WHERE id = 3",
+        ])
+        .await;
+
+    for row in [0, 1, 2] {
+        let outcome = rig.apply_outcome(1, identity(vec![delete(row)])).await;
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Conflict { matched: 0 },
+                    ..
+                }
+            ),
+            "{row}: {outcome:?}"
+        );
+    }
+    assert_eq!(scalar(&database, "SELECT COUNT(*) FROM notes").await, "3");
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn an_unchanged_row_of_every_type_deletes() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE every (id INT PRIMARY KEY, a TINYINT, b TINYINT(1), c SMALLINT UNSIGNED, \
+             d MEDIUMINT, e BIGINT UNSIGNED, f DECIMAL(30,10), g FLOAT, h DOUBLE, i CHAR(5), \
+             j VARCHAR(20), k TEXT, l LONGTEXT, m BINARY(4), n VARBINARY(9), o BLOB, p BIT(10), \
+             q DATE, r DATETIME(6), s TIMESTAMP(3) NULL, t TIME(6), u YEAR, \
+             v ENUM('x','Y'), w SET('a','b'), x JSON, y GEOMETRY, z POINT, \
+             aa VARCHAR(9) CHARACTER SET latin1, ab INT(8) ZEROFILL, ac FLOAT ZEROFILL, \
+             ad INT AS (id * 2) STORED, ae DECIMAL(8,3) UNSIGNED)",
+            "INSERT INTO every (id, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, \
+             u, v, w, x, y, z, aa, ab, ac, ae) VALUES (1, -128, 5, 65535, -8388608, \
+             18446744073709551615, 12345.0000000001, 0.1, 1e300, 'ab', 'x ', 'q''\\\\z', \
+             REPEAT('long ', 500000), 'a', X'00FF', X'DEADBEEF', b'1010101010', '2026-01-02', \
+             '2026-01-02 03:04:05.123456', '2026-01-02 03:04:05.5', '-838:59:59', 1901, 'Y', \
+             'a,b', '{\"b\": 2, \"a\": [1.5, \"x\", null]}', \
+             ST_GeomFromText('LINESTRING(0 0,1 1)'), ST_GeomFromText('POINT(1 2)', 4326), \
+             'é', 7, 1.5, 2.5)",
+            "INSERT INTO every (id) VALUES (2)",
+            "SET SESSION sql_mode = ''",
+            "INSERT INTO every (id, q, r, u) VALUES (3, '0000-00-00', '0000-00-00 00:00:00', 0)",
+            "INSERT INTO every (id, q, r) VALUES (4, '2026-00-10', '2026-01-00 10:00:00')",
+        ])
+        .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    rig.open_ok(1, connection, &database.name, "every").await;
+
+    for row in 0..4 {
+        // Each apply reloads, so the next row is the first one.
+        let outcome = rig.apply_outcome(1, identity(vec![delete(0)])).await;
+        assert!(
+            matches!(outcome, ApplyOutcome::Applied { .. }),
+            "row {row}: {outcome:?}"
+        );
+    }
+    assert_eq!(scalar(&database, "SELECT COUNT(*) FROM every").await, "0");
     rig.close().await;
 }

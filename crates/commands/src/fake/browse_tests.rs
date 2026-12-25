@@ -687,3 +687,23 @@ fn a_lost_commit_answer_leaves_an_unknown_outcome() {
         ["RequestFailed(StaleBrowse)"]
     );
 }
+
+#[test]
+fn a_delete_of_a_row_changed_elsewhere_is_a_conflict() {
+    let mut core = opened("public", "users");
+    core.handle(Command::OpenBrowse {
+        request: RequestId(3),
+        browse: BrowseId(2),
+        connection: POSTGRES,
+        table: table("public", "users"),
+    });
+    apply(&mut core, 4, by_identity(vec![update(0, 1, "changed")]));
+
+    let events = core.handle(Command::ApplyChanges {
+        request: RequestId(5),
+        browse: BrowseId(2),
+        changes: by_identity(vec![RowChange::Delete { row: 0 }]),
+    });
+
+    assert_eq!(shapes(&events), ["ChangesApplied(Conflict(0))"]);
+}

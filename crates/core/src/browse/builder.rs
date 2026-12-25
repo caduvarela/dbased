@@ -58,8 +58,15 @@ pub fn plan_changes(
             continue;
         };
         let (kind, template) = match change {
+            // @NOTE: a delete checks the whole loaded row: removing it would also discard
+            // what someone else just wrote into any column.
             RowChange::Delete { row } => {
-                let matched = row_match(dialect, shape, changes.key, *row, loaded, &[])?;
+                let compared: Vec<u32> = (0..)
+                    .zip(&shape.columns)
+                    .map(|(index, _)| index)
+                    .filter(|index| !shape.key_columns().contains(index))
+                    .collect();
+                let matched = row_match(dialect, shape, changes.key, *row, loaded, &compared)?;
                 (ChangeKind::Delete, delete(&table, matched))
             }
             RowChange::Update { row, cells } => {
@@ -93,14 +100,14 @@ fn execution_order(changes: &[RowChange]) -> Vec<usize> {
 }
 
 /// The `WHERE` of one statement (docs/PROJECT.md 13.5): the identity match, plus the conflict
-/// check of every edited column.
+/// check of every `compared` column.
 fn row_match(
     dialect: &dyn EditDialect,
     shape: &TableShape,
     key: KeyMode,
     row: u64,
     loaded: &dyn Fn(u64) -> Option<LoadedRow>,
-    edited: &[u32],
+    compared: &[u32],
 ) -> Result<Template, CoreError> {
     let row = loaded(row).ok_or(CoreError::InvalidChange("the row is not loaded"))?;
     let mut out = Template::default();
@@ -127,7 +134,7 @@ fn row_match(
                 conjunction.next(&mut out);
                 dialect.key_match(&mut out, column, value_at(&row, *index as usize));
             }
-            for index in edited {
+            for index in compared {
                 let Some(column) = shape.columns.get(*index as usize) else {
                     continue;
                 };

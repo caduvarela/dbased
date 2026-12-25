@@ -419,7 +419,7 @@ async fn the_preview_is_valid_sql_with_escaped_literals() {
         "BEGIN;\n\
          \n\
          -- expects 1 row\n\
-         DELETE FROM \"main\".\"items\" WHERE \"id\" IS 2;\n\
+         DELETE FROM \"main\".\"items\" WHERE \"id\" IS 2 AND \"name\" IS 'two' COLLATE BINARY AND \"qty\" IS 20;\n\
          \n\
          -- expects 1 row\n\
          UPDATE OR ABORT \"main\".\"items\" SET \"name\" = 'uno', \"qty\" = '1.5' WHERE \"id\" IS 1 \
@@ -1371,4 +1371,75 @@ async fn a_column_renamed_while_browsing_is_an_error_not_its_name_as_data() {
         .await;
 
     assert!(page.is_err(), "{page:?}");
+}
+
+#[tokio::test]
+async fn a_delete_is_refused_when_any_loaded_value_changed() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, size REAL)",
+            "INSERT INTO notes VALUES (1, 'a', 1.5), (2, 'b', NULL)",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "notes").await;
+    setup(
+        &database,
+        &[
+            "UPDATE notes SET title = 'A' WHERE id = 1",
+            "UPDATE notes SET size = 0 WHERE id = 2",
+        ],
+    )
+    .await;
+
+    for row in [0, 1] {
+        let outcome = rig.apply_outcome(1, identity(vec![delete(row)])).await;
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Conflict { matched: 0 },
+                    ..
+                }
+            ),
+            "{row}: {outcome:?}"
+        );
+    }
+    assert_eq!(scalar(&database, "SELECT count(*) FROM notes").await, "2");
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn an_unchanged_row_of_every_type_deletes() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE every (id INTEGER PRIMARY KEY, i INTEGER, r REAL, n NUMERIC, t TEXT, \
+             b BLOB, free, flag BOOLEAN, at DATETIME, doc JSON, big TEXT, \
+             double INTEGER AS (id * 2))",
+            "INSERT INTO every (id, i, r, n, t, b, free, flag, at, doc, big) VALUES \
+             (1, -9223372036854775808, 0.1, '12.50', 'q''x', x'00ff', 7, 1, \
+             '2026-01-02 03:04:05', '{\"a\": 1}', replace(hex(zeroblob(1000000)), '0', 'y'))",
+            "INSERT INTO every (id, r, free, t) VALUES (2, 9e999, x'41', CAST(x'80ff' AS TEXT))",
+            "INSERT INTO every (id) VALUES (3)",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "every").await;
+
+    let outcome = rig
+        .apply_outcome(1, identity(vec![delete(0), delete(1), delete(2)]))
+        .await;
+
+    assert!(
+        matches!(outcome, ApplyOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(scalar(&database, "SELECT count(*) FROM every").await, "0");
+    rig.close().await;
 }

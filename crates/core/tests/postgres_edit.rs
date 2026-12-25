@@ -341,7 +341,7 @@ async fn the_preview_is_valid_sql_in_execution_order() {
         "BEGIN;\n\
          \n\
          -- expects 1 row\n\
-         DELETE FROM \"public\".\"items\" WHERE \"id\" = CAST('2' AS integer) AND CAST(\"id\" AS text) COLLATE \"C\" IS NOT DISTINCT FROM CAST(CAST('2' AS integer) AS text);\n\
+         DELETE FROM \"public\".\"items\" WHERE \"id\" = CAST('2' AS integer) AND CAST(\"id\" AS text) COLLATE \"C\" IS NOT DISTINCT FROM CAST(CAST('2' AS integer) AS text) AND CAST(\"name\" AS text) COLLATE \"C\" IS NOT DISTINCT FROM CAST(CAST('two' AS text) AS text) AND CAST(\"qty\" AS text) COLLATE \"C\" IS NOT DISTINCT FROM CAST(CAST('20' AS integer) AS text);\n\
          \n\
          -- expects 1 row\n\
          UPDATE \"public\".\"items\" SET \"name\" = CAST('uno' AS text) WHERE \"id\" = CAST('1' AS integer) AND CAST(\"id\" AS text) COLLATE \"C\" IS NOT DISTINCT FROM CAST(CAST('1' AS integer) AS text) \
@@ -998,5 +998,91 @@ async fn a_keyless_partitioned_table_pages_every_row_once() {
     let distinct: std::collections::HashSet<String> =
         rows.iter().map(|row| format!("{:?}", row[0])).collect();
     assert_eq!((rows.len(), distinct.len()), (3000, 3000));
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn a_delete_is_refused_when_any_loaded_value_changed() {
+    let database = TestDatabase::create().await;
+    exec(
+        &database,
+        &[
+            "CREATE TABLE notes (id int PRIMARY KEY, title text, body json, seen boolean)",
+            "INSERT INTO notes VALUES (1, 'a', '{\"a\": 1}', true), (2, 'b', NULL, NULL)",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    rig.open_ok(1, connection, "public", "notes").await;
+    exec(
+        &database,
+        &[
+            "UPDATE notes SET body = '{\"a\":1}' WHERE id = 1",
+            "UPDATE notes SET seen = false WHERE id = 2",
+        ],
+    )
+    .await;
+
+    for row in [0, 1] {
+        let outcome = rig.apply_outcome(1, identity(vec![delete(row)])).await;
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Conflict { matched: 0 },
+                    ..
+                }
+            ),
+            "{row}: {outcome:?}"
+        );
+    }
+    assert_eq!(scalar(&database, "SELECT count(*) FROM notes").await, "2");
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn an_unchanged_row_of_every_type_deletes() {
+    let database = TestDatabase::create().await;
+    exec(
+        &database,
+        &[
+            "CREATE TYPE mood AS ENUM ('ok', 'meh')",
+            "CREATE TYPE pair AS (a int, b text)",
+            "CREATE DOMAIN short AS varchar(5)",
+            "CREATE TABLE every (id int PRIMARY KEY, a smallint, b bigint, c real, \
+             d double precision, e numeric(30,10), f boolean, g text, h char(5), i varchar(9), \
+             j bytea, k uuid, l json, m jsonb, n timestamp, o timestamptz, p date, q time, \
+             r timetz, s interval, t money, u inet, v macaddr, w bit(4), x varbit, y int[], \
+             z text[], aa xml, ab point, ac box, ad polygon, ae circle, af int4range, \
+             ag tsvector, ah mood, ai pair, aj short, ak oid, al \"char\", am name, an path, \
+             ao lseg, ap line, aq pg_lsn, ar tsquery, au jsonb[], av point[], \
+             aw int GENERATED ALWAYS AS (id * 2) STORED)",
+            "INSERT INTO every VALUES (1, -5, 9223372036854775807, 0.1, 1e300, \
+             12345.0000000001, true, repeat('long ', 500000), 'ab', 'x ', '\\x00ff', \
+             '6f9619ff-8b86-d011-b42d-00c04fc964ff', '{\"b\": 2,  \"a\": 1}', '{\"a\": 1.50}', \
+             '2026-01-02 03:04:05.123456', '2026-01-02 03:04:05+02', 'infinity', '23:59:59.999999', \
+             '01:02:03+05:30', '1 year 2 mons -3 days 04:05:06.7', 12.34, '10.0.0.1/24', \
+             '08:00:2b:01:02:03', B'1010', B'1', '{1,NULL,3}', '{\"a b\",NULL}', '<a> x </a>', \
+             '(1.5,2)', '(1,1),(0,0)', '((0,0),(1,1),(1,0))', '<(0,0),2>', '[1,5)', \
+             'a fat cat', 'meh', ROW(1, 'x y'), 'abc', 42, 'z', 'some_name', '[(0,0),(1,1)]', \
+             '[(0,0),(1,1)]', '{1,-1,0}', '16/B374D848', 'fat & cat', \
+             ARRAY['{\"a\":1}'::jsonb], ARRAY[point(1,2)])",
+            "INSERT INTO every (id, c, d, e) VALUES (2, 'NaN', '-Infinity', 'NaN')",
+            "INSERT INTO every (id) VALUES (3)",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    rig.open_ok(1, connection, "public", "every").await;
+
+    let outcome = rig
+        .apply_outcome(1, identity(vec![delete(0), delete(1), delete(2)]))
+        .await;
+
+    assert!(
+        matches!(outcome, ApplyOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(scalar(&database, "SELECT count(*) FROM every").await, "0");
     rig.close().await;
 }

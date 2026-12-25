@@ -114,7 +114,15 @@ impl EditDialect for SqliteDialect {
     }
 
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
-        out.sql(&self.quote_identifier(&column.name)).sql(" IS ");
+        let name = self.quote_identifier(&column.name);
+        // @NOTE: text that is not valid UTF-8 is loaded as its bytes, and a blob never equals
+        // a text.
+        if matches!(value, Value::Bytes(_)) {
+            out.sql("CAST(").sql(&name).sql(" AS BLOB) IS ");
+            out.bind(bind_of(value));
+            return;
+        }
+        out.sql(&name).sql(" IS ");
         out.bind(bind_of(value));
         if matches!(bind_of(value), Bind::Text(_)) {
             out.sql(" COLLATE BINARY");

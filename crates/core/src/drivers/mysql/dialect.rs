@@ -203,15 +203,25 @@ impl EditDialect for MysqlDialect {
 
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value) {
         let name = self.quote_identifier(&column.name);
-        if is_binary(column) || is_zerofill(column) {
+        // @NOTE: a `YEAR` of zero renders as `0000`, so years compare as numbers too.
+        if is_binary(column) || is_zerofill(column) || column.decode_type == "YEAR" {
             out.sql(&name).sql(" <=> ");
             operand(out, column, value);
             return;
         }
         out.sql(&rendered(&name, column))
             .sql(" COLLATE ")
-            .sql(EXACT_COLLATION)
-            .sql(" <=> CAST(");
+            .sql(EXACT_COLLATION);
+        // @NOTE: a date or time was loaded as this very text, and casting a zero date back
+        // fails under strict mode.
+        if matches!(
+            column.decode_type.as_str(),
+            "DATE" | "DATETIME" | "TIMESTAMP" | "TIME"
+        ) {
+            out.sql(" <=> ").bind(bind_of(value));
+            return;
+        }
+        out.sql(" <=> CAST(");
         operand(out, column, value);
         out.sql(" AS CHAR)");
     }

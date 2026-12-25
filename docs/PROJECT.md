@@ -4413,7 +4413,8 @@ identifiers (`quote_identifier`) and placeholders; never `UserSql`.
 
 - `UPDATE t SET c = <assigned>, … WHERE <identity match> [AND <value
   match of each edited column>]`
-- `DELETE FROM t WHERE <identity match>`
+- `DELETE FROM t WHERE <identity match> [AND <value match of every other
+  column>]`
 - `INSERT INTO t (c, …) VALUES (<assigned>, …)`; a row left entirely at
   Default is `INSERT INTO t DEFAULT VALUES` (Postgres, SQLite) or
   `INSERT INTO t () VALUES ()` (MySQL).
@@ -4422,6 +4423,17 @@ The identity match is the key match on the key columns (13.2). With a
 SQLite `rowid` identity or the all-columns opt-in it is the value match of
 **every** column (plus `rowid` for SQLite). The extra value match of the
 edited columns on `UPDATE` is the conflict check of 13.6 (OPEN-15).
+
+**A delete matches the whole loaded row,** not only its key: removing a row
+also discards whatever someone else just wrote into any column, so any
+difference is a conflict. No column is left out: each type compares through
+its text rendering or its bytes. On MySQL, dates and times compare with the
+loaded text itself (zero dates cannot be cast back under strict mode) and
+`YEAR` as a number; on SQLite, a value loaded as bytes compares the
+column's bytes, since text that is not valid UTF-8 is loaded that way. Text
+that had to be decoded lossily (a Postgres `SQL_ASCII` database, a
+mismatched MySQL column charset) never matches, so such a row is refused
+rather than deleted. *(Decided by the product owner, 2026-12.)*
 
 SQLite writes `UPDATE OR ABORT` and `INSERT OR ABORT`: a constraint declared
 `ON CONFLICT REPLACE` would otherwise delete another row without a word.
@@ -4934,6 +4946,7 @@ fallback paths (a wrapped or custom editor element) remain available.
     *Recommendation:* key plus edited columns (13.5): it prevents silent
     lost updates at the cost of a rare false conflict, which is safe (the
     apply rolls back and says so).
+    **Revised 2026-12:** a delete matches the whole loaded row (13.5).
   - **OPEN-16, binary values.** Binary columns and SQLite `BLOB` cells are
     read-only in the MVP (13.3). The alternative is typing hex (`\x…`).
     *Recommendation:* read-only for the MVP; binary editing belongs with

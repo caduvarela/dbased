@@ -461,6 +461,15 @@ fn rejection(browse: &Browse, data: &TableData, change: &RowChange) -> Option<Ch
     if gone {
         return Some(ChangeRejection::Conflict { matched: 0 });
     }
+    // @NOTE: a delete matches the whole loaded row, so a value changed elsewhere refuses it.
+    let changed = matches!(change, RowChange::Delete { .. })
+        && row
+            .and_then(|row| usize::try_from(row).ok())
+            .and_then(|row| browse.rows.get(row))
+            .is_some_and(|loaded| data.row(loaded.key).as_ref() != Some(&loaded.values));
+    if changed {
+        return Some(ChangeRejection::Conflict { matched: 0 });
+    }
     cells.iter().find_map(|cell| {
         let EditValue::Text(text) = &cell.value else {
             return None;
