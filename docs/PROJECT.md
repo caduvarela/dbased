@@ -5066,7 +5066,9 @@ FROM main.sqlite_schema
 WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!';
 ```
 
-- **SQLite does not use `pragma_table_list`**, here or in the explorer (12.10).
+- **SQLite does not use `pragma_table_list`**, here, in the explorer (12.10) or in
+  `describe_table` (13.2). That one reads the kind from `sqlite_schema` and `WITHOUT ROWID` from
+  the primary-key index, the only index whose `index_xinfo` has no rowid column (`cid = -1`).
   On its first use in a connection that pragma resolves every view and restarts
   its scan of all tables after each one, so it is quadratic: 20 to 24 s for this
   catalog, against 3.2 to 3.8 s for `sqlite_schema` in the same run. The bundled

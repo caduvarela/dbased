@@ -30,24 +30,9 @@ pub(super) async fn describe_table(
     table: &TableRef,
     read_only_connection: bool,
 ) -> Result<TableShape, CoreError> {
-    let listed = sqlx::query_as::<_, (String, i64)>(
-        "SELECT type, wr FROM pragma_table_list WHERE schema = ? AND name = ?",
-    )
-    .bind(&table.schema)
-    .bind(&table.name)
-    .fetch_optional(pool)
-    .await
-    .map_err(map_sqlx_error)?;
-    let Some((table_type, without_rowid)) = listed else {
-        return Err(missing_table(table));
-    };
-    let kind = match table_type.as_str() {
-        "view" => TableKind::View,
-        "virtual" => TableKind::VirtualTable,
-        _ => TableKind::Table,
-    };
+    let kind = table_kind(pool, table).await?;
     let records = column_records(pool, table).await?;
-    let rowid_table = kind == TableKind::Table && without_rowid == 0;
+    let rowid_table = kind == TableKind::Table && !is_without_rowid(pool, table).await?;
     let mut columns = shape_columns(&records, rowid_table, kind == TableKind::Table);
     let identity = if kind == TableKind::Table {
         identity_of(pool, table, &records, &columns, rowid_table).await?
@@ -69,6 +54,64 @@ pub(super) async fn describe_table(
         read_only,
         rows_from_children: false,
     })
+}
+
+/// The only schema of a pool connection that holds objects.
+const MAIN_SCHEMA: &str = "main";
+
+// @NOTE: not `pragma_table_list`, which is quadratic on first use (docs/PROJECT.md 14.3).
+async fn table_kind(pool: &SqlitePool, table: &TableRef) -> Result<TableKind, CoreError> {
+    if table.schema != MAIN_SCHEMA {
+        return Err(missing_table(table));
+    }
+    let listed = sqlx::query_as::<_, (bool, bool)>(
+        "SELECT type = 'view', rootpage = 0 FROM main.sqlite_schema \
+         WHERE type IN ('table', 'view') AND name = ?",
+    )
+    .bind(&table.name)
+    .fetch_optional(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    let Some((is_view, has_no_root_page)) = listed else {
+        return Err(missing_table(table));
+    };
+    // @NOTE: a view has no root page either; among tables only a virtual one has none.
+    Ok(if is_view {
+        TableKind::View
+    } else if has_no_root_page {
+        TableKind::VirtualTable
+    } else {
+        TableKind::Table
+    })
+}
+
+/// The index that enforces the primary key. An `INTEGER PRIMARY KEY` of a rowid table has none.
+async fn primary_key_index(
+    pool: &SqlitePool,
+    table: &TableRef,
+) -> Result<Option<String>, CoreError> {
+    sqlx::query_scalar::<_, String>("SELECT name FROM pragma_index_list(?, ?) WHERE origin = 'pk'")
+        .bind(&table.name)
+        .bind(&table.schema)
+        .fetch_optional(pool)
+        .await
+        .map_err(map_sqlx_error)
+}
+
+/// Every entry of an index of a rowid table carries the rowid, which `index_xinfo` lists as
+/// column -1. A `WITHOUT ROWID` table always has a primary key index, and it carries none.
+async fn is_without_rowid(pool: &SqlitePool, table: &TableRef) -> Result<bool, CoreError> {
+    let Some(index) = primary_key_index(pool, table).await? else {
+        return Ok(false);
+    };
+    sqlx::query_scalar::<_, bool>(
+        "SELECT NOT EXISTS (SELECT 1 FROM pragma_index_xinfo(?, ?) WHERE cid = -1)",
+    )
+    .bind(&index)
+    .bind(&table.schema)
+    .fetch_one(pool)
+    .await
+    .map_err(map_sqlx_error)
 }
 
 fn missing_table(table: &TableRef) -> CoreError {
@@ -189,14 +232,7 @@ async fn record_key_collations(
     let index = match identity {
         ShapeIdentity::UniqueIndex { name, .. } => Some(name.clone()),
         // @NOTE: an `INTEGER PRIMARY KEY` is the rowid and has no index.
-        ShapeIdentity::PrimaryKey { .. } => sqlx::query_scalar::<_, String>(
-            "SELECT name FROM pragma_index_list(?, ?) WHERE origin = 'pk'",
-        )
-        .bind(&table.name)
-        .bind(&table.schema)
-        .fetch_optional(pool)
-        .await
-        .map_err(map_sqlx_error)?,
+        ShapeIdentity::PrimaryKey { .. } => primary_key_index(pool, table).await?,
         ShapeIdentity::RowId { .. } | ShapeIdentity::None => None,
     };
     let Some(index) = index else {
@@ -388,5 +424,94 @@ async fn rollback(connection: &mut SqliteConnection) -> bool {
         Ok(_) => true,
         Err(sqlx::Error::Database(error)) => error.message().contains("no transaction is active"),
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every way of declaring a key that moves where SQLite keeps the rows.
+    const SCHEMA: [&str; 23] = [
+        "create table alias_key (id integer primary key, note text)",
+        "create table alias_without (id integer primary key, note text) without rowid",
+        "create table pair (a text, b int, primary key (a, b))",
+        "create table pair_without (a text, b int, primary key (a, b)) without rowid",
+        "create table named_rowid (id text primary key, rowid int, _rowid_ int)",
+        "create table named_rowid_without (id text primary key, rowid int) without rowid",
+        "create table descending (id integer primary key desc)",
+        "create table only_unique (a int unique, b int)",
+        "create table no_key (a int)",
+        "create table strict_key (a text primary key) strict",
+        "create table strict_without (a text primary key) strict, without rowid",
+        "create table spaced (a text primary key) WiThOuT   RoWiD",
+        "create table ordered (a text, b text, c int, \
+         primary key (b desc, a collate nocase)) without rowid",
+        "create table unique_first (a text unique primary key)",
+        "create table unique_first_without (a text unique primary key) without rowid",
+        "create table unique_after (a text, unique (a), primary key (a)) without rowid",
+        "create table extra_index (id int primary key, b int unique) without rowid",
+        "create table \"Odd name\" (\"a b\" text primary key) without rowid",
+        "create table computed (a int primary key, b int as (a * 2) stored)",
+        "create view a_view as select a from no_key",
+        "create virtual table notes using fts5(body)",
+        "create virtual table places using rtree(id, low, high)",
+        "create table auto_key (id integer primary key autoincrement)",
+    ];
+
+    #[tokio::test]
+    async fn kind_and_rowid_agree_with_pragma_table_list() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        for statement in SCHEMA {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        let listed = sqlx::query_as::<_, (String, String, bool)>(
+            "SELECT name, type, wr FROM pragma_table_list \
+             WHERE schema = 'main' AND name <> 'sqlite_schema'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(listed.len() > SCHEMA.len(), "shadow tables are listed too");
+
+        for (name, listed_type, without_rowid) in listed {
+            let table = TableRef {
+                schema: MAIN_SCHEMA.to_owned(),
+                name,
+            };
+            let kind = table_kind(&pool, &table).await.unwrap();
+            let expected = match listed_type.as_str() {
+                "view" => TableKind::View,
+                "virtual" => TableKind::VirtualTable,
+                _ => TableKind::Table,
+            };
+            assert_eq!(kind, expected, "{}", table.name);
+            if kind == TableKind::Table {
+                let found = is_without_rowid(&pool, &table).await.unwrap();
+                assert_eq!(found, without_rowid, "{}", table.name);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_table_or_another_schema_is_an_error() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("create table t (a int)")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        for (schema, name) in [
+            ("main", "nope"),
+            ("main", "T"),
+            ("temp", "t"),
+            ("other", "t"),
+        ] {
+            let table = TableRef {
+                schema: schema.to_owned(),
+                name: name.to_owned(),
+            };
+            assert!(table_kind(&pool, &table).await.is_err(), "{schema}.{name}");
+        }
     }
 }
