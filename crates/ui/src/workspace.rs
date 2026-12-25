@@ -7,8 +7,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    ActiveTheme as _, Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariant},
     dock::{DockArea, DockPlacement, DockSkin, PanelId, PanelStyle, panel_handle},
     h_flex, v_flex,
 };
@@ -26,7 +26,6 @@ use crate::{
     editor_panel::{EditorPanel, EditorPanelEvent, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     password_dialog::{self, PasswordDialog},
-    registry::{self, ActionId},
     results_panel::{ResultPanel, ResultsPlaceholder},
     state::{ConnectionForm, UiState},
     theme::{self, ThemeChoiceFile},
@@ -40,10 +39,10 @@ mod scenario;
 #[cfg(feature = "scenarios")]
 pub use scenario::Scenario;
 
-const EXPLORER_WIDTH: f32 = 260.0;
+const EXPLORER_WIDTH: f32 = 280.0;
 const RESULTS_HEIGHT: f32 = 300.0;
 
-/// The main window's view: toolbar, dock (explorer, editor tabs, result tabs) and status bar.
+/// The main window's view: dock (explorer, editor tabs, result tabs) and status bar.
 pub struct Workspace {
     state: Entity<UiState>,
     sink: CommandSink,
@@ -523,10 +522,6 @@ impl Workspace {
     ) {
         match event {
             ExplorerEvent::NewConnection => self.open_connection_dialog(None, window, cx),
-            ExplorerEvent::Edit(connection) => {
-                self.open_connection_dialog(Some(connection), window, cx);
-            }
-            ExplorerEvent::Delete(connection) => self.confirm_delete(connection, window, cx),
             ExplorerEvent::Connect(connection) => self.connect(connection, cx),
             ExplorerEvent::Disconnect(connection) => self.disconnect(connection, cx),
         }
@@ -760,64 +755,6 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.state.read(cx);
-        let active = state.tabs.active_id();
-        let editing = state.browses.active().is_none();
-        let can_run = editing && active.is_some_and(|tab| state.can_run(tab));
-        let can_cancel = editing && active.is_some_and(|tab| state.can_cancel(tab));
-        let can_open = state.default_connection().is_some();
-        h_flex()
-            .h(px(38.0))
-            .px_2()
-            .gap_1()
-            .flex_shrink_0()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().title_bar)
-            .child(
-                Button::new("run-current")
-                    .label("Run")
-                    .small()
-                    .primary()
-                    .disabled(!can_run)
-                    .tooltip(registry::tooltip(ActionId::RunCurrent))
-                    .on_click(
-                        cx.listener(|workspace, _, _, cx| workspace.run(RunMode::Current, cx)),
-                    ),
-            )
-            .child(
-                Button::new("run-all")
-                    .label("Run all")
-                    .small()
-                    .outline()
-                    .disabled(!can_run)
-                    .tooltip(registry::tooltip(ActionId::RunAll))
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.run(RunMode::All, cx))),
-            )
-            .child(
-                Button::new("cancel")
-                    .label("Cancel")
-                    .small()
-                    .outline()
-                    .disabled(!can_cancel)
-                    .tooltip(registry::tooltip(ActionId::Cancel))
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel(cx))),
-            )
-            .child(div().w(px(8.0)))
-            .child(
-                Button::new("new-tab")
-                    .label("New tab")
-                    .small()
-                    .ghost()
-                    .disabled(!can_open)
-                    .tooltip(registry::tooltip(ActionId::NewTab))
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.new_tab(cx))),
-            )
-            .into_any_element()
-    }
-
     fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
         let tab_text = state.status_text();
@@ -883,7 +820,6 @@ impl Render for Workspace {
         } else {
             WORKSPACE_CONTEXT.to_string()
         };
-        let toolbar = self.render_toolbar(cx);
         let export_strip = self.render_export_strip(cx);
         let status_bar = self.render_status_bar(cx);
         let root = v_flex()
@@ -907,7 +843,6 @@ impl Render for Workspace {
                 workspace.close_active_tab(window, cx);
             }));
         Self::register_palette_actions(root, cx)
-            .child(toolbar)
             .child(div().flex_1().min_h_0().child(self.dock.clone()))
             .children(export_strip)
             .child(status_bar)

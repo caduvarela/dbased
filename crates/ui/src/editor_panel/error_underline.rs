@@ -44,6 +44,8 @@ impl EditorPanel {
         if !matches!(event, InputEvent::Change) {
             return;
         }
+        // @NOTE: the run buttons follow whether there is anything to run.
+        cx.notify();
         let tab = self.tab;
         self.state.update(cx, |state, cx| {
             if state.markers.clear(tab) {

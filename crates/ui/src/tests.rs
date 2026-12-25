@@ -422,3 +422,38 @@ fn a_script_without_a_statement_is_a_neutral_hint(cx: &mut TestAppContext) {
         assert_eq!(tab.last_run.as_ref().unwrap().label(), "Nothing to run");
     });
 }
+
+fn click_run(cx: &mut VisualTestContext) {
+    let bounds = cx.debug_bounds("run-current").expect("the run button");
+    cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_run_button_is_inert_until_there_is_something_to_run(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    click_run(cx);
+    assert_eq!(result_ids(&workspace, cx).len(), 0);
+
+    type_script(&workspace, "select 4", cx);
+    click_run(cx);
+
+    assert_eq!(result_ids(&workspace, cx).len(), 1);
+}
+
+#[gpui::test]
+fn a_connected_tab_that_has_not_run_says_connected(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let tab = first_tab(&workspace, cx);
+
+    workspace.update(cx, |workspace, cx| {
+        workspace.connect(dbased_commands::ConnectionId(1), cx);
+    });
+    cx.run_until_parked();
+
+    workspace.read_with(cx, |workspace, cx| {
+        let state = workspace.state().read(cx);
+        assert_eq!(state.tab_status(tab), Some(TabStatus::Connected));
+        assert_eq!(state.status_text(), "Local Postgres · Connected");
+    });
+}

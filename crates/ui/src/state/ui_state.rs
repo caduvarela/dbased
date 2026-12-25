@@ -109,6 +109,19 @@ impl UiState {
             .is_some_and(|tab| !tab.activity.is_busy())
     }
 
+    /// Why the tab cannot move to another connection right now. Moving closes its session.
+    // @TODO: also refuse an open transaction once the contract reports one.
+    pub fn connection_switch_block(&self, tab: TabId) -> Option<&'static str> {
+        let tab = self.tabs.get(tab)?;
+        if tab.activity.is_busy() {
+            return Some("Wait for the running statement, or cancel it, to change connection");
+        }
+        if tab.session == SessionState::TransactionAborted {
+            return Some("Roll back the failed transaction before changing connection");
+        }
+        None
+    }
+
     pub fn can_cancel(&self, tab: TabId) -> bool {
         self.tabs
             .get(tab)
@@ -182,7 +195,7 @@ impl UiState {
     ) -> Option<(TabId, Vec<Command>)> {
         self.connections.get(connection)?;
         let current = self.tabs.get(tab)?;
-        if current.activity.is_busy() || current.connection == connection {
+        if self.connection_switch_block(tab).is_some() || current.connection == connection {
             return None;
         }
         let fresh = self.ids.tab();

@@ -11,6 +11,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
+use gpui_kit_assets::IconName;
 
 use super::Workspace;
 use crate::state::{ExportJob, ExportPhase};
@@ -42,9 +43,10 @@ impl Workspace {
         let request = job.request;
         let button = if job.is_active() {
             let cancel = Button::new(("cancel-export", request.0))
-                .label("Cancel")
+                .icon(IconName::Square)
+                .tooltip("Cancel the export")
                 .xsmall()
-                .outline()
+                .ghost()
                 .disabled(job.phase == ExportPhase::Cancelling)
                 .on_click(cx.listener(move |workspace, _, _, cx| {
                     workspace.cancel_export(request, cx);
@@ -54,7 +56,8 @@ impl Workspace {
                 .child(cancel)
         } else {
             let dismiss = Button::new(("dismiss-export", request.0))
-                .label("Dismiss")
+                .icon(IconName::Close)
+                .tooltip("Dismiss")
                 .xsmall()
                 .ghost()
                 .on_click(cx.listener(move |workspace, _, _, cx| {

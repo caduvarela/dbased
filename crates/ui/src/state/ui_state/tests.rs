@@ -3,8 +3,8 @@
 use std::collections::VecDeque;
 
 use dbased_commands::{
-    Command, ConnectionId, CsvOptions, ExecuteTarget, MetadataNode, ResultId, ResultStatus, TabId,
-    fake::FakeCore,
+    Command, ConnectionId, CsvOptions, ExecuteTarget, MetadataNode, ResultId, ResultStatus,
+    SessionState, TabId, fake::FakeCore,
 };
 
 use super::*;
@@ -201,6 +201,19 @@ fn a_rejected_request_frees_the_tab_and_says_why() {
     let model = harness.state.tabs.get(tab).expect("tab");
     assert_eq!(model.activity, Activity::Idle);
     assert_eq!(model.last_run, Some(LastRun::NothingToRun));
+}
+
+#[test]
+fn a_tab_stays_on_its_connection_while_switching_would_lose_work() {
+    let mut harness = Harness::new();
+    let tab = harness.execute("select 1");
+    assert_eq!(harness.state.connection_switch_block(tab), None);
+
+    let model = harness.state.tabs.get_mut(tab).expect("tab");
+    model.session = SessionState::TransactionAborted;
+
+    assert!(harness.state.connection_switch_block(tab).is_some());
+    assert!(harness.state.rebind_tab(tab, ConnectionId(2)).is_none());
 }
 
 #[test]

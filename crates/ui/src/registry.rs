@@ -103,9 +103,13 @@ impl ActionSpec {
     }
 }
 
+pub fn find(id: ActionId) -> Option<&'static ActionSpec> {
+    ACTIONS.iter().find(|spec| spec.id == id)
+}
+
 /// What a control for `id` says on hover: the action's title and its default shortcut.
 pub fn tooltip(id: ActionId) -> String {
-    let Some(spec) = ACTIONS.iter().find(|spec| spec.id == id) else {
+    let Some(spec) = find(id) else {
         return String::new();
     };
     match spec.keystroke() {

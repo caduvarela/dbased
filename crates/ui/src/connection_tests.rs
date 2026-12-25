@@ -274,8 +274,9 @@ fn connect_and_disconnect_from_the_toolbar_events(cx: &mut TestAppContext) {
 fn deleting_asks_first_then_closes_the_open_tabs(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     // The first tab is bound to connection 1.
-    let explorer = workspace.read_with(cx, |workspace, _| workspace.explorer().clone());
-    explorer.update(cx, |_, cx| cx.emit(ExplorerEvent::Delete(ConnectionId(1))));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.confirm_delete(ConnectionId(1), window, cx);
+    });
     cx.run_until_parked();
     assert!(dialog_open(cx), "a confirmation appears");
     assert_eq!(

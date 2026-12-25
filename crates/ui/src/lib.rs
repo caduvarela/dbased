@@ -10,11 +10,13 @@ mod editor_panel;
 mod explorer_panel;
 mod export_dialog;
 mod grid;
+mod icons;
 mod password_dialog;
 mod registry;
 mod results_panel;
 mod state;
 mod theme;
+mod toolbar;
 mod unencrypted_alert;
 mod workspace;
 
@@ -40,7 +42,6 @@ mod tests;
 use dbased_commands::UiLink;
 use gpui::{AppContext as _, TitlebarOptions, WindowOptions};
 use gpui_component::Root;
-use gpui_kit_assets::Assets;
 
 #[cfg(feature = "scenarios")]
 pub use workspace::Scenario;
@@ -93,7 +94,7 @@ fn run_with(
     after_open: impl FnOnce(&gpui::Entity<Workspace>, &mut gpui::Window, &mut gpui::App) + 'static,
 ) {
     gpui_platform::application()
-        .with_assets(Assets)
+        .with_assets(icons::AppAssets)
         .run(move |cx| {
             init(cx);
             cx.on_window_closed(|cx, _window| {

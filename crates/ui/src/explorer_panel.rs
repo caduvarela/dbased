@@ -12,14 +12,18 @@ use gpui_component::{
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     list::ListItem,
+    menu::DropdownMenu as _,
     tree::{TreeEvent, TreeItem, TreeState, tree},
     v_flex,
 };
+use gpui_kit_assets::IconName;
 
 use crate::{
-    actions::{EXPLORER_CONTEXT, OpenSelectedTable},
+    actions::{EXPLORER_CONTEXT, NewTab, OpenSelectedTable, RefreshMetadata},
     client::CommandSink,
+    registry::{self, ActionId},
     state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label},
+    toolbar,
 };
 
 /// What the row renderer needs to know about a tree item, by item id.
@@ -37,8 +41,6 @@ struct RowInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExplorerEvent {
     NewConnection,
-    Edit(ConnectionId),
-    Delete(ConnectionId),
     Connect(ConnectionId),
     Disconnect(ConnectionId),
 }
@@ -151,65 +153,76 @@ impl ExplorerPanel {
         }
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Essential actions as icons; the rest in the overflow menu.
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let selected = self.selected_connection(cx);
         let state = self.state.read(cx).connections.state_of(selected);
         let connected = state == Some(ConnectionState::Connected);
         let has_selection = selected.is_some();
+        let has_connections = !self.state.read(cx).connections.is_empty();
+        let refreshable = connected
+            || self
+                .state
+                .read(cx)
+                .default_connection()
+                .and_then(|id| self.state.read(cx).connections.state_of(Some(id)))
+                == Some(ConnectionState::Connected);
         let connection_toggle = if connected {
-            Button::new("disconnect-connection")
-                .label("Disconnect")
-                .tooltip("Close the selected connection")
-                .on_click(cx.listener(|panel, _, _, cx| {
-                    panel.emit_for_selection(ExplorerEvent::Disconnect, cx);
-                }))
+            toolbar::icon_button(
+                "disconnect-connection",
+                IconName::Unplug,
+                ActionId::Disconnect,
+            )
+            .on_click(cx.listener(|panel, _, _, cx| {
+                panel.emit_for_selection(ExplorerEvent::Disconnect, cx);
+            }))
         } else {
-            Button::new("connect-connection")
-                .label("Connect")
-                .tooltip("Connect the selected connection")
-                .on_click(cx.listener(|panel, _, _, cx| {
+            toolbar::icon_button("connect-connection", IconName::Plug, ActionId::Connect).on_click(
+                cx.listener(|panel, _, _, cx| {
                     panel.emit_for_selection(ExplorerEvent::Connect, cx);
-                }))
+                }),
+            )
         };
-        h_flex()
-            .px_2()
-            .py_1()
-            .gap_1()
-            .flex_wrap()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        let has_table = self.selected_table(cx).is_some();
+        let menu_focus = self.focus_handle.clone();
+        let overflow = Button::new("explorer-more")
+            .icon(IconName::Ellipsis)
+            .small()
+            .ghost()
+            .tooltip("More actions")
+            .dropdown_menu(move |menu, _, _| {
+                let menu = menu.action_context(menu_focus.clone());
+                let menu = toolbar::menu_entry(menu, ActionId::OpenTable, has_table);
+                let menu = toolbar::menu_entry(menu, ActionId::EditConnection, has_selection);
+                let menu = toolbar::menu_entry(menu, ActionId::DeleteConnection, has_selection);
+                let menu = menu.separator();
+                let menu = toolbar::menu_entry(menu, ActionId::CommandPalette, true);
+                toolbar::menu_entry(menu, ActionId::ToggleTheme, true)
+            });
+        toolbar::bar(cx)
             .child(
-                Button::new("new-connection")
-                    .label("New connection")
-                    .small()
-                    .primary()
-                    .tooltip("Add a connection")
+                toolbar::icon_button("new-connection", IconName::Plus, ActionId::NewConnection)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ExplorerEvent::NewConnection))),
             )
-            .child(connection_toggle.small().ghost().disabled(!has_selection))
+            .child(connection_toggle.disabled(!has_selection))
             .child(
-                Button::new("edit-connection")
-                    .label("Edit")
-                    .small()
-                    .ghost()
-                    .disabled(!has_selection)
-                    .tooltip("Edit the selected connection")
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        panel.emit_for_selection(ExplorerEvent::Edit, cx);
-                    })),
+                toolbar::icon_button("explorer-new-tab", IconName::FilePlus, ActionId::NewTab)
+                    .disabled(!has_connections)
+                    .on_click(|_, window, cx| window.dispatch_action(NewTab.boxed_clone(), cx)),
             )
             .child(
-                Button::new("delete-connection")
-                    .label("Delete")
-                    .small()
-                    .ghost()
-                    .disabled(!has_selection)
-                    .tooltip("Delete the selected connection")
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        panel.emit_for_selection(ExplorerEvent::Delete, cx);
-                    })),
+                toolbar::icon_button(
+                    "refresh-metadata",
+                    IconName::RefreshCw,
+                    ActionId::RefreshMetadata,
+                )
+                .disabled(!refreshable)
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(RefreshMetadata.boxed_clone(), cx);
+                }),
             )
-            .into_any_element()
+            .child(div().flex_1())
+            .child(overflow)
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -375,11 +388,24 @@ impl Render for ExplorerPanel {
         let foreground = cx.theme().foreground;
         let warning = cx.theme().warning;
         let body = if self.state.read(cx).connections.is_empty() {
-            div()
+            v_flex()
                 .p_3()
+                .gap_2()
+                .items_start()
                 .text_sm()
                 .text_color(muted_foreground)
                 .child("No connections yet.")
+                .child(
+                    Button::new("first-connection")
+                        .icon(IconName::Plus)
+                        .label("New connection")
+                        .small()
+                        .primary()
+                        .tooltip(registry::tooltip(ActionId::NewConnection))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ExplorerEvent::NewConnection);
+                        })),
+                )
                 .into_any_element()
         } else {
             tree(&self.tree, move |index, entry, selected, _window, _cx| {
@@ -403,11 +429,15 @@ impl Render for ExplorerPanel {
                     foreground
                 };
                 let mut line = h_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap_2()
                     .items_center()
                     .child(div().w(px(12.0)).text_color(glyph_color).child(info.glyph))
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_color(label_color)
                             .child(SharedString::from(entry.item().label.to_string())),
                     );
@@ -435,8 +465,9 @@ impl Render for ExplorerPanel {
                     }
                 }
                 if let Some(badge) = info.badge {
-                    line = line.child(
+                    line = line.child(div().flex_1()).child(
                         div()
+                            .flex_shrink_0()
                             .px_1()
                             .rounded_sm()
                             .border_1()
@@ -470,6 +501,7 @@ impl Render for ExplorerPanel {
         v_flex()
             .size_full()
             .key_context(EXPLORER_CONTEXT)
+            .track_focus(&self.focus_handle)
             .bg(cx.theme().sidebar)
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(body))

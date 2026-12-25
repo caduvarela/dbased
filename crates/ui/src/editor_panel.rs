@@ -1,8 +1,8 @@
-use dbased_commands::{ConnectionId, ExecuteTarget, TabId};
+use dbased_commands::{ConnectionId, ConnectionState, ExecuteTarget, TabId};
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Window, div, px,
+    Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -13,13 +13,60 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
+use gpui_kit_assets::IconName;
 
 use crate::{
+    actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::CommandSink,
-    state::{TabStatus, UiState},
+    registry::ActionId,
+    state::{TabStatus, UiState, kind_label},
+    toolbar,
 };
 
 mod error_underline;
+
+/// The connection dot colour, label and engine shown by the selector.
+struct ConnectionRow {
+    id: ConnectionId,
+    name: String,
+    engine: &'static str,
+    state: ConnectionState,
+}
+
+impl ConnectionRow {
+    fn render(&self, cx: &App) -> Div {
+        let dot = match self.state {
+            ConnectionState::Connected => cx.theme().success,
+            ConnectionState::Connecting => cx.theme().warning,
+            ConnectionState::Disconnected => cx.theme().muted_foreground,
+        };
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(div().size(px(8.0)).rounded_full().bg(dot))
+            .child(SharedString::from(self.name.clone()))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.engine),
+            )
+    }
+}
+
+fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
+    state
+        .connections
+        .items()
+        .iter()
+        .map(|connection| ConnectionRow {
+            id: connection.id,
+            name: connection.settings.name.clone(),
+            engine: kind_label(connection.settings.kind()),
+            state: connection.state,
+        })
+        .collect()
+}
 
 /// What the user asked of a tab's editor that the workspace must act on.
 pub enum EditorPanelEvent {
@@ -34,8 +81,7 @@ pub enum RunMode {
     All,
 }
 
-/// One SQL editor tab (docs/PROJECT.md 6.1, 9.1): the editor, plus a strip with the
-/// tab's connection picker and its session state.
+/// One SQL editor tab (docs/PROJECT.md 6.1, 9.1): its execution toolbar over the editor.
 pub struct EditorPanel {
     tab: TabId,
     state: Entity<UiState>,
@@ -129,35 +175,33 @@ impl EditorPanel {
 
     fn connection_picker(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        let label = match state.tabs.get(self.tab) {
-            Some(tab) => state.connections.name(tab.connection),
-            None => "No connection".to_string(),
-        };
-        let busy = state
-            .tabs
-            .get(self.tab)
-            .is_some_and(|tab| tab.activity.is_busy());
         let current = state.tabs.get(self.tab).map(|tab| tab.connection);
+        let selected = connection_rows(state)
+            .into_iter()
+            .find(|row| Some(row.id) == current);
+        let blocked = state.connection_switch_block(self.tab);
+        let button = Button::new(("connection-picker", self.tab.0))
+            .small()
+            .outline()
+            .dropdown_caret(true)
+            .map(|button| match &selected {
+                Some(row) => button.child(row.render(cx)),
+                None => button.label("No connection"),
+            });
+        if let Some(reason) = blocked {
+            return button.disabled(true).tooltip(reason).into_any_element();
+        }
         let panel = cx.weak_entity();
         let app_state = self.state.clone();
-        Button::new(("connection-picker", self.tab.0))
-            .label(SharedString::from(label))
-            .small()
-            .ghost()
-            .disabled(busy)
+        button
             .tooltip("Connection of this tab")
             .dropdown_menu(move |menu, _window, cx| {
-                let entries: Vec<(ConnectionId, String)> = app_state
-                    .read(cx)
-                    .connections
-                    .items()
-                    .iter()
-                    .map(|connection| (connection.id, connection.settings.name.clone()))
-                    .collect();
-                entries.into_iter().fold(menu, |menu, (id, name)| {
+                let rows = connection_rows(app_state.read(cx));
+                rows.into_iter().fold(menu, |menu, row| {
                     let panel = panel.clone();
+                    let id = row.id;
                     menu.item(
-                        PopupMenuItem::new(name)
+                        PopupMenuItem::element(move |_, cx| row.render(cx))
                             .checked(Some(id) == current)
                             .on_click(move |_: &ClickEvent, _window, cx| {
                                 panel
@@ -170,6 +214,97 @@ impl EditorPanel {
                 })
             })
             .into_any_element()
+    }
+
+    /// Sends a toolbar action for this tab, even when another split had the focus.
+    fn act(&mut self, action: Box<dyn Action>, window: &mut Window, cx: &mut Context<Self>) {
+        self.make_active(cx);
+        self.focus(window, cx);
+        window.dispatch_action(action, cx);
+    }
+
+    fn make_active(&self, cx: &mut Context<Self>) {
+        let tab = self.tab;
+        self.state.update(cx, |state, cx| {
+            state.tabs.set_active(tab);
+            state.browses.clear_active();
+            cx.notify();
+        });
+    }
+
+    fn status_chip(&self, cx: &App) -> Option<Div> {
+        let status = self.state.read(cx).tab_status(self.tab)?;
+        let color = match status {
+            TabStatus::Running | TabStatus::Connecting | TabStatus::Cancelling => cx.theme().info,
+            TabStatus::Connected => cx.theme().success,
+            TabStatus::TransactionAborted | TabStatus::SessionReset(_) => cx.theme().danger,
+            TabStatus::NotConnected => cx.theme().muted_foreground,
+        };
+        let chip = div()
+            .px_2()
+            .py_0p5()
+            .rounded_full()
+            .text_xs()
+            .text_color(color)
+            .bg(color.opacity(0.08))
+            .child(status.label());
+        Some(chip)
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let state = self.state.read(cx);
+        let blank = self.editor.read(cx).value().trim().is_empty();
+        let can_run = state.can_run(self.tab) && !blank;
+        let can_cancel = state.can_cancel(self.tab);
+        let last_run = state
+            .tabs
+            .get(self.tab)
+            .and_then(|tab| tab.last_run.as_ref())
+            .map(|run| run.label());
+        toolbar::bar(cx)
+            .child(
+                div().debug_selector(|| "run-current".to_string()).child(
+                    toolbar::icon_button("run-current", IconName::Play, ActionId::RunCurrent)
+                        .primary()
+                        .disabled(!can_run)
+                        .on_click(cx.listener(|panel, _, window, cx| {
+                            panel.act(RunCurrent.boxed_clone(), window, cx);
+                        })),
+                ),
+            )
+            .child(
+                toolbar::icon_button("run-all", IconName::FastForward, ActionId::RunAll)
+                    .disabled(!can_run)
+                    .on_click(cx.listener(|panel, _, window, cx| {
+                        panel.act(RunAll.boxed_clone(), window, cx);
+                    })),
+            )
+            .child(
+                toolbar::icon_button("cancel", IconName::Square, ActionId::Cancel)
+                    .disabled(!can_cancel)
+                    .on_click(cx.listener(|panel, _, window, cx| {
+                        panel.act(CancelExecution.boxed_clone(), window, cx);
+                    })),
+            )
+            .child(toolbar::divider(cx))
+            .child(self.connection_picker(cx))
+            .children(self.status_chip(cx))
+            .children(last_run.map(|label| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(SharedString::from(label))
+            }))
+            .child(div().flex_1())
+            .child(
+                toolbar::icon_button("new-tab", IconName::FilePlus, ActionId::NewTab).on_click(
+                    cx.listener(|panel, _, window, cx| {
+                        panel.act(NewTab.boxed_clone(), window, cx);
+                    }),
+                ),
+            )
     }
 }
 
@@ -195,12 +330,7 @@ impl BasePanel for EditorPanel {
         if !active {
             return;
         }
-        let tab = self.tab;
-        self.state.update(cx, |state, cx| {
-            state.tabs.set_active(tab);
-            state.browses.clear_active();
-            cx.notify();
-        });
+        self.make_active(cx);
         self.focus(window, cx);
     }
 
@@ -244,43 +374,10 @@ impl Panel for EditorPanel {
 
 impl Render for EditorPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.state.read(cx);
-        let status = state.tab_status(self.tab);
-        let last_run = state
-            .tabs
-            .get(self.tab)
-            .and_then(|tab| tab.last_run.as_ref())
-            .map(|run| run.label());
-        let status_color = match status {
-            Some(TabStatus::Running | TabStatus::Connecting | TabStatus::Cancelling) => {
-                cx.theme().info
-            }
-            Some(TabStatus::Connected) => cx.theme().success,
-            Some(TabStatus::TransactionAborted | TabStatus::SessionReset(_)) => cx.theme().danger,
-            _ => cx.theme().muted_foreground,
-        };
-        let status_label = status.map(|status| status.label()).unwrap_or("");
-        let picker = self.connection_picker(cx);
-        let strip = h_flex()
-            .h(px(30.0))
-            .px_2()
-            .gap_2()
-            .flex_shrink_0()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(picker)
-            .child(div().text_xs().text_color(status_color).child(status_label))
-            .children(last_run.map(|label| {
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(SharedString::from(label))
-            }));
         v_flex()
             .size_full()
             .bg(cx.theme().background)
-            .child(strip)
+            .child(self.render_toolbar(cx))
             .child(
                 div()
                     .flex_1()
