@@ -10,6 +10,7 @@ mod read_only;
 mod reserved;
 mod scanner;
 mod schema_effect;
+mod search_path;
 mod split;
 mod token;
 mod trigger;
@@ -20,6 +21,7 @@ pub use quote::quote_if_needed;
 pub use read_only::is_clearly_read_only;
 pub use scanner::{Scanner, tokenize};
 pub use schema_effect::{SchemaChangeTracker, SchemaEffect, schema_effect};
+pub use search_path::{SearchPathChange, SearchPathTracker};
 pub use split::{Statement, split_statements, statement_at, statement_from};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
 
@@ -33,6 +35,8 @@ mod quote_tests;
 mod read_only_tests;
 #[cfg(test)]
 mod schema_effect_tests;
+#[cfg(test)]
+mod search_path_tests;
 #[cfg(test)]
 mod sqlite_tests;
 #[cfg(test)]
