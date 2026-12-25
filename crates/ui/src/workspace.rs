@@ -4,15 +4,14 @@ use dbased_commands::{
     BrowseId, Command, ConnectionId, Event, ResultId, TabId, TableName, UiLink, Value,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
+    px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariant},
-    dock::{DockArea, DockPlacement, DockSkin, PanelId, PanelStyle, panel_handle},
-    h_flex, v_flex,
+    ActiveTheme as _,
+    dock::{DockArea, DockPlacement, DockSkin, PanelStyle, panel_handle},
+    v_flex,
 };
 
 use crate::{
@@ -23,19 +22,20 @@ use crate::{
     browse_panel::BrowsePanel,
     client::{self, CommandSink},
     command_palette::CommandPalette,
-    connection_dialog::{self, ConnectionDialog},
+    connection_dialog::ConnectionDialog,
     discard_alert,
-    editor_panel::{EditorPanel, EditorPanelEvent, RunMode},
+    editor_panel::{EditorPanel, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
-    password_dialog::{self, PasswordDialog},
+    password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
-    state::{ConnectionForm, UiState, rollback_consequence},
+    state::{UiState, rollback_consequence},
     theme::{self, ThemeChoiceFile},
-    unencrypted_alert,
 };
 
+mod chrome;
 mod export_strip;
 mod palette_actions;
+mod panels;
 #[cfg(feature = "scenarios")]
 mod scenario;
 #[cfg(feature = "scenarios")]
@@ -147,88 +147,6 @@ impl Workspace {
         self.theme_file = Some(file);
     }
 
-    #[cfg(test)]
-    pub fn state(&self) -> &Entity<UiState> {
-        &self.state
-    }
-
-    #[cfg(test)]
-    pub fn explorer(&self) -> &Entity<ExplorerPanel> {
-        &self.explorer
-    }
-
-    #[cfg(test)]
-    pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
-        self.connection_dialog.upgrade()
-    }
-
-    #[cfg(test)]
-    pub fn password_dialog(&self) -> Option<Entity<PasswordDialog>> {
-        self.password_dialog.upgrade()
-    }
-
-    #[cfg(test)]
-    pub fn command_palette(&self) -> Option<Entity<CommandPalette>> {
-        self.command_palette.upgrade()
-    }
-
-    #[cfg(test)]
-    pub fn center_tab_count(&self, cx: &App) -> usize {
-        self.dock
-            .read(cx)
-            .layout(DockPlacement::Center)
-            .map_or(0, |tree| tree.panels().count())
-    }
-
-    #[cfg(test)]
-    pub fn bottom_dock_open(&self, cx: &App) -> bool {
-        self.dock.read(cx).is_dock_open(DockPlacement::Bottom)
-    }
-
-    #[cfg(test)]
-    pub fn placeholder_shown(&self) -> bool {
-        self.placeholder_shown
-    }
-
-    pub fn editor_for(&self, tab: TabId, cx: &App) -> Option<Entity<EditorPanel>> {
-        self.editors
-            .iter()
-            .find(|editor| editor.read(cx).tab() == tab)
-            .cloned()
-    }
-
-    pub fn result_panel(&self, result: ResultId, cx: &App) -> Option<Entity<ResultPanel>> {
-        self.results
-            .iter()
-            .find(|panel| panel.read(cx).result() == result)
-            .cloned()
-    }
-
-    pub fn browse_panel(&self, browse: BrowseId, cx: &App) -> Option<Entity<BrowsePanel>> {
-        self.browses
-            .iter()
-            .find(|panel| panel.read(cx).browse() == browse)
-            .cloned()
-    }
-
-    fn browse_panel_of_result(&self, result: ResultId, cx: &App) -> Option<Entity<BrowsePanel>> {
-        self.browses
-            .iter()
-            .find(|panel| panel.read(cx).result() == Some(result))
-            .cloned()
-    }
-
-    /// The browse tab on screen, unless an editor tab is.
-    pub fn active_browse(&self, cx: &App) -> Option<Entity<BrowsePanel>> {
-        let browse = self.state.read(cx).browses.active()?;
-        self.browse_panel(browse, cx)
-    }
-
-    pub fn active_editor(&self, cx: &App) -> Option<Entity<EditorPanel>> {
-        let tab = self.state.read(cx).tabs.active_id()?;
-        self.editor_for(tab, cx)
-    }
-
     /// Drains the Core's events on GPUI's executor: wait for one, take whatever else is
     /// ready, apply the batch in one update (docs/PROJECT.md 11.3).
     fn pump_events(
@@ -315,219 +233,6 @@ impl Workspace {
         client::dispatch(&self.sink, &self.state, commands, cx);
     }
 
-    /// Makes the panels match the state: one editor panel per tab, one result panel per
-    /// result.
-    fn sync_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_editors(window, cx);
-        self.sync_browses(window, cx);
-        self.sync_results(window, cx);
-        self.sync_bottom_dock(window, cx);
-    }
-
-    /// A browse tab has no results, so it gets the whole center.
-    fn sync_bottom_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.state.read(cx).browses.active().is_none();
-        self.dock.update(cx, |dock, cx| {
-            if dock.is_dock_open(DockPlacement::Bottom) != wanted {
-                dock.toggle_dock(DockPlacement::Bottom, window, cx);
-            }
-        });
-    }
-
-    fn sync_browses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open: Vec<BrowseId> = self.state.read(cx).browses.iter().map(|b| b.id).collect();
-        let stale: Vec<Entity<BrowsePanel>> = self
-            .browses
-            .iter()
-            .filter(|panel| !open.contains(&panel.read(cx).browse()))
-            .cloned()
-            .collect();
-        for panel in stale {
-            self.browses.retain(|known| known != &panel);
-            self.dock
-                .update(cx, |dock, cx| dock.remove_panel(panel, window, cx));
-        }
-        for browse in open {
-            if self.browse_panel(browse, cx).is_some() {
-                continue;
-            }
-            self.add_browse(browse, window, cx);
-        }
-    }
-
-    fn add_browse(&mut self, browse: BrowseId, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.state.clone();
-        let sink = self.sink.clone();
-        let panel = cx.new(|cx| BrowsePanel::new(browse, state, sink, window, cx));
-        self.browses.push(panel.clone());
-        self.dock.update(cx, |dock, cx| {
-            dock.add_panel_view(
-                panel_handle(panel.clone()),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            );
-        });
-        panel.update(cx, |panel, cx| panel.focus(window, cx));
-    }
-
-    /// Brings an open browse tab to the front of the center dock and gives it the keyboard.
-    fn show_browse(
-        &mut self,
-        panel: &Entity<BrowsePanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let id = PanelId::from(panel.entity_id());
-        self.dock
-            .update(cx, |dock, cx| dock.select_panel(id, window, cx));
-        panel.update(cx, |panel, cx| panel.focus(window, cx));
-    }
-
-    fn sync_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open: Vec<TabId> = self.state.read(cx).tabs.iter().map(|tab| tab.id).collect();
-        let stale: Vec<Entity<EditorPanel>> = self
-            .editors
-            .iter()
-            .filter(|panel| !open.contains(&panel.read(cx).tab()))
-            .cloned()
-            .collect();
-        for panel in stale {
-            self.editors.retain(|known| known != &panel);
-            self.dock
-                .update(cx, |dock, cx| dock.remove_panel(panel, window, cx));
-        }
-        for tab in open {
-            if self.editor_for(tab, cx).is_some() {
-                continue;
-            }
-            self.add_editor(tab, window, cx);
-        }
-    }
-
-    fn add_editor(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.state.clone();
-        let sink = self.sink.clone();
-        let panel = cx.new(|cx| EditorPanel::new(tab, state, sink, window, cx));
-        let subscription = cx.subscribe_in(
-            &panel,
-            window,
-            |workspace, panel, event: &EditorPanelEvent, window, cx| match event {
-                EditorPanelEvent::ConnectionPicked(connection) => {
-                    workspace.rebind_editor(panel.clone(), *connection, window, cx);
-                }
-                EditorPanelEvent::CloseRequested => {
-                    let tab = panel.read(cx).tab();
-                    workspace.close_tab_asking(tab, window, cx);
-                }
-            },
-        );
-        self.subscriptions.push(subscription);
-        self.editors.push(panel.clone());
-        self.dock.update(cx, |dock, cx| {
-            dock.add_panel_view(
-                panel_handle(panel.clone()),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            );
-        });
-        panel.update(cx, |panel, cx| panel.focus(window, cx));
-    }
-
-    fn rebind_editor(
-        &mut self,
-        panel: Entity<EditorPanel>,
-        connection: ConnectionId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let tab = panel.read(cx).tab();
-        let rebound = self.state.update(cx, |state, cx| {
-            cx.notify();
-            state.rebind_tab(tab, connection)
-        });
-        let Some((fresh, commands)) = rebound else {
-            return;
-        };
-        panel.update(cx, |panel, cx| {
-            panel.set_tab(fresh);
-            cx.notify();
-        });
-        self.sync_panels(window, cx);
-        self.dispatch(commands, cx);
-        panel.update(cx, |panel, cx| panel.focus(window, cx));
-    }
-
-    fn sync_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted: Vec<ResultId> = {
-            let state = self.state.read(cx);
-            state
-                .tabs
-                .iter()
-                .flat_map(|tab| tab.results.iter().copied())
-                .collect()
-        };
-        let stale: Vec<Entity<ResultPanel>> = self
-            .results
-            .iter()
-            .filter(|panel| !wanted.contains(&panel.read(cx).result()))
-            .cloned()
-            .collect();
-        for panel in stale {
-            self.results.retain(|known| known != &panel);
-            self.dock
-                .update(cx, |dock, cx| dock.remove_panel(panel, window, cx));
-        }
-        if !wanted.is_empty() {
-            self.set_placeholder(false, window, cx);
-        }
-        for result in wanted {
-            if self.result_panel(result, cx).is_some() {
-                continue;
-            }
-            let state = self.state.clone();
-            let sink = self.sink.clone();
-            let panel = cx.new(|cx| ResultPanel::new(result, state, sink, window, cx));
-            self.results.push(panel.clone());
-            self.dock.update(cx, |dock, cx| {
-                dock.add_panel_view(
-                    panel_handle(panel),
-                    DockPlacement::Bottom,
-                    Some(px(RESULTS_HEIGHT)),
-                    window,
-                    cx,
-                );
-            });
-        }
-        if self.results.is_empty() {
-            self.set_placeholder(true, window, cx);
-        }
-    }
-
-    fn set_placeholder(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.placeholder_shown == shown {
-            return;
-        }
-        self.placeholder_shown = shown;
-        let placeholder = self.placeholder.clone();
-        self.dock.update(cx, |dock, cx| {
-            if shown {
-                dock.add_panel_view(
-                    panel_handle(placeholder),
-                    DockPlacement::Bottom,
-                    Some(px(RESULTS_HEIGHT)),
-                    window,
-                    cx,
-                );
-            } else {
-                dock.remove_panel(placeholder, window, cx);
-            }
-        });
-    }
-
     fn on_explorer_event(
         &mut self,
         event: ExplorerEvent,
@@ -539,97 +244,6 @@ impl Workspace {
             ExplorerEvent::Connect(connection) => self.connect(connection, cx),
             ExplorerEvent::Disconnect(connection) => self.disconnect(connection, window, cx),
         }
-    }
-
-    /// Opens the dialog the Core's events asked for. One password prompt at a time.
-    fn sync_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let prompting = self.state.read(cx).flow.password_prompt.is_some();
-        if !prompting || self.password_dialog.upgrade().is_some() {
-            return;
-        }
-        let opened = password_dialog::open(self.state.clone(), self.sink.clone(), window, cx);
-        if let Some(dialog) = opened {
-            self.password_dialog = dialog.downgrade();
-        }
-    }
-
-    /// Opens the connection dialog: a new connection, or `editing`'s settings.
-    pub fn open_connection_dialog(
-        &mut self,
-        editing: Option<ConnectionId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let form = match editing {
-            None => ConnectionForm::new(),
-            Some(connection) => {
-                let state = self.state.read(cx);
-                let Some(summary) = state.connections.get(connection) else {
-                    return;
-                };
-                ConnectionForm::from_summary(summary)
-            }
-        };
-        let dialog =
-            connection_dialog::open(self.state.clone(), self.sink.clone(), form, window, cx);
-        self.connection_dialog = dialog.downgrade();
-    }
-
-    /// Asks before deleting; confirming closes the connection's tabs and deletes it.
-    pub fn confirm_delete(
-        &mut self,
-        connection: ConnectionId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(confirmation) = self.state.read(cx).delete_confirmation(connection) else {
-            return;
-        };
-        let message = confirmation.message();
-        let state = self.state.clone();
-        let sink = self.sink.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let state = state.clone();
-            let sink = sink.clone();
-            alert
-                .title("Delete connection")
-                .description(message.clone())
-                .confirm()
-                .ok_text("Delete")
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, _, cx| {
-                    let commands = state.update(cx, |state, cx| {
-                        cx.notify();
-                        state.delete_connection(connection)
-                    });
-                    client::dispatch(&sink, &state, commands, cx);
-                    true
-                })
-        });
-    }
-
-    /// Asks before retrying a connection without TLS; confirming changes only that connection.
-    pub fn confirm_unencrypted(
-        &mut self,
-        connection: ConnectionId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let name = self.state.read(cx).connections.name(connection);
-        let state = self.state.clone();
-        let sink = self.sink.clone();
-        unencrypted_alert::open(
-            &name,
-            move |_, cx| {
-                let commands = state.update(cx, |state, cx| {
-                    cx.notify();
-                    state.connect_unencrypted(connection)
-                });
-                client::dispatch(&sink, &state, commands, cx);
-            },
-            window,
-            cx,
-        );
     }
 
     pub fn connect(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
@@ -839,49 +453,43 @@ impl Workspace {
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
     }
+}
 
-    fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.state.read(cx);
-        let tab_text = state.status_text();
-        let notice = state.notice.clone();
-        let offer = state.notice_offer;
-        let danger = cx.theme().danger;
-        let muted = cx.theme().muted_foreground;
-        h_flex()
-            .h(px(24.0))
-            .px_3()
-            .gap_3()
-            .flex_shrink_0()
-            .items_center()
-            .text_xs()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().status_bar)
-            .child(div().text_color(muted).child(SharedString::from(tab_text)))
-            .children(notice.map(|message| {
-                h_flex()
-                    .id("notice")
-                    .gap_2()
-                    .text_color(danger)
-                    .child(SharedString::from(message))
-                    .child(div().cursor_pointer().child("×"))
-                    .on_click(cx.listener(|workspace, _, _, cx| {
-                        workspace.state.update(cx, |state, cx| {
-                            state.dismiss_notice();
-                            cx.notify();
-                        });
-                    }))
-            }))
-            .children(offer.map(|connection| {
-                Button::new("connect-unencrypted")
-                    .label(unencrypted_alert::ACTION_LABEL)
-                    .outline()
-                    .xsmall()
-                    .on_click(cx.listener(move |workspace, _, window, cx| {
-                        workspace.confirm_unencrypted(connection, window, cx);
-                    }))
-            }))
-            .into_any_element()
+#[cfg(test)]
+impl Workspace {
+    pub fn state(&self) -> &Entity<UiState> {
+        &self.state
+    }
+
+    pub fn explorer(&self) -> &Entity<ExplorerPanel> {
+        &self.explorer
+    }
+
+    pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
+        self.connection_dialog.upgrade()
+    }
+
+    pub fn password_dialog(&self) -> Option<Entity<PasswordDialog>> {
+        self.password_dialog.upgrade()
+    }
+
+    pub fn command_palette(&self) -> Option<Entity<CommandPalette>> {
+        self.command_palette.upgrade()
+    }
+
+    pub fn center_tab_count(&self, cx: &App) -> usize {
+        self.dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .map_or(0, |tree| tree.panels().count())
+    }
+
+    pub fn bottom_dock_open(&self, cx: &App) -> bool {
+        self.dock.read(cx).is_dock_open(DockPlacement::Bottom)
+    }
+
+    pub fn placeholder_shown(&self) -> bool {
+        self.placeholder_shown
     }
 }
 
