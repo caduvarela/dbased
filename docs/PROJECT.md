@@ -2407,6 +2407,31 @@ change on minor versions. Contained to `ui` and pinned per 0.1. The grid's
 fixed per-frame cost is the tightest performance margin in the UI; 120/144 Hz
 displays (6.9-8.3 ms per frame) are not reachable at today's cost.
 
+### 6.4 Theme and toolbars *(new 2026-12)*
+
+**Decision.** DBased ships Ayu Dark (default) and Ayu Light, defined in
+`crates/ui/themes/ayu.json` after `ayu-theme/ayu-colors`. Text colours that
+fall short of WCAG AA in the upstream palette (mostly light syntax colours and
+muted text) are darkened or lightened with the hue kept. The dark/light choice
+is stored in `<config dir>/dbased/theme` until the Core contract carries
+settings, when it moves into the TOML config (5.2).
+
+There is no window-wide toolbar. Each toolbar belongs to what it acts on: the
+editor tab (run, run all, cancel, connection selector, session status, new
+tab), the browse tab (reload, add and delete row, preview, apply), the result
+tab (autosize, export) and the explorer (new connection, connect or
+disconnect, new tab, refresh). Universal actions are icon buttons whose
+tooltip names the action and its shortcut; rarer ones sit in an overflow menu
+of the same toolbar. A tab cannot change connection while it runs or after a
+failed transaction.
+
+**Why.** What a button affects is visible from where it sits, and the idle
+screen shows few controls. Serves UX and Simplicity.
+
+**Trade-off.** Icon buttons need a hover to be learned. The contract does not
+say whether a session has an open transaction, so changing connection closes
+such a session, rolling the transaction back.
+
 ---
 
 ## Part 7 — Testing *(revised 2026-11)*
