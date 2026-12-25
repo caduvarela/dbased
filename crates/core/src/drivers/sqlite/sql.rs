@@ -1,4 +1,4 @@
-use dbased_sql::{Dialect, TokenKind, split_statements, tokenize};
+use dbased_sql::{Dialect, first_keyword, split_statements};
 use sqlx::AssertSqlSafe;
 
 use crate::UserSql;
@@ -38,22 +38,11 @@ pub(super) fn refusal(sql: &str) -> Option<Refusal> {
     None
 }
 
-/// The first keyword of a statement, lowercased, skipping blanks and comments.
-pub(super) fn leading_keyword(sql: &str) -> String {
-    let first = tokenize(sql, Dialect::Sqlite)
-        .into_iter()
-        .find(|token| !token.kind.is_trivia());
-    match first {
-        Some(token) if token.kind == TokenKind::Word => token.text(sql).to_ascii_lowercase(),
-        _ => String::new(),
-    }
-}
-
 /// SQLite reports the change count of the connection's last data change, so it only belongs to a
 /// statement that is itself a data change (docs/PROJECT.md 12.7).
 pub(super) fn reports_rows_affected(sql: &str) -> bool {
     matches!(
-        leading_keyword(sql).as_str(),
+        first_keyword(sql, Dialect::Sqlite).as_str(),
         "insert" | "update" | "delete" | "replace"
     )
 }
@@ -98,9 +87,7 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_leading_keyword() {
-        assert_eq!(leading_keyword("\u{feff} -- a\n/* b */ SeLeCt 1"), "select");
-        assert_eq!(leading_keyword("-- nothing"), "");
+    fn only_data_changes_report_rows_affected() {
         assert!(reports_rows_affected("REPLACE INTO t VALUES (1)"));
         assert!(!reports_rows_affected("create table t(a)"));
         assert!(!reports_rows_affected("with c as (select 1) delete from t"));

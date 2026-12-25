@@ -1,10 +1,10 @@
 use std::time::Duration;
 
+use dbased_sql::{Dialect, first_keyword};
 use sqlx::{PgConnection, Row as _};
 use tokio::time::timeout;
 
 use super::errors::TRANSACTION_ABORTED;
-use super::sql::leading_keyword;
 
 /// Statements that can never begin or end a transaction block on their own. Anything else
 /// (BEGIN, COMMIT, DO, CALL, EXECUTE, ...) makes the state unknown until the next probe.
@@ -45,7 +45,7 @@ impl TransactionState {
     /// The state after `sql` ran, without a round trip when the text proves it cannot matter.
     pub(super) fn after_statement(self, sql: &str) -> Self {
         let single_statement = !has_inner_semicolon(sql);
-        let keyword = leading_keyword(sql);
+        let keyword = first_keyword(sql, Dialect::Postgres);
         if single_statement && STATE_PRESERVING_KEYWORDS.contains(&keyword.as_str()) {
             return self;
         }

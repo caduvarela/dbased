@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dbased_commands::ColumnMeta;
-use dbased_sql::{Dialect, is_clearly_read_only};
+use dbased_sql::{Dialect, first_keyword, is_clearly_read_only};
 use futures_util::StreamExt as _;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{
@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::errors::{database_error_info, is_interruption, map_sqlx_error, needs_health_check};
 use super::interrupt::Interrupt;
-use super::sql::{Refusal, assert_user_sql, leading_keyword, refusal, reports_rows_affected};
+use super::sql::{Refusal, assert_user_sql, refusal, reports_rows_affected};
 use super::transaction::{
     TransactionState, can_change_state, probe_transaction_state, rolled_back_implicitly,
 };
@@ -212,7 +212,7 @@ impl Session for SqliteSession {
             SessionHealth::Healthy
         };
         if !matches!(health, SessionHealth::Closed(_)) {
-            let keyword = leading_keyword(sql.as_str());
+            let keyword = first_keyword(sql.as_str(), Dialect::Sqlite);
             // @NOTE: any statement that did not complete may have rolled the transaction back.
             let may_have_changed = !report.completed()
                 || can_change_state(&keyword)

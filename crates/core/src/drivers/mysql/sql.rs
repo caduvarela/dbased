@@ -1,4 +1,4 @@
-use dbased_sql::{Dialect, split_statements};
+use dbased_sql::{Dialect, first_keyword, split_statements};
 use sqlx::AssertSqlSafe;
 
 use crate::UserSql;
@@ -9,32 +9,11 @@ pub(super) fn assert_user_sql(sql: &UserSql) -> AssertSqlSafe<String> {
     AssertSqlSafe(sql.as_str().to_owned())
 }
 
-/// The first keyword of a statement, lowercased, skipping blanks, comments and parentheses.
-// @TODO: share the keyword scanner with the Postgres driver (it lacks the `#` comment form).
-pub(super) fn leading_keyword(sql: &str) -> String {
-    let mut rest = sql;
-    loop {
-        rest = rest
-            .trim_start_matches(|character: char| character.is_whitespace() || character == '(');
-        if let Some(after) = rest.strip_prefix("--").or_else(|| rest.strip_prefix('#')) {
-            rest = after.split_once('\n').map_or("", |(_, tail)| tail);
-        } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.split_once("*/").map_or("", |(_, tail)| tail);
-        } else {
-            break;
-        }
-    }
-    rest.chars()
-        .take_while(|character| character.is_ascii_alphabetic())
-        .collect::<String>()
-        .to_ascii_lowercase()
-}
-
 /// Cheap guess whether a statement returns rows, used only to decide if a
 /// prepare is worth it to get headers for an empty result (docs/PROJECT.md 2.3).
 pub(super) fn looks_row_returning(sql: &str) -> bool {
     matches!(
-        leading_keyword(sql).as_str(),
+        first_keyword(sql, Dialect::MySql).as_str(),
         "select" | "with" | "values" | "table" | "show" | "explain" | "describe" | "desc"
     )
 }
@@ -44,8 +23,10 @@ pub(super) fn looks_row_returning(sql: &str) -> bool {
 /// result carried a second statement.
 pub(super) fn may_return_several_results(sql: &str) -> bool {
     // @NOTE: `EXECUTE` may run a prepared `CALL`.
-    matches!(leading_keyword(sql).as_str(), "call" | "execute")
-        && split_statements(sql, Dialect::MySql).len() == 1
+    matches!(
+        first_keyword(sql, Dialect::MySql).as_str(),
+        "call" | "execute"
+    ) && split_statements(sql, Dialect::MySql).len() == 1
 }
 
 #[cfg(test)]
