@@ -1,9 +1,9 @@
-//! A popup menu a view opens itself, under a control.
+//! A popup menu a view opens itself, at a point or under a control.
 
 use gpui::{
     Anchor, App, Context, DismissEvent, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Subscription, Window, anchored,
-    deferred, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Subscription, Window,
+    anchored, deferred, div, px,
 };
 use gpui_component::menu::PopupMenu;
 
@@ -11,6 +11,7 @@ pub struct Popup {
     menu: Entity<PopupMenu>,
     /// What had the keyboard before, and gets it back.
     pub previous_focus: FocusHandle,
+    position: Option<Point<Pixels>>,
     _dismiss: Subscription,
 }
 
@@ -32,14 +33,24 @@ impl Popup {
         Self {
             menu,
             previous_focus,
+            position: None,
             _dismiss: dismiss,
         }
     }
 
+    /// Opens at a window position instead of where the element sits.
+    pub fn at(mut self, position: Point<Pixels>) -> Self {
+        self.position = Some(position);
+        self
+    }
+
     pub fn element(&self, _cx: &App) -> impl IntoElement + use<> {
-        let anchor = anchored()
+        let mut anchor = anchored()
             .anchor(Anchor::TopLeft)
             .snap_to_window_with_margin(px(8.0));
+        if let Some(position) = self.position {
+            anchor = anchor.position(position);
+        }
         deferred(anchor.child(div().occlude().child(self.menu.clone()))).with_priority(1)
     }
 }

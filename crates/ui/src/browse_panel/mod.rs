@@ -9,7 +9,6 @@ use gpui_component::{
     button::{Button, ButtonVariant, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
     input::Escape,
-    menu::DropdownMenu as _,
     table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
@@ -20,11 +19,13 @@ use crate::{
     client::{self, CommandSink},
     discard_alert,
     grid::GridDelegate,
+    popup::Popup,
     registry::ActionId,
     state::UiState,
     toolbar,
 };
 
+mod context_menu;
 mod editing;
 mod preview;
 
@@ -46,6 +47,8 @@ pub struct BrowsePanel {
     /// How many reloads of the buffer the grid has taken in.
     seen_reloads: u64,
     preview_open: bool,
+    /// The right-click menu of the grid, while it is up.
+    context_menu: Option<Popup>,
     focus_handle: FocusHandle,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
@@ -71,6 +74,7 @@ impl BrowsePanel {
             pending_fetch: None,
             seen_reloads: 0,
             preview_open: false,
+            context_menu: None,
             focus_handle: cx.focus_handle(),
             _observe_state: observe_state,
             _observe_table: None,
@@ -226,10 +230,12 @@ impl BrowsePanel {
             self._observe_table = Some(cx.subscribe_in(
                 &table,
                 window,
-                |panel, _, event: &TableEvent, window, cx| {
-                    if matches!(event, TableEvent::DoubleClickedCell(..)) {
-                        panel.start_edit(None, window, cx);
+                |panel, _, event: &TableEvent, window, cx| match *event {
+                    TableEvent::DoubleClickedCell(..) => panel.start_edit(None, window, cx),
+                    TableEvent::RightClickedCell(row, column) => {
+                        panel.open_context_menu(row, column, window, cx);
                     }
+                    _ => {}
                 },
             ));
             // @NOTE: the panel held the focus while there was no grid yet.
@@ -346,8 +352,8 @@ impl BrowsePanel {
         });
     }
 
-    /// Reload and the editing actions as icons, the rarer ones in the overflow menu, and
-    /// the count of staged changes (docs/PROJECT.md 13.9).
+    /// Reload and the editing actions as icons, and the count of staged changes
+    /// (docs/PROJECT.md 13.9). The rarer actions are on the grid's right-click menu.
     fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
         let state = self.state.read(cx);
         let bar = toolbar::bar(cx);
@@ -386,26 +392,16 @@ impl BrowsePanel {
                     .on_click(cx.listener(move |panel, _, _, cx| panel.connect(connection, cx))),
             )
         };
-        let focus = match &self.table {
-            Some((_, table)) => table.focus_handle(cx),
-            None => self.focus_handle.clone(),
-        };
-        let overflow = toolbar::overflow_button("browse-more").dropdown_menu(move |menu, _, _| {
-            let menu = menu.action_context(focus.clone());
-            let menu = if editable {
-                let menu = toolbar::menu_entry(menu, ActionId::SetCellNull, can_edit);
-                let menu = toolbar::menu_entry(menu, ActionId::SetCellDefault, can_edit);
-                let menu = toolbar::menu_entry(menu, ActionId::RevertRow, can_edit);
-                let menu = toolbar::menu_entry(menu, ActionId::DiscardChanges, can_discard);
-                menu.separator()
-            } else {
-                menu
-            };
-            toolbar::menu_entry(menu, ActionId::AutosizeColumns, has_grid)
-        });
+        let autosize = toolbar::icon_button(
+            "browse-autosize",
+            IconName::MoveHorizontal,
+            ActionId::AutosizeColumns,
+        )
+        .disabled(!has_grid)
+        .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx)));
         let bar = bar.child(reload);
         if !editable {
-            return bar.child(div().flex_1()).child(overflow);
+            return bar.child(div().flex_1()).child(autosize);
         }
         let summary = (pending > 0).then(|| counts.summary());
         bar.child(toolbar::divider(cx))
@@ -435,6 +431,14 @@ impl BrowsePanel {
                     .disabled(!can_send)
                     .on_click(cx.listener(|panel, _, window, cx| panel.apply_changes(window, cx))),
             ))
+            .child(toolbar::tagged(
+                "browse-discard",
+                toolbar::icon_button("browse-discard", IconName::Undo2, ActionId::DiscardChanges)
+                    .disabled(!can_discard)
+                    .on_click(
+                        cx.listener(|panel, _, window, cx| panel.discard_changes(window, cx)),
+                    ),
+            ))
             .child(div().flex_1())
             .children(summary.map(|summary| {
                 div()
@@ -443,7 +447,7 @@ impl BrowsePanel {
                     .text_color(cx.theme().warning)
                     .child(SharedString::from(summary))
             }))
-            .child(overflow)
+            .child(autosize)
     }
 
     /// Typing on a selected cell starts an edit with what was typed.
@@ -584,6 +588,10 @@ impl Render for BrowsePanel {
         if self.table.is_none() {
             root = root.track_focus(&self.focus_handle);
         }
-        root.child(toolbar).child(strip).child(body)
+        let context_menu = self.context_menu.as_ref().map(|popup| popup.element(cx));
+        root.child(toolbar)
+            .child(strip)
+            .child(body)
+            .children(context_menu)
     }
 }

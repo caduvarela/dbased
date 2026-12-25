@@ -241,6 +241,7 @@ impl Workspace {
             ExplorerEvent::NewConnection => self.open_connection_dialog(None, window, cx),
             ExplorerEvent::Connect(connection) => self.connect(connection, cx),
             ExplorerEvent::Disconnect(connection) => self.disconnect(connection, window, cx),
+            ExplorerEvent::NewTab(connection) => self.new_tab_on(connection, cx),
         }
     }
 
@@ -347,6 +348,16 @@ impl Workspace {
         let opened = self.state.update(cx, |state, cx| {
             cx.notify();
             let connection = state.default_connection()?;
+            state.open_tab(connection)
+        });
+        if let Some((_, commands)) = opened {
+            self.dispatch(commands, cx);
+        }
+    }
+
+    fn new_tab_on(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+        let opened = self.state.update(cx, |state, cx| {
+            cx.notify();
             state.open_tab(connection)
         });
         if let Some((_, commands)) = opened {

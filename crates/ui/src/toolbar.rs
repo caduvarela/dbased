@@ -1,5 +1,6 @@
 //! The pieces every toolbar is made of, so they share one height, spacing and tooltip.
 
+use crate::registry::{self, ActionId};
 use gpui::{
     App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
     div, px,
@@ -10,9 +11,6 @@ use gpui_component::{
     h_flex,
     menu::PopupMenu,
 };
-use gpui_kit_assets::IconName;
-
-use crate::registry::{self, ActionId};
 
 const HEIGHT: f32 = 36.0;
 
@@ -41,15 +39,6 @@ pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<Icon>, action: Acti
         .tooltip(registry::tooltip(action))
 }
 
-/// The button that opens a toolbar's overflow menu.
-pub fn overflow_button(id: impl Into<ElementId>) -> Button {
-    Button::new(id)
-        .icon(IconName::Ellipsis)
-        .small()
-        .ghost()
-        .tooltip("More actions")
-}
-
 /// The line of small text that says how a panel's content stands.
 pub fn strip(cx: &App) -> Div {
     h_flex()
@@ -67,7 +56,7 @@ pub fn tagged(selector: &'static str, child: impl IntoElement) -> Div {
         .child(child)
 }
 
-/// The overflow menu entry of an action, with its shortcut.
+/// A menu entry of an action for menus that dispatch to the focused element.
 pub fn menu_entry(menu: PopupMenu, action: ActionId, enabled: bool) -> PopupMenu {
     let Some(spec) = registry::find(action) else {
         return menu;
