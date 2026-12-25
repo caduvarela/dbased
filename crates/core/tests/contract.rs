@@ -40,6 +40,9 @@ enum Step {
     Select(u64),
     Fail,
     Sleep,
+    Begin,
+    Commit,
+    Rollback,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -55,6 +58,9 @@ fn render(steps: &[Step], flavor: Flavor) -> String {
     let statements: Vec<String> = steps
         .iter()
         .map(|step| match (step, flavor) {
+            (Step::Begin, _) => "begin".to_owned(),
+            (Step::Commit, _) => "commit".to_owned(),
+            (Step::Rollback, _) => "rollback".to_owned(),
             (Step::Select(rows), Flavor::Fake | Flavor::Scripted) => format!("select {rows}"),
             (Step::Fail, Flavor::Fake | Flavor::Scripted) => "fail".to_owned(),
             (Step::Sleep, Flavor::Fake | Flavor::Scripted) => "sleep".to_owned(),
@@ -103,7 +109,7 @@ struct ScriptedDriver;
 #[async_trait]
 impl Driver for ScriptedDriver {
     async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
-        Ok(Box::new(ScriptedSession))
+        Ok(Box::new(ScriptedSession::default()))
     }
     async fn open_export_session(&self) -> Result<Box<dyn Session>, CoreError> {
         self.open_session().await
@@ -135,7 +141,10 @@ impl Canceller for NoCancel {
     }
 }
 
-struct ScriptedSession;
+#[derive(Default)]
+struct ScriptedSession {
+    in_transaction: bool,
+}
 
 fn outcome(status: StatementStatus, rows: u64) -> StatementOutcome {
     StatementOutcome {
@@ -203,6 +212,13 @@ impl Session for ScriptedSession {
                 });
                 failed
             }
+            "begin" | "commit" | "rollback" => {
+                self.in_transaction = text.starts_with("begin");
+                sink.send(RowSinkMessage::Columns(Vec::new()))
+                    .await
+                    .unwrap();
+                outcome(StatementStatus::Completed, 0)
+            }
             _ => {
                 sink.send(RowSinkMessage::Columns(Vec::new()))
                     .await
@@ -213,6 +229,10 @@ impl Session for ScriptedSession {
                 cancelled
             }
         };
+        let mut result = result;
+        if self.in_transaction {
+            result.session = SessionHealth::InTransaction;
+        }
         sink.send(RowSinkMessage::Outcome(result.clone()))
             .await
             .unwrap();
@@ -411,9 +431,10 @@ enum Scenario {
     MultiStatement,
     ConnectOnExecute,
     ExpandDisconnected,
+    Transaction,
 }
 
-const SCENARIOS: [Scenario; 7] = [
+const SCENARIOS: [Scenario; 8] = [
     Scenario::SelectRows,
     Scenario::SelectNothing,
     Scenario::Fail,
@@ -421,6 +442,7 @@ const SCENARIOS: [Scenario; 7] = [
     Scenario::MultiStatement,
     Scenario::ConnectOnExecute,
     Scenario::ExpandDisconnected,
+    Scenario::Transaction,
 ];
 
 async fn play(rig: &mut Harness, scenario: Scenario) -> Vec<String> {
@@ -470,6 +492,27 @@ async fn play(rig: &mut Harness, scenario: Scenario) -> Vec<String> {
             let mut all = shapes(&refused);
             all.push("--".to_owned());
             all.extend(shapes(&loaded));
+            all
+        }
+        Scenario::Transaction => {
+            let mut all = Vec::new();
+            for steps in [
+                &[Step::Begin, Step::Select(1), Step::Commit][..],
+                &[Step::Begin, Step::Fail],
+                &[Step::Rollback],
+                &[Step::Begin],
+            ] {
+                all.extend(shapes(&rig.run(steps).await));
+                all.push("--".to_owned());
+            }
+            // @NOTE: disconnecting rolls the last one back and says so.
+            let request = rig.request_id();
+            rig.send(Command::Disconnect {
+                request,
+                id: rig.connection,
+            })
+            .await;
+            all.extend(shapes(&rig.until_terminal(request).await));
             all
         }
     }
