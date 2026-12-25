@@ -25,7 +25,7 @@ use crate::{
     Session, TableRef, ViewRef,
 };
 
-use super::tests_session::{ScriptedSession, SessionLog};
+use super::scripted_session::{ScriptedSession, SessionLog};
 
 pub(super) const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 
