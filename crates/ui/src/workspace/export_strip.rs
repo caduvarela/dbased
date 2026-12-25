@@ -3,8 +3,7 @@
 
 use dbased_commands::RequestId;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, div,
+    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -14,7 +13,10 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::Workspace;
-use crate::state::{ExportJob, ExportPhase};
+use crate::{
+    state::{ExportJob, ExportPhase},
+    toolbar,
+};
 
 impl Workspace {
     pub(super) fn render_export_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -51,9 +53,7 @@ impl Workspace {
                 .on_click(cx.listener(move |workspace, _, _, cx| {
                     workspace.cancel_export(request, cx);
                 }));
-            div()
-                .debug_selector(|| "cancel-export".to_string())
-                .child(cancel)
+            toolbar::tagged("cancel-export", cancel)
         } else {
             let dismiss = Button::new(("dismiss-export", request.0))
                 .icon(IconName::Close)
@@ -63,9 +63,7 @@ impl Workspace {
                 .on_click(cx.listener(move |workspace, _, _, cx| {
                     workspace.dismiss_export(request, cx);
                 }));
-            div()
-                .debug_selector(|| "dismiss-export".to_string())
-                .child(dismiss)
+            toolbar::tagged("dismiss-export", dismiss)
         };
         h_flex()
             .px_3()

@@ -1,8 +1,8 @@
 use dbased_commands::{ConnectionId, ConnectionState, ExecuteTarget, TabId};
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -269,16 +269,15 @@ impl EditorPanel {
             .and_then(|tab| tab.last_run.as_ref())
             .map(|run| run.label());
         toolbar::bar(cx)
-            .child(
-                div().debug_selector(|| "run-current".to_string()).child(
-                    toolbar::icon_button("run-current", IconName::Play, ActionId::RunCurrent)
-                        .primary()
-                        .disabled(!can_run)
-                        .on_click(cx.listener(|panel, _, window, cx| {
-                            panel.act(RunCurrent.boxed_clone(), window, cx);
-                        })),
-                ),
-            )
+            .child(toolbar::tagged(
+                "run-current",
+                toolbar::icon_button("run-current", IconName::Play, ActionId::RunCurrent)
+                    .primary()
+                    .disabled(!can_run)
+                    .on_click(cx.listener(|panel, _, window, cx| {
+                        panel.act(RunCurrent.boxed_clone(), window, cx);
+                    })),
+            ))
             .child(
                 toolbar::icon_button("run-all", IconName::FastForward, ActionId::RunAll)
                     .disabled(!can_run)
@@ -376,18 +375,17 @@ impl Panel for EditorPanel {
             .map(|tab| tab.title.clone())
             .unwrap_or_else(|| "Query".to_string());
         let close = state.tab_in_transaction(self.tab).then(|| {
-            div()
-                .debug_selector(|| "close-transaction-tab".to_string())
-                .child(
-                    Button::new(("close-transaction-tab", self.tab.0))
-                        .icon(IconName::Close)
-                        .xsmall()
-                        .ghost()
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.stop_propagation();
-                            cx.emit(EditorPanelEvent::CloseRequested);
-                        })),
-                )
+            toolbar::tagged(
+                "close-transaction-tab",
+                Button::new(("close-transaction-tab", self.tab.0))
+                    .icon(IconName::Close)
+                    .xsmall()
+                    .ghost()
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(EditorPanelEvent::CloseRequested);
+                    })),
+            )
         });
         h_flex()
             .gap_1()

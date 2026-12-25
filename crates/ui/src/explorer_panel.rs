@@ -190,12 +190,8 @@ impl ExplorerPanel {
         };
         let has_table = self.selected_table(cx).is_some();
         let menu_focus = self.focus_handle.clone();
-        let overflow = Button::new("explorer-more")
-            .icon(IconName::Ellipsis)
-            .small()
-            .ghost()
-            .tooltip("More actions")
-            .dropdown_menu(move |menu, _, _| {
+        let overflow =
+            toolbar::overflow_button("explorer-more").dropdown_menu(move |menu, _, _| {
                 let menu = menu.action_context(menu_focus.clone());
                 let menu = toolbar::menu_entry(menu, ActionId::NewTab, has_connections);
                 let menu = toolbar::menu_entry(menu, ActionId::OpenTable, has_table);

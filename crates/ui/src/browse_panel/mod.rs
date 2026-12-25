@@ -8,7 +8,6 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
-    h_flex,
     input::Escape,
     menu::DropdownMenu as _,
     table::{DataTable, TableDelegate as _, TableEvent, TableState},
@@ -281,15 +280,10 @@ impl BrowsePanel {
         let offers_all_columns = model.offers_all_columns_key();
         let muted = cx.theme().muted_foreground;
         let warning = cx.theme().warning;
-        h_flex()
+        toolbar::strip(cx)
             .h(px(26.0))
             .px_3()
             .gap_3()
-            .flex_shrink_0()
-            .items_center()
-            .text_xs()
-            .border_b_1()
-            .border_color(cx.theme().border)
             .child(
                 div()
                     .debug_selector(|| "browse-status".to_string())
@@ -310,7 +304,8 @@ impl BrowsePanel {
                     .child(SharedString::from(label))
             }))
             .children(offers_all_columns.then(|| {
-                div().debug_selector(|| "browse-all-columns".to_string()).child(
+                toolbar::tagged(
+                    "browse-all-columns",
                     Button::new("browse-all-columns")
                         .label("Edit using all columns as key…")
                         .tooltip("Match rows by every column; edits that match several rows are rolled back")
@@ -369,7 +364,8 @@ impl BrowsePanel {
         let can_discard = pending > 0 && !busy;
         let has_grid = self.has_grid();
         let reload = if state.browse_connected(self.browse) {
-            div().debug_selector(|| "browse-refresh".to_string()).child(
+            toolbar::tagged(
+                "browse-refresh",
                 Button::new("browse-refresh")
                     .icon(IconName::RefreshCw)
                     .small()
@@ -379,7 +375,8 @@ impl BrowsePanel {
                     .on_click(cx.listener(|panel, _, window, cx| panel.refresh_asking(window, cx))),
             )
         } else {
-            div().debug_selector(|| "browse-connect".to_string()).child(
+            toolbar::tagged(
+                "browse-connect",
                 Button::new("browse-connect")
                     .icon(IconName::Plug)
                     .label("Connect")
@@ -393,24 +390,19 @@ impl BrowsePanel {
             Some((_, table)) => table.focus_handle(cx),
             None => self.focus_handle.clone(),
         };
-        let overflow = Button::new("browse-more")
-            .icon(IconName::Ellipsis)
-            .small()
-            .ghost()
-            .tooltip("More actions")
-            .dropdown_menu(move |menu, _, _| {
-                let menu = menu.action_context(focus.clone());
-                let menu = if editable {
-                    let menu = toolbar::menu_entry(menu, ActionId::SetCellNull, can_edit);
-                    let menu = toolbar::menu_entry(menu, ActionId::SetCellDefault, can_edit);
-                    let menu = toolbar::menu_entry(menu, ActionId::RevertRow, can_edit);
-                    let menu = toolbar::menu_entry(menu, ActionId::DiscardChanges, can_discard);
-                    menu.separator()
-                } else {
-                    menu
-                };
-                toolbar::menu_entry(menu, ActionId::AutosizeColumns, has_grid)
-            });
+        let overflow = toolbar::overflow_button("browse-more").dropdown_menu(move |menu, _, _| {
+            let menu = menu.action_context(focus.clone());
+            let menu = if editable {
+                let menu = toolbar::menu_entry(menu, ActionId::SetCellNull, can_edit);
+                let menu = toolbar::menu_entry(menu, ActionId::SetCellDefault, can_edit);
+                let menu = toolbar::menu_entry(menu, ActionId::RevertRow, can_edit);
+                let menu = toolbar::menu_entry(menu, ActionId::DiscardChanges, can_discard);
+                menu.separator()
+            } else {
+                menu
+            };
+            toolbar::menu_entry(menu, ActionId::AutosizeColumns, has_grid)
+        });
         let bar = bar.child(reload);
         if !editable {
             return bar.child(div().flex_1()).child(overflow);
@@ -435,17 +427,14 @@ impl BrowsePanel {
                         cx.listener(|panel, _, window, cx| panel.preview_changes(window, cx)),
                     ),
             )
-            .child(
-                div().debug_selector(|| "browse-apply".to_string()).child(
-                    toolbar::icon_button("browse-apply", IconName::Check, ActionId::ApplyChanges)
-                        .label("Apply")
-                        .when(can_send, |button| button.primary())
-                        .disabled(!can_send)
-                        .on_click(
-                            cx.listener(|panel, _, window, cx| panel.apply_changes(window, cx)),
-                        ),
-                ),
-            )
+            .child(toolbar::tagged(
+                "browse-apply",
+                toolbar::icon_button("browse-apply", IconName::Check, ActionId::ApplyChanges)
+                    .label("Apply")
+                    .when(can_send, |button| button.primary())
+                    .disabled(!can_send)
+                    .on_click(cx.listener(|panel, _, window, cx| panel.apply_changes(window, cx))),
+            ))
             .child(div().flex_1())
             .children(summary.map(|summary| {
                 div()

@@ -181,7 +181,8 @@ impl ResultPanel {
 impl ResultPanel {
     fn render_actions(&self, exportable: bool, cx: &mut Context<Self>) -> Div {
         let export = exportable.then(|| {
-            div().debug_selector(|| "export-csv".to_string()).child(
+            toolbar::tagged(
+                "export-csv",
                 toolbar::icon_button("export-csv", IconName::Download, ActionId::ExportCsv)
                     .xsmall()
                     .on_click(cx.listener(|panel, _, window, cx| panel.open_export(window, cx))),
@@ -276,15 +277,10 @@ impl Render for ResultPanel {
             Some(ResultStatus::Cancelled | ResultStatus::Truncated) => cx.theme().warning,
             _ => cx.theme().muted_foreground,
         };
-        let strip = h_flex()
+        let strip = toolbar::strip(cx)
             .h(px(30.0))
             .px_2()
-            .flex_shrink_0()
-            .items_center()
-            .text_xs()
             .text_color(status_color)
-            .border_b_1()
-            .border_color(cx.theme().border)
             .justify_between()
             .child(SharedString::from(model.status_line()))
             .child(self.render_actions(model.exportable_origin().is_some(), cx));

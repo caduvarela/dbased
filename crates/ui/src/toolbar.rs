@@ -1,12 +1,16 @@
 //! The pieces every toolbar is made of, so they share one height, spacing and tooltip.
 
-use gpui::{App, Div, ElementId, Styled as _, div, px};
+use gpui::{
+    App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
+    div, px,
+};
 use gpui_component::{
     ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::PopupMenu,
 };
+use gpui_kit_assets::IconName;
 
 use crate::registry::{self, ActionId};
 
@@ -35,6 +39,32 @@ pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<Icon>, action: Acti
         .small()
         .ghost()
         .tooltip(registry::tooltip(action))
+}
+
+/// The button that opens a toolbar's overflow menu.
+pub fn overflow_button(id: impl Into<ElementId>) -> Button {
+    Button::new(id)
+        .icon(IconName::Ellipsis)
+        .small()
+        .ghost()
+        .tooltip("More actions")
+}
+
+/// The line of small text that says how a panel's content stands.
+pub fn strip(cx: &App) -> Div {
+    h_flex()
+        .flex_shrink_0()
+        .items_center()
+        .text_xs()
+        .border_b_1()
+        .border_color(cx.theme().border)
+}
+
+// @NOTE: buttons take no debug selector of their own, which tests need to find them.
+pub fn tagged(selector: &'static str, child: impl IntoElement) -> Div {
+    div()
+        .debug_selector(move || selector.to_string())
+        .child(child)
 }
 
 /// The overflow menu entry of an action, with its shortcut.
