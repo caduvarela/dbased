@@ -296,6 +296,9 @@ impl BrowseModel {
             BrowseReadOnly::VirtualTable => "Read-only: this is a virtual table.",
             BrowseReadOnly::ForeignTable => "Read-only: this is a foreign table.",
             BrowseReadOnly::ReadOnlyConnection => "Read-only: the connection is read-only.",
+            BrowseReadOnly::NonTransactional => {
+                "Read-only: this table's storage engine cannot roll back a failed apply."
+            }
             BrowseReadOnly::InexactKey => {
                 "Read-only: TIMESTAMP values repeat when this server's time zone sets the clock back, so rows cannot be matched exactly."
             }

@@ -922,3 +922,38 @@ async fn a_disconnect_keeps_loaded_rows_and_fails_further_requests() {
     assert_eq!(failure_kind(&rig.more(1).await), ErrorKind::Connection);
     rig.close().await;
 }
+
+#[tokio::test]
+async fn tables_that_cannot_roll_back_are_read_only() {
+    let database = TestDatabase::create().await;
+    database
+        .setup(&[
+            "CREATE TABLE plain (id INT PRIMARY KEY, v VARCHAR(20) NOT NULL UNIQUE) ENGINE=MyISAM",
+            "INSERT INTO plain VALUES (1, 'a'), (2, 'b'), (3, 'c')",
+            "CREATE TABLE part (id INT) ENGINE=MyISAM",
+            "CREATE TABLE merged (id INT) ENGINE=MERGE UNION=(part)",
+            "CREATE TABLE split (id INT PRIMARY KEY) PARTITION BY HASH (id) PARTITIONS 2",
+        ])
+        .await;
+    let (mut rig, connection) = rig_for(&database).await;
+
+    let merged = rig.open_ok(2, connection, &database.name, "merged").await;
+    let split = rig.open_ok(3, connection, &database.name, "split").await;
+    let opened = rig.open_ok(1, connection, &database.name, "plain").await;
+    let refused = rig
+        .apply(1, identity(vec![delete(0), update(1, &[(1, "c")])]))
+        .await;
+
+    assert_eq!(
+        opened.info.read_only,
+        Some(BrowseReadOnly::NonTransactional)
+    );
+    assert_eq!(
+        merged.info.read_only,
+        Some(BrowseReadOnly::NonTransactional)
+    );
+    assert_eq!(split.info.read_only, None, "partitioned InnoDB rolls back");
+    assert_eq!(failure_kind(&refused), ErrorKind::InvalidChange);
+    assert_eq!(scalar(&database, "SELECT COUNT(*) FROM plain").await, "3");
+    rig.close().await;
+}

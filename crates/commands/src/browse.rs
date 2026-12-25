@@ -57,6 +57,8 @@ pub enum BrowseReadOnly {
     /// The server can show two different key values as the same text, so no row can be
     /// matched exactly.
     InexactKey,
+    /// The table's engine cannot roll back, so a failed apply would leave part of it written.
+    NonTransactional,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

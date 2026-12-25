@@ -4244,7 +4244,11 @@ Rules:
 - **Postgres `ctid`** orders keyless pages (13.1) but is never an identity:
   it changes on every update.
 - **Read-only browses**, whatever the identity: views (MVP), virtual and
-  foreign tables, and SQLite connections opened read-only (12.2). The
+  foreign tables, SQLite connections opened read-only (12.2), and MySQL
+  tables whose engine is not InnoDB, NDB or RocksDB (MyISAM, MERGE and the
+  like ignore `ROLLBACK`, so a stopped apply would stay half written;
+  partitioned InnoDB tables are fine). A trigger that writes into such a
+  table from an InnoDB one is not detected. The
   reason travels in the contract so the UI can say it.
 - **Tier 3, all-columns key (2.6).** Offered only when the identity is
   none and the browse is not read-only otherwise. The user turns it on per
@@ -4502,7 +4506,7 @@ pub enum RowIdentity {
     RowId,                                      // SQLite, 13.2
     None,                                       // tier 2; AllColumns may be chosen
 }
-pub enum BrowseReadOnly { View, VirtualTable, ForeignTable, ReadOnlyConnection, InexactKey }
+pub enum BrowseReadOnly { View, VirtualTable, ForeignTable, ReadOnlyConnection, InexactKey, NonTransactional }
 pub enum ColumnReadOnly { Generated, IdentityAlways, Binary, Unsupported }
 
 pub struct LoadedRows { pub count: u64, pub end: BrowseEnd }

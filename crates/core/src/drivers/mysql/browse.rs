@@ -24,8 +24,8 @@ pub(super) async fn describe_table(
     pool: &MySqlPool,
     table: &TableRef,
 ) -> Result<TableShape, CoreError> {
-    let table_type = sqlx::query_scalar::<_, String>(
-        "SELECT CAST(TABLE_TYPE AS CHAR) FROM information_schema.TABLES \
+    let found = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT CAST(TABLE_TYPE AS CHAR), CAST(ENGINE AS CHAR) FROM information_schema.TABLES \
          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
     )
     .bind(&table.schema)
@@ -33,7 +33,7 @@ pub(super) async fn describe_table(
     .fetch_optional(pool)
     .await
     .map_err(map_sqlx_error)?;
-    let Some(table_type) = table_type else {
+    let Some((table_type, engine)) = found else {
         return Err(missing_table(table));
     };
     let kind = if table_type == "BASE TABLE" {
@@ -68,6 +68,9 @@ pub(super) async fn describe_table(
         _ => ShapeIdentity::None,
     };
     let read_only = match kind {
+        TableKind::Table if !engine.as_deref().is_some_and(rolls_back) => {
+            Some(BrowseReadOnly::NonTransactional)
+        }
         // @NOTE: matching every column would compare the same ambiguous text.
         TableKind::Table if timestamps_repeat && identity == ShapeIdentity::None => {
             Some(BrowseReadOnly::InexactKey)
@@ -82,6 +85,13 @@ pub(super) async fn describe_table(
         identity,
         read_only,
     })
+}
+
+/// Only engines known to be transactional are edited: apply relies on `ROLLBACK` (13.6).
+fn rolls_back(engine: &str) -> bool {
+    ["InnoDB", "ndbcluster", "ROCKSDB"]
+        .iter()
+        .any(|known| engine.eq_ignore_ascii_case(known))
 }
 
 fn is_timestamp(column: &ShapeColumn) -> bool {
