@@ -522,3 +522,23 @@ async fn a_tab_reports_its_transaction_from_begin_to_rollback() {
     }
     service.shutdown().await;
 }
+
+#[tokio::test]
+async fn blank_lines_run_each_statement_on_its_own() {
+    let mut service = Service::start().await;
+    let tab = TabId(1);
+    service.open_tab(tab).await;
+
+    let script = "begin\n\ncreate table t (a integer)\n\n-- rows\ninsert into t\n\nvalues (1)\
+                  \n\nexplain\n\ndelete from t\n\ncommit";
+    let events = service.run(tab, script).await;
+
+    assert_completed(&events);
+    let planned = events.iter().find_map(|event| match event {
+        Event::ExecutionStarted { statements, .. } => Some(statements.len()),
+        _ => None,
+    });
+    // `explain` keeps its `delete`, which therefore never runs.
+    assert_eq!(planned, Some(5), "{events:?}");
+    service.shutdown().await;
+}

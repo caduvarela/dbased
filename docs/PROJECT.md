@@ -1810,6 +1810,36 @@ it is kept to `BEGIN`/`CASE` ... `END` nesting inside `CREATE` routine
 statements (where `END IF`, `END LOOP` and similar close their own
 constructs, not a `BEGIN`).
 
+**Blank lines separate statements** *(new 2026-12)*. As in DBeaver, `begin`,
+an empty line and a `select` are two statements for run current, run all and
+selection. A wrong split can turn a harmless statement into a destructive one
+(`explain`, blank, `delete`), so the blank line is only a candidate and
+`split_statements` cuts there when **all** of these hold:
+
+- it is whitespace at parenthesis depth 0, outside strings, quoted names,
+  comments and dollar quotes, with no compound body open and no custom
+  `DELIMITER` in force;
+- the next word, looking past comments, starts a statement in that dialect.
+  Words that can also continue one (`do`, `end`, `desc`, `lock`, `fetch`,
+  `values`, `table`, `where`, `union`, ...) never qualify;
+- the statement above is recognised and complete: its last token is not an
+  operator, a comma or a word that asks for more; `EXPLAIN`-like prefixes and
+  `WITH` lists have reached their main verb; `INSERT` has its rows and
+  `UPDATE` its `SET`; and it holds no MySQL `/*! */` comment.
+
+Comments below the blank line go with the statement below. The statement above
+has no terminator, and a cursor on the blank line still picks it. A `;` works
+as before.
+
+**Limits, on purpose.** No blank-line split after `ALTER`, `GRANT`, `REVOKE`,
+`MERGE`, `COPY`, `DECLARE`, `PREPARE`, `EXECUTE`, `DO`, `COMMENT`, `LOCK` and
+other unlisted heads; after `CREATE` of a view, routine, trigger, event, rule,
+policy or schema, or with a `DEFINER`; after MySQL `CREATE TABLE` when a query
+follows; after a statement starting with `(`; after `DESCRIBE t` or `ANALYZE t`;
+or after a statement ending in a word such as `on`. There the user adds `;`.
+The word lists are not a grammar: an unquoted alias spelled like a statement
+keyword, alone after a blank line, is read as a new statement.
+
 ---
 
 ## Part 3 — Jobs, Cancellation, Errors
