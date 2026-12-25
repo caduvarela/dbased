@@ -82,7 +82,10 @@ fn map_database_error(info: DatabaseErrorInfo, number: Option<u16>) -> CoreError
 
 #[cfg(test)]
 mod tests {
+    use dbased_commands::ErrorKind;
+
     use super::*;
+    use crate::error_info;
 
     fn info(sqlstate: &str) -> DatabaseErrorInfo {
         DatabaseErrorInfo {
@@ -136,15 +139,21 @@ mod tests {
     #[test]
     fn maps_non_database_errors_to_stable_kinds() {
         let io = sqlx::Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
-        assert_eq!(map_sqlx_error(io).kind(), "connection");
-        assert_eq!(map_sqlx_error(sqlx::Error::PoolTimedOut).kind(), "timeout");
-        let no_tls = sqlx::Error::Tls("server does not support TLS".into());
-        assert_eq!(map_sqlx_error(no_tls).kind(), "tls_unsupported");
-        let other_tls = sqlx::Error::Tls("bad certificate".into());
-        assert_eq!(map_sqlx_error(other_tls).kind(), "tls");
+        assert_eq!(error_info(&map_sqlx_error(io)).kind, ErrorKind::Connection);
         assert_eq!(
-            map_sqlx_error(sqlx::Error::Protocol("x".into())).kind(),
-            "protocol"
+            error_info(&map_sqlx_error(sqlx::Error::PoolTimedOut)).kind,
+            ErrorKind::Timeout
+        );
+        let no_tls = sqlx::Error::Tls("server does not support TLS".into());
+        assert_eq!(
+            error_info(&map_sqlx_error(no_tls)).kind,
+            ErrorKind::TlsUnsupported
+        );
+        let other_tls = sqlx::Error::Tls("bad certificate".into());
+        assert_eq!(error_info(&map_sqlx_error(other_tls)).kind, ErrorKind::Tls);
+        assert_eq!(
+            error_info(&map_sqlx_error(sqlx::Error::Protocol("x".into()))).kind,
+            ErrorKind::Protocol
         );
     }
 }

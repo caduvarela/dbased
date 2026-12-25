@@ -5,11 +5,11 @@ mod support;
 
 use std::time::Duration;
 
-use dbased_commands::{TlsMode, Value};
+use dbased_commands::{ErrorKind, TlsMode, Value};
 use dbased_core::drivers::postgres::PostgresDriver;
 use dbased_core::{
     CancelOutcome, CloseReason, CoreError, Driver, DriverFactory, Routine, RoutineKind, RowSink,
-    Session, SessionHealth, SessionLimits, StatementStatus, TableRef, UserSql,
+    Session, SessionHealth, SessionLimits, StatementStatus, TableRef, UserSql, error_info,
 };
 use secrecy::SecretString;
 use sqlx::Connection as _;
@@ -577,7 +577,11 @@ async fn wrong_password_is_an_authentication_error() {
 
     let error = PostgresDriver::connect(config).await.err().expect("fails");
 
-    assert_eq!(error.kind(), "authentication", "{error}");
+    assert_eq!(
+        error_info(&error).kind,
+        ErrorKind::Authentication,
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -588,7 +592,7 @@ async fn unreachable_host_is_a_connection_error() {
 
     let error = PostgresDriver::connect(config).await.err().expect("fails");
 
-    assert_eq!(error.kind(), "connection", "{error}");
+    assert_eq!(error_info(&error).kind, ErrorKind::Connection, "{error}");
 }
 
 #[tokio::test]
@@ -599,7 +603,11 @@ async fn require_fails_clearly_against_a_server_without_tls() {
 
     let error = PostgresDriver::connect(config).await.err().expect("fails");
 
-    assert_eq!(error.kind(), "tls_unsupported", "{error}");
+    assert_eq!(
+        error_info(&error).kind,
+        ErrorKind::TlsUnsupported,
+        "{error}"
+    );
 }
 
 #[tokio::test]

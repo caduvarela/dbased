@@ -88,33 +88,4 @@ impl CoreError {
         }
         Self::Tls(message)
     }
-
-    /// Stable machine-readable category, mirrored by the `commands` error shape (3.4).
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Connection(_) => "connection",
-            Self::Authentication(_) => "authentication",
-            Self::Tls(_) => "tls",
-            Self::TlsUnsupported => "tls_unsupported",
-            Self::Timeout(_) => "timeout",
-            Self::Configuration(_) => "configuration",
-            Self::Database(_) => "database",
-            Self::Protocol(_) => "protocol",
-            Self::SessionClosed(_) => "session_closed",
-            Self::CancelFailed(_) => "cancel_failed",
-            Self::NotImplemented(_) => "not_implemented",
-            Self::Unsupported(_) => "unsupported",
-            Self::PasswordRequired => "password_required",
-            Self::UnknownConnection => "unknown_connection",
-            Self::UnknownTab => "unknown_tab",
-            Self::TabBusy => "tab_busy",
-            Self::EmptyScript => "empty_script",
-            Self::UnknownBrowse => "unknown_browse",
-            Self::BrowseBusy => "browse_busy",
-            Self::InvalidChange(_) => "invalid_change",
-            Self::Storage(_) => "storage",
-            Self::SecretStore(_) => "secret_store",
-            Self::Internal(_) => "internal",
-        }
-    }
 }

@@ -19,8 +19,8 @@ use super::{
     ConnectionStore, Core, CoreDependencies, DriverConnector, InMemorySecretStore, SecretStore,
 };
 use crate::{
-    Column, CoreError, DatabaseErrorInfo, Driver, Routine, RoutineKind, Schema,
-    Session, TableRef, ViewRef,
+    Column, CoreError, DatabaseErrorInfo, Driver, Routine, RoutineKind, Schema, Session, TableRef,
+    ViewRef,
 };
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
