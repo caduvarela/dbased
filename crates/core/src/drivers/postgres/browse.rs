@@ -8,8 +8,8 @@ use super::dialect::DIALECT;
 use super::errors::{database_error_info, map_sqlx_error};
 use super::values::value_from_browse_text;
 use crate::browse::{
-    ApplyReport, BrowsePage, BrowseRow, EditPlan, LOCK_TIMEOUT_HINT, PageCursor, ShapeColumn,
-    TableKind, TableShape, choose_identity, finish_page, page_template,
+    ApplyReport, BrowsePage, BrowseRow, EditDialect as _, EditPlan, LOCK_TIMEOUT_HINT, PageCursor,
+    ShapeColumn, TableKind, TableShape, choose_identity, finish_page, page_template,
 };
 use crate::drivers::binding::query_builder;
 use crate::service::database_error;
@@ -72,8 +72,10 @@ pub(super) async fn describe_table(
     for record in records {
         columns.push(shape_column(pool, record).await?);
     }
+    // @NOTE: a partitioned table also has children, but its keys hold across them.
+    let rows_from_children = relkind == "r" && has_children(pool, oid).await?;
     let identity = match kind {
-        TableKind::Table => {
+        TableKind::Table if !rows_from_children => {
             let (primary, unique) = identity_candidates(pool, oid, &columns).await?;
             choose_identity(primary, unique, &columns)
         }
@@ -90,7 +92,18 @@ pub(super) async fn describe_table(
         columns,
         identity,
         read_only,
+        rows_from_children,
     })
+}
+
+async fn has_children(pool: &PgPool, oid: i64) -> Result<bool, CoreError> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM pg_inherits WHERE inhparent = ($1::int8)::oid)",
+    )
+    .bind(oid)
+    .fetch_one(pool)
+    .await
+    .map_err(map_sqlx_error)
 }
 
 fn missing_table(table: &TableRef) -> CoreError {
@@ -248,11 +261,18 @@ pub(super) async fn fetch_page(
         .fetch_all(pool)
         .await
         .map_err(map_sqlx_error)?;
+    let hidden = DIALECT.hidden_select_items(shape);
     let mut decoded = Vec::with_capacity(rows.len());
     for row in &rows {
+        let origin = if shape.rows_from_children {
+            let origin = row.try_get::<i64, _>(0).map_err(map_sqlx_error)?;
+            Some(origin)
+        } else {
+            None
+        };
         decoded.push(BrowseRow {
-            values: decode_row(shape, row)?,
-            rowid: None,
+            values: decode_row(shape, row, hidden)?,
+            rowid: origin,
         });
     }
     Ok(finish_page(shape, cursor, decoded, limit))
@@ -260,10 +280,10 @@ pub(super) async fn fetch_page(
 
 /// Every cell has the `Value` an ad-hoc `SELECT *` gives it: casts to text decode with the same
 /// text decoder, keyed by the catalog type (docs/PROJECT.md 13.1).
-fn decode_row(shape: &TableShape, row: &PgRow) -> Result<Vec<Value>, CoreError> {
+fn decode_row(shape: &TableShape, row: &PgRow, hidden: usize) -> Result<Vec<Value>, CoreError> {
     let mut values = Vec::with_capacity(shape.columns.len());
     for (index, column) in shape.columns.iter().enumerate() {
-        values.push(decode_cell(row, index, column)?);
+        values.push(decode_cell(row, hidden + index, column)?);
     }
     Ok(values)
 }

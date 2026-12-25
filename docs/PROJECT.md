@@ -4255,6 +4255,12 @@ Rules:
   an insert into a keyless table waits for the all-columns opt-in.
 - **Postgres `ctid`** orders keyless pages (13.1) but is never an identity:
   it changes on every update.
+- **A Postgres table with inheritance children has no identity:** its
+  primary key does not hold across them. Each row is loaded with its
+  `tableoid`, and an all-columns match includes it, so an edit cannot land on
+  a look-alike in another table. Keyless tables (partitioned ones too) order
+  by `tableoid, ctid`. A child attached while the browse is open is not
+  noticed. *(2026-12.)*
 - **Read-only browses**, whatever the identity: views (MVP), virtual and
   foreign tables, SQLite connections opened read-only (12.2), and MySQL
   tables whose engine is not InnoDB, NDB or RocksDB (MyISAM, MERGE and the

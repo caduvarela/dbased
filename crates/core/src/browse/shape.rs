@@ -55,6 +55,9 @@ pub struct TableShape {
     pub columns: Vec<ShapeColumn>,
     pub identity: ShapeIdentity,
     pub read_only: Option<BrowseReadOnly>,
+    /// Postgres inheritance: the rows also come from child tables, so each one is loaded with
+    /// the table it lives in and matched in that table alone.
+    pub rows_from_children: bool,
 }
 
 impl TableShape {

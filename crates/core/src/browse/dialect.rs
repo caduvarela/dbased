@@ -121,6 +121,8 @@ pub trait EditDialect: Send + Sync {
     fn insert_verb(&self) -> &'static str {
         "INSERT INTO "
     }
+    /// Restricts a match to the table a row was loaded from, for `rows_from_children`.
+    fn origin_match(&self, _out: &mut Template, _origin: i64) {}
     fn default_values_insert(&self, table_sql: &str) -> String {
         format!("INSERT INTO {table_sql} DEFAULT VALUES")
     }

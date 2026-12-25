@@ -923,3 +923,80 @@ async fn matches_ignore_a_nondeterministic_collation() {
     );
     rig.close().await;
 }
+
+#[tokio::test]
+async fn an_edit_of_an_inherited_table_never_lands_on_another_table_s_row() {
+    let database = TestDatabase::create().await;
+    exec(
+        &database,
+        &[
+            "CREATE TABLE parents (id int PRIMARY KEY, v text)",
+            "CREATE TABLE children () INHERITS (parents)",
+            "INSERT INTO parents VALUES (1, 'same')",
+            "INSERT INTO children VALUES (1, 'same'), (2, 'child')",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    let opened = rig.open_ok(1, connection, "public", "parents").await;
+    assert_eq!(opened.info.identity, RowIdentity::None);
+    let rows = rig.all_rows(opened.info.result, opened.rows).await;
+    assert_eq!(rows.len(), 3, "{rows:?}");
+
+    // The first row is the parent's own; another client deletes it.
+    exec(&database, &["DELETE FROM ONLY parents"]).await;
+    let gone = rig.apply_outcome(1, all_columns(vec![delete(0)])).await;
+    assert!(
+        matches!(
+            gone,
+            ApplyOutcome::RolledBack {
+                reason: ChangeRejection::Conflict { matched: 0 },
+                ..
+            }
+        ),
+        "{gone:?}"
+    );
+    assert_eq!(
+        scalar(&database, "SELECT count(*) FROM children").await,
+        "2"
+    );
+
+    let child = rig
+        .apply_outcome(1, all_columns(vec![update(2, &[(1, "edited")])]))
+        .await;
+    assert!(matches!(child, ApplyOutcome::Applied { .. }), "{child:?}");
+    assert_eq!(
+        scalar(&database, "SELECT v FROM children WHERE id = 2").await,
+        "edited"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn a_keyless_partitioned_table_pages_every_row_once() {
+    let database = TestDatabase::create().await;
+    exec(
+        &database,
+        &[
+            "CREATE TABLE events (n int, p int) PARTITION BY LIST (p)",
+            "CREATE TABLE events_0 PARTITION OF events FOR VALUES IN (0)",
+            "CREATE TABLE events_1 PARTITION OF events FOR VALUES IN (1)",
+            "CREATE TABLE events_2 PARTITION OF events FOR VALUES IN (2)",
+            "INSERT INTO events SELECT g, g % 3 FROM generate_series(1, 3000) g",
+            "ANALYZE events",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database).await;
+    let mut opened = rig.open_ok(1, connection, "public", "events").await;
+    while opened.rows.end == BrowseEnd::MoreAvailable {
+        opened.rows = rig.more_ok(1).await;
+    }
+
+    let rows = rig.all_rows(opened.info.result, opened.rows).await;
+
+    let distinct: std::collections::HashSet<String> =
+        rows.iter().map(|row| format!("{:?}", row[0])).collect();
+    assert_eq!((rows.len(), distinct.len()), (3000, 3000));
+    rig.close().await;
+}

@@ -61,11 +61,25 @@ impl EditDialect for PostgresDialect {
                 }
             })
             .collect();
+        if shape.rows_from_children {
+            return format!("CAST(tableoid AS bigint), {}", items.join(", "));
+        }
         items.join(", ")
     }
 
+    fn hidden_select_items(&self, shape: &TableShape) -> usize {
+        usize::from(shape.rows_from_children)
+    }
+
+    // @NOTE: `ctid` repeats between the partitions or children of a table.
     fn keyless_order(&self, shape: &TableShape) -> Option<String> {
-        (shape.kind == TableKind::Table).then(|| "ctid".to_owned())
+        (shape.kind == TableKind::Table).then(|| "tableoid, ctid".to_owned())
+    }
+
+    fn origin_match(&self, out: &mut Template, origin: i64) {
+        out.sql("tableoid = CAST(")
+            .bind(Bind::Text(origin.to_string()))
+            .sql(" AS oid)");
     }
 
     fn assigned(&self, out: &mut Template, column: &ShapeColumn, text: &str) {

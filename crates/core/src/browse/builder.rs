@@ -112,7 +112,13 @@ fn row_match(
             dialect.key_match(&mut out, &rowid_column(alias), &rowid);
             every_column(dialect, shape, &row, &mut conjunction, &mut out);
         }
-        (_, KeyMode::AllColumns) => every_column(dialect, shape, &row, &mut conjunction, &mut out),
+        (_, KeyMode::AllColumns) => {
+            if let Some(origin) = row.rowid.filter(|_| shape.rows_from_children) {
+                conjunction.next(&mut out);
+                dialect.origin_match(&mut out, origin);
+            }
+            every_column(dialect, shape, &row, &mut conjunction, &mut out);
+        }
         (_, KeyMode::Identity) => {
             for index in shape.key_columns() {
                 let Some(column) = shape.columns.get(*index as usize) else {
