@@ -1,6 +1,8 @@
 //! Interaction tests of the SQL editor's own keys (word motion and deletion, statement
 //! selection): the real keymap over the real input.
 
+use std::ops::Range;
+
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
 };
@@ -231,4 +233,98 @@ fn several_cursors_keep_the_input_behavior_until_escape(cx: &mut TestAppContext)
     press("escape", cx);
     press("up", cx);
     assert_eq!(cursor(&editor, cx), 0);
+}
+
+fn select_bytes(editor: &Entity<EditorState>, range: Range<usize>, cx: &mut VisualTestContext) {
+    editor.update(cx, |editor, cx| editor.set_selected_range(range, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn ctrl_arrows_move_the_selected_lines_and_one_undo_brings_them_back(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, "aa\nbb\ncc", cx);
+    select_bytes(&editor, 1..4, cx);
+
+    press("ctrl-down", cx);
+    assert_eq!(text(&editor, cx), "cc\naa\nbb");
+    assert_eq!(selected(&editor, cx), "a\nb");
+
+    press("ctrl-down", cx);
+    assert_eq!(text(&editor, cx), "cc\naa\nbb");
+
+    press("ctrl-up", cx);
+    assert_eq!(text(&editor, cx), "aa\nbb\ncc");
+
+    press("ctrl-z", cx);
+    assert_eq!(text(&editor, cx), "cc\naa\nbb");
+    assert_eq!(selected(&editor, cx), "a\nb");
+}
+
+#[gpui::test]
+fn shift_alt_arrows_copy_the_line_instead_of_adding_a_cursor(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, "aa\nbb", cx);
+    put_cursor(&editor, 4, cx);
+
+    press("shift-alt-down", cx);
+    assert_eq!(text(&editor, cx), "aa\nbb\nbb");
+    assert_eq!(cursor(&editor, cx), 7);
+
+    press("shift-alt-up", cx);
+    assert_eq!(text(&editor, cx), "aa\nbb\nbb\nbb");
+    assert_eq!(cursor(&editor, cx), 7);
+
+    press("ctrl-z", cx);
+    assert_eq!(text(&editor, cx), "aa\nbb\nbb");
+    assert_eq!(cursor(&editor, cx), 7);
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "aa\nbb\nbxb");
+}
+
+#[gpui::test]
+fn moving_a_crlf_line_keeps_the_line_endings(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, "aa\r\nbb\r\ncc", cx);
+    put_cursor(&editor, 1, cx);
+
+    press("ctrl-down", cx);
+
+    assert_eq!(text(&editor, cx), "bb\r\naa\r\ncc");
+    assert_eq!(cursor(&editor, cx), 5);
+}
+
+#[gpui::test]
+fn the_view_follows_the_moved_lines(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let script = (0..200)
+        .map(|line| format!("select {line};\n"))
+        .collect::<String>();
+    let editor = write(&workspace, &script, cx);
+    put_cursor(&editor, 0, cx);
+    let shows = |offset: usize, cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            editor.range_to_bounds(&(offset..offset)).is_some()
+        })
+    };
+
+    for _ in 0..100 {
+        press("ctrl-down", cx);
+    }
+    let at = cursor(&editor, cx);
+    assert!(shows(at, cx), "after moving down");
+
+    // Three selected lines, taken further in each direction.
+    select_bytes(&editor, 0..30, cx);
+    for _ in 0..100 {
+        press("ctrl-down", cx);
+    }
+    let at = cursor(&editor, cx);
+    assert!(shows(at, cx), "after moving a selection down");
+    for _ in 0..80 {
+        press("ctrl-up", cx);
+    }
+    let at = cursor(&editor, cx);
+    assert!(shows(at, cx), "after moving a selection up");
 }

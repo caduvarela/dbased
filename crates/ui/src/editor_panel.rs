@@ -25,10 +25,12 @@ use crate::{
 };
 
 mod error_underline;
+mod line_commands;
 mod line_edges;
 mod statement_selection;
 mod word_motion;
 
+pub use line_commands::LineCommand;
 pub use statement_selection::Step;
 
 /// The connection dot colour, label and engine shown by the selector.
