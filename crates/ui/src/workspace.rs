@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use dbased_commands::{BrowseId, Command, ConnectionId, Event, ResultId, TabId, TableName, UiLink};
+use dbased_commands::{
+    BrowseId, Command, ConnectionId, Event, ResultId, TabId, TableName, UiLink, Value,
+};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -296,7 +298,7 @@ impl Workspace {
         &mut self,
         result: ResultId,
         start: u64,
-        rows: Vec<Vec<dbased_commands::Value>>,
+        rows: Vec<Vec<Value>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

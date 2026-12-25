@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use dbased_commands::{DatabaseKind, TlsMode};
+use dbased_commands::{Command, DatabaseKind, TlsMode};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
@@ -234,11 +234,7 @@ impl ConnectionDialog {
         self.send(result, cx);
     }
 
-    fn send(
-        &mut self,
-        result: Result<Vec<dbased_commands::Command>, FormErrors>,
-        cx: &mut Context<Self>,
-    ) {
+    fn send(&mut self, result: Result<Vec<Command>, FormErrors>, cx: &mut Context<Self>) {
         match result {
             Ok(commands) => {
                 self.errors = None;

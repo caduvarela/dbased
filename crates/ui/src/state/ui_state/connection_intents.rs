@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use dbased_commands::{Command, ConnectionId, Endpoint, PasswordSource, PasswordUpdate, TlsMode};
+use dbased_commands::{
+    Command, ConnectionId, Endpoint, PasswordSource, PasswordUpdate, RequestId, TlsMode,
+};
 use secrecy::SecretString;
 
 use super::UiState;
@@ -204,10 +206,7 @@ impl UiState {
         self.flow.password_prompt = None;
     }
 
-    pub(super) fn connection_request_completed(
-        &mut self,
-        request: dbased_commands::RequestId,
-    ) -> Vec<Command> {
+    pub(super) fn connection_request_completed(&mut self, request: RequestId) -> Vec<Command> {
         match self.flow.completed(request) {
             Outcome::Replay(execute) => self.execute(execute.tab, execute.script, execute.target),
             Outcome::Expand(connection) => self.explorer.connected(connection, &mut self.ids),

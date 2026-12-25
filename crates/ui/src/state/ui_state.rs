@@ -1,7 +1,21 @@
+mod browse_edit_intents;
+mod browse_intents;
+mod connection_intents;
+mod export_intents;
+
+#[cfg(test)]
+mod browse_edit_tests;
+#[cfg(test)]
+mod browse_tests;
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashMap;
 
 use dbased_commands::{
-    Command, ConnectionId, Event, ExecuteTarget, RequestId, ResultId, SessionState, TabId,
+    ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
+    ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus, MetadataItem, MetadataNode,
+    RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId,
 };
 
 use super::{
@@ -42,7 +56,7 @@ pub struct UiState {
     /// The connection whose TLS failure the notice reports: the notice offers to retry it
     /// unencrypted (docs/PROJECT.md 5.3).
     pub notice_offer: Option<ConnectionId>,
-    /// False once the Core's event channel closed.
+    /// True once the Core's event channel closed.
     pub core_stopped: bool,
     ids: IdAllocator,
     first_tab_opened: bool,
@@ -314,169 +328,158 @@ impl UiState {
     /// 4.2). Also what an invalidation from the Core does.
     pub fn refresh_metadata(&mut self, connection: ConnectionId) -> Vec<Command> {
         let state = self.connections.state_of(Some(connection));
-        if state != Some(dbased_commands::ConnectionState::Connected) {
+        if state != Some(ConnectionState::Connected) {
             return Vec::new();
         }
         self.explorer.invalidate(connection, &mut self.ids)
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
+        // @NOTE: only the arms that answer with commands return early.
         match event {
-            Event::ConnectionsChanged { connections } => self.connections_changed(connections),
-            Event::ConnectionStateChanged { id, state } => {
-                self.connections.set_state(id, state);
-                if state == dbased_commands::ConnectionState::Disconnected {
-                    self.explorer.forget_connection(id);
-                }
-                Vec::new()
+            Event::ConnectionsChanged { connections } => {
+                return self.connections_changed(connections);
             }
-            Event::ConnectionSaved { request, id } => match self.flow.saved(request, id) {
-                Some(connection) => self.connect(connection),
-                None => Vec::new(),
-            },
-            Event::RequestCompleted { request } => self.connection_request_completed(request),
-            Event::RequestFailed { request, error } => {
-                self.request_failed(request, error);
-                Vec::new()
+            Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
+            Event::RequestCompleted { request } => {
+                return self.connection_request_completed(request);
             }
+            Event::ChildrenLoaded {
+                request,
+                connection,
+                node,
+                items,
+            } => return self.children_loaded(request, connection, &node, items),
+            Event::MetadataInvalidated { connection } => {
+                return self.refresh_metadata(connection);
+            }
+            Event::ConnectionStateChanged { id, state } => self.connection_state_changed(id, state),
+            Event::RequestFailed { request, error } => self.request_failed(request, error),
+            // @NOTE: a close the UI asked for was already applied when it was sent.
             Event::TabClosed { tab } => {
-                // @NOTE: a close the UI asked for was already applied when it was sent.
                 self.close_tab(tab);
-                Vec::new()
             }
-            Event::SessionStateChanged { tab, state } => {
-                if let Some(model) = self.tabs.get_mut(tab) {
-                    model.session = state;
-                }
-                Vec::new()
-            }
+            Event::SessionStateChanged { tab, state } => self.session_state_changed(tab, state),
             Event::ExecutionStarted {
                 request,
                 tab,
                 statements,
-            } => {
-                self.execution_started(request, tab, statements);
-                Vec::new()
-            }
-            Event::ResultStarted { result, columns } => {
-                self.result_started(result, columns);
-                Vec::new()
-            }
+            } => self.execution_started(request, tab, statements),
+            Event::ResultStarted { result, columns } => self.result_started(result, columns),
             Event::ResultProgress {
                 result,
                 rows_buffered,
-            } => {
-                if let Some(model) = self.results.get_mut(&result) {
-                    model.rows_buffered = rows_buffered;
-                }
-                Vec::new()
-            }
-            Event::ResultFinished { result, outcome } => {
-                if let Some(error) = &outcome.error {
-                    self.mark_error(result, error);
-                }
-                if let Some(model) = self.results.get_mut(&result) {
-                    model.outcome = Some(outcome);
-                }
-                Vec::new()
-            }
+            } => self.result_progress(result, rows_buffered),
+            Event::ResultFinished { result, outcome } => self.result_finished(result, outcome),
             Event::ExecutionFinished { request, status } => {
-                self.flow.take_execute(request);
-                self.markers.finished(request);
-                if let Some(model) = self.tabs.by_request_mut(request) {
-                    model.activity = Activity::Idle;
-                    model.last_run = Some(LastRun::from_status(&status));
-                }
-                Vec::new()
+                self.execution_finished(request, status);
             }
             Event::BrowseOpened {
                 request,
                 browse,
                 info,
                 rows,
-            } => {
-                self.browse_opened(request, browse, info, rows);
-                Vec::new()
-            }
+            } => self.browse_opened(request, browse, info, rows),
             Event::BrowseRows {
                 request,
                 browse,
                 rows,
-            } => {
-                self.browse_rows(request, browse, rows);
-                Vec::new()
-            }
+            } => self.browse_rows(request, browse, rows),
             Event::BrowseClosed { browse } => {
                 self.browses.close(browse);
-                Vec::new()
             }
             Event::ChangesPreview {
                 request,
                 browse,
                 sql,
-            } => {
-                self.changes_previewed(request, browse, sql);
-                Vec::new()
-            }
+            } => self.changes_previewed(request, browse, sql),
             Event::ChangesApplied {
                 request,
                 browse,
                 outcome,
-            } => {
-                self.changes_applied(request, browse, outcome);
-                Vec::new()
-            }
+            } => self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
-            Event::RowsWindow { .. } => Vec::new(),
-            Event::ChildrenLoaded {
-                request,
-                connection,
-                node,
-                items,
-            } => {
-                if !self
-                    .explorer
-                    .apply_children(request, connection, &node, items)
-                {
-                    return Vec::new();
-                }
-                self.explorer.open_default_schema(
-                    connection,
-                    &node,
-                    &self.connections,
-                    &mut self.ids,
-                )
-            }
+            Event::RowsWindow { .. } => {}
             Event::ExportProgress {
                 request,
                 rows_written,
                 bytes_written,
-            } => {
-                self.exports.progress(request, rows_written, bytes_written);
-                Vec::new()
-            }
+            } => self.exports.progress(request, rows_written, bytes_written),
             Event::ExportFinished {
                 request,
                 status,
                 rows_written,
                 bytes_written,
-            } => {
-                self.exports
-                    .finished(request, status, rows_written, bytes_written);
-                Vec::new()
-            }
-            Event::MetadataInvalidated { connection } => self.refresh_metadata(connection),
-            Event::Error { error } => {
-                self.show_notice(error.message);
-                Vec::new()
-            }
+            } => self
+                .exports
+                .finished(request, status, rows_written, bytes_written),
+            Event::Error { error } => self.show_notice(error.message),
+        }
+        Vec::new()
+    }
+
+    fn connection_saved(&mut self, request: RequestId, id: ConnectionId) -> Vec<Command> {
+        match self.flow.saved(request, id) {
+            Some(connection) => self.connect(connection),
+            None => Vec::new(),
         }
     }
 
-    fn connections_changed(
+    fn connection_state_changed(&mut self, id: ConnectionId, state: ConnectionState) {
+        self.connections.set_state(id, state);
+        if state == ConnectionState::Disconnected {
+            self.explorer.forget_connection(id);
+        }
+    }
+
+    fn children_loaded(
         &mut self,
-        connections: Vec<dbased_commands::ConnectionSummary>,
+        request: RequestId,
+        connection: ConnectionId,
+        node: &MetadataNode,
+        items: Vec<MetadataItem>,
     ) -> Vec<Command> {
+        if !self
+            .explorer
+            .apply_children(request, connection, node, items)
+        {
+            return Vec::new();
+        }
+        self.explorer
+            .open_default_schema(connection, node, &self.connections, &mut self.ids)
+    }
+
+    fn session_state_changed(&mut self, tab: TabId, state: SessionState) {
+        if let Some(model) = self.tabs.get_mut(tab) {
+            model.session = state;
+        }
+    }
+
+    fn result_progress(&mut self, result: ResultId, rows_buffered: u64) {
+        if let Some(model) = self.results.get_mut(&result) {
+            model.rows_buffered = rows_buffered;
+        }
+    }
+
+    fn result_finished(&mut self, result: ResultId, outcome: ResultOutcome) {
+        if let Some(error) = &outcome.error {
+            self.mark_error(result, error);
+        }
+        if let Some(model) = self.results.get_mut(&result) {
+            model.outcome = Some(outcome);
+        }
+    }
+
+    fn execution_finished(&mut self, request: RequestId, status: ExecutionStatus) {
+        self.flow.take_execute(request);
+        self.markers.finished(request);
+        if let Some(model) = self.tabs.by_request_mut(request) {
+            model.activity = Activity::Idle;
+            model.last_run = Some(LastRun::from_status(&status));
+        }
+    }
+
+    fn connections_changed(&mut self, connections: Vec<ConnectionSummary>) -> Vec<Command> {
         self.connections.replace(connections);
         self.explorer.retain_connections(&self.connections);
         if self.first_tab_opened {
@@ -491,7 +494,7 @@ impl UiState {
             .unwrap_or_default()
     }
 
-    fn request_failed(&mut self, request: RequestId, error: dbased_commands::ErrorInfo) {
+    fn request_failed(&mut self, request: RequestId, error: ErrorInfo) {
         if self.exports.failed(request, &error.message) {
             return;
         }
@@ -514,11 +517,11 @@ impl UiState {
         }
     }
 
-    fn execution_request_failed(&mut self, request: RequestId, error: dbased_commands::ErrorInfo) {
+    fn execution_request_failed(&mut self, request: RequestId, error: ErrorInfo) {
         let execute = self.flow.take_execute(request);
         self.markers.finished(request);
         if let Some(model) = self.tabs.by_request_mut(request) {
-            if error.kind == dbased_commands::ErrorKind::PasswordRequired
+            if error.kind == ErrorKind::PasswordRequired
                 && let Some(execute) = execute
             {
                 model.activity = Activity::Idle;
@@ -530,7 +533,7 @@ impl UiState {
             model.activity = Activity::Idle;
             let connection = model.connection;
             model.last_run = Some(LastRun::from_error(&error));
-            if error.kind == dbased_commands::ErrorKind::TlsUnsupported {
+            if error.kind == ErrorKind::TlsUnsupported {
                 self.offer_unencrypted(connection, error.message);
             }
             return;
@@ -548,7 +551,7 @@ impl UiState {
         &mut self,
         request: RequestId,
         tab: TabId,
-        statements: Vec<dbased_commands::StatementSpan>,
+        statements: Vec<StatementSpan>,
     ) {
         let Some(model) = self.tabs.get_mut(tab) else {
             return;
@@ -562,7 +565,7 @@ impl UiState {
         model.statements = statements;
     }
 
-    fn mark_error(&mut self, result: ResultId, error: &dbased_commands::DatabaseError) {
+    fn mark_error(&mut self, result: ResultId, error: &DatabaseError) {
         let Some(tab) = self.tabs.by_request_mut(result.request) else {
             return;
         };
@@ -575,7 +578,7 @@ impl UiState {
         }
     }
 
-    fn result_started(&mut self, result: ResultId, columns: Vec<dbased_commands::ColumnMeta>) {
+    fn result_started(&mut self, result: ResultId, columns: Vec<ColumnMeta>) {
         let Some(tab) = self.tabs.by_request_mut(result.request) else {
             return;
         };
@@ -599,15 +602,3 @@ fn result_origin(tab: &TabModel, flow: &ConnectionFlow, result: ResultId) -> Opt
         sql: sql.to_string(),
     })
 }
-
-mod browse_edit_intents;
-mod browse_intents;
-mod connection_intents;
-mod export_intents;
-
-#[cfg(test)]
-mod browse_edit_tests;
-#[cfg(test)]
-mod browse_tests;
-#[cfg(test)]
-mod tests;
