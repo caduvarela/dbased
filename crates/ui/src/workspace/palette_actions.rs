@@ -2,7 +2,7 @@
 
 use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{App, Context, Entity, InteractiveElement, Window};
-use gpui_component::{ActiveTheme as _, Theme, ThemeMode};
+use gpui_component::{ActiveTheme as _, ThemeMode};
 
 use super::Workspace;
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
     command_palette,
     registry::ActionId,
     results_panel::ResultPanel,
+    theme,
 };
 
 impl Workspace {
@@ -81,7 +82,7 @@ impl Workspace {
                     panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
                 }
             }))
-            .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| toggle_theme(window, cx)))
+            .on_action(cx.listener(|workspace, _: &ToggleTheme, _, cx| workspace.toggle_theme(cx)))
             .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
                 workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));
             }))
@@ -122,6 +123,24 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &FocusResults, window, cx| {
                 workspace.focus_results(window, cx);
             }))
+    }
+
+    fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        let next = if cx.theme().is_dark() {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        };
+        theme::show(next, cx);
+        let Some(file) = &self.theme_file else {
+            return;
+        };
+        if let Err(error) = file.save(next) {
+            self.state.update(cx, |state, cx| {
+                state.notice = Some(format!("The theme choice was not saved: {error}"));
+                cx.notify();
+            });
+        }
     }
 
     fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -253,13 +272,4 @@ impl Workspace {
             panel.update(cx, |panel, cx| panel.focus(window, cx));
         }
     }
-}
-
-fn toggle_theme(window: &mut Window, cx: &mut App) {
-    let next = if cx.theme().is_dark() {
-        ThemeMode::Light
-    } else {
-        ThemeMode::Dark
-    };
-    Theme::change(next, Some(window), cx);
 }

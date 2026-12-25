@@ -28,6 +28,7 @@ use crate::{
     password_dialog::{self, PasswordDialog},
     results_panel::{ResultPanel, ResultsPlaceholder},
     state::{ConnectionForm, UiState},
+    theme::{self, ThemeChoiceFile},
     unencrypted_alert,
 };
 
@@ -57,6 +58,7 @@ pub struct Workspace {
     password_dialog: WeakEntity<PasswordDialog>,
     command_palette: WeakEntity<CommandPalette>,
     focus_handle: FocusHandle,
+    theme_file: Option<ThemeChoiceFile>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -120,10 +122,19 @@ impl Workspace {
             password_dialog: WeakEntity::new_invalid(),
             command_palette: WeakEntity::new_invalid(),
             focus_handle,
+            theme_file: None,
             subscriptions: vec![observe_state, observe_explorer, keep_focus],
         };
         workspace.pump_events(events, window, cx);
         workspace
+    }
+
+    /// Shows the theme saved in `file` and saves later switches there.
+    pub fn remember_theme(&mut self, file: ThemeChoiceFile, cx: &mut Context<Self>) {
+        if let Some(mode) = file.load() {
+            theme::show(mode, cx);
+        }
+        self.theme_file = Some(file);
     }
 
     #[cfg(test)]

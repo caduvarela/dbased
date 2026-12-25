@@ -5,12 +5,13 @@ use std::time::Duration;
 
 use dbased_commands::{ConnectionId, TableName};
 use gpui::{Action, AsyncWindowContext, Context, Keystroke, Window};
-use gpui_component::{Theme, ThemeMode};
+use gpui_component::ThemeMode;
 
 use super::Workspace;
 use crate::{
     actions::{ApplyChanges, ExportCsv, NewConnection, OpenCommandPalette},
     editor_panel::RunMode,
+    theme,
 };
 
 const POSTGRES: ConnectionId = ConnectionId(1);
@@ -143,7 +144,7 @@ impl Workspace {
         } else {
             ThemeMode::Light
         };
-        Theme::change(mode, Some(window), cx);
+        theme::show(mode, cx);
         cx.spawn_in(window, async move |this, cx| {
             pause(cx, SETTLE_PAUSE).await;
             for step in scenario.steps() {

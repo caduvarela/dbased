@@ -14,6 +14,7 @@ mod password_dialog;
 mod registry;
 mod results_panel;
 mod state;
+mod theme;
 mod unencrypted_alert;
 mod workspace;
 
@@ -48,12 +49,22 @@ use workspace::Workspace;
 /// Registers what the UI needs at app level: components, key bindings.
 fn init(cx: &mut gpui::App) {
     gpui_component::init(cx);
+    theme::install(cx);
     actions::bind_keys(cx);
 }
 
 /// Opens the main window on `link` and runs until it closes.
 pub fn run(link: UiLink) {
-    run_with(link, |_| {}, |_, _, _| {});
+    run_with(
+        link,
+        |_| {},
+        |workspace, _, cx| {
+            let Some(file) = theme::ThemeChoiceFile::in_config_dir() else {
+                return;
+            };
+            workspace.update(cx, |workspace, cx| workspace.remember_theme(file, cx));
+        },
+    );
 }
 
 /// Runs a screenshot scenario at a fixed window size (docs: dev/README.md).
