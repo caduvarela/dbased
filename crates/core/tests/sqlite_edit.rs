@@ -422,11 +422,11 @@ async fn the_preview_is_valid_sql_with_escaped_literals() {
          DELETE FROM \"main\".\"items\" WHERE \"id\" IS 2;\n\
          \n\
          -- expects 1 row\n\
-         UPDATE \"main\".\"items\" SET \"name\" = 'uno', \"qty\" = 1.5 WHERE \"id\" IS 1 \
+         UPDATE \"main\".\"items\" SET \"name\" = 'uno', \"qty\" = '1.5' WHERE \"id\" IS 1 \
          AND \"name\" IS 'one' AND \"qty\" IS 10;\n\
          \n\
          -- expects 1 row\n\
-         INSERT INTO \"main\".\"items\" (\"id\", \"name\") VALUES (9, 'o''neil\\x\nnext');\n\
+         INSERT INTO \"main\".\"items\" (\"id\", \"name\") VALUES ('9', 'o''neil\\x\nnext');\n\
          \n\
          COMMIT;"
     );
@@ -1210,5 +1210,45 @@ async fn an_apply_that_panics_has_an_unknown_outcome() {
         "{outcome:?}"
     );
     assert_eq!(failure_kind(&retry), ErrorKind::StaleBrowse);
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn typed_numbers_reach_a_column_as_its_affinity_reads_them() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE codes (id INTEGER PRIMARY KEY, code TEXT, v VARCHAR(40), \
+             n INTEGER, r REAL, free)",
+            "INSERT INTO codes VALUES (1, 'x', 'x', 0, 0, 'x')",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "codes").await;
+
+    for typed in ["3e25", "1e16", "5e20", "3.141592653589793", "007"] {
+        rig.apply_outcome(1, identity(vec![update(0, &[(1, typed), (2, typed)])]))
+            .await;
+        let stored = scalar(&database, "SELECT code || '|' || v FROM codes").await;
+        assert_eq!(stored, format!("{typed}|{typed}"));
+    }
+    rig.apply_outcome(1, identity(vec![update(0, &[(3, "007"), (4, "1e3")])]))
+        .await;
+    assert_eq!(
+        scalar(
+            &database,
+            "SELECT typeof(n) || n || typeof(r) || r FROM codes"
+        )
+        .await,
+        "integer7real1000.0"
+    );
+    rig.apply_outcome(1, identity(vec![update(0, &[(5, "007")])]))
+        .await;
+    assert_eq!(
+        scalar(&database, "SELECT typeof(free) || free FROM codes").await,
+        "text007"
+    );
     rig.close().await;
 }

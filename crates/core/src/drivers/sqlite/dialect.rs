@@ -27,6 +27,20 @@ fn bind_of(value: &Value) -> Bind {
     }
 }
 
+/// Whether a column has no type affinity, so what is bound is stored as it is: no declared
+/// type, `BLOB`, or `ANY` (which a `STRICT` table keeps untouched).
+// @NOTE: the order of SQLite's own rules: `INT`, then the text names, then `BLOB`.
+fn has_no_affinity(declared_type: &str) -> bool {
+    let declared = declared_type.to_ascii_uppercase();
+    if declared.is_empty() || declared == "ANY" {
+        return true;
+    }
+    let converts_first = ["INT", "CHAR", "CLOB", "TEXT"]
+        .iter()
+        .any(|name| declared.contains(name));
+    !converts_first && declared.contains("BLOB")
+}
+
 /// The text a person typed, as the storage class an SQL literal of the same spelling would
 /// have. Only the canonical spelling of a number counts, so `007` and `1e3` stay text and an
 /// untouched cell keeps its value.
@@ -68,8 +82,14 @@ impl EditDialect for SqliteDialect {
         usize::from(matches!(shape.identity, ShapeIdentity::RowId { .. }))
     }
 
-    fn assigned(&self, out: &mut Template, _column: &ShapeColumn, text: &str) {
-        out.bind(typed_bind(text));
+    // @NOTE: a column with an affinity converts text itself, exactly as it would a literal;
+    // guessing for it would respell numbers typed into text.
+    fn assigned(&self, out: &mut Template, column: &ShapeColumn, text: &str) {
+        if has_no_affinity(&column.declared_type) {
+            out.bind(typed_bind(text));
+        } else {
+            out.bind(Bind::Text(text.to_owned()));
+        }
     }
 
     fn key_operand(&self, out: &mut Template, _column: &ShapeColumn, value: &Value) {

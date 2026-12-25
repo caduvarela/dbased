@@ -4298,7 +4298,7 @@ never parses dates, numbers or JSON.
 
 | | Postgres | MySQL | SQLite |
 |---|---|---|---|
-| assigned value (`SET`, `VALUES`) | text, `CAST($n AS t)` | text, no cast: the column's own assignment conversion applies | typed text that is a canonical integer or real binds as `INTEGER` / `REAL`, anything else as `TEXT`; column affinity then applies as for a literal |
+| assigned value (`SET`, `VALUES`) | text, `CAST($n AS t)` | text, no cast: the column's own assignment conversion applies | text, so the column's affinity converts it; a column without affinity gets `INTEGER` / `REAL` for a canonical number and `TEXT` otherwise |
 | key match | `k = CAST($n AS t)` | `k = CAST(? AS ct)`; binary keys bind bytes | `k IS ?` with the loaded storage class |
 | value match (13.5) | `CAST(c AS text) IS NOT DISTINCT FROM CAST(CAST($n AS t) AS text)` | `CAST(c AS CHAR) COLLATE utf8mb4_0900_bin <=> CAST(CAST(? AS ct) AS CHAR)`; binary columns `c <=> ?` with bytes | `c IS ?` with the loaded storage class |
 
@@ -4327,21 +4327,23 @@ never parses dates, numbers or JSON.
   `DECIMAL(20,0)`, since `CAST(? AS UNSIGNED)` saturates a bound string above
   2^63 - 1 in a prepared statement; `TINYINT(1)` decodes as boolean like the
   result set names it; `STRICT_ALL_TABLES` makes an out-of-range value fail
-  (`1264`) instead of clipping. SQLite: typed text binds as `INTEGER` or
-  `REAL` only in its canonical spelling (the text Rust prints for that
-  number: `7`, `1.5`, never `007`, `1e3` or `-0`), so a cell edited to its
-  own text keeps its value; a `STRICT` table coerces by its column type;
-  an `ANY` column that holds the text `'7'` becomes the integer `7` when
-  its cell is set to `7`, a known limit of binding text without the
-  column's stored class.
+  (`1264`) instead of clipping. SQLite: typed text binds as `TEXT` wherever the column has an affinity
+(`TEXT`, `INTEGER`, `REAL`, `NUMERIC`), which then converts it as it would a
+literal; guessing the class in DBased stored `3e25` typed into a text column
+as `3.0e+25`. Only a column without affinity (no declared type, `BLOB`,
+`ANY`) takes `INTEGER` or `REAL`, and only for the canonical spelling of that
+number (`7`, `1.5`, never `007`, `1e3` or `-0`), so a cell edited to its own
+text keeps its value; a column that holds the text `'7'` becomes the integer
+`7` when its cell is set to `7`, a known limit of binding without the cell's
+stored class. *(Revised 2026-12.)*
 
 **Why.** The text the server renders is the text it parses back, so typing
 over it is lossless without DBased knowing every type, and errors come from
 the server with its own message. Serves Simplicity and No Magic.
 
-**Trade-off.** No date pickers or typed widgets in the MVP. The SQLite
-numeric rule means the text `007` stays text but `7` becomes an integer, as
-an SQL literal would. A text-rendering comparison cannot use an index; it
+**Trade-off.** No date pickers or typed widgets in the MVP. In a SQLite
+column without affinity the text `007` stays text but `7` becomes an
+integer, as an SQL literal would. A text-rendering comparison cannot use an index; it
 only ever runs next to an indexed key match, or on keyless tables, which
 are small by assumption (2.4).
 
