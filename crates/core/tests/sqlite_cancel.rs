@@ -2,7 +2,7 @@
 
 //! Cancellation and result caps of the SQLite driver (docs/PROJECT.md 12.4, 12.13).
 
-mod sqlite_support;
+mod support;
 
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use dbased_core::{
     CancelOutcome, CloseReason, CoreError, DriverFactory, RowSink, RowSinkMessage, Session,
     SessionHealth, SessionLimits, StatementStatus, UserSql,
 };
-use sqlite_support::{Database, Run, count, run, run_with, succeed};
+use support::sqlite::{Database, Run, count, run, run_with, succeed};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;

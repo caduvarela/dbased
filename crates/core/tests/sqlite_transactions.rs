@@ -2,7 +2,7 @@
 
 //! Transaction state and implicit rollback of the SQLite driver (docs/PROJECT.md 12.5, 12.13).
 
-mod sqlite_support;
+mod support;
 
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use dbased_core::drivers::sqlite::SqliteDriver;
 use dbased_core::{
     DriverFactory, RowSink, Session, SessionHealth, SessionLimits, StatementStatus, UserSql,
 };
-use sqlite_support::{Database, Run, count, run, run_with, succeed};
+use support::sqlite::{Database, Run, count, run, run_with, succeed};
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 

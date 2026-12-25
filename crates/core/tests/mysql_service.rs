@@ -5,48 +5,16 @@
 
 mod support;
 
-use std::sync::Arc;
-use std::time::Duration;
-
 use dbased_commands::{
     Command, ConnectionSettings, CsvOptions, Endpoint, Event, ExecuteTarget, ExecutionStatus,
     ExportStatus, MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, RequestId,
-    ResultId, ServerEndpoint, ServerKind, TabId, TlsMode, UiLink, Value, bridge,
+    ResultId, ServerEndpoint, ServerKind, TabId, TlsMode, Value,
 };
-use dbased_core::{ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore};
 use secrecy::SecretString;
 use support::mysql::{PASSWORD, TestDatabase};
+use support::rig::Rig;
 
 const TAB: TabId = TabId(1);
-
-async fn next_event(link: &UiLink) -> Event {
-    tokio::time::timeout(Duration::from_secs(60), link.events.recv())
-        .await
-        .expect("an event arrives in time")
-        .expect("the event channel is open")
-}
-
-/// Sends a command and returns the events up to the terminal one of `request`.
-async fn request(link: &UiLink, command: Command, request: u64) -> Vec<Event> {
-    link.commands.send(command).await.unwrap();
-    let mut seen = Vec::new();
-    loop {
-        let event = next_event(link).await;
-        let done = match &event {
-            Event::ConnectionSaved { request: found, .. }
-            | Event::RequestCompleted { request: found }
-            | Event::RequestFailed { request: found, .. }
-            | Event::ChildrenLoaded { request: found, .. }
-            | Event::ExecutionFinished { request: found, .. }
-            | Event::ExportFinished { request: found, .. } => found.0 == request,
-            _ => false,
-        };
-        seen.push(event);
-        if done {
-            return seen;
-        }
-    }
-}
 
 #[tokio::test]
 async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
@@ -56,13 +24,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
         .setup(&["CREATE PROCEDURE list_numbers() SELECT n FROM nums ORDER BY n"])
         .await;
     let directory = tempfile::tempdir().unwrap();
-    let (link, core_link) = bridge(256, 1024);
-    let core = Core::new(CoreDependencies {
-        connection_store: ConnectionStore::new(directory.path().join("config.toml")),
-        secret_store: Arc::new(InMemorySecretStore::default()),
-        connector: Arc::new(DefaultConnector),
-    });
-    let core = tokio::spawn(core.run(core_link));
+    let rig = Rig::start().await;
     let settings = ConnectionSettings {
         name: "mysql".into(),
         endpoint: Endpoint::Server(ServerEndpoint {
@@ -75,31 +37,31 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
         }),
     };
 
-    let saved = request(
-        &link,
-        Command::SaveConnection {
-            request: RequestId(1),
-            id: None,
-            settings,
-            password: PasswordUpdate::Keep,
-        },
-        1,
-    )
-    .await;
+    let saved = rig
+        .request(
+            Command::SaveConnection {
+                request: RequestId(1),
+                id: None,
+                settings,
+                password: PasswordUpdate::Keep,
+            },
+            RequestId(1),
+        )
+        .await;
     let Some(Event::ConnectionSaved { id, .. }) = saved.last() else {
         panic!("the connection was not saved: {saved:?}");
     };
     let connection = *id;
-    let connected = request(
-        &link,
-        Command::Connect {
-            request: RequestId(2),
-            id: connection,
-            password: PasswordSource::Typed(SecretString::from(PASSWORD)),
-        },
-        2,
-    )
-    .await;
+    let connected = rig
+        .request(
+            Command::Connect {
+                request: RequestId(2),
+                id: connection,
+                password: PasswordSource::Typed(SecretString::from(PASSWORD)),
+            },
+            RequestId(2),
+        )
+        .await;
     assert_eq!(
         connected.last(),
         Some(&Event::RequestCompleted {
@@ -107,18 +69,18 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
         })
     );
 
-    let tables = request(
-        &link,
-        Command::LoadChildren {
-            request: RequestId(3),
-            connection,
-            node: MetadataNode::Schema {
-                schema: database.name.clone(),
+    let tables = rig
+        .request(
+            Command::LoadChildren {
+                request: RequestId(3),
+                connection,
+                node: MetadataNode::Schema {
+                    schema: database.name.clone(),
+                },
             },
-        },
-        3,
-    )
-    .await;
+            RequestId(3),
+        )
+        .await;
     let Some(Event::ChildrenLoaded { items, .. }) = tables.last() else {
         panic!("expected the tables: {tables:?}");
     };
@@ -128,24 +90,22 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
             .any(|item| item.kind == MetadataItemKind::Table && item.name == "nums")
     );
 
-    link.commands
-        .send(Command::OpenTab {
-            tab: TAB,
-            connection,
-        })
-        .await
-        .unwrap();
-    let executed = request(
-        &link,
-        Command::Execute {
-            request: RequestId(4),
-            tab: TAB,
-            script: "SELECT n FROM nums ORDER BY n; SELECT 'second'".into(),
-            target: ExecuteTarget::All,
-        },
-        4,
-    )
+    rig.send(Command::OpenTab {
+        tab: TAB,
+        connection,
+    })
     .await;
+    let executed = rig
+        .request(
+            Command::Execute {
+                request: RequestId(4),
+                tab: TAB,
+                script: "SELECT n FROM nums ORDER BY n; SELECT 'second'".into(),
+                target: ExecuteTarget::All,
+            },
+            RequestId(4),
+        )
+        .await;
     assert_eq!(
         executed.last(),
         Some(&Event::ExecutionFinished {
@@ -157,16 +117,14 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
         request: RequestId(4),
         statement: 1,
     };
-    link.commands
-        .send(Command::FetchRows {
-            result,
-            start: 0,
-            count: 10,
-        })
-        .await
-        .unwrap();
+    rig.send(Command::FetchRows {
+        result,
+        start: 0,
+        count: 10,
+    })
+    .await;
     assert_eq!(
-        next_event(&link).await,
+        rig.next_event().await,
         Event::RowsWindow {
             result,
             start: 0,
@@ -175,18 +133,18 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
     );
 
     let path = directory.path().join("nums.csv");
-    let exported = request(
-        &link,
-        Command::ExportCsv {
-            request: RequestId(5),
-            connection,
-            sql: "SELECT n FROM nums ORDER BY n".into(),
-            path: path.clone(),
-            options: CsvOptions::default(),
-        },
-        5,
-    )
-    .await;
+    let exported = rig
+        .request(
+            Command::ExportCsv {
+                request: RequestId(5),
+                connection,
+                sql: "SELECT n FROM nums ORDER BY n".into(),
+                path: path.clone(),
+                options: CsvOptions::default(),
+            },
+            RequestId(5),
+        )
+        .await;
     assert!(matches!(
         exported.last(),
         Some(Event::ExportFinished {
@@ -199,18 +157,18 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
 
     // A procedure that returns rows answers with more than one result.
     let path = directory.path().join("procedure.csv");
-    let exported = request(
-        &link,
-        Command::ExportCsv {
-            request: RequestId(7),
-            connection,
-            sql: "CALL list_numbers()".into(),
-            path: path.clone(),
-            options: CsvOptions::default(),
-        },
-        7,
-    )
-    .await;
+    let exported = rig
+        .request(
+            Command::ExportCsv {
+                request: RequestId(7),
+                connection,
+                sql: "CALL list_numbers()".into(),
+                path: path.clone(),
+                options: CsvOptions::default(),
+            },
+            RequestId(7),
+        )
+        .await;
     assert!(
         matches!(
             exported.last(),
@@ -224,17 +182,17 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
     );
     assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 101);
 
-    let called = request(
-        &link,
-        Command::Execute {
-            request: RequestId(8),
-            tab: TAB,
-            script: "CALL list_numbers()".into(),
-            target: ExecuteTarget::All,
-        },
-        8,
-    )
-    .await;
+    let called = rig
+        .request(
+            Command::Execute {
+                request: RequestId(8),
+                tab: TAB,
+                script: "CALL list_numbers()".into(),
+                target: ExecuteTarget::All,
+            },
+            RequestId(8),
+        )
+        .await;
     assert!(
         !called
             .iter()
@@ -249,15 +207,15 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
         })
     );
 
-    let disconnected = request(
-        &link,
-        Command::Disconnect {
-            request: RequestId(6),
-            id: connection,
-        },
-        6,
-    )
-    .await;
+    let disconnected = rig
+        .request(
+            Command::Disconnect {
+                request: RequestId(6),
+                id: connection,
+            },
+            RequestId(6),
+        )
+        .await;
     assert_eq!(
         disconnected.last(),
         Some(&Event::RequestCompleted {
@@ -265,9 +223,5 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
         })
     );
 
-    drop(link.commands);
-    tokio::time::timeout(Duration::from_secs(30), core)
-        .await
-        .expect("the core stops")
-        .unwrap();
+    rig.close().await;
 }

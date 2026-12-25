@@ -3,7 +3,10 @@
 // @NOTE: each test binary uses a different part of this shared module.
 #![allow(dead_code)]
 
+pub mod browse;
 pub mod mysql;
+pub mod rig;
+pub mod sqlite;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;

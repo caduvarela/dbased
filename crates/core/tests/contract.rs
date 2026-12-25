@@ -4,43 +4,35 @@
 //! (docs/PROJECT.md 11.4, 11.5 step 5, 12.12). The real Core runs with a scripted driver and
 //! with SQLite here and, under the `integration` feature, with Postgres.
 
-#[cfg(feature = "integration")]
 mod support;
 
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::Duration;
 
-use async_channel::{Receiver, Sender};
 use async_trait::async_trait;
 use dbased_commands::fake::FakeCore;
-use dbased_commands::fake::contract::{
-    check_execution_order, check_one_terminal, collect_until_terminal, event_shape,
-};
+use dbased_commands::fake::contract::{check_execution_order, check_one_terminal, event_shape};
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionSettings, Endpoint, Event, ExecuteTarget,
     FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint,
     ServerKind, TabId, TlsMode, Value, bridge,
 };
 use dbased_core::{
-    CancelHandle, Canceller, Column, ConnectionStore, Core, CoreDependencies, CoreError,
-    DatabaseErrorInfo, Driver, DriverConnector, InMemorySecretStore, PageRequest, Routine, RowSink,
-    RowSinkMessage, Schema, Session, SessionHealth, SessionId, StatementOutcome, StatementStatus,
-    TableRef, UserSql, ViewRef,
+    CancelHandle, Canceller, Column, CoreError, DatabaseErrorInfo, Driver, DriverConnector,
+    PageRequest, Routine, RowSink, RowSinkMessage, Schema, Session, SessionHealth, SessionId,
+    StatementOutcome, StatementStatus, TableRef, UserSql, ViewRef,
 };
 use secrecy::SecretString;
-use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-#[cfg(feature = "integration")]
 use support::PASSWORD;
-#[cfg(not(feature = "integration"))]
-const PASSWORD: &str = "secret";
+use support::rig::Rig;
 
 const TAB: TabId = TabId(1);
 /// The FakeCore connections a real Core is compared with.
 const FAKE_SERVER: ConnectionId = ConnectionId(1);
 const FAKE_SQLITE: ConnectionId = ConnectionId(3);
-const EVENT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// One statement of a scenario; each backend renders it in its own dialect.
 #[derive(Clone, Copy)]
@@ -240,29 +232,37 @@ impl Session for ScriptedSession {
     async fn close(self: Box<Self>) {}
 }
 
-// -- the rig: one Core behind a bridge, whichever kind it is --
+// -- the harness: one Core behind a bridge, whichever kind it is --
 
-struct Rig {
+struct Harness {
+    rig: Rig,
     flavor: Flavor,
-    commands: Sender<Command>,
-    events: Receiver<Event>,
     connection: ConnectionId,
-    next_request: u64,
     /// Whether `ResultStarted` of the cancelled statement arrived before the cancel was sent.
     started_before_cancel: bool,
-    task: JoinHandle<()>,
-    _directory: Option<tempfile::TempDir>,
 }
 
-impl Rig {
+impl Deref for Harness {
+    type Target = Rig;
+
+    fn deref(&self) -> &Rig {
+        &self.rig
+    }
+}
+
+impl DerefMut for Harness {
+    fn deref_mut(&mut self) -> &mut Rig {
+        &mut self.rig
+    }
+}
+
+impl Harness {
     async fn fake(connection: ConnectionId) -> Self {
         let (ui, link) = bridge(256, 1024);
         let task = tokio::spawn(FakeCore::new().serve(link));
-        let mut rig = Self::assemble(Flavor::Fake, ui, task, None);
+        let rig = Rig::from_parts(ui, task, None);
         rig.expect_connections_changed().await;
-        rig.connection = connection;
-        rig.open_tab().await;
-        rig
+        Self::assemble(Flavor::Fake, rig, connection).await
     }
 
     async fn real(
@@ -270,37 +270,15 @@ impl Rig {
         connector: Arc<dyn DriverConnector>,
         settings: ConnectionSettings,
     ) -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let (ui, link) = bridge(256, 1024);
-        let core = Core::new(CoreDependencies {
-            connection_store: ConnectionStore::new(directory.path().join("config.toml")),
-            secret_store: Arc::new(InMemorySecretStore::default()),
-            connector,
-        });
-        let task = tokio::spawn(core.run(link));
-        let mut rig = Self::assemble(flavor, ui, task, Some(directory));
-        rig.expect_connections_changed().await;
-        let request = rig.request_id();
+        let mut rig = Rig::start_with(connector).await;
         // @NOTE: saved so that running connects on its own (11.2); a file has no password.
         let password = if settings.needs_password() {
             PasswordUpdate::Save(SecretString::from(PASSWORD))
         } else {
             PasswordUpdate::Keep
         };
-        rig.send(Command::SaveConnection {
-            request,
-            id: None,
-            settings,
-            password,
-        })
-        .await;
-        let saved = rig.until_terminal(request).await;
-        let Some(Event::ConnectionSaved { id, .. }) = saved.last() else {
-            panic!("the connection was not saved: {saved:?}");
-        };
-        rig.connection = *id;
-        rig.open_tab().await;
-        rig
+        let connection = rig.save(settings, password).await;
+        Self::assemble(flavor, rig, connection).await
     }
 
     async fn scripted() -> Self {
@@ -334,52 +312,15 @@ impl Rig {
         .await
     }
 
-    fn assemble(
-        flavor: Flavor,
-        ui: dbased_commands::UiLink,
-        task: JoinHandle<()>,
-        directory: Option<tempfile::TempDir>,
-    ) -> Self {
-        Self {
+    async fn assemble(flavor: Flavor, rig: Rig, connection: ConnectionId) -> Self {
+        let harness = Self {
+            rig,
             flavor,
-            commands: ui.commands,
-            events: ui.events,
-            connection: ConnectionId(0),
-            next_request: 100,
+            connection,
             started_before_cancel: false,
-            task,
-            _directory: directory,
-        }
-    }
-
-    fn request_id(&mut self) -> RequestId {
-        self.next_request += 1;
-        RequestId(self.next_request)
-    }
-
-    async fn send(&self, command: Command) {
-        self.commands.send(command).await.unwrap();
-    }
-
-    async fn next_event(&self) -> Event {
-        tokio::time::timeout(EVENT_TIMEOUT, self.events.recv())
-            .await
-            .expect("an event arrives in time")
-            .expect("the event channel is open")
-    }
-
-    async fn expect_connections_changed(&self) {
-        let first = self.next_event().await;
-        assert!(
-            matches!(first, Event::ConnectionsChanged { .. }),
-            "{first:?}"
-        );
-    }
-
-    async fn until_terminal(&self, request: RequestId) -> Vec<Event> {
-        tokio::time::timeout(EVENT_TIMEOUT, collect_until_terminal(&self.events, request))
-            .await
-            .expect("the terminal event arrives in time")
+        };
+        harness.open_tab().await;
+        harness
     }
 
     async fn load_schemas(&self, request: RequestId) -> Vec<Event> {
@@ -435,7 +376,7 @@ impl Rig {
         }
         // @NOTE: the real session needs a moment to be running before a cancel can reach it.
         tokio::time::sleep(Duration::from_millis(300)).await;
-        while let Ok(event) = self.events.try_recv() {
+        while let Ok(event) = self.link.events.try_recv() {
             seen.push(event);
         }
         self.started_before_cancel = seen
@@ -449,9 +390,7 @@ impl Rig {
     }
 
     async fn shutdown(self) {
-        drop(self.commands);
-        let finished = tokio::time::timeout(Duration::from_secs(20), self.task).await;
-        assert!(finished.is_ok(), "the Core stops once the channel closes");
+        self.rig.close().await;
     }
 }
 
@@ -494,7 +433,7 @@ const SCENARIOS: [Scenario; 7] = [
     Scenario::ExpandDisconnected,
 ];
 
-async fn play(rig: &mut Rig, scenario: Scenario) -> Vec<String> {
+async fn play(rig: &mut Harness, scenario: Scenario) -> Vec<String> {
     match scenario {
         Scenario::SelectRows => shapes(&rig.run(&[Step::Select(3)]).await),
         Scenario::SelectNothing => shapes(&rig.run(&[Step::Select(0)]).await),
@@ -546,7 +485,7 @@ async fn play(rig: &mut Rig, scenario: Scenario) -> Vec<String> {
     }
 }
 
-async fn fetch_window(rig: &mut Rig) -> (u64, usize) {
+async fn fetch_window(rig: &mut Harness) -> (u64, usize) {
     let events = rig.run(&[Step::Select(5)]).await;
     let result = events
         .iter()
@@ -578,7 +517,7 @@ fn tolerate(flavor: Flavor, shapes: Vec<String>) -> Vec<String> {
     }
 }
 
-async fn compare(real_flavor: Flavor, mut real: Rig, mut fake: Rig) {
+async fn compare(real_flavor: Flavor, mut real: Harness, mut fake: Harness) {
     let mut failures = Vec::new();
     for scenario in SCENARIOS {
         let fake_shapes = play(&mut fake, scenario).await;
@@ -614,8 +553,8 @@ async fn compare(real_flavor: Flavor, mut real: Rig, mut fake: Rig) {
 
 #[tokio::test]
 async fn the_scripted_core_matches_the_fake() {
-    let fake = Rig::fake(FAKE_SERVER).await;
-    compare(Flavor::Scripted, Rig::scripted().await, fake).await;
+    let fake = Harness::fake(FAKE_SERVER).await;
+    compare(Flavor::Scripted, Harness::scripted().await, fake).await;
 }
 
 #[tokio::test]
@@ -624,8 +563,8 @@ async fn the_sqlite_core_matches_the_fake() {
     // @NOTE: an empty file is an empty database, and the Core never creates one on connect.
     let path = directory.path().join("contract.db");
     std::fs::File::create(&path).unwrap();
-    let real = Rig::sqlite(path).await;
-    compare(Flavor::Sqlite, real, Rig::fake(FAKE_SQLITE).await).await;
+    let real = Harness::sqlite(path).await;
+    compare(Flavor::Sqlite, real, Harness::fake(FAKE_SQLITE).await).await;
 }
 
 #[cfg(feature = "integration")]
@@ -643,13 +582,13 @@ async fn the_postgres_core_matches_the_fake() {
             tls: TlsMode::Disable,
         }),
     };
-    let real = Rig::real(
+    let real = Harness::real(
         Flavor::Postgres,
         Arc::new(dbased_core::DefaultConnector),
         settings,
     )
     .await;
-    compare(Flavor::Postgres, real, Rig::fake(FAKE_SERVER).await).await;
+    compare(Flavor::Postgres, real, Harness::fake(FAKE_SERVER).await).await;
 }
 
 // -- browse and edit: the fake's tables against the same tables in a real server --
@@ -678,7 +617,7 @@ mod browse {
         "CREATE VIEW active_users AS SELECT id, email FROM users WHERE id <= 100",
     ];
 
-    async fn ask(rig: &mut Rig, build: impl FnOnce(RequestId) -> Command) -> Vec<String> {
+    async fn ask(rig: &mut Harness, build: impl FnOnce(RequestId) -> Command) -> Vec<String> {
         let request = rig.request_id();
         rig.send(build(request)).await;
         let events = rig.until_terminal(request).await;
@@ -686,7 +625,7 @@ mod browse {
         shapes(&events)
     }
 
-    async fn open(rig: &mut Rig, schema: &str, name: &str) -> Vec<String> {
+    async fn open(rig: &mut Harness, schema: &str, name: &str) -> Vec<String> {
         let connection = rig.connection;
         let table = TableName {
             schema: schema.into(),
@@ -701,7 +640,7 @@ mod browse {
         .await
     }
 
-    async fn more(rig: &mut Rig) -> Vec<String> {
+    async fn more(rig: &mut Harness) -> Vec<String> {
         ask(rig, |request| Command::BrowseMore {
             request,
             browse: BROWSE,
@@ -709,7 +648,7 @@ mod browse {
         .await
     }
 
-    async fn apply(rig: &mut Rig, changes: ChangeSet) -> Vec<String> {
+    async fn apply(rig: &mut Harness, changes: ChangeSet) -> Vec<String> {
         ask(rig, |request| Command::ApplyChanges {
             request,
             browse: BROWSE,
@@ -718,7 +657,7 @@ mod browse {
         .await
     }
 
-    async fn preview(rig: &mut Rig, changes: ChangeSet) -> Vec<String> {
+    async fn preview(rig: &mut Harness, changes: ChangeSet) -> Vec<String> {
         ask(rig, |request| Command::PreviewChanges {
             request,
             browse: BROWSE,
@@ -745,7 +684,7 @@ mod browse {
         RowChange::Update { row, cells }
     }
 
-    async fn play_browse(rig: &mut Rig) -> Vec<(&'static str, Vec<String>)> {
+    async fn play_browse(rig: &mut Harness) -> Vec<(&'static str, Vec<String>)> {
         let mut log = Vec::new();
         let request = rig.request_id();
         let connection = rig.connection;
@@ -820,13 +759,13 @@ mod browse {
                 tls: TlsMode::Disable,
             }),
         };
-        let mut real = Rig::real(
+        let mut real = Harness::real(
             Flavor::Postgres,
             Arc::new(dbased_core::DefaultConnector),
             settings,
         )
         .await;
-        let mut fake = Rig::fake(FAKE_SERVER).await;
+        let mut fake = Harness::fake(FAKE_SERVER).await;
 
         let fake_log = play_browse(&mut fake).await;
         let real_log = play_browse(&mut real).await;

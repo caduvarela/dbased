@@ -4,15 +4,15 @@
 //! Table browse and row editing on Postgres through the Core service (docs/PROJECT.md 13.11
 //! steps 2 to 4).
 
-mod browse_support;
 mod support;
 
-use browse_support::{Rig, all_columns, delete, failure_kind, identity, insert, text, update};
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseReadOnly, CellEdit, ChangeCounts, ChangeRejection,
     Command, ConnectionId, ErrorKind, Event, RowChange, RowIdentity, ServerKind, TlsMode, Value,
 };
 use sqlx::Connection as _;
+use support::browse::{all_columns, delete, failure_kind, identity, insert, text, update};
+use support::rig::Rig;
 use support::{PASSWORD, TestDatabase};
 
 async fn rig_for(database: &TestDatabase) -> (Rig, ConnectionId) {

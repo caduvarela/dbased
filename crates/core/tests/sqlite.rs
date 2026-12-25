@@ -3,14 +3,14 @@
 //! SQLite driver acceptance tests (docs/PROJECT.md 12.13). No container is needed: every test
 //! works on its own file in a temporary directory.
 
-mod sqlite_support;
+mod support;
 
 use std::path::Path;
 
 use dbased_commands::Value;
 use dbased_core::drivers::sqlite::{SqliteConfig, SqliteDriver};
 use dbased_core::{CoreError, DriverFactory, SessionHealth, StatementStatus, TableRef};
-use sqlite_support::{Database, count, run, succeed};
+use support::sqlite::{Database, count, run, succeed};
 
 async fn connect_error(path: &Path) -> CoreError {
     match SqliteDriver::connect(SqliteConfig::new(path)).await {

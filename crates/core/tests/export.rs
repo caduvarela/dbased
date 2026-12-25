@@ -5,24 +5,20 @@
 
 mod support;
 
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, CsvOptions, Endpoint, ErrorKind, Event,
     ExportStatus, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TlsMode,
-    UiLink, bridge,
 };
 use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver, TlsMode as PostgresTls};
-use dbased_core::{
-    ConnectionStore, Core, CoreDependencies, CoreError, Driver, DriverConnector, DriverFactory,
-    InMemorySecretStore, SessionLimits,
-};
+use dbased_core::{CoreError, Driver, DriverConnector, DriverFactory, SessionLimits};
 use secrecy::SecretString;
+use support::rig::Rig;
 use support::{PASSWORD, TestDatabase};
-use tokio::task::JoinHandle;
 
 const ROW_COUNT: u64 = 200_000;
 
@@ -62,35 +58,28 @@ impl DriverConnector for CappedConnector {
 }
 
 struct Service {
-    link: UiLink,
-    core: JoinHandle<()>,
+    rig: Rig,
     connection: ConnectionId,
-    next_request: u64,
     directory: tempfile::TempDir,
-    _config: tempfile::TempDir,
+}
+
+impl Deref for Service {
+    type Target = Rig;
+
+    fn deref(&self) -> &Rig {
+        &self.rig
+    }
+}
+
+impl DerefMut for Service {
+    fn deref_mut(&mut self) -> &mut Rig {
+        &mut self.rig
+    }
 }
 
 impl Service {
     async fn start(database: &TestDatabase) -> Self {
-        let config = tempfile::tempdir().unwrap();
-        let (link, core_link) = bridge(256, 1024);
-        let core = Core::new(CoreDependencies {
-            connection_store: ConnectionStore::new(config.path().join("config.toml")),
-            secret_store: Arc::new(InMemorySecretStore::default()),
-            connector: Arc::new(CappedConnector),
-        });
-        let mut service = Self {
-            link,
-            core: tokio::spawn(core.run(core_link)),
-            connection: ConnectionId(0),
-            next_request: 100,
-            directory: tempfile::tempdir().unwrap(),
-            _config: config,
-        };
-        assert!(matches!(
-            service.next_event().await,
-            Event::ConnectionsChanged { .. }
-        ));
+        let mut rig = Rig::start_with(Arc::new(CappedConnector)).await;
         let settings = ConnectionSettings {
             name: "export".into(),
             endpoint: Endpoint::Server(ServerEndpoint {
@@ -102,37 +91,24 @@ impl Service {
                 tls: TlsMode::Disable,
             }),
         };
-        let request = service.request_id();
-        service
-            .send(Command::SaveConnection {
+        let password = PasswordUpdate::Save(SecretString::from(PASSWORD));
+        let connection = rig.save(settings, password).await;
+        let connected = rig
+            .ask(|request| Command::Connect {
                 request,
-                id: None,
-                settings,
-                password: PasswordUpdate::Save(SecretString::from(PASSWORD)),
-            })
-            .await;
-        let Event::ConnectionSaved { id, .. } =
-            service.until_terminal(request).await.pop().unwrap()
-        else {
-            panic!("the connection was not saved");
-        };
-        service.connection = id;
-        let request = service.request_id();
-        service
-            .send(Command::Connect {
-                request,
-                id,
+                id: connection,
                 password: PasswordSource::Saved,
             })
             .await;
-        let terminal = service.until_terminal(request).await.pop().unwrap();
-        assert_eq!(terminal, Event::RequestCompleted { request });
-        service
-    }
-
-    fn request_id(&mut self) -> RequestId {
-        self.next_request += 1;
-        RequestId(self.next_request)
+        assert!(
+            matches!(connected.last(), Some(Event::RequestCompleted { .. })),
+            "{connected:?}"
+        );
+        Self {
+            rig,
+            connection,
+            directory: tempfile::tempdir().unwrap(),
+        }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -144,35 +120,6 @@ impl Service {
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect()
-    }
-
-    async fn send(&self, command: Command) {
-        self.link.commands.send(command).await.unwrap();
-    }
-
-    async fn next_event(&self) -> Event {
-        tokio::time::timeout(Duration::from_secs(120), self.link.events.recv())
-            .await
-            .expect("an event arrives in time")
-            .expect("the event channel is open")
-    }
-
-    async fn until_terminal(&self, request: RequestId) -> Vec<Event> {
-        let mut seen = Vec::new();
-        loop {
-            let event = self.next_event().await;
-            let done = match &event {
-                Event::ConnectionSaved { request: found, .. }
-                | Event::RequestCompleted { request: found }
-                | Event::RequestFailed { request: found, .. }
-                | Event::ExportFinished { request: found, .. } => *found == request,
-                _ => false,
-            };
-            seen.push(event);
-            if done {
-                return seen;
-            }
-        }
     }
 
     async fn start_export(&mut self, sql: &str, path: &Path, options: CsvOptions) -> RequestId {
@@ -189,11 +136,7 @@ impl Service {
     }
 
     async fn stop(self) {
-        drop(self.link.commands);
-        tokio::time::timeout(Duration::from_secs(30), self.core)
-            .await
-            .expect("the core stops")
-            .unwrap();
+        self.rig.close().await;
     }
 }
 

@@ -2,10 +2,8 @@
 
 //! Table browse and row editing on SQLite (docs/PROJECT.md 13.11 steps 2 to 4). No Docker.
 
-mod browse_support;
-mod sqlite_support;
+mod support;
 
-use browse_support::{Rig, all_columns, delete, failure_kind, identity, insert, update};
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseReadOnly, CellEdit, ChangeRejection, ColumnReadOnly, EditValue,
     ErrorKind, RowChange, RowIdentity, Value,
@@ -13,9 +11,11 @@ use dbased_commands::{
 use dbased_core::browse::{PageCursor, ShapeIdentity, TableShape};
 use dbased_core::drivers::sqlite::SqliteDriver;
 use dbased_core::{Driver, DriverFactory, TableRef};
-use sqlite_support::Database;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection as _, Row as _, SqliteConnection};
+use support::browse::{all_columns, delete, failure_kind, identity, insert, update};
+use support::rig::Rig;
+use support::sqlite::Database;
 
 async fn connect_raw(database: &Database) -> SqliteConnection {
     let options = SqliteConnectOptions::new().filename(&database.path);
@@ -75,7 +75,7 @@ async fn browse_all(driver: &dyn Driver, shape: &TableShape, portion: u64) -> Ve
 
 async fn adhoc_rows(driver: &dyn Driver, sql: &str) -> Vec<Vec<Value>> {
     let mut session = driver.open_session().await.unwrap();
-    let result = sqlite_support::run(&mut session, sql).await;
+    let result = support::sqlite::run(&mut session, sql).await;
     assert!(result.outcome.server_error.is_none(), "{sql}");
     session.close().await;
     result.rows

@@ -2,7 +2,7 @@
 
 //! Lock waits between connections on one file (docs/PROJECT.md 12.6, 12.13).
 
-mod sqlite_support;
+mod support;
 
 use std::time::{Duration, Instant};
 
@@ -11,7 +11,7 @@ use dbased_core::{
     CloseReason, CoreError, Driver, DriverFactory, RowSink, Session, SessionHealth,
     StatementStatus, UserSql,
 };
-use sqlite_support::{Database, count, run, run_with, succeed};
+use support::sqlite::{Database, count, run, run_with, succeed};
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 

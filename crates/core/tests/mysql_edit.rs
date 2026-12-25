@@ -3,10 +3,8 @@
 
 //! Table browse and row editing on MySQL (docs/PROJECT.md 13.11 steps 2 to 4).
 
-mod browse_support;
 mod support;
 
-use browse_support::{Rig, all_columns, delete, failure_kind, identity, insert, update};
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseReadOnly, ChangeRejection, ColumnReadOnly, ConnectionId,
     EditValue, ErrorKind, RowIdentity, ServerKind, TlsMode, Value,
@@ -15,7 +13,9 @@ use dbased_core::browse::{PageCursor, ShapeIdentity, TableShape};
 use dbased_core::drivers::mysql::MysqlDriver;
 use dbased_core::{Driver, DriverFactory, TableRef};
 use sqlx::{Connection as _, Row as _};
+use support::browse::{all_columns, delete, failure_kind, identity, insert, update};
 use support::mysql::{PASSWORD, TestDatabase};
+use support::rig::Rig;
 
 async fn rig_for(database: &TestDatabase) -> (Rig, ConnectionId) {
     let mut rig = Rig::start().await;
