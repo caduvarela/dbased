@@ -2831,6 +2831,15 @@ does nothing is most likely grabbed by the desktop: every action stays
 reachable from the command palette and remappable. DBased never defaults to
 Ctrl+Alt+D or Ctrl+Alt+L (common desktop "show desktop" / "lock screen").
 
+**Up and Down at the ends** *(new 2026-12, product owner)*. Up on the first
+line goes to its start and Down on the last line to its end, from any column,
+and Shift extends the selection the same way; the next vertical move aims for
+the new column, as in VS Code. "Line" is the row on screen, so a soft-wrapped
+line has several. An open completion or code action menu takes the arrows
+first. With more than one cursor the arrows are left to the input: it has no
+public cursor count, so the editor takes "several" from the add-cursor keys and
+Alt+click until Escape or a plain click.
+
 **What upstream gives and what DBased builds.** Upstream has add cursor
 above/below, Alt+click, column selection (Alt+Shift+drag, Ctrl+Alt+drag on
 Linux), undo/redo, search/replace, indent/outdent, word movement, and the

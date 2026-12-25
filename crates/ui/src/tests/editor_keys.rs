@@ -137,3 +137,98 @@ fn alt_up_on_the_only_statement_selects_it(cx: &mut TestAppContext) {
 
     assert_eq!(selected(&editor, cx), SCRIPT);
 }
+
+/// Three lines, the middle one longer than its neighbours.
+const LINES: &str = "select 1;\nselect 1234567;\nselect 3;";
+
+fn put_cursor(editor: &Entity<EditorState>, offset: usize, cx: &mut VisualTestContext) {
+    editor.update(cx, |editor, cx| {
+        editor.set_selected_range(offset..offset, cx)
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn up_on_the_first_line_goes_to_its_start_and_down_on_the_last_to_its_end(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, LINES, cx);
+
+    put_cursor(&editor, 4, cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 0);
+    // The column to aim for is now the new one.
+    press("down", cx);
+    assert_eq!(cursor(&editor, cx), 10);
+
+    put_cursor(&editor, 30, cx);
+    press("down", cx);
+    assert_eq!(cursor(&editor, cx), LINES.len());
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 19);
+}
+
+#[gpui::test]
+fn shift_up_and_down_extend_to_the_ends(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, LINES, cx);
+
+    put_cursor(&editor, 6, cx);
+    press("shift-up", cx);
+    assert_eq!(selected(&editor, cx), "select");
+    assert_eq!(cursor(&editor, cx), 0);
+    press("shift-down", cx);
+    assert_eq!(cursor(&editor, cx), 10);
+
+    put_cursor(&editor, 30, cx);
+    press("shift-down", cx);
+    assert_eq!(selected(&editor, cx), "ct 3;");
+    assert_eq!(cursor(&editor, cx), LINES.len());
+}
+
+#[gpui::test]
+fn up_and_down_inside_the_text_keep_the_column(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, LINES, cx);
+
+    put_cursor(&editor, 14, cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 4);
+    press("down", cx);
+    assert_eq!(cursor(&editor, cx), 14);
+}
+
+#[gpui::test]
+fn a_soft_wrapped_line_counts_its_rows(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let long = "select aaaa, bbbb, cccc, dddd ".repeat(40);
+    let editor = write(&workspace, &long, cx);
+
+    // From the last row, Up is an ordinary move to the row above.
+    press("up", cx);
+    let above = cursor(&editor, cx);
+    assert!(above > 0 && above < long.len(), "{above}");
+
+    press("down", cx);
+    press("down", cx);
+    assert_eq!(cursor(&editor, cx), long.len());
+
+    put_cursor(&editor, 5, cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 0);
+}
+
+#[gpui::test]
+fn several_cursors_keep_the_input_behavior_until_escape(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, LINES, cx);
+    put_cursor(&editor, 14, cx);
+
+    // The added cursor is on the first line; Up leaves its column as the input does.
+    press("ctrl-alt-up", cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 4);
+
+    press("escape", cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 0);
+}
