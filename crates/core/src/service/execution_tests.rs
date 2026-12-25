@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! Execution through the Core service with a scripted session (docs/PROJECT.md 11.5 step 4).
 
 use std::sync::Arc;
@@ -13,8 +11,8 @@ use dbased_commands::{
 use secrecy::SecretString;
 
 use super::InMemorySecretStore;
-use super::tests::{Harness, ScriptedConnector, failed_kind, settings, terminal_request};
-use super::tests_session::SessionLog;
+use super::scripted_session::SessionLog;
+use super::test_support::{Harness, ScriptedConnector, failed_kind, settings, terminal_request};
 
 pub(super) const TAB: TabId = TabId(1);
 
@@ -163,7 +161,7 @@ fn shape(events: &[Event]) -> Vec<String> {
             Event::RequestCompleted { .. } => Some("completed".to_owned()),
             Event::ResultProgress { .. } | Event::RowsWindow { .. } => None,
             // @NOTE: the scripted session's commands are unknown SQL, so they count as changes;
-            // `tests_invalidation` covers the event itself.
+            // `invalidation_tests` covers the event itself.
             Event::MetadataInvalidated { .. } => None,
             other => Some(format!("{other:?}")),
         })
@@ -479,6 +477,41 @@ async fn disconnect_releases_tab_sessions_first_and_the_tab_reopens_on_demand() 
     assert_eq!(lines[1], "connection Connected");
     assert_eq!(finished_status(&events), ExecutionStatus::Completed);
     assert_eq!(fixture.log.opens.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_tab_in_a_transaction_keeps_its_session_and_says_so() {
+    let fixture = Fixture::connected().await;
+
+    let events = fixture.run_all(1, "begin").await;
+    assert!(shape(&events).contains(&"session InTransaction".to_owned()));
+
+    let events = fixture.run_all(2, "rows 1").await;
+    assert!(shape(&events).contains(&"session Open".to_owned()));
+    assert_eq!(fixture.log.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.log.closes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn editing_a_connection_leaves_its_tab_sessions_open() {
+    let fixture = Fixture::connected().await;
+    fixture.run_all(1, "begin").await;
+
+    let events = fixture
+        .harness
+        .request(
+            Command::SaveConnection {
+                request: RequestId(2),
+                id: Some(fixture.connection),
+                settings: settings("renamed"),
+                password: PasswordUpdate::Keep,
+            },
+            RequestId(2),
+        )
+        .await;
+
+    assert!(matches!(events.last(), Some(Event::ConnectionSaved { .. })));
+    assert_eq!(fixture.log.closes.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

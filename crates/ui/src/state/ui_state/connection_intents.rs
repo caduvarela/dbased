@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use dbased_commands::{Command, ConnectionId, Endpoint, PasswordSource, PasswordUpdate, TlsMode};
+use dbased_commands::{
+    Command, ConnectionId, ConnectionSettings, Endpoint, PasswordSource, PasswordUpdate, RequestId,
+    TlsMode,
+};
 use secrecy::SecretString;
 
 use super::UiState;
@@ -36,6 +39,13 @@ impl UiState {
         if self.flow.save == SaveStatus::Saving {
             return Ok(Vec::new());
         }
+        if self.save_would_roll_back(form.editing(), &settings) {
+            self.show_notice(
+                "Commit or roll back the open transaction before pointing this connection elsewhere."
+                    .to_string(),
+            );
+            return Ok(Vec::new());
+        }
         let request = self.ids.request();
         self.flow.save = SaveStatus::Saving;
         self.flow.track(request, Pending::Save);
@@ -45,6 +55,21 @@ impl UiState {
             settings,
             password: form.password_update(),
         }])
+    }
+
+    fn save_would_roll_back(
+        &self,
+        editing: Option<ConnectionId>,
+        settings: &ConnectionSettings,
+    ) -> bool {
+        let Some(connection) = editing else {
+            return false;
+        };
+        let repointed = self
+            .connections
+            .get(connection)
+            .is_some_and(|summary| !summary.settings.same_target(settings));
+        repointed && self.transaction_count_of(connection) > 0
     }
 
     /// Asks the Core for an empty database file. Nothing is sent while one is being made.
@@ -132,6 +157,7 @@ impl UiState {
             connection,
             name: self.connections.name(connection),
             open_tabs,
+            open_transactions: self.transaction_count_of(connection),
         })
     }
 
@@ -203,10 +229,7 @@ impl UiState {
         self.flow.password_prompt = None;
     }
 
-    pub(super) fn connection_request_completed(
-        &mut self,
-        request: dbased_commands::RequestId,
-    ) -> Vec<Command> {
+    pub(super) fn connection_request_completed(&mut self, request: RequestId) -> Vec<Command> {
         match self.flow.completed(request) {
             Outcome::Replay(execute) => self.execute(execute.tab, execute.script, execute.target),
             Outcome::Expand(connection) => self.explorer.connected(connection, &mut self.ids),

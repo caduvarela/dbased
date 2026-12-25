@@ -1,7 +1,5 @@
 //! Staging, preview and apply of a browse over `FakeCore` (docs/PROJECT.md 13.4 to 13.6).
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use dbased_commands::{BrowseId, Command, ConnectionId, EditValue, RowChange, TableName};
 
 use super::tests::Harness;

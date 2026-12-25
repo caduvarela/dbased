@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 //! CSV export through the Core service with a scripted session (docs/PROJECT.md 3.3).
 
 use std::path::{Path, PathBuf};
@@ -12,8 +10,8 @@ use dbased_commands::{
 };
 use tempfile::TempDir;
 
-use super::tests::{Harness, failed_kind};
-use super::tests_session::SessionLog;
+use super::scripted_session::SessionLog;
+use super::test_support::{Harness, failed_kind};
 
 struct Fixture {
     harness: Harness,

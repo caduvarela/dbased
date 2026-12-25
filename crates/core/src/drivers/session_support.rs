@@ -1,0 +1,172 @@
+//! Session plumbing shared by every driver: settings, lifecycle, sink delivery and the
+//! explicit cancel of one statement.
+
+use std::time::Duration;
+
+use tokio::time::{Instant, timeout};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    CancelHandle, CancelOutcome, CancelReason, CloseReason, RowSink, RowSinkMessage, SessionLimits,
+    StatementOutcome,
+};
+
+/// How often a cancel is re-sent while draining, in case the first one arrived before the
+/// statement started or was absorbed (docs/PROJECT.md 3.2).
+const CANCEL_RESEND_INTERVAL: Duration = Duration::from_millis(500);
+/// Bound for messages that must not block forever once the caller stopped listening.
+const FINAL_SEND_TIMEOUT: Duration = Duration::from_secs(1);
+
+#[derive(Clone)]
+pub(super) struct SessionSettings {
+    pub(super) limits: SessionLimits,
+    pub(super) drain_timeout: Duration,
+    pub(super) health_check_timeout: Duration,
+}
+
+impl SessionSettings {
+    /// The same settings without result caps, for exports (docs/PROJECT.md 3.3).
+    pub(super) fn unlimited(&self) -> Self {
+        Self {
+            limits: SessionLimits {
+                max_rows: u64::MAX,
+                max_bytes: usize::MAX,
+            },
+            ..self.clone()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lifecycle {
+    Open,
+    /// An operation is in flight. If a future is dropped mid-operation the state stays `Busy`,
+    /// which the next call reads as "protocol state unknown" and closes the session
+    /// (docs/PROJECT.md 3.2).
+    Busy,
+    Closed(CloseReason),
+}
+
+/// Delivers a message unless the consumer is gone or stuck; the caller never blocks forever.
+pub(super) async fn send_best_effort(sink: &RowSink, message: RowSinkMessage) -> bool {
+    matches!(
+        timeout(FINAL_SEND_TIMEOUT, sink.send(message)).await,
+        Ok(Ok(()))
+    )
+}
+
+/// Sends the two messages every execution owes the sink when nothing reached the database.
+pub(super) async fn finish_without_running(
+    sink: &RowSink,
+    outcome: StatementOutcome,
+) -> StatementOutcome {
+    send_best_effort(sink, RowSinkMessage::Columns(Vec::new())).await;
+    send_best_effort(sink, RowSinkMessage::Outcome(outcome.clone())).await;
+    outcome
+}
+
+/// What `CancelState` needs to know about the statement and its session.
+pub(super) struct CancelContext<'a> {
+    pub(super) cancel_handle: &'a CancelHandle,
+    /// Whether the session was inside a user transaction when the statement started.
+    pub(super) in_transaction: bool,
+    /// Only then may a stop the user did not ask for cancel the statement.
+    pub(super) clearly_read_only: bool,
+    pub(super) drain_timeout: Duration,
+}
+
+/// Tracks the explicit cancel of one statement (docs/PROJECT.md 3.2, rule 5).
+pub(super) struct CancelState {
+    pub(super) reason: Option<CancelReason>,
+    /// Core-initiated stop that may not cancel: rows are discarded, nothing is cancelled.
+    pub(super) discarding: bool,
+    pub(super) error: Option<String>,
+    delivered: bool,
+    pub(super) drain_deadline: Option<Instant>,
+    pub(super) next_resend: Instant,
+}
+
+impl CancelState {
+    pub(super) fn new() -> Self {
+        Self {
+            reason: None,
+            discarding: false,
+            error: None,
+            delivered: false,
+            drain_deadline: None,
+            next_resend: Instant::now(),
+        }
+    }
+
+    pub(super) async fn request(&mut self, context: &CancelContext<'_>, reason: CancelReason) {
+        if self.reason.is_some() && !(self.discarding && reason == CancelReason::User) {
+            return;
+        }
+        // @NOTE: a cap or a gone consumer must not abort a write or the user's open transaction,
+        // so those only discard the rest of the stream. An explicit user cancel always cancels.
+        let may_lose_work = context.in_transaction || !context.clearly_read_only;
+        if reason != CancelReason::User && may_lose_work {
+            self.reason = Some(reason);
+            self.discarding = true;
+            return;
+        }
+        self.reason = Some(reason);
+        self.discarding = false;
+        // @NOTE: only called while the statement's connection is still held by this session.
+        match context.cancel_handle.cancel().await {
+            Ok(CancelOutcome::Sent) => self.delivered = true,
+            Ok(CancelOutcome::SessionClosed) => {
+                self.error = Some("the session already released its connection".to_owned());
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+        // @NOTE: the drain clock starts after the cancel returns, so a slow cancel does not eat it.
+        let now = Instant::now();
+        self.drain_deadline = Some(now + context.drain_timeout);
+        self.next_resend = now + CANCEL_RESEND_INTERVAL;
+    }
+
+    /// Re-sends the cancel while the statement is still draining.
+    pub(super) async fn resend(&mut self, context: &CancelContext<'_>) {
+        self.next_resend = Instant::now() + CANCEL_RESEND_INTERVAL;
+        let Some(deadline) = self.drain_deadline else {
+            return;
+        };
+        let sending = context.cancel_handle.cancel();
+        match tokio::time::timeout_at(deadline, sending).await {
+            Ok(Ok(CancelOutcome::Sent)) if !self.delivered => {
+                self.delivered = true;
+                self.error = None;
+            }
+            Ok(Err(error)) if !self.delivered => self.error = Some(error.to_string()),
+            _ => {}
+        }
+    }
+}
+
+/// Sends one message, but keeps honouring the token while the sink is full.
+/// Returns whether the message was actually delivered.
+pub(super) async fn send_or_cancel(
+    sink: &RowSink,
+    message: RowSinkMessage,
+    token: &CancellationToken,
+    cancel: &mut CancelState,
+    context: &CancelContext<'_>,
+) -> bool {
+    if cancel.reason.is_some() {
+        return false;
+    }
+    tokio::select! {
+        sent = sink.send(message) => {
+            if sent.is_err() {
+                cancel.request(context, CancelReason::ConsumerGone).await;
+                return false;
+            }
+            true
+        }
+        () = token.cancelled() => {
+            cancel.request(context, CancelReason::User).await;
+            false
+        }
+    }
+}

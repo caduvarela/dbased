@@ -1,0 +1,207 @@
+//! Interaction tests (docs/PROJECT.md 7.1, layer 2): the real UI over `FakeCore`, driven
+//! with simulated keystrokes, no display and no GPU. The helpers they share live here.
+
+mod browse;
+mod browse_edit;
+mod connection;
+mod editor_keys;
+mod error_underline;
+mod export;
+mod hints;
+mod metadata;
+mod palette;
+mod sqlite;
+mod theme_choice;
+mod transaction;
+mod workspace;
+
+use std::time::Duration;
+
+use dbased_commands::{
+    BrowseId, COMMAND_CAPACITY, ConnectionId, ConnectionState, EVENT_CAPACITY, bridge,
+    fake::FakeCore,
+};
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui_component::{Root, WindowExt as _};
+
+use crate::{
+    browse_panel::BrowsePanel,
+    connection_dialog::{ConnectionDialog, Field},
+    editor_panel::EditorPanel,
+    init,
+    workspace::Workspace,
+};
+
+/// Opens a window on a fresh `FakeCore` and lets the first events through.
+fn launch(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    cx.update(init);
+    let (ui_link, core_link) = bridge(COMMAND_CAPACITY, EVENT_CAPACITY);
+    cx.executor()
+        .spawn(FakeCore::new().serve(core_link))
+        .detach();
+    let (root, cx) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(ui_link, window, cx));
+        Root::new(workspace, window, cx)
+    });
+    cx.run_until_parked();
+    let workspace = root.read_with(cx, |root, _| root.view().clone());
+    let workspace = workspace
+        .downcast::<Workspace>()
+        .unwrap_or_else(|_| panic!("the root view is the workspace"));
+    (workspace, cx)
+}
+
+/// Lets the events through and any timer they started run out.
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not on screen"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    settle(cx);
+}
+
+fn dialog_open(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| window.has_active_dialog(cx))
+}
+
+fn active_editor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<EditorPanel> {
+    workspace
+        .read_with(cx, |workspace, cx| workspace.active_editor(cx))
+        .expect("an editor")
+}
+
+/// Types `script` in the active editor and runs all of it.
+fn run_script(workspace: &Entity<Workspace>, script: &str, cx: &mut VisualTestContext) {
+    active_editor(workspace, cx).update_in(cx, |editor, window, cx| {
+        editor.set_text(script, window, cx);
+        editor.focus(window, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-shift-enter");
+    settle(cx);
+}
+
+fn tab_count(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+    workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len())
+}
+
+fn connection_state(
+    workspace: &Entity<Workspace>,
+    id: u64,
+    cx: &mut VisualTestContext,
+) -> Option<ConnectionState> {
+    workspace.read_with(cx, |workspace, cx| {
+        let state = workspace.state().read(cx);
+        state.connections.state_of(Some(ConnectionId(id)))
+    })
+}
+
+/// Opens the connection dialog: a new connection, or `editing`'s settings.
+fn open_dialog(
+    workspace: &Entity<Workspace>,
+    editing: Option<ConnectionId>,
+    cx: &mut VisualTestContext,
+) -> Entity<ConnectionDialog> {
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.open_connection_dialog(editing, window, cx);
+    });
+    cx.run_until_parked();
+    workspace
+        .read_with(cx, |workspace, _| workspace.connection_dialog())
+        .expect("the dialog is open")
+}
+
+fn set_text(
+    dialog: &Entity<ConnectionDialog>,
+    field: Field,
+    text: &str,
+    cx: &mut VisualTestContext,
+) {
+    let input = dialog.read_with(cx, |dialog, _| dialog.input(field).clone());
+    input.update_in(cx, |input, window, cx| input.set_value(text, window, cx));
+    dialog.update(cx, |_, cx| cx.notify());
+    settle(cx);
+}
+
+fn labels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace.explorer().read(cx).visible_labels(cx)
+    })
+}
+
+/// Expands Postgres and `public`, leaving the tree focused.
+fn open_public(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let tree = workspace.read_with(cx, |workspace, cx| {
+        workspace.explorer().read(cx).tree().clone()
+    });
+    tree.update_in(cx, |tree, window, cx| {
+        tree.set_selected_index(Some(0), cx);
+        tree.focus(window, cx);
+    });
+    for keys in ["right", "down", "right"] {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+}
+
+/// Selects the row labelled `label` and focuses the tree.
+fn select(workspace: &Entity<Workspace>, label: &str, cx: &mut VisualTestContext) {
+    let index = labels(workspace, cx)
+        .iter()
+        .position(|shown| shown == label)
+        .unwrap_or_else(|| panic!("{label} is in the tree"));
+    let tree = workspace.read_with(cx, |workspace, cx| {
+        workspace.explorer().read(cx).tree().clone()
+    });
+    tree.update_in(cx, |tree, window, cx| {
+        tree.set_selected_index(Some(index), cx);
+        tree.focus(window, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Opens `label` of `public` with the Enter key.
+fn open_with_enter(workspace: &Entity<Workspace>, label: &str, cx: &mut VisualTestContext) {
+    select(workspace, label, cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+}
+
+fn browse_ids(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<BrowseId> {
+    workspace.read_with(cx, |workspace, cx| {
+        workspace
+            .state()
+            .read(cx)
+            .browses
+            .iter()
+            .map(|browse| browse.id)
+            .collect()
+    })
+}
+
+fn panel(
+    workspace: &Entity<Workspace>,
+    browse: BrowseId,
+    cx: &mut VisualTestContext,
+) -> Entity<BrowsePanel> {
+    workspace
+        .read_with(cx, |workspace, cx| workspace.browse_panel(browse, cx))
+        .expect("a browse panel")
+}
+
+fn grid_rows(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> u64 {
+    panel.read_with(cx, |panel, cx| {
+        panel
+            .table()
+            .expect("a grid")
+            .read(cx)
+            .delegate()
+            .total_rows()
+    })
+}

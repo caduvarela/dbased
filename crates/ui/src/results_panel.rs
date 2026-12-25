@@ -1,23 +1,25 @@
 use dbased_commands::{ResultId, ResultStatus, Value};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, FocusableExt as _, Sizable as _,
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     table::{DataTable, TableDelegate as _, TableState},
     v_flex,
 };
+use gpui_kit_assets::IconName;
 
 use crate::{
-    client::CommandSink,
+    client::{self, CommandSink},
     export_dialog::{self, ExportDialog},
     grid::GridDelegate,
+    registry::{self, ActionId},
     state::{ResultModel, UiState},
+    toolbar,
 };
 
 /// One result tab: a status strip over a virtual grid, or a message for statements
@@ -176,6 +178,29 @@ impl ResultPanel {
     }
 }
 
+impl ResultPanel {
+    fn render_actions(&self, exportable: bool, cx: &mut Context<Self>) -> Div {
+        let export = exportable.then(|| {
+            toolbar::tagged(
+                "export-csv",
+                toolbar::icon_button("export-csv", IconName::Download, ActionId::ExportCsv)
+                    .xsmall()
+                    .on_click(cx.listener(|panel, _, window, cx| panel.open_export(window, cx))),
+            )
+        });
+        let autosize = self.has_grid().then(|| {
+            toolbar::icon_button(
+                "autosize-columns",
+                IconName::MoveHorizontal,
+                ActionId::AutosizeColumns,
+            )
+            .xsmall()
+            .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx)))
+        });
+        h_flex().gap_1().children(autosize).children(export)
+    }
+}
+
 fn grid_for(
     result: ResultId,
     state: &Entity<UiState>,
@@ -224,11 +249,7 @@ impl BasePanel for ResultPanel {
         let commands = self
             .state
             .update(cx, |state, _| state.release_result(self.result));
-        for command in commands {
-            if let Err(failure) = self.sink.send(command) {
-                self.state.update(cx, |state, _| state.send_failed(failure));
-            }
-        }
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 }
 
@@ -256,34 +277,23 @@ impl Render for ResultPanel {
             Some(ResultStatus::Cancelled | ResultStatus::Truncated) => cx.theme().warning,
             _ => cx.theme().muted_foreground,
         };
-        let strip = h_flex()
-            .h(px(26.0))
-            .px_3()
-            .flex_shrink_0()
-            .items_center()
-            .text_xs()
+        let strip = toolbar::strip(cx)
+            .h(px(30.0))
+            .px_2()
             .text_color(status_color)
-            .border_b_1()
-            .border_color(cx.theme().border)
             .justify_between()
             .child(SharedString::from(model.status_line()))
-            .children(model.exportable_origin().map(|_| {
-                div().debug_selector(|| "export-csv".to_string()).child(
-                    Button::new("export-csv")
-                        .label("Export CSV")
-                        .xsmall()
-                        .ghost()
-                        .tooltip("Run the statement again and save all its rows")
-                        .on_click(cx.listener(|panel, _, window, cx| {
-                            panel.open_export(window, cx);
-                        })),
-                )
-            }));
+            .child(self.render_actions(model.exportable_origin().is_some(), cx));
         let body = match &self.table {
             Some(table) => div()
                 .flex_1()
                 .min_h_0()
-                .child(DataTable::new(table).stripe(true))
+                .child(
+                    DataTable::new(table)
+                        .stripe(true)
+                        .bordered(false)
+                        .focus_ring(false),
+                )
                 .into_any_element(),
             None => message_body(&model, cx).into_any_element(),
         };
@@ -389,9 +399,15 @@ impl Render for ResultsPlaceholder {
             .size_full()
             .items_center()
             .justify_center()
+            .gap_1()
             .bg(cx.theme().background)
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child("Run a statement to see its results here (Ctrl+Enter).")
+            .child("Run a statement to see its results here.")
+            .child(
+                div()
+                    .text_xs()
+                    .child(SharedString::from(registry::tooltip(ActionId::RunCurrent))),
+            )
     }
 }

@@ -21,7 +21,6 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 keyring-core = "1.0"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
-sqlparser = "0.64"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "mysql", "sqlite-bundled"] }
 tempfile = "3"
 testcontainers = "0.28"
@@ -29,7 +28,7 @@ thiserror = "2"
 tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time", "macros"] }
 tokio-util = { version = "0.7", default-features = false }
 toml = "1"
-tracing = "0.1"
+unicode-segmentation = "1.13"
 
 # @NOTE: platform credential stores for keyring-core; each is used only on its own OS (docs/PROJECT.md, 5.1).
 apple-native-keyring-store = "1.0"
@@ -48,10 +47,6 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
-
-# @TODO: remove once ui uses dbased-commands and app wires dbased-core (declared now to fix the dependency graph).
-[workspace.lints.cargo]
-unused_dependencies = "allow"
 
 # @NOTE: keep debug info for our crates only; dependency debug info dominates target/ size.
 [profile.dev]

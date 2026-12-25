@@ -1,5 +1,7 @@
+use dbased_commands::{ObjectKind, ObjectName, ObjectNames};
 use sqlx::mysql::MySqlPool;
 
+use super::super::object_names::{NameCollector, NameRow};
 use super::errors::map_sqlx_error;
 use crate::{Column, CoreError, Routine, RoutineKind, Schema, TableRef, ViewRef};
 
@@ -151,4 +153,64 @@ fn argument(row: &RoutineRow, is_procedure: bool) -> Option<String> {
         Some(mode) if is_procedure => Some(format!("{mode} {name} {parameter_type}")),
         _ => Some(format!("{name} {parameter_type}")),
     }
+}
+
+pub(super) async fn object_names(pool: &MySqlPool, limit: usize) -> Result<ObjectNames, CoreError> {
+    let mut collector = NameCollector::new(list_schemas(pool).await?, limit);
+    collector.add(relation_names(pool, collector.query_limit()).await?);
+    collector
+        .add_routines(|query_limit| routine_names(pool, query_limit))
+        .await;
+    Ok(collector.finish())
+}
+
+async fn relation_names(pool: &MySqlPool, limit: i64) -> Result<Vec<NameRow>, CoreError> {
+    let rows = sqlx::query_as::<_, (String, String, bool)>(
+        "SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME AS CHAR), TABLE_TYPE = 'VIEW' \
+         FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') \
+         AND TABLE_TYPE IN ('BASE TABLE', 'VIEW') \
+         LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|(schema, name, is_view)| {
+            let kind = if is_view {
+                ObjectKind::View
+            } else {
+                ObjectKind::Table
+            };
+            (schema, ObjectName { kind, name })
+        })
+        .collect())
+}
+
+async fn routine_names(pool: &MySqlPool, limit: i64) -> Result<Vec<NameRow>, CoreError> {
+    let rows = sqlx::query_as::<_, (String, String, bool)>(
+        "SELECT CAST(ROUTINE_SCHEMA AS CHAR), CAST(ROUTINE_NAME AS CHAR), \
+         ROUTINE_TYPE = 'PROCEDURE' \
+         FROM information_schema.ROUTINES \
+         WHERE ROUTINE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') \
+         AND ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE') \
+         LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|(schema, name, is_procedure)| {
+            let kind = if is_procedure {
+                ObjectKind::Procedure
+            } else {
+                ObjectKind::Function
+            };
+            (schema, ObjectName { kind, name })
+        })
+        .collect())
 }

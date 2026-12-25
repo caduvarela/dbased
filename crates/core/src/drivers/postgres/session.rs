@@ -12,68 +12,25 @@ use sqlx::{Either, TypeInfo as _};
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
+use super::TypeNameCache;
 use super::errors::{
     QUERY_CANCELED, TRANSACTION_ABORTED, database_error_info, map_sqlx_error,
     sqlstate_means_session_lost,
 };
-use super::sql::{assert_user_sql, looks_row_returning};
+use super::sql::looks_row_returning;
 use super::transaction::{TransactionState, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
-use super::{PostgresConfig, TypeNameCache};
+use crate::drivers::session_support::{
+    CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
+    send_best_effort, send_or_cancel,
+};
+use crate::user_sql::assert_user_sql;
 use crate::{
-    CancelHandle, CancelOutcome, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink,
-    RowSinkMessage, Session, SessionHealth, SessionId, SessionLimits, StatementOutcome,
-    StatementStatus, UserSql,
+    CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
+    Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
 };
 
-#[derive(Clone)]
-pub(super) struct SessionSettings {
-    limits: SessionLimits,
-    drain_timeout: Duration,
-    health_check_timeout: Duration,
-}
-
-impl SessionSettings {
-    /// The same settings without result caps, for exports (docs/PROJECT.md 3.3).
-    pub(super) fn unlimited(&self) -> Self {
-        Self {
-            limits: SessionLimits {
-                max_rows: u64::MAX,
-                max_bytes: usize::MAX,
-            },
-            ..self.clone()
-        }
-    }
-
-    pub(super) fn limits(&self) -> SessionLimits {
-        self.limits
-    }
-
-    pub(super) fn from_config(config: &PostgresConfig) -> Self {
-        Self {
-            limits: config.limits,
-            drain_timeout: config.drain_timeout,
-            health_check_timeout: config.health_check_timeout,
-        }
-    }
-}
-
-/// How often a cancel is re-sent while draining, in case the first one arrived before the
-/// statement started or was absorbed (docs/PROJECT.md 3.2).
-const CANCEL_RESEND_INTERVAL: Duration = Duration::from_millis(500);
-/// Bound for messages that must not block forever once the caller stopped listening.
-const FINAL_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 const TYPE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Lifecycle {
-    Open,
-    /// An operation is in flight. If a future is dropped mid-operation the state stays `Busy`,
-    /// which the next call reads as "protocol state unknown" and closes the session
-    /// (docs/PROJECT.md 3.2).
-    Busy,
-    Closed(CloseReason),
-}
 
 pub(super) struct PostgresSession {
     id: SessionId,
@@ -200,7 +157,14 @@ impl Session for PostgresSession {
         self.ensure_open().await?;
         if token.is_cancelled() {
             // @NOTE: a cancel that fired before the first poll would otherwise be lost.
-            return Ok(cancelled_before_start(&sink).await);
+            let report = RunReport {
+                cancel: Some(CancelReason::User),
+                ..RunReport::default()
+            };
+            let in_transaction = self.transaction.protects_user_work();
+            let health = SessionHealth::Healthy.within_transaction(in_transaction);
+            let outcome = report.into_outcome(health);
+            return Ok(finish_without_running(&sink, outcome).await);
         }
         self.lifecycle = Lifecycle::Busy;
         let Some(connection) = self.connection.as_mut() else {
@@ -208,9 +172,12 @@ impl Session for PostgresSession {
             return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
         };
         let context = RunContext {
-            cancel_handle: &self.cancel_handle,
-            in_transaction: self.transaction.protects_user_work(),
-            clearly_read_only: is_clearly_read_only(sql.as_str(), Dialect::Postgres),
+            cancellation: CancelContext {
+                cancel_handle: &self.cancel_handle,
+                in_transaction: self.transaction.protects_user_work(),
+                clearly_read_only: is_clearly_read_only(sql.as_str(), Dialect::Postgres),
+                drain_timeout: self.settings.drain_timeout,
+            },
             settings: &self.settings,
             type_names: &self.type_names,
             pool: &self.pool,
@@ -252,6 +219,7 @@ impl Session for PostgresSession {
             }
         }
         self.finish_operation();
+        let health = health.within_transaction(self.transaction.protects_user_work());
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
@@ -268,32 +236,12 @@ impl Session for PostgresSession {
         self.lifecycle = Lifecycle::Busy;
         let health = self.probe().await;
         self.finish_operation();
-        Ok(health)
+        Ok(health.within_transaction(self.transaction.protects_user_work()))
     }
 
     async fn close(mut self: Box<Self>) {
         self.release_connection(CloseReason::ClosedByCaller).await;
     }
-}
-
-/// A cancelled token before the statement was sent: nothing runs, nothing is lost.
-async fn cancelled_before_start(sink: &RowSink) -> StatementOutcome {
-    let report = RunReport {
-        cancel: Some(CancelReason::User),
-        ..RunReport::default()
-    };
-    let outcome = report.into_outcome(SessionHealth::Healthy);
-    send_best_effort(sink, RowSinkMessage::Columns(Vec::new())).await;
-    send_best_effort(sink, RowSinkMessage::Outcome(outcome.clone())).await;
-    outcome
-}
-
-/// Delivers a message unless the consumer is gone or stuck; the caller never blocks forever.
-async fn send_best_effort(sink: &RowSink, message: RowSinkMessage) -> bool {
-    matches!(
-        timeout(FINAL_SEND_TIMEOUT, sink.send(message)).await,
-        Ok(Ok(()))
-    )
 }
 
 /// `SELECT 1`, retried once because a cancel that arrived late may be absorbed by it.
@@ -314,11 +262,7 @@ async fn probe_connection(connection: &mut PgConnection, limit: Duration) -> Ses
 }
 
 struct RunContext<'a> {
-    cancel_handle: &'a CancelHandle,
-    /// Whether the session was inside a user transaction when the statement started.
-    in_transaction: bool,
-    /// Only then may a stop the user did not ask for cancel the statement.
-    clearly_read_only: bool,
+    cancellation: CancelContext<'a>,
     settings: &'a SessionSettings,
     type_names: &'a TypeNameCache,
     pool: &'a PgPool,
@@ -391,75 +335,6 @@ impl RunReport {
     }
 }
 
-/// Tracks the explicit cancel of one statement (docs/PROJECT.md 3.2, rule 5).
-struct CancelState {
-    reason: Option<CancelReason>,
-    /// Core-initiated stop that may not cancel: rows are discarded, nothing is cancelled.
-    discarding: bool,
-    error: Option<String>,
-    delivered: bool,
-    drain_deadline: Option<Instant>,
-    next_resend: Instant,
-}
-
-impl CancelState {
-    fn new() -> Self {
-        Self {
-            reason: None,
-            discarding: false,
-            error: None,
-            delivered: false,
-            drain_deadline: None,
-            next_resend: Instant::now(),
-        }
-    }
-
-    async fn request(&mut self, context: &RunContext<'_>, reason: CancelReason) {
-        if self.reason.is_some() && !(self.discarding && reason == CancelReason::User) {
-            return;
-        }
-        // @NOTE: a cap or a gone consumer must not abort a write or the user's open transaction,
-        // so those only discard the rest of the stream. An explicit user cancel always cancels.
-        let may_lose_work = context.in_transaction || !context.clearly_read_only;
-        if reason != CancelReason::User && may_lose_work {
-            self.reason = Some(reason);
-            self.discarding = true;
-            return;
-        }
-        self.reason = Some(reason);
-        self.discarding = false;
-        // @NOTE: only called while the statement's connection is still held by this session.
-        match context.cancel_handle.cancel().await {
-            Ok(CancelOutcome::Sent) => self.delivered = true,
-            Ok(CancelOutcome::SessionClosed) => {
-                self.error = Some("the session already released its connection".to_owned());
-            }
-            Err(error) => self.error = Some(error.to_string()),
-        }
-        // @NOTE: the drain clock starts after the cancel returns, so a slow cancel does not eat it.
-        let now = Instant::now();
-        self.drain_deadline = Some(now + context.settings.drain_timeout);
-        self.next_resend = now + CANCEL_RESEND_INTERVAL;
-    }
-
-    /// Re-sends the cancel while the statement is still draining.
-    async fn resend(&mut self, context: &RunContext<'_>) {
-        self.next_resend = Instant::now() + CANCEL_RESEND_INTERVAL;
-        let Some(deadline) = self.drain_deadline else {
-            return;
-        };
-        let sending = context.cancel_handle.cancel();
-        match tokio::time::timeout_at(deadline, sending).await {
-            Ok(Ok(CancelOutcome::Sent)) if !self.delivered => {
-                self.delivered = true;
-                self.error = None;
-            }
-            Ok(Err(error)) if !self.delivered => self.error = Some(error.to_string()),
-            _ => {}
-        }
-    }
-}
-
 async fn run_statement(
     context: &RunContext<'_>,
     connection: &mut PgConnection,
@@ -479,13 +354,13 @@ async fn run_statement(
     // together with that row. A Parse/Describe up front is the only way to show headers while
     // a slow statement runs. It is skipped inside a transaction because a failed Parse (for
     // example a multi-statement string) would abort the user's transaction.
-    if !context.in_transaction && looks_row_returning(sql.as_str()) {
+    if !context.cancellation.in_transaction && looks_row_returning(sql.as_str()) {
         describe_attempted = true;
         let described = prepare_early(context, connection, sql, &mut cancel, &mut report).await;
         if let Some(described) = described.filter(|columns| !columns.is_empty()) {
             let columns = column_metadata(context, &described).await;
             let message = RowSinkMessage::Columns(columns.clone());
-            if send_or_cancel(sink, message, token, &mut cancel, context).await {
+            if send_or_cancel(sink, message, token, &mut cancel, &context.cancellation).await {
                 columns_sent = true;
                 report.headers_known = true;
             } else {
@@ -505,13 +380,13 @@ async fn run_statement(
                         break;
                     }
                     () = sleep_until(cancel.next_resend) => {
-                        cancel.resend(context).await;
+                        cancel.resend(&context.cancellation).await;
                         continue;
                     }
                 },
                 None => tokio::select! {
                     () = token.cancelled() => {
-                        cancel.request(context, CancelReason::User).await;
+                        cancel.request(&context.cancellation, CancelReason::User).await;
                         continue;
                     }
                     item = stream.next() => item,
@@ -551,7 +426,9 @@ async fn run_statement(
                             None => column_metadata(context, row.columns()).await,
                         };
                         let message = RowSinkMessage::Columns(columns.clone());
-                        if !send_or_cancel(sink, message, token, &mut cancel, context).await {
+                        if !send_or_cancel(sink, message, token, &mut cancel, &context.cancellation)
+                            .await
+                        {
                             pending_columns = Some(columns);
                             continue;
                         }
@@ -568,15 +445,21 @@ async fn run_statement(
                     let size = estimated_size(&values);
                     let limits = context.settings.limits;
                     if report.rows_received >= limits.max_rows {
-                        cancel.request(context, CancelReason::RowCap).await;
+                        cancel
+                            .request(&context.cancellation, CancelReason::RowCap)
+                            .await;
                         continue;
                     }
                     if report.rows_received > 0 && bytes_buffered + size > limits.max_bytes {
-                        cancel.request(context, CancelReason::MemoryCap).await;
+                        cancel
+                            .request(&context.cancellation, CancelReason::MemoryCap)
+                            .await;
                         continue;
                     }
                     let message = RowSinkMessage::Row(values);
-                    if send_or_cancel(sink, message, token, &mut cancel, context).await {
+                    if send_or_cancel(sink, message, token, &mut cancel, &context.cancellation)
+                        .await
+                    {
                         report.rows_received += 1;
                         bytes_buffered += size;
                     }
@@ -611,33 +494,6 @@ async fn run_statement(
         report.headers_known = sent && has_columns;
     }
     report
-}
-
-/// Sends one message, but keeps honouring the token while the sink is full.
-/// Returns whether the message was actually delivered.
-async fn send_or_cancel(
-    sink: &RowSink,
-    message: RowSinkMessage,
-    token: &CancellationToken,
-    cancel: &mut CancelState,
-    context: &RunContext<'_>,
-) -> bool {
-    if cancel.reason.is_some() {
-        return false;
-    }
-    tokio::select! {
-        sent = sink.send(message) => {
-            if sent.is_err() {
-                cancel.request(context, CancelReason::ConsumerGone).await;
-                return false;
-            }
-            true
-        }
-        () = token.cancelled() => {
-            cancel.request(context, CancelReason::User).await;
-            false
-        }
-    }
 }
 
 async fn column_metadata(context: &RunContext<'_>, described: &[PgColumn]) -> Vec<ColumnMeta> {
@@ -708,13 +564,13 @@ async fn prepare_early(
                 return prepared.ok().map(|statement| statement.columns().to_vec());
             }
             () = context.token.cancelled(), if cancel.reason.is_none() => {
-                cancel.request(context, CancelReason::User).await;
+                cancel.request(&context.cancellation, CancelReason::User).await;
             }
             () = sleep_until(deadline), if draining => {
                 report.drain_timed_out = true;
                 return None;
             }
-            () = sleep_until(resend_at), if draining => cancel.resend(context).await,
+            () = sleep_until(resend_at), if draining => cancel.resend(&context.cancellation).await,
         }
     }
 }

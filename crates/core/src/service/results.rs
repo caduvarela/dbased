@@ -142,7 +142,6 @@ fn poisoned() -> CoreError {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use dbased_commands::RequestId;
 

@@ -8,6 +8,7 @@ mod errors;
 mod interrupt;
 mod metadata;
 mod session;
+mod shadow;
 mod sql;
 mod transaction;
 mod values;
@@ -16,15 +17,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use dbased_commands::ObjectNames;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection as _, SqliteConnection};
 
 use self::errors::{map_sqlx_error, open_error};
-use self::session::{SessionSettings, SqliteSession};
+use self::session::SqliteSession;
+use super::session_support::SessionSettings;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
-    Column, CoreError, Driver, DriverFactory, PageRequest, Routine, Schema, Session, SessionId,
-    SessionLimits, TableRef, ViewRef,
+    Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId, SessionLimits,
+    TableRef, ViewRef,
 };
 
 pub use self::config::SqliteConfig;
@@ -55,7 +58,11 @@ impl DriverFactory for SqliteDriver {
         Ok(Box::new(Self {
             options,
             pool,
-            settings: SessionSettings::from_config(&config),
+            settings: SessionSettings {
+                limits: config.limits,
+                drain_timeout: config.drain_timeout,
+                health_check_timeout: config.health_check_timeout,
+            },
             read_only: config.read_only,
             next_session: AtomicU64::new(1),
         }))
@@ -114,8 +121,12 @@ impl Driver for SqliteDriver {
     }
 
     async fn list_routines(&self, _schema: &str) -> Result<Vec<Routine>, CoreError> {
-        // SQLite has no stored functions or procedures.
+        // @NOTE: SQLite has no stored functions or procedures.
         Ok(Vec::new())
+    }
+
+    async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
+        metadata::object_names(&self.pool, limit).await
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
@@ -140,32 +151,16 @@ impl Driver for SqliteDriver {
     }
 
     fn session_limits(&self) -> SessionLimits {
-        self.settings.limits()
+        self.settings.limits
     }
 
     async fn close(&self) {
         self.pool.close().await;
     }
-
-    fn quote_identifier(&self, identifier: &str) -> String {
-        quote_identifier(identifier)
-    }
-
-    fn paginate(&self, base_sql: &str, page: PageRequest) -> String {
-        paginate(base_sql, page)
-    }
 }
 
 fn quote_identifier(identifier: &str) -> String {
     format!("\"{}\"", identifier.replace('"', "\"\""))
-}
-
-fn paginate(base_sql: &str, page: PageRequest) -> String {
-    let base = base_sql.trim_end().trim_end_matches(';');
-    format!(
-        "SELECT * FROM ({base}) AS dbased_page LIMIT {} OFFSET {}",
-        page.limit, page.offset
-    )
 }
 
 #[cfg(test)]
@@ -176,17 +171,5 @@ mod tests {
     fn quotes_identifiers_and_doubles_embedded_quotes() {
         assert_eq!(quote_identifier("users"), "\"users\"");
         assert_eq!(quote_identifier("we\"ird"), "\"we\"\"ird\"");
-    }
-
-    #[test]
-    fn paginate_wraps_the_query() {
-        let page = PageRequest {
-            limit: 200,
-            offset: 400,
-        };
-        assert_eq!(
-            paginate("select * from t;\n", page),
-            "SELECT * FROM (select * from t) AS dbased_page LIMIT 200 OFFSET 400"
-        );
     }
 }

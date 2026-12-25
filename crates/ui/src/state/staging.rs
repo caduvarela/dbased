@@ -22,6 +22,21 @@ pub struct StagedCounts {
 }
 
 impl StagedCounts {
+    /// "3 updated, 1 deleted": the kinds of change there are any of.
+    pub fn summary(&self) -> String {
+        let kinds = [
+            (self.updated, "updated"),
+            (self.inserted, "inserted"),
+            (self.deleted, "deleted"),
+        ];
+        let parts: Vec<String> = kinds
+            .iter()
+            .filter(|(count, _)| *count > 0)
+            .map(|(count, kind)| format!("{count} {kind}"))
+            .collect();
+        parts.join(", ")
+    }
+
     pub fn total(&self) -> usize {
         self.updated + self.inserted + self.deleted
     }
@@ -259,6 +274,16 @@ mod tests {
             Some(text("a@x.com")),
             Some(EditValue::Null),
         ]
+    }
+
+    #[test]
+    fn the_summary_omits_what_did_not_happen() {
+        let counts = StagedCounts {
+            updated: 3,
+            inserted: 0,
+            deleted: 1,
+        };
+        assert_eq!(counts.summary(), "3 updated, 1 deleted");
     }
 
     #[test]

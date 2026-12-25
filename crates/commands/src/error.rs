@@ -21,6 +21,7 @@ pub enum ErrorKind {
     EmptyScript,
     UnknownBrowse,
     BrowseBusy,
+    StaleBrowse,
     InvalidChange,
     Storage,
     SecretStore,

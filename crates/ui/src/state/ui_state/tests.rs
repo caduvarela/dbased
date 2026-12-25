@@ -1,10 +1,8 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::collections::VecDeque;
 
 use dbased_commands::{
-    Command, ConnectionId, CsvOptions, ExecuteTarget, MetadataNode, ResultId, ResultStatus, TabId,
-    fake::FakeCore,
+    Command, ConnectionId, CsvOptions, ExecuteTarget, MetadataNode, ResultId, ResultStatus,
+    SessionState, TabId, fake::FakeCore,
 };
 
 use super::*;
@@ -200,9 +198,20 @@ fn a_rejected_request_frees_the_tab_and_says_why() {
     let tab = harness.execute("   ");
     let model = harness.state.tabs.get(tab).expect("tab");
     assert_eq!(model.activity, Activity::Idle);
-    assert!(
-        matches!(&model.last_run, Some(LastRun::Failed { message }) if message == "nothing to execute")
-    );
+    assert_eq!(model.last_run, Some(LastRun::NothingToRun));
+}
+
+#[test]
+fn a_tab_stays_on_its_connection_while_switching_would_lose_work() {
+    let mut harness = Harness::new();
+    let tab = harness.execute("select 1");
+    assert_eq!(harness.state.connection_switch_block(tab), None);
+
+    let model = harness.state.tabs.get_mut(tab).expect("tab");
+    model.session = SessionState::TransactionAborted;
+
+    assert!(harness.state.connection_switch_block(tab).is_some());
+    assert!(harness.state.rebind_tab(tab, ConnectionId(2)).is_none());
 }
 
 #[test]
@@ -340,8 +349,6 @@ fn an_unprompted_core_error_becomes_a_notice() {
     });
     assert_eq!(state.notice.as_deref(), Some("config unreadable"));
 }
-
-// Connection management.
 
 mod connections {
     use dbased_commands::{ErrorInfo, ErrorKind, Event, PasswordUpdate, RequestId};
@@ -578,7 +585,7 @@ mod connections {
         let Command::Execute { request, .. } = commands.last().unwrap().clone() else {
             panic!("an execute");
         };
-        // The fake never refuses an execute, so play the refusal by hand.
+        // @NOTE: The fake never refuses an execute, so play the refusal by hand.
         let replies = harness.state.apply(Event::RequestFailed {
             request,
             error: password_required(),
@@ -655,6 +662,26 @@ fn a_result_remembers_the_statement_that_produced_it() {
 }
 
 #[test]
+fn export_risks_name_writes_and_replaced_files() {
+    let harness = Harness::new();
+    let risks = |connection: u64, sql: &str, replaces_file: bool| {
+        let origin = ResultOrigin {
+            connection: ConnectionId(connection),
+            sql: sql.to_string(),
+        };
+        harness.state.export_risks(&origin, replaces_file).len()
+    };
+    assert_eq!(risks(1, "select 1", false), 0);
+    assert_eq!(risks(1, "select 1", true), 1);
+    assert_eq!(risks(1, "delete from a returning *", true), 2);
+    assert_eq!(risks(1, "select 'delete' -- update", false), 0);
+    // @NOTE: `#` starts a comment only in MySQL.
+    assert_eq!(risks(2, "select 1 # delete", false), 0);
+    assert_eq!(risks(1, "select 1 # delete", false), 1);
+    assert_eq!(risks(99, "select 1", false), 1, "unknown connection");
+}
+
+#[test]
 fn an_export_runs_the_origin_again_and_finishes() {
     let mut harness = Harness::new();
     let tab = harness.execute("select 3");
@@ -713,8 +740,6 @@ fn a_refused_export_fails_without_a_status_bar_notice() {
     );
     assert_eq!(harness.state.notice, None);
 }
-
-// Metadata invalidation and refresh (docs/PROJECT.md 4.2).
 
 mod metadata {
     use dbased_commands::{
@@ -1100,4 +1125,45 @@ mod unencrypted_fallback {
         assert_eq!(tls_of(&harness, sqlite), None, "connection 3 is a file");
         assert!(harness.state.connect_unencrypted(sqlite).is_empty());
     }
+}
+
+#[test]
+fn an_open_transaction_is_counted_and_blocks_the_selector() {
+    let mut harness = Harness::new();
+    let tab = harness.execute("begin");
+
+    assert_eq!(
+        harness.state.tab_status(tab),
+        Some(TabStatus::InTransaction)
+    );
+    assert_eq!(harness.state.transaction_count(), 1);
+    assert_eq!(harness.state.transaction_count_of(ConnectionId(1)), 1);
+    assert_eq!(harness.state.transaction_count_of(ConnectionId(2)), 0);
+    assert!(harness.state.rebind_tab(tab, ConnectionId(2)).is_none());
+    let confirmation = harness.state.delete_confirmation(ConnectionId(1));
+    assert_eq!(
+        confirmation.map(|confirmation| confirmation.open_transactions),
+        Some(1)
+    );
+
+    let commands = harness.state.disconnect(ConnectionId(1));
+    harness.run(commands);
+    assert_eq!(harness.state.transaction_count(), 0);
+    assert_eq!(harness.state.connection_switch_block(tab), None);
+}
+
+#[test]
+fn an_open_transaction_blocks_pointing_the_connection_elsewhere() {
+    let mut harness = Harness::new();
+    harness.execute("begin");
+    let Some(summary) = harness.state.connections.get(ConnectionId(1)).cloned() else {
+        panic!("the connection exists");
+    };
+    let mut form = crate::state::connection_form::ConnectionForm::from_summary(&summary);
+    form.database = "elsewhere".to_string();
+
+    let commands = harness.state.save_connection(&form);
+
+    assert!(commands.is_ok_and(|commands| commands.is_empty()));
+    assert!(harness.state.notice.is_some());
 }

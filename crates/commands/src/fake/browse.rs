@@ -1,14 +1,16 @@
 //! Fake table browse and row editing (docs/PROJECT.md 13.10). Typed cell values script the
-//! outcome of an apply: `conflict`, `duplicate` and `fail`.
+//! outcome of an apply: `conflict`, `duplicate`, `fail` and `lost` (a commit whose answer
+//! never came).
 
 use std::collections::{HashMap, HashSet};
 
 use super::browse_tables::{FakeTable, KeyedRow, Shape, TableData};
 use super::{FakeCore, error_info, failed, unknown_connection};
 use crate::{
-    ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts, ChangeRejection,
-    ChangeSet, ConnectionId, ConnectionState, DatabaseError, EditValue, ErrorInfo, ErrorKind,
-    Event, KeyMode, LoadedRows, RequestId, ResultId, RowChange, RowIdentity, TableName, Value,
+    ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts, ChangeKind,
+    ChangeRejection, ChangeSet, ConnectionId, ConnectionState, DatabaseError, EditValue, ErrorInfo,
+    ErrorKind, Event, KeyMode, LoadedRows, RequestId, ResultId, RowChange, RowIdentity, TableName,
+    Value,
 };
 
 /// Rows per portion (docs/PROJECT.md 2.4).
@@ -22,6 +24,7 @@ struct Browse {
     rows: Vec<KeyedRow>,
     end: BrowseEnd,
     in_flight: Option<RequestId>,
+    stale: bool,
 }
 
 impl Browse {
@@ -98,6 +101,12 @@ fn idle(
     let Some(browse) = browses.get_mut(&id) else {
         return Err((ErrorKind::UnknownBrowse, "unknown browse"));
     };
+    if browse.stale {
+        return Err((
+            ErrorKind::StaleBrowse,
+            "the browse is out of date; refresh it",
+        ));
+    }
     if browse.in_flight.is_some() {
         return Err((ErrorKind::BrowseBusy, "the browse is busy"));
     }
@@ -138,6 +147,7 @@ impl FakeCore {
             rows: Vec::new(),
             end: BrowseEnd::EndOfTable,
             in_flight: None,
+            stale: false,
         };
         let data = self
             .browsing
@@ -237,7 +247,14 @@ impl FakeCore {
         let Some(data) = self.browsing.tables.get_mut(&key) else {
             return vec![missing_table(request)];
         };
-        let outcome = apply(browse, data, changes);
+        let outcome = if loses_the_answer(changes) {
+            browse.stale = true;
+            ApplyOutcome::Unknown {
+                error: error_info(ErrorKind::Connection, "the connection was lost"),
+            }
+        } else {
+            apply(browse, data, changes)
+        };
         vec![Event::ChangesApplied {
             request,
             browse: id,
@@ -256,6 +273,21 @@ impl FakeCore {
                 .and_then(|browse| browse.in_flight.take());
             events.extend(in_flight.map(not_open));
         }
+        events
+    }
+
+    pub(super) fn invalidate_browses_of(&mut self, connection: ConnectionId) -> Vec<Event> {
+        let mut events = Vec::new();
+        for id in self.browsing.ids_of(connection) {
+            if let Some(browse) = self.browsing.browses.get_mut(&id) {
+                browse.stale = true;
+                events.push(Event::BrowseStale { browse: id });
+            }
+        }
+        // @NOTE: another database has its own rows.
+        self.browsing
+            .tables
+            .retain(|(owner, _), _| *owner != connection);
         events
     }
 
@@ -346,6 +378,17 @@ fn execution_order(changes: &[RowChange]) -> Vec<usize> {
     order
 }
 
+fn loses_the_answer(changes: &ChangeSet) -> bool {
+    changes.changes.iter().any(|change| {
+        let (RowChange::Update { cells, .. } | RowChange::Insert { cells }) = change else {
+            return false;
+        };
+        cells
+            .iter()
+            .any(|cell| matches!(&cell.value, EditValue::Text(text) if text == "lost"))
+    })
+}
+
 /// All or nothing: every change is checked before the first one is written.
 fn apply(browse: &mut Browse, data: &mut TableData, changes: &ChangeSet) -> ApplyOutcome {
     let order = execution_order(&changes.changes);
@@ -368,18 +411,18 @@ fn apply(browse: &mut Browse, data: &mut TableData, changes: &ChangeSet) -> Appl
             RowChange::Delete { row } => {
                 if let Some(key) = key_of(browse, *row) {
                     data.delete(key);
-                    counts.deleted += 1;
+                    counts.record(ChangeKind::Delete);
                 }
             }
             RowChange::Update { row, cells } => {
                 if let Some(key) = key_of(browse, *row) {
                     data.update(key, &assignments(cells));
-                    counts.updated += 1;
+                    counts.record(ChangeKind::Update);
                 }
             }
             RowChange::Insert { cells } => {
                 data.insert(&assignments(cells));
-                counts.inserted += 1;
+                counts.record(ChangeKind::Insert);
             }
         }
     }
@@ -416,6 +459,15 @@ fn rejection(browse: &Browse, data: &TableData, change: &RowChange) -> Option<Ch
         .and_then(|row| key_of(browse, row))
         .is_some_and(|key| data.row(key).is_none());
     if gone {
+        return Some(ChangeRejection::Conflict { matched: 0 });
+    }
+    // @NOTE: a delete matches the whole loaded row, so a value changed elsewhere refuses it.
+    let changed = matches!(change, RowChange::Delete { .. })
+        && row
+            .and_then(|row| usize::try_from(row).ok())
+            .and_then(|row| browse.rows.get(row))
+            .is_some_and(|loaded| data.row(loaded.key).as_ref() != Some(&loaded.values));
+    if changed {
         return Some(ChangeRejection::Conflict { matched: 0 });
     }
     cells.iter().find_map(|cell| {

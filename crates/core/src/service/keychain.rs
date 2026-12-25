@@ -15,9 +15,6 @@ const SERVICE_NAME: &str = "dbased";
 /// The store is owned by this value and entries are built from it, so nothing relies on
 /// `keyring-core`'s process-wide default store. Every call blocks (an unlock prompt can wait
 /// indefinitely); the Core runs them on blocking threads.
-///
-/// @TODO: when `new` fails (no Secret Service on Linux), the app wiring falls back to prompting
-/// for the password per session (5.1); an opt-in encrypted-file store may come later.
 pub struct KeychainSecretStore {
     store: Arc<CredentialStore>,
 }
@@ -120,7 +117,6 @@ fn map_error(error: &KeyringError) -> CoreError {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use keyring_core::mock;
 

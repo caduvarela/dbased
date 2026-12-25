@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use dbased_core::drivers::mysql::{MysqlConfig, TlsMode};
+use dbased_commands::TlsMode;
+use dbased_core::drivers::mysql::MysqlConfig;
 use secrecy::SecretString;
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
 use sqlx::{Connection, MySqlConnection};
@@ -61,7 +62,8 @@ fn start_server(arguments: &'static [&'static str]) -> Arc<Server> {
             let (name, tag) = mysql_image();
             let container = GenericImage::new(name, tag)
                 .with_exposed_port(3306.tcp())
-                // The init-time server logs the same line with port 0, so wait for the real one.
+                // @NOTE: the init-time server logs the same line with port 0, so wait for the real
+                // one.
                 .with_wait_for(WaitFor::message_on_stderr("port: 3306  MySQL Community"))
                 .with_env_var("MYSQL_ROOT_PASSWORD", PASSWORD)
                 .with_cmd(arguments.iter().copied())
@@ -73,7 +75,7 @@ fn start_server(arguments: &'static [&'static str]) -> Arc<Server> {
                 .await
                 .expect("mapped port");
             port_sender.send(port).ok();
-            // Blocks until every test dropped its handle (the sender is dropped).
+            // @NOTE: blocks until every test dropped its handle (the sender is dropped).
             shutdown_receiver.recv().ok();
             container.rm().await.ok();
         });
@@ -241,7 +243,7 @@ pub async fn connect_admin(
     if let Some(database) = database {
         options = options.database(database);
     }
-    // The readiness log line can precede the first accepted connection, so retry.
+    // @NOTE: the readiness log line can precede the first accepted connection, so retry.
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         match MySqlConnection::connect_with(&options).await {

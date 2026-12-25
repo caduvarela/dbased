@@ -19,10 +19,19 @@ impl UiState {
     }
 
     fn editable_browse(&mut self, id: BrowseId) -> Option<&mut BrowseModel> {
-        if !self.browse_can_edit(id) {
+        if !self.browse_connected(id) {
             return None;
         }
+        self.stageable_browse(id)
+    }
+
+    // @NOTE: cell text may be staged without a connection, so a field open when it drops
+    // keeps what was typed; staging is local and Apply still needs the connection.
+    fn stageable_browse(&mut self, id: BrowseId) -> Option<&mut BrowseModel> {
         let browse = self.browses.get_mut(id)?;
+        if !browse.can_edit() || browse.is_busy() {
+            return None;
+        }
         browse.applied = None;
         Some(browse)
     }
@@ -37,7 +46,7 @@ impl UiState {
         column: u32,
         value: EditValue,
     ) {
-        let Some(browse) = self.editable_browse(id) else {
+        let Some(browse) = self.stageable_browse(id) else {
             return;
         };
         if browse.column_read_only_reason(column).is_some() {
@@ -47,7 +56,7 @@ impl UiState {
     }
 
     pub fn stage_new_cell(&mut self, id: BrowseId, row: usize, column: u32, value: EditValue) {
-        let Some(browse) = self.editable_browse(id) else {
+        let Some(browse) = self.stageable_browse(id) else {
             return;
         };
         if browse.column_read_only_reason(column).is_some() {

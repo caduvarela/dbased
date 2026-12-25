@@ -8,6 +8,7 @@ mod dto;
 mod error;
 mod event;
 mod ids;
+mod object_names;
 mod value;
 
 #[cfg(feature = "fake")]
@@ -16,8 +17,8 @@ pub mod fake;
 pub use bridge::{CoreLink, UiLink, bridge};
 pub use browse::{
     ApplyOutcome, BrowseColumn, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, CellEdit,
-    ChangeCounts, ChangeRejection, ChangeSet, ColumnReadOnly, EditValue, KeyMode, LoadedRows,
-    RowChange, RowIdentity, TableName,
+    ChangeCounts, ChangeKind, ChangeRejection, ChangeSet, ColumnReadOnly, EditValue, KeyMode,
+    LoadedRows, RowChange, RowIdentity, TableName,
 };
 pub use command::Command;
 pub use dto::{
@@ -29,6 +30,7 @@ pub use dto::{
 pub use error::{DatabaseError, ErrorInfo, ErrorKind};
 pub use event::Event;
 pub use ids::{ConnectionId, RequestId, ResultId, TabId};
+pub use object_names::{OBJECT_NAME_LIMIT, ObjectKind, ObjectName, ObjectNames, SchemaObjects};
 pub use value::{ColumnMeta, Value};
 
 /// Channel capacities from docs/PROJECT.md 11.1.

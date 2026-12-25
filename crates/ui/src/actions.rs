@@ -23,6 +23,8 @@ actions!(
         ToggleTheme,
         FocusExplorer,
         FocusEditor,
+        SelectPreviousStatement,
+        SelectNextStatement,
         FocusResults,
         EditCell,
         SetCellNull,
@@ -36,9 +38,7 @@ actions!(
     ]
 );
 
-/// Key context of the explorer panel.
 pub const EXPLORER_CONTEXT: &str = "Explorer";
-/// Key context of the workspace root.
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Key context of a browse tab's grid, cell editor included.
 pub const BROWSE_GRID_CONTEXT: &str = "BrowseGrid";

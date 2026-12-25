@@ -3,17 +3,20 @@
 
 use dbased_commands::RequestId;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, div,
+    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
+use gpui_kit_assets::IconName;
 
 use super::Workspace;
-use crate::state::{ExportJob, ExportPhase};
+use crate::{
+    state::{ExportJob, ExportPhase},
+    toolbar,
+};
 
 impl Workspace {
     pub(super) fn render_export_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -42,27 +45,25 @@ impl Workspace {
         let request = job.request;
         let button = if job.is_active() {
             let cancel = Button::new(("cancel-export", request.0))
-                .label("Cancel")
+                .icon(IconName::Square)
+                .tooltip("Cancel the export")
                 .xsmall()
-                .outline()
+                .ghost()
                 .disabled(job.phase == ExportPhase::Cancelling)
                 .on_click(cx.listener(move |workspace, _, _, cx| {
                     workspace.cancel_export(request, cx);
                 }));
-            div()
-                .debug_selector(|| "cancel-export".to_string())
-                .child(cancel)
+            toolbar::tagged("cancel-export", cancel)
         } else {
             let dismiss = Button::new(("dismiss-export", request.0))
-                .label("Dismiss")
+                .icon(IconName::Close)
+                .tooltip("Dismiss")
                 .xsmall()
                 .ghost()
                 .on_click(cx.listener(move |workspace, _, _, cx| {
                     workspace.dismiss_export(request, cx);
                 }));
-            div()
-                .debug_selector(|| "dismiss-export".to_string())
-                .child(dismiss)
+            toolbar::tagged("dismiss-export", dismiss)
         };
         h_flex()
             .px_3()

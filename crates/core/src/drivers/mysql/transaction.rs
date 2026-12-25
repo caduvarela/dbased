@@ -1,10 +1,10 @@
 use std::time::Duration;
 
+use dbased_sql::{Dialect, first_keyword};
 use sqlx::MySqlConnection;
 use tokio::time::timeout;
 
 use super::errors::{TRANSACTION_IN_PROGRESS, error_number};
-use super::sql::leading_keyword;
 
 /// Statements that never begin or end a transaction on their own. Anything else (BEGIN, COMMIT,
 /// CALL, XA, SAVEPOINT, ...) makes the state unknown until the next probe.
@@ -97,7 +97,7 @@ impl TransactionTracker {
         if failed && current != TransactionState::Idle {
             return TransactionState::Unknown;
         }
-        let keyword = leading_keyword(sql);
+        let keyword = first_keyword(sql, Dialect::MySql);
         if STATE_PRESERVING_KEYWORDS.contains(&keyword.as_str()) {
             return current;
         }

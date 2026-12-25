@@ -2,8 +2,14 @@
 //! The images come from the repo-root `.env` so versions never drift (docs/PROJECT.md Part 7).
 // @NOTE: each test binary uses a different part of this shared module.
 #![allow(dead_code)]
+// @NOTE: clippy.toml only exempts test functions, not the helpers they call.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
+pub mod browse;
 pub mod mysql;
+pub mod names;
+pub mod rig;
+pub mod sqlite;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
@@ -11,7 +17,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use dbased_core::drivers::postgres::{PostgresConfig, TlsMode};
+use dbased_commands::TlsMode;
+use dbased_core::drivers::postgres::PostgresConfig;
 use dbased_core::{RowSink, RowSinkMessage, Session, StatementOutcome, UserSql};
 use secrecy::SecretString;
 use sqlx::{Connection, PgConnection};
@@ -78,7 +85,7 @@ fn start_server() -> Arc<Server> {
                 .await
                 .expect("mapped port");
             port_sender.send(port).ok();
-            // Blocks until every test dropped its handle (the sender is dropped).
+            // @NOTE: blocks until every test dropped its handle (the sender is dropped).
             shutdown_receiver.recv().ok();
             container.rm().await.ok();
         });
@@ -165,7 +172,7 @@ async fn connect_admin(server: &Server) -> PgConnection {
         .password(PASSWORD)
         .database("postgres")
         .ssl_mode(sqlx::postgres::PgSslMode::Disable);
-    // The readiness log line also appears for the init-time server, so retry.
+    // @NOTE: the readiness log line also appears for the init-time server, so retry.
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         match PgConnection::connect_with(&options).await {
@@ -222,4 +229,45 @@ pub async fn run_with(
 
 pub async fn run(session: &mut Box<dyn Session>, sql: &str) -> Collected {
     run_with(session, sql, CancellationToken::new()).await
+}
+
+/// Forwards bytes to a server until the client sends `COMMIT`: the server gets it, but its
+/// answer never comes back.
+pub async fn commit_swallowing_proxy(target: u16) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("proxy port");
+    let port = listener.local_addr().expect("proxy address").port();
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let Ok(server) = tokio::net::TcpStream::connect(("127.0.0.1", target)).await else {
+                    return;
+                };
+                let (mut from_client, mut to_client) = client.into_split();
+                let (mut from_server, mut to_server) = server.into_split();
+                let mut request = vec![0_u8; 65_536];
+                let mut response = vec![0_u8; 65_536];
+                loop {
+                    tokio::select! {
+                        read = from_client.read(&mut request) => {
+                            let Ok(length @ 1..) = read else { return };
+                            to_server.write_all(&request[..length]).await.ok();
+                            if request[..length].windows(6).any(|word| word == b"COMMIT") {
+                                tokio::time::sleep(Duration::from_millis(500)).await;
+                                return;
+                            }
+                        }
+                        read = from_server.read(&mut response) => {
+                            let Ok(length @ 1..) = read else { return };
+                            to_client.write_all(&response[..length]).await.ok();
+                        }
+                    }
+                }
+            });
+        }
+    });
+    port
 }

@@ -54,6 +54,11 @@ pub enum BrowseReadOnly {
     VirtualTable,
     ForeignTable,
     ReadOnlyConnection,
+    /// The server can show two different key values as the same text, so no row can be
+    /// matched exactly.
+    InexactKey,
+    /// The table's engine cannot roll back, so a failed apply would leave part of it written.
+    NonTransactional,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +136,23 @@ pub struct ChangeCounts {
     pub deleted: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Delete,
+    Update,
+    Insert,
+}
+
+impl ChangeCounts {
+    pub fn record(&mut self, kind: ChangeKind) {
+        match kind {
+            ChangeKind::Delete => self.deleted += 1,
+            ChangeKind::Update => self.updated += 1,
+            ChangeKind::Insert => self.inserted += 1,
+        }
+    }
+}
+
 /// How an apply that reached its transaction ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApplyOutcome {
@@ -140,6 +162,9 @@ pub enum ApplyOutcome {
         rows: Option<LoadedRows>,
         reload_error: Option<ErrorInfo>,
     },
+    /// The answer to the commit never came, so the changes may or may not be saved. The
+    /// browse takes nothing but a new `OpenBrowse` afterwards.
+    Unknown { error: ErrorInfo },
     /// Nothing was written. `change` is a position in the change set as sent; `None` means
     /// the commit itself failed.
     RolledBack {

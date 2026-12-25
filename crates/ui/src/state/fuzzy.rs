@@ -17,7 +17,7 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
         return Some(0);
     }
     let characters: Vec<char> = candidate.chars().flat_map(char::to_lowercase).collect();
-    // `best[position]`: the best score with the latest query character matched there.
+    // @NOTE: `best[position]`: the best score with the latest query character matched there.
     let mut best = first_matches(wanted[0], &characters);
     for character in &wanted[1..] {
         best = next_matches(*character, &characters, &best);

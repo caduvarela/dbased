@@ -2,30 +2,37 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, TableName};
 use gpui::{
-    Action as _, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, px,
+    Action as _, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     list::ListItem,
+    menu::DropdownMenu as _,
     tree::{TreeEvent, TreeItem, TreeState, tree},
     v_flex,
 };
+use gpui_kit_assets::IconName;
 
 use crate::{
-    actions::{EXPLORER_CONTEXT, OpenSelectedTable},
-    client::CommandSink,
+    actions::{EXPLORER_CONTEXT, OpenSelectedTable, RefreshMetadata},
+    client::{self, CommandSink},
+    icons::with_hint,
+    registry::{self, ActionId},
     state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label},
+    toolbar,
 };
 
 /// What the row renderer needs to know about a tree item, by item id.
 #[derive(Clone)]
 struct RowInfo {
-    glyph: &'static str,
+    icon: Option<IconName>,
+    /// What the icon stands for, shown on hover.
+    hint: SharedString,
     detail: Option<String>,
     badge: Option<&'static str>,
     muted: bool,
@@ -37,11 +44,14 @@ struct RowInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExplorerEvent {
     NewConnection,
-    Edit(ConnectionId),
-    Delete(ConnectionId),
     Connect(ConnectionId),
     Disconnect(ConnectionId),
 }
+
+const UNENCRYPTED: &str = "unencrypted";
+const UNENCRYPTED_EXPLANATION: &str =
+    "Unencrypted: TLS is not required, so data may travel in plain text";
+const READ_ONLY_EXPLANATION: &str = "Read-only: this connection does not change data";
 
 type RowTable = Rc<RefCell<HashMap<SharedString, RowInfo>>>;
 
@@ -108,7 +118,7 @@ impl ExplorerPanel {
         Some((info.detail.clone(), info.badge))
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "scenarios"))]
     pub fn tree(&self) -> &Entity<TreeState> {
         &self.tree
     }
@@ -151,65 +161,67 @@ impl ExplorerPanel {
         }
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Essential actions as icons; the rest in the overflow menu.
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let selected = self.selected_connection(cx);
         let state = self.state.read(cx).connections.state_of(selected);
         let connected = state == Some(ConnectionState::Connected);
         let has_selection = selected.is_some();
+        let has_connections = !self.state.read(cx).connections.is_empty();
+        let refreshable = connected
+            || self
+                .state
+                .read(cx)
+                .default_connection()
+                .and_then(|id| self.state.read(cx).connections.state_of(Some(id)))
+                == Some(ConnectionState::Connected);
         let connection_toggle = if connected {
-            Button::new("disconnect-connection")
-                .label("Disconnect")
-                .tooltip("Close the selected connection")
-                .on_click(cx.listener(|panel, _, _, cx| {
-                    panel.emit_for_selection(ExplorerEvent::Disconnect, cx);
-                }))
+            toolbar::icon_button(
+                "disconnect-connection",
+                IconName::Unplug,
+                ActionId::Disconnect,
+            )
+            .on_click(cx.listener(|panel, _, _, cx| {
+                panel.emit_for_selection(ExplorerEvent::Disconnect, cx);
+            }))
         } else {
-            Button::new("connect-connection")
-                .label("Connect")
-                .tooltip("Connect the selected connection")
-                .on_click(cx.listener(|panel, _, _, cx| {
+            toolbar::icon_button("connect-connection", IconName::Plug, ActionId::Connect).on_click(
+                cx.listener(|panel, _, _, cx| {
                     panel.emit_for_selection(ExplorerEvent::Connect, cx);
-                }))
+                }),
+            )
         };
-        h_flex()
-            .px_2()
-            .py_1()
-            .gap_1()
-            .flex_wrap()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        let has_table = self.selected_table(cx).is_some();
+        let menu_focus = self.focus_handle.clone();
+        let overflow =
+            toolbar::overflow_button("explorer-more").dropdown_menu(move |menu, _, _| {
+                let menu = menu.action_context(menu_focus.clone());
+                let menu = toolbar::menu_entry(menu, ActionId::NewTab, has_connections);
+                let menu = toolbar::menu_entry(menu, ActionId::OpenTable, has_table);
+                let menu = toolbar::menu_entry(menu, ActionId::EditConnection, has_selection);
+                let menu = toolbar::menu_entry(menu, ActionId::DeleteConnection, has_selection);
+                let menu = menu.separator();
+                toolbar::menu_entry(menu, ActionId::CommandPalette, true)
+            });
+        toolbar::bar(cx)
             .child(
-                Button::new("new-connection")
-                    .label("New connection")
-                    .small()
-                    .primary()
-                    .tooltip("Add a connection")
+                toolbar::icon_button("new-connection", IconName::Plus, ActionId::NewConnection)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ExplorerEvent::NewConnection))),
             )
-            .child(connection_toggle.small().ghost().disabled(!has_selection))
+            .child(connection_toggle.disabled(!has_selection))
             .child(
-                Button::new("edit-connection")
-                    .label("Edit")
-                    .small()
-                    .ghost()
-                    .disabled(!has_selection)
-                    .tooltip("Edit the selected connection")
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        panel.emit_for_selection(ExplorerEvent::Edit, cx);
-                    })),
+                toolbar::icon_button(
+                    "refresh-metadata",
+                    IconName::RefreshCw,
+                    ActionId::RefreshMetadata,
+                )
+                .disabled(!refreshable)
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(RefreshMetadata.boxed_clone(), cx);
+                }),
             )
-            .child(
-                Button::new("delete-connection")
-                    .label("Delete")
-                    .small()
-                    .ghost()
-                    .disabled(!has_selection)
-                    .tooltip("Delete the selected connection")
-                    .on_click(cx.listener(|panel, _, _, cx| {
-                        panel.emit_for_selection(ExplorerEvent::Delete, cx);
-                    })),
-            )
-            .into_any_element()
+            .child(div().flex_1())
+            .child(overflow)
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -276,30 +288,83 @@ impl ExplorerPanel {
             cx.notify();
             state.toggle_node(&key)
         });
-        for command in commands {
-            if let Err(failure) = self.sink.send(command) {
-                self.state.update(cx, |state, cx| {
-                    state.send_failed(failure);
-                    cx.notify();
-                });
-                break;
-            }
-        }
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 }
 
-fn row_info(node: &ExplorerNode) -> RowInfo {
-    let (glyph, muted, online) = match &node.kind {
-        NodeKind::Connection { state, .. } => ("●", false, *state == ConnectionState::Connected),
-        NodeKind::Schema => ("▤", false, false),
-        NodeKind::Table => ("▦", false, false),
-        NodeKind::View => ("◫", false, false),
-        NodeKind::RoutineGroup => ("▣", false, false),
-        NodeKind::Function => ("ƒ", false, false),
-        NodeKind::Procedure => ("▷", false, false),
-        NodeKind::Column { .. } => ("·", false, false),
-        NodeKind::Placeholder => ("", true, false),
+/// The slot before a row's icon; empty on rows that cannot be opened, so icons line up.
+fn chevron(expandable: bool, expanded: bool, color: Hsla) -> Div {
+    let icon = if expanded {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
     };
+    div()
+        .w(px(14.0))
+        .flex_shrink_0()
+        .children(expandable.then(|| Icon::new(icon).small().text_color(color)))
+}
+
+fn node_icon(
+    row_index: usize,
+    icon: IconName,
+    color: Hsla,
+    hint: SharedString,
+) -> impl IntoElement {
+    with_hint(
+        ("node-icon", row_index),
+        hint.clone(),
+        Icon::new(icon).small().text_color(color),
+    )
+    .debug_selector(move || format!("node-icon-{row_index}"))
+    .flex_shrink_0()
+    .role(Role::Image)
+    .aria_label(hint)
+}
+
+fn unencrypted_mark(row_index: usize, color: Hsla) -> impl IntoElement {
+    with_hint(
+        ("unencrypted", row_index),
+        UNENCRYPTED_EXPLANATION,
+        Icon::new(IconName::LockOpen).small().text_color(color),
+    )
+    .flex_shrink_0()
+    .role(Role::Image)
+    .aria_label(UNENCRYPTED_EXPLANATION)
+}
+
+fn read_only_badge(row_index: usize, badge: &'static str, color: Hsla) -> impl IntoElement {
+    let label = div()
+        .px_1()
+        .rounded_sm()
+        .border_1()
+        .border_color(color)
+        .text_xs()
+        .text_color(color)
+        .child(badge);
+    with_hint(("read-only", row_index), READ_ONLY_EXPLANATION, label).flex_shrink_0()
+}
+
+fn row_info(node: &ExplorerNode) -> RowInfo {
+    let icon = match &node.kind {
+        NodeKind::Connection { .. } => Some(IconName::Database),
+        NodeKind::Schema => Some(IconName::Layers),
+        NodeKind::Table => Some(IconName::Table),
+        NodeKind::View => Some(IconName::Eye),
+        NodeKind::RoutineGroup => Some(IconName::Folder),
+        NodeKind::Function => Some(IconName::SquareFunction),
+        NodeKind::Procedure => Some(IconName::SquareTerminal),
+        NodeKind::Column { .. } => Some(IconName::Columns3),
+        NodeKind::Placeholder => None,
+    };
+    let muted = node.kind == NodeKind::Placeholder;
+    let online = matches!(
+        node.kind,
+        NodeKind::Connection {
+            state: ConnectionState::Connected,
+            ..
+        }
+    );
     let detail = match &node.kind {
         NodeKind::Connection { database, .. } => {
             Some(connection_detail(*database, node.detail.as_deref()))
@@ -309,14 +374,15 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
     let badge = match node.kind {
         NodeKind::Connection {
             unencrypted: true, ..
-        } => Some("unencrypted"),
+        } => Some(UNENCRYPTED),
         NodeKind::Connection {
             read_only: true, ..
         } => Some("read-only"),
         _ => None,
     };
     RowInfo {
-        glyph,
+        icon,
+        hint: node.description().unwrap_or_default().into(),
         detail,
         badge,
         muted,
@@ -375,24 +441,38 @@ impl Render for ExplorerPanel {
         let foreground = cx.theme().foreground;
         let warning = cx.theme().warning;
         let body = if self.state.read(cx).connections.is_empty() {
-            div()
+            v_flex()
                 .p_3()
+                .gap_2()
+                .items_start()
                 .text_sm()
                 .text_color(muted_foreground)
                 .child("No connections yet.")
+                .child(
+                    Button::new("first-connection")
+                        .icon(IconName::Plus)
+                        .label("New connection")
+                        .small()
+                        .primary()
+                        .tooltip(registry::tooltip(ActionId::NewConnection))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ExplorerEvent::NewConnection);
+                        })),
+                )
                 .into_any_element()
         } else {
             tree(&self.tree, move |index, entry, selected, _window, _cx| {
                 let info = rows.borrow().get(&entry.item().id).cloned();
                 let info = info.unwrap_or(RowInfo {
-                    glyph: "",
+                    icon: None,
+                    hint: SharedString::default(),
                     detail: None,
                     badge: None,
                     muted: true,
                     online: false,
                     activity: NodeActivity::Idle,
                 });
-                let glyph_color = if info.online {
+                let icon_color = if info.online {
                     success
                 } else {
                     muted_foreground
@@ -403,11 +483,23 @@ impl Render for ExplorerPanel {
                     foreground
                 };
                 let mut line = h_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap_2()
                     .items_center()
-                    .child(div().w(px(12.0)).text_color(glyph_color).child(info.glyph))
+                    .child(chevron(
+                        entry.is_folder(),
+                        entry.is_expanded(),
+                        muted_foreground,
+                    ))
+                    .children(
+                        info.icon
+                            .map(|icon| node_icon(index, icon, icon_color, info.hint)),
+                    )
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_color(label_color)
                             .child(SharedString::from(entry.item().label.to_string())),
                     );
@@ -434,17 +526,18 @@ impl Render for ExplorerPanel {
                             .child(div().text_xs().text_color(warning).child("may be outdated"));
                     }
                 }
-                if let Some(badge) = info.badge {
-                    line = line.child(
-                        div()
-                            .px_1()
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(warning)
-                            .text_xs()
-                            .text_color(warning)
-                            .child(badge),
-                    );
+                match info.badge {
+                    Some(UNENCRYPTED) => {
+                        line = line
+                            .child(div().flex_1())
+                            .child(unencrypted_mark(index, warning));
+                    }
+                    Some(badge) => {
+                        line = line
+                            .child(div().flex_1())
+                            .child(read_only_badge(index, badge, warning));
+                    }
+                    None => {}
                 }
                 let line = div()
                     .debug_selector(move || format!("explorer-row-{index}"))
@@ -460,7 +553,7 @@ impl Render for ExplorerPanel {
                             window.dispatch_action(OpenSelectedTable.boxed_clone(), cx);
                         });
                     })
-                    .pl(px(8.0 + 14.0 * entry.depth() as f32))
+                    .pl(px(4.0 + 16.0 * entry.depth() as f32))
                     .py_0p5()
                     .child(line)
             })
@@ -470,6 +563,7 @@ impl Render for ExplorerPanel {
         v_flex()
             .size_full()
             .key_context(EXPLORER_CONTEXT)
+            .track_focus(&self.focus_handle)
             .bg(cx.theme().sidebar)
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(body))

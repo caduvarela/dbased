@@ -1,25 +1,28 @@
 use dbased_commands::{BrowseId, ConnectionId, ResultId, Value};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div, px,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
-    h_flex,
     input::Escape,
+    menu::DropdownMenu as _,
     table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
+use gpui_kit_assets::IconName;
 
 use crate::{
     actions::BROWSE_GRID_CONTEXT,
     client::{self, CommandSink},
     discard_alert,
     grid::GridDelegate,
+    registry::ActionId,
     state::UiState,
+    toolbar,
 };
 
 mod editing;
@@ -89,7 +92,7 @@ impl BrowsePanel {
         self.table.is_some()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "scenarios"))]
     pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
         self.table.as_ref().map(|(_, table)| table)
     }
@@ -153,6 +156,7 @@ impl BrowsePanel {
     /// Reloads the table. A reload moves rows, so staged changes are discarded first, after
     /// asking.
     pub fn refresh_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_edit(window, cx);
         let pending = self.state.read(cx).staged_change_count(self.browse);
         if pending == 0 {
             self.refresh(cx);
@@ -253,10 +257,6 @@ impl BrowsePanel {
                 cx.notify();
             });
         }
-        let can_edit = self.state.read(cx).browse_can_edit(self.browse);
-        if !can_edit && self.is_editing() {
-            self.cancel_edit(window, cx);
-        }
         if model.preview.is_some() && !self.preview_open {
             self.open_preview(window, cx);
         }
@@ -268,9 +268,6 @@ impl BrowsePanel {
         let Some(model) = state.browse(self.browse) else {
             return div().into_any_element();
         };
-        let connected = state.browse_connected(self.browse);
-        let connection = model.connection;
-        let busy = model.is_busy();
         let status_color = if model.failure.is_some() {
             cx.theme().danger
         } else {
@@ -283,32 +280,10 @@ impl BrowsePanel {
         let offers_all_columns = model.offers_all_columns_key();
         let muted = cx.theme().muted_foreground;
         let warning = cx.theme().warning;
-        let action_selector = if connected {
-            "browse-refresh"
-        } else {
-            "browse-connect"
-        };
-        let action = if connected {
-            Button::new("browse-refresh")
-                .label("Refresh")
-                .tooltip("Load the table again from the start")
-                .disabled(busy)
-                .on_click(cx.listener(|panel, _, window, cx| panel.refresh_asking(window, cx)))
-        } else {
-            Button::new("browse-connect")
-                .label("Connect")
-                .tooltip("The connection is closed: loaded rows stay readable")
-                .on_click(cx.listener(move |panel, _, _, cx| panel.connect(connection, cx)))
-        };
-        h_flex()
+        toolbar::strip(cx)
             .h(px(26.0))
             .px_3()
             .gap_3()
-            .flex_shrink_0()
-            .items_center()
-            .text_xs()
-            .border_b_1()
-            .border_color(cx.theme().border)
             .child(
                 div()
                     .debug_selector(|| "browse-status".to_string())
@@ -329,7 +304,8 @@ impl BrowsePanel {
                     .child(SharedString::from(label))
             }))
             .children(offers_all_columns.then(|| {
-                div().debug_selector(|| "browse-all-columns".to_string()).child(
+                toolbar::tagged(
+                    "browse-all-columns",
                     Button::new("browse-all-columns")
                         .label("Edit using all columns as key…")
                         .tooltip("Match rows by every column; edits that match several rows are rolled back")
@@ -340,12 +316,6 @@ impl BrowsePanel {
                         })),
                 )
             }))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .debug_selector(move || action_selector.to_string())
-                    .child(action.xsmall().ghost()),
-            )
             .into_any_element()
     }
 }
@@ -376,141 +346,104 @@ impl BrowsePanel {
         });
     }
 
-    /// The edit toolbar and the count of staged changes (docs/PROJECT.md 13.9).
-    fn render_edit_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// Reload and the editing actions as icons, the rarer ones in the overflow menu, and
+    /// the count of staged changes (docs/PROJECT.md 13.9).
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
         let state = self.state.read(cx);
-        let model = state.browse(self.browse)?;
-        if !model.can_edit() {
-            return None;
-        }
+        let bar = toolbar::bar(cx);
+        let Some(model) = state.browse(self.browse) else {
+            return bar;
+        };
+        let connection = model.connection;
+        let busy = model.is_busy();
+        let editable = model.can_edit();
         let can_edit = state.browse_can_edit(self.browse);
         let counts = model.staging.counts();
         let pending = counts.total();
         let can_send = can_edit && pending > 0;
-        let busy = model.is_busy();
-        let summary = if pending == 0 {
-            "No pending changes".to_string()
+        let can_discard = pending > 0 && !busy;
+        let has_grid = self.has_grid();
+        let reload = if state.browse_connected(self.browse) {
+            toolbar::tagged(
+                "browse-refresh",
+                Button::new("browse-refresh")
+                    .icon(IconName::RefreshCw)
+                    .small()
+                    .ghost()
+                    .tooltip("Load the table again from the start")
+                    .disabled(busy)
+                    .on_click(cx.listener(|panel, _, window, cx| panel.refresh_asking(window, cx))),
+            )
         } else {
-            format!(
-                "{pending} pending: {} updated, {} inserted, {} deleted",
-                counts.updated, counts.inserted, counts.deleted
+            toolbar::tagged(
+                "browse-connect",
+                Button::new("browse-connect")
+                    .icon(IconName::Plug)
+                    .label("Connect")
+                    .small()
+                    .outline()
+                    .tooltip("The connection is closed: loaded rows stay readable")
+                    .on_click(cx.listener(move |panel, _, _, cx| panel.connect(connection, cx))),
             )
         };
-        let summary_color = if pending == 0 {
-            cx.theme().muted_foreground
-        } else {
-            cx.theme().warning
+        let focus = match &self.table {
+            Some((_, table)) => table.focus_handle(cx),
+            None => self.focus_handle.clone(),
         };
-        let button = |id: &'static str, label: &'static str, tip: &'static str, enabled: bool| {
-            Button::new(id)
-                .label(label)
-                .tooltip(tip)
-                .xsmall()
-                .ghost()
-                .disabled(!enabled)
-        };
-        Some(
-            h_flex()
-                .h(px(26.0))
-                .px_3()
-                .gap_1()
-                .flex_shrink_0()
-                .items_center()
-                .text_xs()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(
-                    button(
-                        "browse-add-row",
-                        "Add row",
-                        "Add a row of defaults at the top",
-                        can_edit,
-                    )
+        let overflow = toolbar::overflow_button("browse-more").dropdown_menu(move |menu, _, _| {
+            let menu = menu.action_context(focus.clone());
+            let menu = if editable {
+                let menu = toolbar::menu_entry(menu, ActionId::SetCellNull, can_edit);
+                let menu = toolbar::menu_entry(menu, ActionId::SetCellDefault, can_edit);
+                let menu = toolbar::menu_entry(menu, ActionId::RevertRow, can_edit);
+                let menu = toolbar::menu_entry(menu, ActionId::DiscardChanges, can_discard);
+                menu.separator()
+            } else {
+                menu
+            };
+            toolbar::menu_entry(menu, ActionId::AutosizeColumns, has_grid)
+        });
+        let bar = bar.child(reload);
+        if !editable {
+            return bar.child(div().flex_1()).child(overflow);
+        }
+        let summary = (pending > 0).then(|| counts.summary());
+        bar.child(toolbar::divider(cx))
+            .child(
+                toolbar::icon_button("browse-add-row", IconName::ListPlus, ActionId::AddRow)
+                    .disabled(!can_edit)
                     .on_click(cx.listener(|panel, _, window, cx| panel.add_row(window, cx))),
-                )
-                .child(
-                    button(
-                        "browse-delete-row",
-                        "Delete row",
-                        "Mark the selected row for deletion",
-                        can_edit,
-                    )
+            )
+            .child(
+                toolbar::icon_button("browse-delete-row", IconName::ListX, ActionId::DeleteRow)
+                    .disabled(!can_edit)
                     .on_click(cx.listener(|panel, _, window, cx| panel.delete_row(window, cx))),
-                )
-                .child(
-                    button(
-                        "browse-set-null",
-                        "Set NULL",
-                        "Set the selected cell to NULL",
-                        can_edit,
-                    )
-                    .on_click(cx.listener(|panel, _, window, cx| panel.set_cell_null(window, cx))),
-                )
-                .child(
-                    button(
-                        "browse-set-default",
-                        "Default",
-                        "Use the column default in a new row",
-                        can_edit,
-                    )
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.set_cell_default(window, cx)),
-                    ),
-                )
-                .child(
-                    button(
-                        "browse-revert-row",
-                        "Revert row",
-                        "Undo the changes of the selected row",
-                        can_edit,
-                    )
-                    .on_click(cx.listener(|panel, _, window, cx| panel.revert_row(window, cx))),
-                )
-                .child(div().w(px(8.0)))
-                .child(
-                    button(
-                        "browse-preview",
-                        "Preview",
-                        "Show the SQL the changes would run",
-                        can_send,
-                    )
+            )
+            .child(toolbar::divider(cx))
+            .child(
+                toolbar::icon_button("browse-preview", IconName::Eye, ActionId::PreviewChanges)
+                    .disabled(!can_send)
                     .on_click(
                         cx.listener(|panel, _, window, cx| panel.preview_changes(window, cx)),
                     ),
-                )
-                .child(
-                    div().debug_selector(|| "browse-apply".to_string()).child(
-                        button(
-                            "browse-apply",
-                            "Apply",
-                            "Apply the changes in one transaction (Ctrl+S)",
-                            can_send,
-                        )
-                        .on_click(
-                            cx.listener(|panel, _, window, cx| panel.apply_changes(window, cx)),
-                        ),
-                    ),
-                )
-                .child(
-                    button(
-                        "browse-discard",
-                        "Discard all",
-                        "Throw the staged changes away",
-                        pending > 0 && !busy,
-                    )
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.discard_changes(window, cx)),
-                    ),
-                )
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .debug_selector(|| "browse-pending".to_string())
-                        .text_color(summary_color)
-                        .child(SharedString::from(summary)),
-                )
-                .into_any_element(),
-        )
+            )
+            .child(toolbar::tagged(
+                "browse-apply",
+                toolbar::icon_button("browse-apply", IconName::Check, ActionId::ApplyChanges)
+                    .label("Apply")
+                    .when(can_send, |button| button.primary())
+                    .disabled(!can_send)
+                    .on_click(cx.listener(|panel, _, window, cx| panel.apply_changes(window, cx))),
+            ))
+            .child(div().flex_1())
+            .children(summary.map(|summary| {
+                div()
+                    .debug_selector(|| "browse-pending".to_string())
+                    .text_xs()
+                    .text_color(cx.theme().warning)
+                    .child(SharedString::from(summary))
+            }))
+            .child(overflow)
     }
 
     /// Typing on a selected cell starts an edit with what was typed.
@@ -550,9 +483,9 @@ impl BasePanel for BrowsePanel {
         false
     }
 
-    /// @NOTE: the tab's close button goes away while changes are staged; Ctrl+W asks first.
+    // @NOTE: the close button cannot ask, so it goes away while there is something to lose.
     fn closable(&self, cx: &App) -> bool {
-        self.state.read(cx).staged_change_count(self.browse) == 0
+        !self.is_editing() && self.state.read(cx).staged_change_count(self.browse) == 0
     }
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -605,8 +538,8 @@ impl Panel for BrowsePanel {
 
 impl Render for BrowsePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let toolbar = self.render_toolbar(cx);
         let strip = self.render_strip(cx);
-        let edit_bar = self.render_edit_bar(cx);
         let body = match &self.table {
             Some((_, table)) => div()
                 .flex_1()
@@ -623,7 +556,12 @@ impl Render for BrowsePanel {
                 .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
                     panel.on_grid_key(event, window, cx);
                 }))
-                .child(DataTable::new(table).stripe(true))
+                .child(
+                    DataTable::new(table)
+                        .stripe(true)
+                        .bordered(false)
+                        .focus_ring(false),
+                )
                 .into_any_element(),
             None => {
                 let message = self
@@ -646,6 +584,6 @@ impl Render for BrowsePanel {
         if self.table.is_none() {
             root = root.track_focus(&self.focus_handle);
         }
-        root.child(strip).children(edit_bar).child(body)
+        root.child(toolbar).child(strip).child(body)
     }
 }

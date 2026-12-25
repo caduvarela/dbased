@@ -46,3 +46,15 @@ Postgres schemas `public`, `sales`, `inventory`. MySQL equivalents are databases
 - Two views (`order_totals`, `low_stock`), a function (`customer_spend`) and a procedure (`restock`) in each engine.
 - Postgres types: enum, jsonb, arrays, uuid, numeric, timestamptz.
 - MySQL types: decimal, json, enum, set, bit, `datetime(3)`, and zero dates in `legacy_dates`.
+
+## UI screenshots (assistant-visible, isolated)
+
+Renders the app on FakeCore in a private Xvfb display (software Vulkan via lavapipe) and writes PNGs to `target/ui-shots/<scenario>-<theme>.png`. It never touches the real desktop: `DISPLAY` and `WAYLAND_DISPLAY` are discarded and only the virtual display is captured. Needs `Xvfb`, ImageMagick `import` and `mesa-vulkan-drivers`.
+
+```
+scripts/ui-shots.sh                      # every scenario, dark and light (~1.5 min)
+scripts/ui-shots.sh connected browse-editing
+THEMES=dark SKIP_BUILD=1 scripts/ui-shots.sh palette
+```
+
+Scenarios: `empty`, `connected`, `editor-result`, `browse`, `browse-editing`, `dialog-connection`, `palette`, `error-underline`, `export-dialog`, `connected-idle`, `connection-picker`, `in-transaction`, `close-in-transaction`, `run-tooltip`, `browse-menu`, `explorer-menu`, `tree-columns`, `icon-tooltip`, `key-tooltip`, `theme-menu`. Run one by hand (needs a display) with `cargo run -p dbased-app --features fake-core -- --scenario browse --theme light`; it prints `DBASED_SHOT_READY` on stderr when the state is on screen. The scenario code exists only with the `fake-core` feature.

@@ -42,6 +42,28 @@ pub struct ConnectionSettings {
     pub endpoint: Endpoint,
 }
 
+impl ConnectionSettings {
+    /// Whether both lead to the same data as the same user, so what was loaded through one
+    /// still belongs to the other. The name and the TLS mode do not change that.
+    pub fn same_target(&self, other: &ConnectionSettings) -> bool {
+        match (&self.endpoint, &other.endpoint) {
+            (Endpoint::Server(left), Endpoint::Server(right)) => {
+                let left = (left.kind, &left.host, left.port, &left.user, &left.database);
+                let right = (
+                    right.kind,
+                    &right.host,
+                    right.port,
+                    &right.user,
+                    &right.database,
+                );
+                left == right
+            }
+            (Endpoint::File(left), Endpoint::File(right)) => left == right,
+            _ => false,
+        }
+    }
+}
+
 /// Where a connection leads (docs/PROJECT.md 12.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Endpoint {
@@ -233,8 +255,13 @@ pub enum SessionResetReason {
 pub enum SessionState {
     NotOpen,
     Open,
+    /// A user transaction is open (or the driver cannot tell): releasing the session rolls it
+    /// back.
+    InTransaction,
     TransactionAborted,
-    Reset { reason: SessionResetReason },
+    Reset {
+        reason: SessionResetReason,
+    },
 }
 
 /// Mirrors the core's statement status.

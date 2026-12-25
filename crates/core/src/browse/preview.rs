@@ -12,5 +12,9 @@ pub fn render_preview(dialect: &dyn EditDialect, plan: &EditPlan) -> String {
     }
     lines.push(String::new());
     lines.push("COMMIT;".to_owned());
-    lines.join("\n")
+    let sql = lines.join("\n");
+    match dialect.preview_note(&sql) {
+        Some(note) => format!("{note}\n{sql}"),
+        None => sql,
+    }
 }

@@ -59,7 +59,6 @@ pub enum Command {
     ReleaseResult {
         result: ResultId,
     },
-    // Table browse and row editing (docs/PROJECT.md 13.7).
     /// Reusing a live `browse` id replaces it.
     OpenBrowse {
         request: RequestId,
@@ -102,6 +101,12 @@ pub enum Command {
         request: RequestId,
         connection: ConnectionId,
         node: MetadataNode,
+    },
+    /// The names of every object of a connected connection. The terminal event is
+    /// `ObjectNamesLoaded` or `RequestFailed`.
+    LoadObjectNames {
+        request: RequestId,
+        connection: ConnectionId,
     },
     /// Creates an empty SQLite database file, only on the user's explicit request: connecting
     /// never does (docs/PROJECT.md 12.2). An existing file is left untouched and fails the

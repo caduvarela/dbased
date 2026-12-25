@@ -3,70 +3,32 @@
 
 mod support;
 
-use std::sync::Arc;
-use std::time::Duration;
-
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, Endpoint, ErrorKind, Event, MetadataItem,
     MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint,
-    ServerKind, TlsMode, UiLink, bridge,
+    ServerKind, TlsMode,
 };
-use dbased_core::{ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore};
 use secrecy::SecretString;
+use support::rig::Rig;
 use support::{PASSWORD, TestDatabase};
-use tokio::task::JoinHandle;
 
 struct Service {
-    link: UiLink,
-    core: JoinHandle<()>,
-    _directory: tempfile::TempDir,
+    rig: Rig,
 }
 
 impl Service {
     async fn start() -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let (link, core_link) = bridge(256, 1024);
-        let core = Core::new(CoreDependencies {
-            connection_store: ConnectionStore::new(directory.path().join("config.toml")),
-            secret_store: Arc::new(InMemorySecretStore::default()),
-            connector: Arc::new(DefaultConnector),
-        });
-        let core = tokio::spawn(core.run(core_link));
-        let service = Self {
-            link,
-            core,
-            _directory: directory,
-        };
-        assert!(matches!(
-            service.next_event().await,
-            Event::ConnectionsChanged { .. }
-        ));
-        service
-    }
-
-    async fn next_event(&self) -> Event {
-        tokio::time::timeout(Duration::from_secs(30), self.link.events.recv())
-            .await
-            .expect("an event arrives in time")
-            .expect("the event channel is open")
+        Self {
+            rig: Rig::start().await,
+        }
     }
 
     /// Sends a command and returns the terminal event of its request.
     async fn request(&self, command: Command, request: u64) -> Event {
-        self.link.commands.send(command).await.unwrap();
-        loop {
-            let event = self.next_event().await;
-            let done = match &event {
-                Event::ConnectionSaved { request: found, .. }
-                | Event::RequestCompleted { request: found }
-                | Event::RequestFailed { request: found, .. }
-                | Event::ChildrenLoaded { request: found, .. } => found.0 == request,
-                _ => false,
-            };
-            if done {
-                return event;
-            }
-        }
+        let mut events = self.rig.request(command, RequestId(request)).await;
+        events
+            .pop()
+            .expect("the request ends with its terminal event")
     }
 
     async fn save(&self, database: &TestDatabase, user: &str) -> ConnectionId {
@@ -121,11 +83,7 @@ impl Service {
     }
 
     async fn stop(self) {
-        drop(self.link.commands);
-        tokio::time::timeout(Duration::from_secs(30), self.core)
-            .await
-            .expect("the core stops")
-            .unwrap();
+        self.rig.close().await;
     }
 }
 

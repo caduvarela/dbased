@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use dbased_commands::{
     BrowseEnd, BrowseId, Command, ConnectionId, ErrorInfo, ErrorKind, Event, RequestId, TableName,
 };
@@ -155,7 +153,7 @@ fn a_failure_is_shown_in_the_status_and_as_a_notice() {
     let browse = harness.state.browse(id).expect("browse");
     assert_eq!(browse.status_line(), "Could not load more rows: boom");
     assert_eq!(harness.state.notice.as_deref(), Some("public.users: boom"));
-    // The rows already loaded stay, and a later scroll tries again.
+    // @NOTE: The rows already loaded stay, and a later scroll tries again.
     assert_eq!(browse.row_count(), 200);
     assert!(harness.state.browse_wants_more(id));
 }
@@ -189,7 +187,7 @@ fn closing_sends_close_browse_and_forgets_the_answer_still_due() {
     let commands = harness.state.close_browse(id);
     assert!(matches!(commands.as_slice(), [Command::CloseBrowse { browse }] if *browse == id));
     harness.run(commands);
-    // The Core ended the sleeping request as failed; that must not become a notice.
+    // @NOTE: The Core ended the sleeping request as failed; that must not become a notice.
     assert_eq!(harness.state.notice, None);
     assert!(harness.state.browse(id).is_none());
     assert!(harness.state.close_browse(id).is_empty());
@@ -241,4 +239,71 @@ fn a_core_side_close_removes_the_browse() {
     let id = open(&mut harness, "public", "users");
     harness.state.apply(Event::BrowseClosed { browse: id });
     assert!(harness.state.browse(id).is_none());
+}
+
+#[test]
+fn a_stale_browse_keeps_its_rows_and_takes_no_edit() {
+    let mut harness = connected();
+    let id = open(&mut harness, "public", "users");
+
+    harness.state.apply(Event::BrowseStale { browse: id });
+
+    let browse = harness.state.browse(id).expect("browse");
+    assert_eq!(browse.row_count(), 200);
+    assert!(!harness.state.browse_can_edit(id));
+    assert!(!harness.state.browse_wants_more(id));
+    let reason = harness
+        .state
+        .browse(id)
+        .and_then(|browse| browse.read_only_reason());
+    assert!(reason.is_some_and(|reason| reason.contains("Refresh")));
+
+    let commands = harness.state.refresh_browse(id);
+    harness.run(commands);
+    assert!(harness.state.browse_can_edit(id));
+}
+
+#[test]
+fn an_unknown_outcome_keeps_the_staged_edits_until_a_refresh() {
+    let mut harness = connected();
+    let id = open(&mut harness, "public", "users");
+    harness.state.stage_loaded_cell(
+        id,
+        0,
+        &[],
+        1,
+        dbased_commands::EditValue::Text("lost".to_string()),
+    );
+
+    let commands = harness.state.apply_browse_changes(id);
+    harness.run(commands);
+
+    assert_eq!(harness.state.staged_change_count(id), 1);
+    assert!(harness.state.apply_browse_changes(id).is_empty());
+    let browse = harness.state.browse(id).expect("browse");
+    assert!(browse.status_line().contains("unknown"));
+
+    let commands = harness.state.refresh_browse(id);
+    harness.run(commands);
+    assert_eq!(harness.state.staged_change_count(id), 0);
+    assert!(harness.state.browse_can_edit(id));
+}
+
+#[test]
+fn an_insert_that_wrote_no_row_is_not_called_a_conflict() {
+    let mut harness = connected();
+    let id = open(&mut harness, "public", "users");
+    let row = harness.state.add_browse_row(id).expect("a new row");
+    harness.state.stage_new_cell(
+        id,
+        row,
+        1,
+        dbased_commands::EditValue::Text("conflict".to_string()),
+    );
+
+    let commands = harness.state.apply_browse_changes(id);
+    harness.run(commands);
+
+    let status = harness.state.browse(id).expect("browse").status_line();
+    assert!(status.contains("did not insert"), "{status}");
 }

@@ -1,15 +1,15 @@
 #![cfg(feature = "integration")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::expect_used)]
 
 mod support;
 
 use std::time::Duration;
 
-use dbased_commands::Value;
-use dbased_core::drivers::mysql::{MysqlConfig, MysqlDriver, TlsMode};
+use dbased_commands::{ErrorKind, TlsMode, Value};
+use dbased_core::drivers::mysql::{MysqlConfig, MysqlDriver};
 use dbased_core::{
     CancelOutcome, CloseReason, CoreError, Driver, DriverFactory, Routine, RoutineKind, RowSink,
-    Session, SessionHealth, SessionLimits, StatementStatus, TableRef, UserSql,
+    Session, SessionHealth, SessionLimits, StatementStatus, TableRef, UserSql, error_info,
 };
 use secrecy::SecretString;
 use support::mysql::TestDatabase;
@@ -51,7 +51,7 @@ async fn session_id_is_the_connection_id() {
 
     assert_eq!(database.connection_count(id.0).await, 1);
     let result = run(&mut session, "SELECT CONNECTION_ID()").await;
-    // BIGINT UNSIGNED fits i64 here.
+    // @NOTE: BIGINT UNSIGNED fits i64 here.
     assert_eq!(
         result.rows,
         vec![vec![Value::Int(i64::try_from(id.0).unwrap())]]
@@ -196,7 +196,7 @@ async fn value_matrix() {
     assert_eq!(row[16], Value::Float(2.5));
     assert_eq!(row[17], Value::Text("héllo".into()));
     assert_eq!(row[18], Value::Null);
-    // Zero-dates are shown as the server renders them, never as NULL.
+    // @NOTE: zero-dates are shown as the server renders them, never as NULL.
     assert_eq!(row[19], Value::Date("0000-00-00".into()));
     assert_eq!(row[20], Value::Timestamp("0000-00-00 00:00:00".into()));
     let types: Vec<&str> = result
@@ -248,7 +248,8 @@ async fn clean_cancel_keeps_the_session_and_its_temp_table() {
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(result.outcome.status, StatementStatus::Cancelled);
     assert!(result.outcome.partial);
-    // MySQL may report success (SLEEP returns 1) or error 1317 after KILL QUERY (3.2, rule 5).
+    // @NOTE: MySQL may report success (SLEEP returns 1) or error 1317 after KILL QUERY (3.2, rule
+    // 5).
     if let Some(error) = &result.outcome.server_error {
         assert_eq!(error.detail.as_deref(), Some("MySQL error 1317"));
     }
@@ -305,8 +306,8 @@ async fn a_user_cancel_inside_a_transaction_keeps_the_transaction_open() {
     cancel_after(&token, Duration::from_millis(300));
     let cancelled = run_with(&mut session, "SELECT SLEEP(30)", token).await;
     assert_eq!(cancelled.outcome.status, StatementStatus::Cancelled);
-    // MySQL has no aborted-transaction state: the user's work is still there.
-    assert_eq!(cancelled.outcome.session, SessionHealth::Healthy);
+    // @NOTE: MySQL has no aborted-transaction state: the user's work is still there.
+    assert_eq!(cancelled.outcome.session, SessionHealth::InTransaction);
 
     let commit = run(&mut session, "COMMIT").await;
     assert_eq!(commit.outcome.status, StatementStatus::Completed);
@@ -390,7 +391,7 @@ async fn a_row_cap_inside_a_transaction_keeps_the_users_update() {
     assert!(capped.outcome.cancel_error.is_none());
     // @NOTE: nothing was killed: the rows were read and discarded.
     assert!(capped.outcome.server_error.is_none(), "{capped:?}");
-    assert_eq!(capped.outcome.session, SessionHealth::Healthy);
+    assert_eq!(capped.outcome.session, SessionHealth::InTransaction);
     let commit = run(&mut session, "COMMIT").await;
     assert_eq!(commit.outcome.status, StatementStatus::Completed);
 
@@ -464,7 +465,7 @@ async fn the_transaction_probe_leaves_the_users_transaction_settings_alone() {
     database.setup(&["CREATE TABLE t (v INT)"]).await;
     let (_driver, mut session) = open(&database).await;
 
-    // A pending one-shot setting must survive the probe that BEGIN triggers.
+    // @NOTE: a pending one-shot setting must survive the probe that BEGIN triggers.
     run(&mut session, "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE").await;
     run(&mut session, "BEGIN").await;
     run(&mut session, "SELECT * FROM t").await;
@@ -477,7 +478,7 @@ async fn the_transaction_probe_leaves_the_users_transaction_settings_alone() {
     assert_eq!(level.rows, vec![vec![Value::Text("SERIALIZABLE".into())]]);
     run(&mut session, "ROLLBACK").await;
 
-    // A session default of READ ONLY must survive the probe that COMMIT triggers.
+    // @NOTE: a session default of READ ONLY must survive the probe that COMMIT triggers.
     run(&mut session, "SET SESSION TRANSACTION READ ONLY").await;
     run(&mut session, "BEGIN").await;
     run(&mut session, "COMMIT").await;
@@ -515,7 +516,7 @@ async fn a_dropped_execute_future_poisons_the_session() {
         Err(CoreError::SessionClosed(CloseReason::FutureDropped))
     ));
 
-    // The abandoned statement was killed and the connection closed on release.
+    // @NOTE: the abandoned statement was killed and the connection closed on release.
     database.wait_until_gone(id.0).await;
 }
 
@@ -544,7 +545,7 @@ async fn a_full_channel_with_a_cancel_does_not_block_execute() {
     database.create_numbers(2000).await;
     let (_driver, mut session) = open(&database).await;
 
-    // Nobody reads, so the channel fills up and the driver waits on the sink.
+    // @NOTE: nobody reads, so the channel fills up and the driver waits on the sink.
     let (sink, receiver) = RowSink::channel(1);
     let token = CancellationToken::new();
     cancel_after(&token, Duration::from_millis(300));
@@ -601,7 +602,7 @@ async fn cancel_works_when_the_pool_is_busy_and_falls_back_to_a_one_off_connecti
     let driver = MysqlDriver::connect(config).await.expect("connects");
     let mut session = driver.open_session().await.unwrap();
 
-    // Keep the single pool connection busy so acquiring it for the cancel times out.
+    // @NOTE: keep the single pool connection busy so acquiring it for the cancel times out.
     let driver: std::sync::Arc<dyn Driver> = driver.into();
     let busy: Vec<_> = (0..8)
         .map(|_| {
@@ -656,7 +657,7 @@ async fn a_server_side_kill_closes_the_session() {
         kill
     );
 
-    // The server reports an error (outcome) or the socket just dies: both end the session.
+    // @NOTE: the server reports an error (outcome) or the socket just dies: both end the session.
     if let Ok(outcome) = result {
         assert_eq!(
             outcome.session,
@@ -711,7 +712,7 @@ async fn a_cancel_handle_after_close_is_a_harmless_no_op() {
     assert_eq!(handle.cancel().await.unwrap(), CancelOutcome::SessionClosed);
     assert_eq!(clone.cancel().await.unwrap(), CancelOutcome::SessionClosed);
 
-    // A stranger session keeps running; the closed handle never reaches it.
+    // @NOTE: a stranger session keeps running; the closed handle never reaches it.
     let mut stranger = driver.open_session().await.unwrap();
     let result = run(&mut stranger, "SELECT SLEEP(0.5), 1").await;
     assert_eq!(result.outcome.status, StatementStatus::Completed);
@@ -726,7 +727,11 @@ async fn wrong_password_is_an_authentication_error() {
 
     let error = MysqlDriver::connect(config).await.err().expect("fails");
 
-    assert_eq!(error.kind(), "authentication", "{error}");
+    assert_eq!(
+        error_info(&error).kind,
+        ErrorKind::Authentication,
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -737,7 +742,7 @@ async fn unreachable_host_is_a_connection_error() {
 
     let error = MysqlDriver::connect(config).await.err().expect("fails");
 
-    assert_eq!(error.kind(), "connection", "{error}");
+    assert_eq!(error_info(&error).kind, ErrorKind::Connection, "{error}");
 }
 
 #[tokio::test]
@@ -748,7 +753,7 @@ async fn an_unknown_database_is_a_database_error() {
 
     let error = MysqlDriver::connect(config).await.err().expect("fails");
 
-    assert_eq!(error.kind(), "database", "{error}");
+    assert_eq!(error_info(&error).kind, ErrorKind::Database, "{error}");
 }
 
 #[tokio::test]
@@ -759,7 +764,11 @@ async fn require_fails_clearly_against_a_server_without_tls() {
 
     let error = MysqlDriver::connect(config).await.err().expect("fails");
 
-    assert_eq!(error.kind(), "tls_unsupported", "{error}");
+    assert_eq!(
+        error_info(&error).kind,
+        ErrorKind::TlsUnsupported,
+        "{error}"
+    );
 }
 
 #[tokio::test]
@@ -927,4 +936,35 @@ async fn a_connection_without_a_database_still_connects() {
     assert_eq!(result.rows, vec![vec![Value::Null]]);
     session.close().await;
     driver.close().await;
+}
+
+#[tokio::test]
+async fn the_session_reports_an_open_transaction_until_it_ends() {
+    use SessionHealth::{Healthy, InTransaction};
+    let database = TestDatabase::create().await;
+    database.setup(&["CREATE TABLE t (v INT)"]).await;
+    let (_driver, mut session) = open(&database).await;
+
+    for (sql, expected) in [
+        ("INSERT INTO t VALUES (1)", Healthy),
+        ("SELECT * FROM nowhere", Healthy),
+        ("BEGIN", InTransaction),
+        ("INSERT INTO t VALUES (2)", InTransaction),
+        ("SELECT * FROM nowhere", InTransaction),
+        ("COMMIT", Healthy),
+        ("START TRANSACTION", InTransaction),
+        ("ROLLBACK", Healthy),
+        // @NOTE: without autocommit the transaction starts with the first table access.
+        ("SET autocommit = 0", Healthy),
+        ("SELECT v FROM t", InTransaction),
+        ("COMMIT", Healthy),
+        ("UPDATE t SET v = v + 1", InTransaction),
+        ("ROLLBACK", Healthy),
+        ("SET autocommit = 1", Healthy),
+        ("UPDATE t SET v = v + 1", Healthy),
+    ] {
+        let result = run(&mut session, sql).await;
+        assert_eq!(result.outcome.session, expected, "{sql}");
+    }
+    session.close().await;
 }

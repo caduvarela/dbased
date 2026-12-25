@@ -1,5 +1,5 @@
 #![cfg(feature = "integration")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used)]
 
 //! A stop the user did not ask for never cuts short a statement that may write
 //! (docs/PROJECT.md 3.2.4).

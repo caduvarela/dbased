@@ -1,7 +1,7 @@
 //! Cell editing of a browse tab (docs/PROJECT.md 13.3, 13.9): the text field over one
 //! cell, and the intents that stage what the user did.
 
-use dbased_commands::{Command, EditValue, Value};
+use dbased_commands::{BrowseId, Command, EditValue, Value};
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 
@@ -29,7 +29,6 @@ pub(super) struct CellEditor {
 struct EditTarget {
     row: RowRef,
     column: u32,
-    /// The text the field starts with.
     initial: String,
     /// The loaded values of the row, when it is a loaded row.
     originals: Option<Vec<Option<EditValue>>>,
@@ -67,6 +66,17 @@ impl BrowsePanel {
 
     pub fn is_editing(&self) -> bool {
         self.editor.is_some() || self.pending_fetch.is_some()
+    }
+
+    /// Tells the grid to hold or resume loading more rows.
+    fn sync_load_hold(&self, cx: &mut Context<Self>) {
+        let editing = self.is_editing();
+        if let Some((_, table)) = &self.table {
+            table.update(cx, |table, cx| {
+                table.delegate_mut().set_editing(editing);
+                cx.notify();
+            });
+        }
     }
 
     fn notice(&self, message: &str, cx: &mut Context<Self>) {
@@ -168,6 +178,7 @@ impl BrowsePanel {
             column,
             action,
         });
+        self.sync_load_hold(cx);
         client::dispatch(&self.sink, &self.state, vec![command], cx);
     }
 
@@ -201,6 +212,7 @@ impl BrowsePanel {
             window,
             cx,
         );
+        self.sync_load_hold(cx);
         true
     }
 
@@ -310,23 +322,23 @@ impl BrowsePanel {
             touched,
             _subscriptions: vec![events],
         });
+        self.sync_load_hold(cx);
         cx.notify();
     }
 
     fn close_editor(&mut self, cx: &mut Context<Self>) -> Option<CellEditor> {
         let editor = self.editor.take()?;
         if let Some((_, table)) = &self.table {
-            table.update(cx, |table, cx| {
-                table.delegate_mut().set_editor(None);
-                cx.notify();
-            });
+            table.update(cx, |table, _| table.delegate_mut().set_editor(None));
         }
+        self.sync_load_hold(cx);
         Some(editor)
     }
 
     /// Enter or leaving the field: the text becomes a staged change, unless nothing was
     /// typed.
     pub fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_pending_fetch(cx);
         let Some(editor) = self.close_editor(cx) else {
             return;
         };
@@ -346,9 +358,15 @@ impl BrowsePanel {
 
     /// Escape: the field goes away and the cell is as it was.
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pending_fetch = None;
+        self.drop_pending_fetch(cx);
         if self.close_editor(cx).is_some() {
             self.focus(window, cx);
+        }
+    }
+
+    fn drop_pending_fetch(&mut self, cx: &mut Context<Self>) {
+        if self.pending_fetch.take().is_some() {
+            self.sync_load_hold(cx);
         }
     }
 
@@ -375,7 +393,7 @@ impl BrowsePanel {
 
     /// Puts a cell of a new row back to its database default.
     pub fn set_cell_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_edit(window, cx);
+        self.commit_edit(window, cx);
         let Some((row, column)) = self.selected_target(cx) else {
             return;
         };
@@ -414,32 +432,41 @@ impl BrowsePanel {
     }
 
     pub fn delete_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_edit(window, cx);
-        self.on_selected_row(cx, |state, browse, row| {
+        self.commit_edit(window, cx);
+        self.remove_selected_row(cx, |state, browse, row| {
             state.delete_browse_row(browse, row)
         });
     }
 
     pub fn revert_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_edit(window, cx);
-        self.on_selected_row(cx, |state, browse, row| {
+        self.commit_edit(window, cx);
+        self.remove_selected_row(cx, |state, browse, row| {
             state.revert_browse_row(browse, row)
         });
     }
 
-    fn on_selected_row(
+    /// Runs `intent` on the selected row. A new row is gone afterwards, so the selection
+    /// goes too: it would otherwise land on the row that moved into its place.
+    fn remove_selected_row(
         &mut self,
         cx: &mut Context<Self>,
-        intent: impl FnOnce(&mut UiState, dbased_commands::BrowseId, RowRef),
+        intent: impl FnOnce(&mut UiState, BrowseId, RowRef),
     ) {
         let Some((row, _)) = self.selected_target(cx) else {
             return;
         };
         let browse = self.browse;
-        self.state.update(cx, |state, cx| {
+        let new_row_removed = self.state.update(cx, |state, cx| {
+            let before = state.staged_change_count(browse);
             intent(state, browse, row);
             cx.notify();
+            matches!(row, RowRef::New(_)) && state.staged_change_count(browse) < before
         });
+        if let Some((_, table)) = &self.table
+            && new_row_removed
+        {
+            table.update(cx, |table, cx| table.clear_selection(cx));
+        }
     }
 
     pub fn discard_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {

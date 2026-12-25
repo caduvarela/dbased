@@ -2,7 +2,7 @@
 
 use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{App, Context, Entity, InteractiveElement, Window};
-use gpui_component::{ActiveTheme as _, Theme, ThemeMode};
+use gpui_component::ActiveTheme as _;
 
 use super::Workspace;
 use crate::{
@@ -11,12 +11,14 @@ use crate::{
         DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
         OpenCommandPalette, OpenSelectedTable, PreviewChanges, RefreshMetadata, RevertRow,
-        SetCellDefault, SetCellNull, ToggleTheme,
+        SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ToggleTheme,
     },
     browse_panel::BrowsePanel,
     command_palette,
+    editor_panel::Step,
     registry::ActionId,
     results_panel::ResultPanel,
+    theme::ThemeChoice,
 };
 
 impl Workspace {
@@ -52,11 +54,13 @@ impl Workspace {
                     workspace.connect(connection, cx);
                 }
             }))
-            .on_action(cx.listener(|workspace, _: &DisconnectSelected, _, cx| {
-                if let Some(connection) = workspace.selected_connection(cx) {
-                    workspace.disconnect(connection, cx);
-                }
-            }))
+            .on_action(
+                cx.listener(|workspace, _: &DisconnectSelected, window, cx| {
+                    if let Some(connection) = workspace.selected_connection(cx) {
+                        workspace.disconnect(connection, window, cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|workspace, _: &OpenSelectedTable, window, cx| {
                 let table = workspace.explorer.read(cx).selected_table(cx);
                 let Some((connection, table)) = table else {
@@ -81,7 +85,9 @@ impl Workspace {
                     panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
                 }
             }))
-            .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| toggle_theme(window, cx)))
+            .on_action(cx.listener(|workspace, _: &ToggleTheme, window, cx| {
+                workspace.toggle_theme(window, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
                 workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));
             }))
@@ -119,9 +125,38 @@ impl Workspace {
                     editor.update(cx, |editor, cx| editor.focus(window, cx));
                 }
             }))
+            .on_action(
+                cx.listener(|workspace, _: &SelectPreviousStatement, window, cx| {
+                    workspace.select_statement(Step::Previous, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|workspace, _: &SelectNextStatement, window, cx| {
+                    workspace.select_statement(Step::Next, window, cx);
+                }),
+            )
             .on_action(cx.listener(|workspace, _: &FocusResults, window, cx| {
                 workspace.focus_results(window, cx);
             }))
+    }
+
+    /// Only for the editor on screen: a browse tab's cell editor binds the same keys.
+    fn select_statement(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.read(cx).browses.active().is_some() {
+            return;
+        }
+        if let Some(editor) = self.active_editor(cx) {
+            editor.update(cx, |editor, cx| editor.select_statement(step, window, cx));
+        }
+    }
+
+    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = if cx.theme().is_dark() {
+            ThemeChoice::Light
+        } else {
+            ThemeChoice::Dark
+        };
+        self.choose_theme(next, window, cx);
     }
 
     fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -153,6 +188,9 @@ impl Workspace {
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
             ActionId::FocusEditor => active.is_some(),
+            ActionId::SelectPreviousStatement | ActionId::SelectNextStatement => {
+                editing && active.is_some()
+            }
             ActionId::RunCurrent | ActionId::RunAll => {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }
@@ -239,7 +277,6 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    /// The result tab on screen.
     fn shown_result(&self, cx: &App) -> Option<Entity<ResultPanel>> {
         self.results
             .iter()
@@ -253,13 +290,4 @@ impl Workspace {
             panel.update(cx, |panel, cx| panel.focus(window, cx));
         }
     }
-}
-
-fn toggle_theme(window: &mut Window, cx: &mut App) {
-    let next = if cx.theme().is_dark() {
-        ThemeMode::Light
-    } else {
-        ThemeMode::Dark
-    };
-    Theme::change(next, Some(window), cx);
 }

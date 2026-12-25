@@ -2,17 +2,18 @@ use std::ops::Range;
 
 use dbased_commands::{BrowseId, ColumnMeta, Command, ResultId, Value};
 use gpui::{
-    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, Styled as _, TextRun, Window, div, px,
+    App, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    SharedString, Stateful, Styled as _, TextRun, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, h_flex,
+    ActiveTheme as _, Size, h_flex,
     input::{Textarea, TextareaState},
     table::{Column, TableDelegate, TableState},
 };
 
 use crate::{
     client::{self, CommandSink},
+    icons::with_hint,
     state::{
         CellLookup, FetchRequest, MEASURED_CELLS, RowRef, UiState, WindowCache, display_edit_value,
         fit_content_width, is_numeric_type, longest_texts,
@@ -29,8 +30,20 @@ pub struct GridDelegate {
     state: Entity<UiState>,
     /// Set for a table browse: scrolling near the end loads the next portion.
     browse: Option<BrowseId>,
+    key_columns: Vec<usize>,
     /// The cell being edited: the grid row, the column and its text field.
     editor: Option<(usize, usize, Entity<TextareaState>)>,
+    /// An edit is in progress, from the fetch of its row until its field closes.
+    editing: bool,
+}
+
+/// How a whole row stands against the staged changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowChange {
+    New,
+    Deleted,
+    /// The last apply refused this row.
+    Rejected,
 }
 
 /// Marks a column that identifies a row in a table browse.
@@ -50,7 +63,9 @@ impl GridDelegate {
             sink,
             state,
             browse: None,
+            key_columns: Vec::new(),
             editor: None,
+            editing: false,
         }
     }
 
@@ -58,8 +73,9 @@ impl GridDelegate {
     /// mark in their header and the end of the loaded rows asks for more.
     pub fn with_browse(mut self, browse: BrowseId, key_columns: &[u32]) -> Self {
         self.browse = Some(browse);
-        for index in key_columns {
-            let Some(column) = self.columns.get_mut(*index as usize) else {
+        self.key_columns = key_columns.iter().map(|index| *index as usize).collect();
+        for index in &self.key_columns {
+            let Some(column) = self.columns.get_mut(*index) else {
                 continue;
             };
             column.name = format!("{KEY_MARK}{}", column.name).into();
@@ -75,6 +91,11 @@ impl GridDelegate {
     /// Shows a text field in place of one cell, or none.
     pub fn set_editor(&mut self, editor: Option<(usize, usize, Entity<TextareaState>)>) {
         self.editor = editor;
+    }
+
+    // @NOTE: a load-more makes the browse busy, which refuses the edit being typed.
+    pub fn set_editing(&mut self, editing: bool) {
+        self.editing = editing;
     }
 
     /// New rows pinned above the loaded ones (docs/PROJECT.md 13.4).
@@ -95,6 +116,18 @@ impl GridDelegate {
             return RowRef::New(row_index);
         }
         RowRef::Loaded((row_index - new_rows) as u64)
+    }
+
+    pub fn row_change(&self, row: RowRef, cx: &App) -> Option<RowChange> {
+        let staging = &self.state.read(cx).browse(self.browse?)?.staging;
+        if staging.mark_of(row).is_some() {
+            return Some(RowChange::Rejected);
+        }
+        match row {
+            RowRef::New(_) => Some(RowChange::New),
+            RowRef::Loaded(index) if staging.is_deleted(index) => Some(RowChange::Deleted),
+            RowRef::Loaded(_) => None,
+        }
     }
 
     /// The grid row that shows `row`.
@@ -147,20 +180,15 @@ impl GridDelegate {
     }
 
     fn fetch(&mut self, requests: Vec<FetchRequest>, cx: &mut App) {
-        for request in requests {
-            let command = Command::FetchRows {
+        let commands = requests
+            .into_iter()
+            .map(|request| Command::FetchRows {
                 result: self.result,
                 start: request.start,
                 count: request.count,
-            };
-            if let Err(failure) = self.sink.send(command) {
-                self.state.update(cx, |state, cx| {
-                    state.send_failed(failure);
-                    cx.notify();
-                });
-                return;
-            }
-        }
+            })
+            .collect();
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 }
 
@@ -200,6 +228,27 @@ impl TableDelegate for GridDelegate {
         self.columns[column_index].clone()
     }
 
+    fn render_th(
+        &mut self,
+        column_index: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let name = self.columns[column_index].name.clone();
+        let key_label = self
+            .browse
+            .filter(|_| self.key_columns.contains(&column_index))
+            .and_then(|id| self.state.read(cx).browse(id)?.key_label());
+        let header = div().w_full().child(name);
+        let Some(key_label) = key_label else {
+            return header.into_any_element();
+        };
+        with_hint(("key-column", column_index), key_label, header)
+            .debug_selector(move || format!("key-column-{column_index}"))
+            .w_full()
+            .into_any_element()
+    }
+
     fn fit_column(
         &mut self,
         column_index: usize,
@@ -222,13 +271,17 @@ impl TableDelegate for GridDelegate {
         let Some(browse) = self.browse else {
             return false;
         };
-        self.state.read(cx).browse_wants_more(browse)
+        !self.editing && self.state.read(cx).browse_wants_more(browse)
     }
 
     fn load_more(&mut self, _window: &mut Window, cx: &mut Context<TableState<Self>>) {
         let Some(browse) = self.browse else {
             return;
         };
+        // @NOTE: the table calls this a frame after `has_more`, when an edit may have started.
+        if self.editing {
+            return;
+        }
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
             state.load_more_browse(browse)
@@ -250,6 +303,23 @@ impl TableDelegate for GridDelegate {
         self.fetch(requests, cx);
     }
 
+    fn render_tr(
+        &mut self,
+        row_index: usize,
+        _window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        let row = div().id(("row", row_index));
+        let change = self.row_change(self.row_ref(row_index, cx), cx);
+        let theme = cx.theme();
+        match change {
+            Some(RowChange::New) => row.bg(theme.success.opacity(0.14)),
+            Some(RowChange::Deleted) => row.bg(theme.danger.opacity(0.10)),
+            Some(RowChange::Rejected) => row.bg(theme.danger.opacity(0.16)),
+            None => row,
+        }
+    }
+
     fn render_td(
         &mut self,
         row_index: usize,
@@ -268,22 +338,15 @@ impl TableDelegate for GridDelegate {
                 .into_any_element();
         }
         let row = self.row_ref(row_index, cx);
-        let (staged, deleted, mark) =
-            match self.browse.and_then(|id| self.state.read(cx).browse(id)) {
-                Some(model) => (
-                    model
-                        .staging
-                        .value(row, column_index as u32)
-                        .map(display_edit_value),
-                    matches!(row, RowRef::Loaded(index) if model.staging.is_deleted(index)),
-                    model.staging.mark_of(row).is_some(),
-                ),
-                None => (None, false, false),
-            };
-        let theme = cx.theme();
-        let (staged_color, new_color, danger) = (theme.warning, theme.success, theme.danger);
-        let cell = match (&staged, row) {
-            (Some(shown), _) => Some((shown.text.clone(), shown.is_null)),
+        let change = self.row_change(row, cx);
+        let staged = self
+            .browse
+            .and_then(|id| self.state.read(cx).browse(id))
+            .and_then(|model| model.staging.value(row, column_index as u32))
+            .map(display_edit_value);
+        let edited = staged.is_some() && matches!(row, RowRef::Loaded(_));
+        let cell = match (staged, row) {
+            (Some(shown), _) => Some((shown.text, shown.is_null)),
             // @NOTE: a new row's cell that was never typed in is at its default.
             (None, RowRef::New(_)) => Some(("DEFAULT".to_string(), true)),
             (None, RowRef::Loaded(index)) => match self.cache.cell(index, column_index) {
@@ -304,22 +367,40 @@ impl TableDelegate for GridDelegate {
                 )
                 .into_any_element();
         };
-        let mut element = div().size_full().child(SharedString::from(text));
+        let mut content = div().relative().child(SharedString::from(text));
         if muted {
-            element = element.italic().text_color(cx.theme().muted_foreground);
+            content = content.italic().text_color(cx.theme().muted_foreground);
         }
-        if deleted {
-            element = element.line_through().text_color(danger);
+        if change == Some(RowChange::Deleted) {
+            content = content.line_through().text_color(cx.theme().danger);
         }
-        if staged.is_some() {
-            element = element.bg(staged_color.opacity(0.25));
-        } else if matches!(row, RowRef::New(_)) {
-            element = element.bg(new_color.opacity(0.15));
-        }
-        if mark {
-            element = element.border_1().border_color(danger);
-        }
-        element.into_any_element()
+        // @NOTE: marks bleed over the cell padding, so they fill the cell and join up.
+        let padding = Size::default().table_cell_padding();
+        let fill = edited.then(|| {
+            div()
+                .absolute()
+                .top(-padding.top)
+                .bottom(-padding.bottom)
+                .left(-padding.left)
+                .right(-padding.right)
+                .bg(cx.theme().primary.opacity(0.28))
+        });
+        let bar = (change == Some(RowChange::Rejected) && column_index == 0).then(|| {
+            div()
+                .absolute()
+                .top(-padding.top)
+                .bottom(-padding.bottom)
+                .left(-padding.left)
+                .w(px(3.0))
+                .bg(cx.theme().danger)
+        });
+        div()
+            .relative()
+            .size_full()
+            .children(fill)
+            .children(bar)
+            .child(content)
+            .into_any_element()
     }
 
     fn cell_text(&self, row_index: usize, column_index: usize, cx: &App) -> String {

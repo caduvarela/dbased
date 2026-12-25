@@ -12,10 +12,10 @@ mod validate;
 #[cfg(test)]
 pub(crate) mod fixtures;
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests;
 
-pub use builder::{ApplyReport, ChangeKind, EditPlan, LoadedRow, PlannedStatement, plan_changes};
+pub use builder::{ApplyReport, EditPlan, LoadedRow, PlannedStatement, plan_changes};
+pub use dbased_commands::ChangeKind;
 pub use dialect::{Bind, EditDialect, Part, Template};
 pub use dialect::{hex, quoted_text};
 pub use page::{BrowsePage, BrowseRow, PageCursor, finish_page, page_template};

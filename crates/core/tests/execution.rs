@@ -3,23 +3,23 @@
 
 mod support;
 
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, Endpoint, ErrorKind, Event, ExecuteTarget,
-    ExecutionStatus, PasswordUpdate, RequestId, ResultId, ResultOutcome, ResultStatus,
-    ServerEndpoint, ServerKind, SessionState, StatementSpan, TabId, TlsMode, UiLink, Value, bridge,
+    Command, ConnectionSettings, Endpoint, ErrorKind, Event, ExecuteTarget, ExecutionStatus,
+    PasswordUpdate, RequestId, ResultId, ResultOutcome, ResultStatus, ServerEndpoint, ServerKind,
+    SessionState, StatementSpan, TabId, TlsMode, Value,
 };
-use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver, TlsMode as PostgresTls};
+use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver};
 use dbased_core::{
-    ConnectionStore, Core, CoreDependencies, CoreError, DefaultConnector, Driver, DriverConnector,
-    DriverFactory, InMemorySecretStore, SessionLimits,
+    CoreError, DefaultConnector, Driver, DriverConnector, DriverFactory, SessionLimits,
 };
 use secrecy::SecretString;
+use support::rig::Rig;
 use support::{PASSWORD, TestDatabase};
-use tokio::task::JoinHandle;
 
 const TAB: TabId = TabId(1);
 
@@ -50,7 +50,7 @@ impl DriverConnector for CappedConnector {
             password,
             server.database.clone(),
         );
-        config.tls = PostgresTls::Disable;
+        config.tls = TlsMode::Disable;
         config.limits = self.limits;
         let driver = PostgresDriver::connect(config).await?;
         Ok(Arc::from(driver))
@@ -58,11 +58,21 @@ impl DriverConnector for CappedConnector {
 }
 
 struct Service {
-    link: UiLink,
-    core: JoinHandle<()>,
-    connection: ConnectionId,
-    next_request: u64,
-    _directory: tempfile::TempDir,
+    rig: Rig,
+}
+
+impl Deref for Service {
+    type Target = Rig;
+
+    fn deref(&self) -> &Rig {
+        &self.rig
+    }
+}
+
+impl DerefMut for Service {
+    fn deref_mut(&mut self) -> &mut Rig {
+        &mut self.rig
+    }
 }
 
 impl Service {
@@ -71,24 +81,7 @@ impl Service {
     }
 
     async fn start_with(database: &TestDatabase, connector: Arc<dyn DriverConnector>) -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        let (link, core_link) = bridge(256, 1024);
-        let core = Core::new(CoreDependencies {
-            connection_store: ConnectionStore::new(directory.path().join("config.toml")),
-            secret_store: Arc::new(InMemorySecretStore::default()),
-            connector,
-        });
-        let mut service = Self {
-            link,
-            core: tokio::spawn(core.run(core_link)),
-            connection: ConnectionId(0),
-            next_request: 100,
-            _directory: directory,
-        };
-        assert!(matches!(
-            service.next_event().await,
-            Event::ConnectionsChanged { .. }
-        ));
+        let mut rig = Rig::start_with(connector).await;
         let settings = ConnectionSettings {
             name: "execution".into(),
             endpoint: Endpoint::Server(ServerEndpoint {
@@ -100,63 +93,15 @@ impl Service {
                 tls: TlsMode::Disable,
             }),
         };
-        let request = service.request_id();
-        service
-            .send(Command::SaveConnection {
-                request,
-                id: None,
-                settings,
-                // @NOTE: saved so that running connects on its own (11.2).
-                password: PasswordUpdate::Save(SecretString::from(PASSWORD)),
-            })
-            .await;
-        let Event::ConnectionSaved { id, .. } =
-            service.until_terminal(request).await.pop().unwrap()
-        else {
-            panic!("the connection was not saved");
-        };
-        service.connection = id;
-        service
-            .send(Command::OpenTab {
-                tab: TAB,
-                connection: id,
-            })
-            .await;
-        service
-    }
-
-    fn request_id(&mut self) -> RequestId {
-        self.next_request += 1;
-        RequestId(self.next_request)
-    }
-
-    async fn send(&self, command: Command) {
-        self.link.commands.send(command).await.unwrap();
-    }
-
-    async fn next_event(&self) -> Event {
-        tokio::time::timeout(Duration::from_secs(60), self.link.events.recv())
-            .await
-            .expect("an event arrives in time")
-            .expect("the event channel is open")
-    }
-
-    async fn until_terminal(&self, request: RequestId) -> Vec<Event> {
-        let mut seen = Vec::new();
-        loop {
-            let event = self.next_event().await;
-            let done = match &event {
-                Event::ConnectionSaved { request: found, .. }
-                | Event::RequestCompleted { request: found }
-                | Event::RequestFailed { request: found, .. }
-                | Event::ExecutionFinished { request: found, .. } => *found == request,
-                _ => false,
-            };
-            seen.push(event);
-            if done {
-                return seen;
-            }
-        }
+        // @NOTE: saved so that running connects on its own (11.2).
+        let password = PasswordUpdate::Save(SecretString::from(PASSWORD));
+        let connection = rig.save(settings, password).await;
+        rig.send(Command::OpenTab {
+            tab: TAB,
+            connection,
+        })
+        .await;
+        Self { rig }
     }
 
     async fn execute(&mut self, script: &str, target: ExecuteTarget) -> (RequestId, Vec<Event>) {
@@ -198,11 +143,7 @@ impl Service {
     }
 
     async fn stop(self) {
-        drop(self.link.commands);
-        tokio::time::timeout(Duration::from_secs(30), self.core)
-            .await
-            .expect("the core stops")
-            .unwrap();
+        self.rig.close().await;
     }
 }
 
@@ -292,7 +233,7 @@ async fn run_current_on_the_first_statement_never_reaches_the_second() {
     assert_eq!(spans(&events).len(), 1);
     assert!(table_exists(&database, "t").await, "t must still exist");
 
-    // Control: the same script run in full does drop it, one statement at a time.
+    // @NOTE: control: the same script run in full does drop it, one statement at a time.
     let (_, events) = service.execute(script, ExecuteTarget::All).await;
     assert_eq!(status(&events), ExecutionStatus::Completed);
     assert!(!table_exists(&database, "t").await);
@@ -332,7 +273,7 @@ async fn several_statements_give_several_results_with_their_own_columns() {
     assert_eq!(service.fetch(request, 1, 10).await.len(), 1);
     assert_eq!(outcome(&events, 2).rows_affected, Some(0));
 
-    // The tab keeps its session: the temp table is still there.
+    // @NOTE: the tab keeps its session: the temp table is still there.
     let (_, events) = service
         .execute("SELECT count(*) FROM scratch", ExecuteTarget::All)
         .await;
@@ -402,7 +343,7 @@ async fn cancelling_pg_sleep_in_a_script_stops_it_and_keeps_the_session() {
     assert_eq!(status(&events), ExecutionStatus::Cancelled { statement: 1 });
     assert_eq!(outcome(&events, 1).status, ResultStatus::Cancelled);
 
-    // Clean cancel: same session, state intact.
+    // @NOTE: clean cancel: same session, state intact.
     let (request, events) = service
         .execute("SHOW application_name", ExecuteTarget::All)
         .await;

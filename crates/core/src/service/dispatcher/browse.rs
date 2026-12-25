@@ -33,6 +33,9 @@ pub(super) struct BrowseEntry {
     end: BrowseEnd,
     bytes: usize,
     busy: bool,
+    // @NOTE: set when the buffer stopped reflecting the database, so nothing is read or
+    // written on the strength of it again (13.1).
+    stale: bool,
     // @NOTE: resolves when a running apply has finished, so a disconnect can wait for it (13.1).
     applying: Option<oneshot::Receiver<()>>,
 }
@@ -81,6 +84,17 @@ impl BrowseEntry {
         self.rows
             .read()
             .map_or(0, |rows| u64::try_from(rows.len()).unwrap_or(u64::MAX))
+    }
+
+    /// Whether the browse can take another request.
+    fn available(&self) -> Result<(), CoreError> {
+        if self.stale {
+            return Err(CoreError::StaleBrowse);
+        }
+        if self.busy {
+            return Err(CoreError::BrowseBusy);
+        }
+        Ok(())
     }
 
     fn loaded(&self) -> LoadedRows {
@@ -227,21 +241,17 @@ async fn apply_and_reload(
         ApplyReport::Committed(_) => {
             Some(load_portions(driver.as_ref(), &shape, PageCursor::Start, target).await)
         }
-        ApplyReport::RolledBack { .. } => None,
+        ApplyReport::RolledBack { .. } | ApplyReport::Unknown { .. } => None,
     };
     Ok(Applied { report, reload })
 }
 
 impl Dispatcher {
-    fn open_driver_of(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
-        let entry = self
-            .connections
+    fn driver_of(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
+        self.connections
             .get(&connection)
-            .ok_or(CoreError::UnknownConnection)?;
-        entry
-            .driver
-            .clone()
-            .ok_or_else(|| CoreError::Connection("the connection is not open".to_owned()))
+            .ok_or(CoreError::UnknownConnection)?
+            .open_driver()
     }
 
     pub(super) async fn open_browse(
@@ -251,7 +261,7 @@ impl Dispatcher {
         connection: ConnectionId,
         table: TableName,
     ) {
-        let driver = match self.open_driver_of(connection) {
+        let driver = match self.driver_of(connection) {
             Ok(driver) => driver,
             Err(error) => {
                 self.fail(request, &error).await;
@@ -286,6 +296,7 @@ impl Dispatcher {
                 request,
                 browse,
                 generation,
+                applying: false,
             },
             task,
         );
@@ -296,12 +307,12 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownBrowse).await;
             return;
         };
-        if entry.busy {
-            self.fail(request, &CoreError::BrowseBusy).await;
+        if let Err(error) = entry.available() {
+            self.fail(request, &error).await;
             return;
         }
         let connection = entry.connection;
-        let driver = match self.open_driver_of(connection) {
+        let driver = match self.driver_of(connection) {
             Ok(driver) => driver,
             Err(error) => {
                 self.fail(request, &error).await;
@@ -341,6 +352,7 @@ impl Dispatcher {
                 request,
                 browse,
                 generation,
+                applying: false,
             },
             task,
         );
@@ -354,6 +366,24 @@ impl Dispatcher {
     fn drop_browse(&mut self, browse: BrowseId) {
         if let Some(entry) = self.browses.remove(&browse) {
             self.results.release(entry.result);
+        }
+    }
+
+    /// The connection now points elsewhere: what its browses loaded belongs to another
+    /// database (13.1). Opens still loading are dropped with them.
+    pub(super) async fn invalidate_browses_of(&mut self, connection: ConnectionId) {
+        self.opening
+            .retain(|_, pending| pending.connection != connection);
+        let mut ids: Vec<BrowseId> = Vec::new();
+        for (id, entry) in &mut self.browses {
+            if entry.connection == connection {
+                entry.stale = true;
+                ids.push(*id);
+            }
+        }
+        ids.sort();
+        for browse in ids {
+            self.emit(Event::BrowseStale { browse }).await;
         }
     }
 
@@ -397,8 +427,8 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownBrowse).await;
             return;
         };
-        if entry.busy {
-            self.fail(request, &CoreError::BrowseBusy).await;
+        if let Err(error) = entry.available() {
+            self.fail(request, &error).await;
             return;
         }
         match entry.plan(&changes) {
@@ -425,11 +455,11 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownBrowse).await;
             return;
         };
-        if entry.busy {
-            self.fail(request, &CoreError::BrowseBusy).await;
+        if let Err(error) = entry.available() {
+            self.fail(request, &error).await;
             return;
         }
-        let driver = match self.open_driver_of(entry.connection) {
+        let driver = match self.driver_of(entry.connection) {
             Ok(driver) => driver,
             Err(error) => {
                 self.fail(request, &error).await;
@@ -468,6 +498,7 @@ impl Dispatcher {
                 request,
                 browse,
                 generation,
+                applying: true,
             },
             task,
         );
@@ -569,6 +600,7 @@ impl Dispatcher {
             end: BrowseEnd::EndOfTable,
             bytes: 0,
             busy: false,
+            stale: false,
             applying: None,
         };
         if let Err(error) = entry.absorb(loaded) {
@@ -632,6 +664,13 @@ impl Dispatcher {
             }
         };
         let outcome = match (applied.report, applied.reload) {
+            (ApplyReport::Unknown { message }, _) => {
+                if let Some(entry) = entry {
+                    entry.busy = false;
+                    entry.stale = true;
+                }
+                unknown_outcome(message)
+            }
             (ApplyReport::RolledBack { change, reason }, _) => {
                 if let Some(entry) = entry {
                     entry.busy = false;
@@ -663,14 +702,27 @@ impl Dispatcher {
     }
 
     /// A panicked browse task still owes its request a terminal event and its entry a clean-up.
+    /// One that was applying may have committed before it died.
     pub(super) async fn browse_task_failed(
         &mut self,
         request: RequestId,
         browse: BrowseId,
         generation: u64,
+        applying: bool,
     ) {
         if let Some(entry) = self.live_browse(browse, generation) {
             entry.busy = false;
+            entry.stale |= applying;
+        }
+        if applying {
+            let outcome = unknown_outcome("the apply stopped unexpectedly".to_owned());
+            self.emit(Event::ChangesApplied {
+                request,
+                browse,
+                outcome,
+            })
+            .await;
+            return;
         }
         if self
             .opening
@@ -681,6 +733,12 @@ impl Dispatcher {
         }
         let error = CoreError::Internal("a background task panicked".into());
         self.fail(request, &error).await;
+    }
+}
+
+fn unknown_outcome(message: String) -> ApplyOutcome {
+    ApplyOutcome::Unknown {
+        error: error_info(&CoreError::Connection(message)),
     }
 }
 

@@ -1690,11 +1690,14 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "dbased-commands",
+ "dbased-sql",
+ "etcetera",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
  "secrecy",
+ "unicode-segmentation",
 ]
 
 [[package]]

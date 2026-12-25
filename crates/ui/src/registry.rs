@@ -3,14 +3,15 @@
 //! command palette are both built from it.
 
 use gpui::{Action, KeyBinding, Keystroke};
+use gpui_component::kbd::Kbd;
 
 use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
     DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
     EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
     NewTab, OpenCommandPalette, OpenSelectedTable, PreviewChanges, RUNNING_CONTEXT,
-    RefreshMetadata, RevertRow, RunAll, RunCurrent, SetCellDefault, SetCellNull, ToggleTheme,
-    WORKSPACE_CONTEXT,
+    RefreshMetadata, RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement,
+    SetCellDefault, SetCellNull, ToggleTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub enum ActionId {
     RunCurrent,
     RunAll,
     Cancel,
+    SelectPreviousStatement,
+    SelectNextStatement,
     ExportCsv,
     AutosizeColumns,
     NewConnection,
@@ -102,11 +105,27 @@ impl ActionSpec {
     }
 }
 
+pub fn find(id: ActionId) -> Option<&'static ActionSpec> {
+    ACTIONS.iter().find(|spec| spec.id == id)
+}
+
+/// What a control for `id` says on hover: the action's title and its default shortcut.
+pub fn tooltip(id: ActionId) -> String {
+    let Some(spec) = find(id) else {
+        return String::new();
+    };
+    match spec.keystroke() {
+        Some(keystroke) => format!("{}  {}", spec.title, Kbd::format(&keystroke)),
+        None => spec.title.to_string(),
+    }
+}
+
 const WORKSPACE: &[&str] = &[WORKSPACE_CONTEXT];
 // @NOTE: the editor owns some keys in its "Input" context, so they are bound there too.
 const EDITOR_AND_WORKSPACE: &[&str] = &["Input", WORKSPACE_CONTEXT];
 // @NOTE: scoped to inputs inside the workspace, so dialog inputs keep their own keys.
 const ANYWHERE_IN_WORKSPACE: &[&str] = &["Workspace > Input", WORKSPACE_CONTEXT];
+const IN_EDITOR: &[&str] = &["Workspace > Input"];
 // @NOTE: deeper than the tree's own "Tree" context, so Enter reaches this action first; it
 // passes the key on when the selected row is not a table.
 const IN_EXPLORER_TREE: &[&str] = &["Explorer > Tree"];
@@ -158,7 +177,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     ),
     spec::<RunCurrent>(
         ActionId::RunCurrent,
-        "Run current",
+        "Run current statement",
         bound(secondary!("enter"), EDITOR_AND_WORKSPACE),
     ),
     spec::<RunAll>(
@@ -167,24 +186,62 @@ pub const ACTIONS: &[ActionSpec] = &[
         bound(secondary!("shift-enter"), EDITOR_AND_WORKSPACE),
     ),
     spec::<CancelExecution>(ActionId::Cancel, "Cancel", bound("escape", WHILE_RUNNING)),
-    spec::<ExportCsv>(ActionId::ExportCsv, "Export CSV", None),
+    spec::<SelectPreviousStatement>(
+        ActionId::SelectPreviousStatement,
+        "Select previous statement",
+        bound("alt-up", IN_EDITOR),
+    ),
+    spec::<SelectNextStatement>(
+        ActionId::SelectNextStatement,
+        "Select next statement",
+        bound("alt-down", IN_EDITOR),
+    ),
+    spec::<ExportCsv>(
+        ActionId::ExportCsv,
+        "Export CSV",
+        bound(secondary!("shift-x"), WORKSPACE),
+    ),
     spec::<AutosizeColumns>(ActionId::AutosizeColumns, "Autosize all columns", None),
-    spec::<NewConnection>(ActionId::NewConnection, "New connection", None),
-    spec::<EditSelectedConnection>(ActionId::EditConnection, "Edit selected connection", None),
+    spec::<NewConnection>(
+        ActionId::NewConnection,
+        "New connection",
+        bound(secondary!("shift-n"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<EditSelectedConnection>(
+        ActionId::EditConnection,
+        "Edit selected connection",
+        bound("f4", WORKSPACE),
+    ),
     spec::<DeleteSelectedConnection>(
         ActionId::DeleteConnection,
         "Delete selected connection",
-        None,
+        bound("shift-delete", IN_EXPLORER_TREE),
     ),
-    spec::<ConnectSelected>(ActionId::Connect, "Connect selected connection", None),
-    spec::<DisconnectSelected>(ActionId::Disconnect, "Disconnect selected connection", None),
-    spec::<RefreshMetadata>(ActionId::RefreshMetadata, "Refresh metadata", None),
+    spec::<ConnectSelected>(
+        ActionId::Connect,
+        "Connect selected connection",
+        bound(secondary!("shift-o"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<DisconnectSelected>(
+        ActionId::Disconnect,
+        "Disconnect selected connection",
+        bound(secondary!("alt-o"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<RefreshMetadata>(
+        ActionId::RefreshMetadata,
+        "Refresh metadata",
+        bound("f5", ANYWHERE_IN_WORKSPACE),
+    ),
     spec::<OpenSelectedTable>(
         ActionId::OpenTable,
         "Open Table…",
         bound("enter", IN_EXPLORER_TREE),
     ),
-    spec::<ToggleTheme>(ActionId::ToggleTheme, "Toggle theme", None),
+    spec::<ToggleTheme>(
+        ActionId::ToggleTheme,
+        "Toggle theme",
+        bound(secondary!("shift-d"), ANYWHERE_IN_WORKSPACE),
+    ),
     spec::<FocusExplorer>(
         ActionId::FocusExplorer,
         "Focus explorer",
@@ -201,17 +258,37 @@ pub const ACTIONS: &[ActionSpec] = &[
         bound(secondary!("2"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<EditCell>(ActionId::EditCell, "Edit cell", bound("f2", WORKSPACE)),
-    spec::<SetCellNull>(ActionId::SetCellNull, "Set cell to NULL", None),
+    spec::<SetCellNull>(
+        ActionId::SetCellNull,
+        "Set cell to NULL",
+        bound(secondary!("alt-n"), WORKSPACE),
+    ),
     spec::<SetCellDefault>(
         ActionId::SetCellDefault,
         "Set cell to its default (new row)",
         None,
     ),
-    spec::<AddRow>(ActionId::AddRow, "Add row", None),
-    spec::<DeleteRow>(ActionId::DeleteRow, "Delete row", None),
-    spec::<RevertRow>(ActionId::RevertRow, "Revert row", None),
-    spec::<DiscardChanges>(ActionId::DiscardChanges, "Discard all changes", None),
-    spec::<PreviewChanges>(ActionId::PreviewChanges, "Preview changes", None),
+    spec::<AddRow>(ActionId::AddRow, "Add row", bound("alt-insert", WORKSPACE)),
+    spec::<DeleteRow>(
+        ActionId::DeleteRow,
+        "Delete row",
+        bound("alt-delete", WORKSPACE),
+    ),
+    spec::<RevertRow>(
+        ActionId::RevertRow,
+        "Revert row",
+        bound(secondary!("alt-z"), WORKSPACE),
+    ),
+    spec::<DiscardChanges>(
+        ActionId::DiscardChanges,
+        "Discard all changes",
+        bound(secondary!("alt-backspace"), WORKSPACE),
+    ),
+    spec::<PreviewChanges>(
+        ActionId::PreviewChanges,
+        "Preview changes",
+        bound(secondary!("shift-s"), WORKSPACE),
+    ),
     spec::<ApplyChanges>(
         ActionId::ApplyChanges,
         "Apply changes",
@@ -255,6 +332,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn a_tooltip_is_the_title_and_the_platform_shortcut() {
+        assert_eq!(
+            tooltip(ActionId::RunCurrent),
+            "Run current statement  Ctrl+Enter"
+        );
+        assert_eq!(tooltip(ActionId::AddRow), "Add row  Alt+Insert");
+        assert_eq!(tooltip(ActionId::AutosizeColumns), "Autosize all columns");
     }
 
     #[test]

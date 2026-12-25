@@ -84,7 +84,6 @@ async fn begin_and_undo(connection: &mut SqliteConnection) -> Result<Transaction
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use sqlx::sqlite::SqliteConnectOptions;
     use sqlx::{AssertSqlSafe, Connection as _};
@@ -136,7 +135,7 @@ mod tests {
         ] {
             let ran = run(&mut connection, sql).await;
             assert_eq!(ran.is_ok(), succeeds, "{sql}");
-            // Twice: the probe itself must not change the answer.
+            // @NOTE: probed twice because the probe itself must not change the answer.
             for _ in 0..2 {
                 let state = probe_transaction_state(&mut connection, LIMIT).await;
                 assert_eq!(state, Ok(expected), "{sql}");

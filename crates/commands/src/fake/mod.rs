@@ -6,18 +6,21 @@ mod browse_tables;
 mod catalog;
 pub mod contract;
 mod export;
+mod object_names;
 mod rows;
 mod script;
 
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
+mod object_names_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use dbased_sql::SchemaChangeTracker;
+use dbased_sql::{SchemaChangeTracker, first_keyword};
 
 use crate::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
@@ -44,6 +47,7 @@ struct Running {
 struct TabState {
     connection: ConnectionId,
     session_open: bool,
+    in_transaction: bool,
     running: Option<Running>,
     schema_changes: SchemaChangeTracker,
     // @NOTE: a script still running when it changed the schema; reported when it ends.
@@ -66,6 +70,8 @@ pub struct FakeCore {
     browsing: BrowseStore,
     // @NOTE: what scripts created or dropped, per connection.
     overlays: HashMap<ConnectionId, catalog::Overlay>,
+    generated_tables: usize,
+    failing_object_names: Option<ConnectionId>,
 }
 
 impl Default for FakeCore {
@@ -84,6 +90,16 @@ impl FakeCore {
             created_files: HashSet::new(),
             browsing: BrowseStore::default(),
             overlays: HashMap::new(),
+            generated_tables: 0,
+            failing_object_names: None,
+        }
+    }
+
+    /// A fake with no saved connections, for the first-run screen.
+    pub fn without_connections() -> Self {
+        Self {
+            connections: Vec::new(),
+            ..Self::new()
         }
     }
 
@@ -178,6 +194,10 @@ impl FakeCore {
                 connection,
                 node,
             } => self.load_children(request, connection, node),
+            Command::LoadObjectNames {
+                request,
+                connection,
+            } => self.load_object_names(request, connection),
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database_file(request, path)
             }
@@ -230,6 +250,7 @@ impl FakeCore {
             let message = "a database file has no password to save";
             return vec![failed(request, ErrorKind::Configuration, message)];
         }
+        let mut invalidated = Vec::new();
         let saved_id = match id {
             Some(id) => {
                 let Some(existing) = self.connection_mut(id) else {
@@ -239,8 +260,16 @@ impl FakeCore {
                         "unknown connection",
                     )];
                 };
+                let repointed = !existing.settings.same_target(&settings);
+                let connected = existing.state == ConnectionState::Connected;
                 existing.settings = settings;
                 apply_password_update(existing, &password);
+                if repointed {
+                    if connected {
+                        invalidated = self.close_connection(id);
+                    }
+                    invalidated.extend(self.invalidate_browses_of(id));
+                }
                 id
             }
             None => {
@@ -262,13 +291,14 @@ impl FakeCore {
                 ConnectionId(next)
             }
         };
-        vec![
+        invalidated.extend([
             self.connections_changed(),
             Event::ConnectionSaved {
                 request,
                 id: saved_id,
             },
-        ]
+        ]);
+        invalidated
     }
 
     fn delete_connection(&mut self, request: RequestId, id: ConnectionId) -> Vec<Event> {
@@ -345,11 +375,33 @@ impl FakeCore {
         {
             return vec![unknown_connection(request)];
         }
-        let mut events = self.set_state(id, ConnectionState::Disconnected);
-        events.extend(self.cancel_exports_of(id));
-        events.extend(self.interrupt_browses_of(id));
+        let mut events = self.close_connection(id);
         events.push(Event::RequestCompleted { request });
         events
+    }
+
+    fn close_connection(&mut self, id: ConnectionId) -> Vec<Event> {
+        let mut events = self.set_state(id, ConnectionState::Disconnected);
+        events.extend(self.release_sessions(id));
+        events.extend(self.cancel_exports_of(id));
+        events.extend(self.interrupt_browses_of(id));
+        events
+    }
+
+    fn release_sessions(&mut self, connection: ConnectionId) -> Vec<Event> {
+        let mut released = Vec::new();
+        for (tab, state) in &mut self.tabs {
+            if state.connection != connection || !state.session_open {
+                continue;
+            }
+            state.session_open = false;
+            state.in_transaction = false;
+            released.push(Event::SessionStateChanged {
+                tab: *tab,
+                state: SessionState::NotOpen,
+            });
+        }
+        released
     }
 
     fn set_state(&mut self, id: ConnectionId, state: ConnectionState) -> Vec<Event> {
@@ -370,6 +422,7 @@ impl FakeCore {
             TabState {
                 connection,
                 session_open: false,
+                in_transaction: false,
                 running: None,
                 schema_changes: SchemaChangeTracker::default(),
                 invalidates: false,
@@ -468,7 +521,8 @@ impl FakeCore {
                 state: SessionState::Open,
             });
         }
-        let mut run = run_statements(request, tab, &statements);
+        let was_in_transaction = state_in_transaction(&self.tabs, tab);
+        let mut run = run_statements(request, tab, kind, &statements, was_in_transaction);
         let invalidated = self.observe_schema(connection_id, tab, kind, &statements, run.attempted);
         if invalidated && run.running.is_none() {
             insert_invalidation(&mut run.events, connection_id);
@@ -480,6 +534,7 @@ impl FakeCore {
         if let Some(state) = self.tabs.get_mut(&tab) {
             state.invalidates = invalidated && run.running.is_some();
             state.running = run.running;
+            state.in_transaction = run.in_transaction;
         }
         events
     }
@@ -549,11 +604,7 @@ impl FakeCore {
             let message = "the connection is not open";
             return vec![failed(request, ErrorKind::Connection, message)];
         }
-        let overlay = self.overlays.get(&connection);
-        let items = match overlay {
-            Some(overlay) => catalog::children_with(known.settings.kind(), &node, overlay),
-            None => catalog::children(known.settings.kind(), &node),
-        };
+        let items = self.catalog_children(connection, known.settings.kind(), &node);
         vec![Event::ChildrenLoaded {
             request,
             connection,
@@ -563,7 +614,26 @@ impl FakeCore {
     }
 }
 
+fn state_in_transaction(tabs: &HashMap<TabId, TabState>, tab: TabId) -> bool {
+    tabs.get(&tab).is_some_and(|state| state.in_transaction)
+}
+
+/// Whether a transaction is open after `statement` succeeded.
+fn transaction_after(open: bool, statement: &str, kind: DatabaseKind) -> bool {
+    let keyword = first_keyword(statement, dialect_of(kind));
+    let to_savepoint = statement
+        .split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("to"));
+    match keyword.as_str() {
+        "begin" | "start" => true,
+        "commit" => false,
+        "rollback" if !to_savepoint => false,
+        _ => open,
+    }
+}
+
 struct Run {
+    in_transaction: bool,
     events: Vec<Event>,
     /// How many statements were started, the failing or sleeping one included.
     attempted: usize,
@@ -572,7 +642,13 @@ struct Run {
 }
 
 /// Plays the whole script: it ends at the first `fail` or `sleep`, else completes.
-fn run_statements(request: RequestId, tab: TabId, statements: &[ScriptStatement]) -> Run {
+fn run_statements(
+    request: RequestId,
+    tab: TabId,
+    kind: DatabaseKind,
+    statements: &[ScriptStatement],
+    in_transaction: bool,
+) -> Run {
     let spans = statements
         .iter()
         .enumerate()
@@ -591,6 +667,7 @@ fn run_statements(request: RequestId, tab: TabId, statements: &[ScriptStatement]
         results: Vec::new(),
         running: None,
         attempted: 0,
+        in_transaction,
     };
     for (index, statement) in statements.iter().enumerate() {
         run.attempted = index + 1;
@@ -642,6 +719,16 @@ fn run_statements(request: RequestId, tab: TabId, statements: &[ScriptStatement]
                         transaction_rolled_back: false,
                     },
                 });
+                let open = transaction_after(run.in_transaction, &statement.text, kind);
+                if open != run.in_transaction {
+                    run.in_transaction = open;
+                    let state = if open {
+                        SessionState::InTransaction
+                    } else {
+                        SessionState::Open
+                    };
+                    run.events.push(Event::SessionStateChanged { tab, state });
+                }
             }
             Cue::Fail { position } => {
                 run.events.push(started_without_columns(result));

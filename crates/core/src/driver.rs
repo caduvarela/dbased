@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dbased_commands::{ColumnMeta, Value};
+use dbased_commands::{ColumnMeta, ObjectNames, Value};
 use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -52,12 +52,6 @@ pub struct Column {
     pub nullable: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PageRequest {
-    pub limit: u64,
-    pub offset: u64,
-}
-
 /// The two result caps of docs/PROJECT.md 2.3; whichever is reached first wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionLimits {
@@ -98,10 +92,22 @@ pub enum CloseReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionHealth {
     Healthy,
+    /// Alive and reusable like `Healthy`, but a user transaction is open: releasing the session
+    /// rolls it back. Also reported when the driver cannot tell.
+    InTransaction,
     /// SQLSTATE 25P02: alive, but the user's transaction needs a ROLLBACK.
     TransactionAborted,
     /// The session was closed; the next run needs a fresh one.
     Closed(CloseReason),
+}
+
+impl SessionHealth {
+    pub(crate) fn within_transaction(self, open: bool) -> Self {
+        match self {
+            Self::Healthy if open => Self::InTransaction,
+            other => other,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +187,12 @@ pub trait Driver: Send + Sync {
     async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError>;
     async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError>;
 
+    /// The names of at most `limit` tables, views and routines, outside the system schemas,
+    /// and every such schema (docs/PROJECT.md 14.6). Runs on the pool, one query at a time.
+    async fn object_names(&self, _limit: usize) -> Result<ObjectNames, CoreError> {
+        Err(CoreError::NotImplemented("object_names"))
+    }
+
     /// The shape of a table or view for a browse: columns, row identity, what is read-only
     /// (docs/PROJECT.md 13.2). Runs on the pool.
     async fn describe_table(&self, _table: &TableRef) -> Result<TableShape, CoreError> {
@@ -217,10 +229,6 @@ pub trait Driver: Send + Sync {
 
     /// Closes the pool. Callers close every session first: cancels use the pool (2.2).
     async fn close(&self);
-
-    fn quote_identifier(&self, identifier: &str) -> String;
-    fn paginate(&self, base_sql: &str, page: PageRequest) -> String;
-    // @TODO: `rewrite_parameters` (2.1) arrives with the tokenizer and parameters (2.7, 9.3).
 }
 
 /// Free constructor kept off `Driver` so `dyn Driver` stays usable.
