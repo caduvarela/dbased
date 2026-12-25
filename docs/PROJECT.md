@@ -4048,8 +4048,8 @@ yet. 4.2 will use the same `sqlparser` dialect when it lands.
 | Trait method | SQL |
 |---|---|
 | `list_schemas` | `pragma_database_list` without `temp` (in practice `main`) |
-| `list_tables` | `pragma_table_list` where `schema = ?` and `type` is `table` or `virtual`, excluding `sqlite_%` names |
-| `list_views` | `pragma_table_list` where `type = 'view'` |
+| `list_tables` | tables of `main.sqlite_schema`, virtual ones included, without `sqlite_%` and shadow tables (14.3) |
+| `list_views` | views of `main.sqlite_schema` |
 | `list_columns` | `pragma_table_xinfo(?table, ?schema)` without hidden virtual-table columns, by `cid`, with the exact declared type |
 | `list_routines` | empty: SQLite has no stored functions or procedures |
 
@@ -4953,21 +4953,21 @@ LIMIT ?;
 SQLite (no routines):
 
 ```sql
-SELECT name, type = 'view', type = 'table' AND rootpage = 0   -- the last one: a virtual table
+SELECT name, type = 'view',
+       CASE WHEN type = 'table' AND rootpage = 0 THEN sql END   -- set for a virtual table
 FROM main.sqlite_schema
-WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!'
-LIMIT ?;
+WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!';
 ```
 
-- **SQLite does not use `pragma_table_list` here**, unlike 12.10. On its first
-  use in a connection that pragma resolves every view and restarts its scan of
-  all tables after each one, so it is quadratic: 20 to 24 s for this catalog,
-  against 3.2 to 3.8 s for `sqlite_schema` in the same run. The bundled 3.51.3
-  still has that code. `sqlite_schema` does not mark shadow tables, so the driver
-  drops a name `V_suffix` when `V` is a virtual table and the suffix is one of
-  SQLite's own: `config`, `content`, `data`, `docsize`, `idx`, `node`, `parent`,
-  `rowid`, `segdir`, `segments`, `stat`.
-  *@TODO:* the explorer's `list_tables` and `list_views` have the same cost.
+- **SQLite does not use `pragma_table_list`**, here or in the explorer (12.10).
+  On its first use in a connection that pragma resolves every view and restarts
+  its scan of all tables after each one, so it is quadratic: 20 to 24 s for this
+  catalog, against 3.2 to 3.8 s for `sqlite_schema` in the same run. The bundled
+  3.51.3 still has that code. `sqlite_schema` does not mark shadow tables, so the
+  driver reads the module of each virtual table and drops the table `V_suffix`
+  for the suffixes that module owns (FTS3/4, FTS5, R-Tree). The names are read
+  without `LIMIT`, since shadow tables are dropped after the query and SQLite
+  already holds the whole schema in memory.
 - The seconds of a first SQLite statement are SQLite reading the whole schema;
   any statement pays them once per connection.
 - **Permissions, verified.** Postgres' `pg_class` lists every object whatever the
@@ -5105,8 +5105,8 @@ ObjectNamesLoaded { request: RequestId, connection: ConnectionId, names: ObjectN
   routines, one after another, so one pool connection at a time. Routines get what is
   left of the cap, and are skipped when nothing is. A failure of the first two fails the
   request; a failure of the routines alone goes to `routines_error`. The limit is a
-  constant of the service, `OBJECT_NAME_LIMIT = 100_000`, passed in so tests can
-  lower it.
+  constant of `commands`, `OBJECT_NAME_LIMIT = 100_000` (the fake and the UI's
+  footer need it too), passed in so tests can lower it.
 - **State rules.** An unknown connection fails with `UnknownConnection`; one that is not
   connected fails with `Connection`. It does not wait for a connect in progress, unlike
   `LoadChildren`: the UI sends it only for connected connections.

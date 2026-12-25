@@ -25,16 +25,7 @@ pub(super) async fn list_tables(
     pool: &SqlitePool,
     schema: &str,
 ) -> Result<Vec<TableRef>, CoreError> {
-    // @NOTE: `shadow` tables, the private storage of virtual tables, are left out on purpose.
-    let names = sqlx::query_scalar::<_, String>(
-        "SELECT name FROM pragma_table_list \
-         WHERE schema = ? AND type IN ('table', 'virtual') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' \
-         ORDER BY name",
-    )
-    .bind(schema)
-    .fetch_all(pool)
-    .await
-    .map_err(map_sqlx_error)?;
+    let names = sorted_names(pool, schema, ObjectKind::Table).await?;
     Ok(names
         .into_iter()
         .map(|name| TableRef {
@@ -45,13 +36,7 @@ pub(super) async fn list_tables(
 }
 
 pub(super) async fn list_views(pool: &SqlitePool, schema: &str) -> Result<Vec<ViewRef>, CoreError> {
-    let names = sqlx::query_scalar::<_, String>(
-        "SELECT name FROM pragma_table_list WHERE schema = ? AND type = 'view' ORDER BY name",
-    )
-    .bind(schema)
-    .fetch_all(pool)
-    .await
-    .map_err(map_sqlx_error)?;
+    let names = sorted_names(pool, schema, ObjectKind::View).await?;
     Ok(names
         .into_iter()
         .map(|name| ViewRef {
@@ -73,6 +58,24 @@ pub(super) async fn object_names(
         .collect();
     collector.add(rows);
     Ok(collector.finish())
+}
+
+async fn sorted_names(
+    pool: &SqlitePool,
+    schema: &str,
+    kind: ObjectKind,
+) -> Result<Vec<String>, CoreError> {
+    if schema != MAIN_SCHEMA {
+        return Ok(Vec::new());
+    }
+    let mut names: Vec<String> = main_relations(pool)
+        .await?
+        .into_iter()
+        .filter(|object| object.kind == kind)
+        .map(|object| object.name)
+        .collect();
+    names.sort_unstable();
+    Ok(names)
 }
 
 /// The tables, virtual ones included, and views of `main`.
