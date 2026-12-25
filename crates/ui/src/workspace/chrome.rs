@@ -1,9 +1,9 @@
-//! What surrounds the dock: the status bar and the dialogs.
+//! What surrounds the panels: the status bar and the dialogs.
 
 use dbased_commands::ConnectionId;
 use gpui::{
     Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, WindowAppearance, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _, WindowExt as _,
@@ -20,7 +20,7 @@ use crate::{
     password_dialog,
     registry::{self, ActionId},
     state::ConnectionForm,
-    theme::{self, ThemeChoice, ThemeChoiceFile},
+    theme::ThemeChoice,
     toolbar, unencrypted_alert,
 };
 
@@ -116,51 +116,13 @@ impl Workspace {
         );
     }
 
-    /// Shows the theme saved in `file` and saves later choices there.
-    pub fn remember_theme(
-        &mut self,
-        file: ThemeChoiceFile,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(choice) = file.load() {
-            self.theme_choice = choice;
-            self.apply_theme(window.appearance(), cx);
-        }
-        self.theme_file = Some(file);
-    }
-
-    pub(crate) fn choose_theme(
-        &mut self,
-        choice: ThemeChoice,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.theme_choice = choice;
-        self.apply_theme(window.appearance(), cx);
-        let Some(file) = &self.theme_file else {
-            return;
-        };
-        if let Err(error) = file.save(choice) {
-            self.state.update(cx, |state, cx| {
-                state.notice = Some(format!("The theme choice was not saved: {error}"));
-                cx.notify();
-            });
-        }
-    }
-
-    pub(crate) fn apply_theme(&mut self, system: WindowAppearance, cx: &mut Context<Self>) {
-        theme::show(self.theme_choice.mode(system), cx);
-        cx.notify();
-    }
-
     fn render_theme_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let icon = if cx.theme().is_dark() {
             IconName::Moon
         } else {
             IconName::Sun
         };
-        let current = self.theme_choice;
+        let current = self.settings.theme;
         let workspace = cx.weak_entity();
         let button = Button::new("theme-choice")
             .icon(icon)

@@ -9,9 +9,10 @@ use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
     DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
     EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
-    NewTab, OpenCommandPalette, OpenSelectedTable, PreviewChanges, RUNNING_CONTEXT,
-    RefreshMetadata, RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement,
-    SetCellDefault, SetCellNull, ToggleTheme, WORKSPACE_CONTEXT,
+    NewTab, OpenCommandPalette, OpenSelectedTable, OpenSettings, PreviewChanges, Quit,
+    RUNNING_CONTEXT, RefreshMetadata, RevertRow, RunAll, RunCurrent, SelectNextStatement,
+    SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer, ToggleTheme,
+    UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,13 @@ pub enum ActionId {
     DiscardChanges,
     PreviewChanges,
     ApplyChanges,
+    Settings,
+    About,
+    Quit,
+    LightTheme,
+    DarkTheme,
+    SystemTheme,
+    ToggleExplorer,
 }
 
 /// The platform's main modifier in front of `keys`: Cmd on macOS, Ctrl elsewhere.
@@ -198,33 +206,33 @@ pub const ACTIONS: &[ActionSpec] = &[
     ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,
-        "Export CSV",
+        "Export CSV…",
         bound(secondary!("shift-x"), WORKSPACE),
     ),
     spec::<AutosizeColumns>(ActionId::AutosizeColumns, "Autosize all columns", None),
     spec::<NewConnection>(
         ActionId::NewConnection,
-        "New connection",
+        "New connection…",
         bound(secondary!("shift-n"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<EditSelectedConnection>(
         ActionId::EditConnection,
-        "Edit selected connection",
+        "Edit connection…",
         bound("f4", WORKSPACE),
     ),
     spec::<DeleteSelectedConnection>(
         ActionId::DeleteConnection,
-        "Delete selected connection",
+        "Delete connection…",
         bound("shift-delete", IN_EXPLORER_TREE),
     ),
     spec::<ConnectSelected>(
         ActionId::Connect,
-        "Connect selected connection",
+        "Connect",
         bound(secondary!("shift-o"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<DisconnectSelected>(
         ActionId::Disconnect,
-        "Disconnect selected connection",
+        "Disconnect",
         bound(secondary!("alt-o"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<RefreshMetadata>(
@@ -234,9 +242,17 @@ pub const ACTIONS: &[ActionSpec] = &[
     ),
     spec::<OpenSelectedTable>(
         ActionId::OpenTable,
-        "Open Table…",
+        "Open table",
         bound("enter", IN_EXPLORER_TREE),
     ),
+    spec::<OpenSettings>(
+        ActionId::Settings,
+        "Settings…",
+        bound(secondary!(","), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<UseLightTheme>(ActionId::LightTheme, "Light theme", None),
+    spec::<UseDarkTheme>(ActionId::DarkTheme, "Dark theme", None),
+    spec::<UseSystemTheme>(ActionId::SystemTheme, "System theme", None),
     spec::<ToggleTheme>(
         ActionId::ToggleTheme,
         "Toggle theme",
@@ -256,6 +272,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::FocusResults,
         "Focus results",
         bound(secondary!("2"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ToggleExplorer>(
+        ActionId::ToggleExplorer,
+        "Show explorer",
+        bound(secondary!("b"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<EditCell>(ActionId::EditCell, "Edit cell", bound("f2", WORKSPACE)),
     spec::<SetCellNull>(
@@ -293,6 +314,12 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::ApplyChanges,
         "Apply changes",
         bound(secondary!("s"), WORKSPACE),
+    ),
+    spec::<ShowAbout>(ActionId::About, "About DBased", None),
+    spec::<Quit>(
+        ActionId::Quit,
+        "Quit",
+        bound(secondary!("q"), ANYWHERE_IN_WORKSPACE),
     ),
 ];
 

@@ -10,8 +10,9 @@ use crate::{
         AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, DeleteRow,
         DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
-        OpenCommandPalette, OpenSelectedTable, PreviewChanges, RefreshMetadata, RevertRow,
-        SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ToggleTheme,
+        OpenCommandPalette, OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RefreshMetadata,
+        RevertRow, SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull,
+        ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
     },
     browse_panel::BrowsePanel,
     command_palette,
@@ -88,6 +89,27 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &ToggleTheme, window, cx| {
                 workspace.toggle_theme(window, cx);
             }))
+            .on_action(cx.listener(|workspace, _: &UseLightTheme, window, cx| {
+                workspace.choose_theme(ThemeChoice::Light, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &UseDarkTheme, window, cx| {
+                workspace.choose_theme(ThemeChoice::Dark, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &UseSystemTheme, window, cx| {
+                workspace.choose_theme(ThemeChoice::System, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &OpenSettings, window, cx| {
+                workspace.open_settings(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ShowAbout, window, cx| {
+                workspace.show_about(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &Quit, window, cx| {
+                workspace.quit(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ToggleExplorer, _, cx| {
+                workspace.toggle_explorer(cx);
+            }))
             .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
                 workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));
             }))
@@ -116,6 +138,7 @@ impl Workspace {
                 workspace.on_browse(cx, |panel, cx| panel.apply_changes(window, cx));
             }))
             .on_action(cx.listener(|workspace, _: &FocusExplorer, window, cx| {
+                workspace.show_explorer(cx);
                 workspace
                     .explorer
                     .update(cx, |explorer, cx| explorer.focus_tree(window, cx));
@@ -174,7 +197,7 @@ impl Workspace {
         self.command_palette = palette.downgrade();
     }
 
-    fn is_available(&self, id: ActionId, cx: &App) -> bool {
+    pub(super) fn is_available(&self, id: ActionId, cx: &App) -> bool {
         let state = self.state.read(cx);
         let active = state.tabs.active_id();
         let editing = state.browses.active().is_none();
@@ -184,7 +207,14 @@ impl Workspace {
             ActionId::CommandPalette
             | ActionId::NewConnection
             | ActionId::ToggleTheme
-            | ActionId::FocusExplorer => true,
+            | ActionId::FocusExplorer
+            | ActionId::Settings
+            | ActionId::About
+            | ActionId::Quit
+            | ActionId::LightTheme
+            | ActionId::DarkTheme
+            | ActionId::SystemTheme
+            | ActionId::ToggleExplorer => true,
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
             ActionId::FocusEditor => active.is_some(),

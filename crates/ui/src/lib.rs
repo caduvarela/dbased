@@ -11,9 +11,13 @@ mod explorer_panel;
 mod export_dialog;
 mod grid;
 mod icons;
+mod menus;
 mod password_dialog;
+mod popup;
 mod registry;
 mod results_panel;
+mod settings;
+mod settings_dialog;
 mod state;
 mod theme;
 mod toolbar;
@@ -36,6 +40,7 @@ fn init(cx: &mut gpui::App) {
     gpui_component::init(cx);
     theme::install(cx);
     actions::bind_keys(cx);
+    workspace::install_native_menus(cx);
 }
 
 /// Opens the main window on `link` and runs until it closes.
@@ -44,12 +49,10 @@ pub fn run(link: UiLink) {
         link,
         |_| {},
         |workspace, window, cx| {
-            let Some(file) = theme::ThemeChoiceFile::in_config_dir() else {
+            let Some(store) = settings::SettingsStore::in_config_dir() else {
                 return;
             };
-            workspace.update(cx, |workspace, cx| {
-                workspace.remember_theme(file, window, cx)
-            });
+            workspace.update(cx, |workspace, cx| workspace.use_store(store, window, cx));
         },
     );
 }

@@ -34,12 +34,24 @@ actions!(
         RevertRow,
         DiscardChanges,
         PreviewChanges,
-        ApplyChanges
+        ApplyChanges,
+        OpenSettings,
+        ShowAbout,
+        Quit,
+        UseLightTheme,
+        UseDarkTheme,
+        UseSystemTheme,
+        ToggleExplorer,
+        OpenMenuBar,
+        PreviousMenu,
+        NextMenu
     ]
 );
 
 pub const EXPLORER_CONTEXT: &str = "Explorer";
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
+/// Key context of the menu bar, around the menus it has open.
+pub const MENU_BAR_CONTEXT: &str = "MenuBar";
 /// Key context of a browse tab's grid, cell editor included.
 pub const BROWSE_GRID_CONTEXT: &str = "BrowseGrid";
 /// Added to the workspace context while the active tab runs, so Esc cancels only then.
@@ -57,4 +69,11 @@ pub fn bind_keys(cx: &mut App) {
         EditCell,
         Some(BROWSE_GRID_CONTEXT),
     )]);
+    // @NOTE: the menu bar is chrome, not an action of its own, so it is not in the registry.
+    cx.bind_keys([
+        KeyBinding::new("f10", OpenMenuBar, Some(WORKSPACE_CONTEXT)),
+        KeyBinding::new("f10", OpenMenuBar, Some("Workspace > Input")),
+        KeyBinding::new("left", PreviousMenu, Some(MENU_BAR_CONTEXT)),
+        KeyBinding::new("right", NextMenu, Some(MENU_BAR_CONTEXT)),
+    ]);
 }

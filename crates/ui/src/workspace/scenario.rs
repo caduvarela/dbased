@@ -11,19 +11,23 @@ use gpui::{
 
 use super::Workspace;
 use crate::{
-    actions::{ApplyChanges, CloseActiveTab, ExportCsv, NewConnection, OpenCommandPalette},
+    actions::{
+        ApplyChanges, CloseActiveTab, ExportCsv, NewConnection, OpenCommandPalette, OpenSettings,
+    },
     editor_panel::RunMode,
     theme::ThemeChoice,
 };
 
-// @NOTE: toolbar positions in the fixed 1440x900 scenario window; update them with the layout.
-const RUN_BUTTON: (f32, f32) = (299.0, 49.0);
-const CONNECTION_SELECTOR: (f32, f32) = (465.0, 49.0);
-const BROWSE_OVERFLOW: (f32, f32) = (1423.0, 49.0);
-const EXPLORER_OVERFLOW: (f32, f32) = (263.0, 49.0);
-const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 162.0);
-const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 109.0);
+// @NOTE: positions in the fixed 1440x900 scenario window; update them with the layout.
+const RUN_BUTTON: (f32, f32) = (299.0, 79.0);
+const CONNECTION_SELECTOR: (f32, f32) = (465.0, 79.0);
+const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 192.0);
+const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 139.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
+const CONNECTION_ROW: (f32, f32) = (100.0, 84.0);
+const TABLE_ROW: (f32, f32) = (110.0, 162.0);
+const BROWSE_CELL: (f32, f32) = (520.0, 200.0);
+const RESULT_CELL: (f32, f32) = (420.0, 700.0);
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 const STEP_PAUSE: Duration = Duration::from_millis(350);
@@ -48,8 +52,17 @@ pub enum Scenario {
     InTransaction,
     CloseInTransaction,
     RunTooltip,
-    BrowseMenu,
-    ExplorerMenu,
+    BrowseContext,
+    ResultContext,
+    ConnectionContext,
+    TableContext,
+    MenuFile,
+    MenuEdit,
+    MenuView,
+    MenuConnection,
+    MenuQuery,
+    MenuHelp,
+    Settings,
     TreeColumns,
     IconTooltip,
     KeyTooltip,
@@ -72,8 +85,17 @@ impl Scenario {
         "in-transaction",
         "close-in-transaction",
         "run-tooltip",
-        "browse-menu",
-        "explorer-menu",
+        "browse-context",
+        "result-context",
+        "connection-context",
+        "table-context",
+        "menu-file",
+        "menu-edit",
+        "menu-view",
+        "menu-connection",
+        "menu-query",
+        "menu-help",
+        "settings",
         "tree-columns",
         "icon-tooltip",
         "key-tooltip",
@@ -96,8 +118,17 @@ impl Scenario {
             "in-transaction" => Self::InTransaction,
             "close-in-transaction" => Self::CloseInTransaction,
             "run-tooltip" => Self::RunTooltip,
-            "browse-menu" => Self::BrowseMenu,
-            "explorer-menu" => Self::ExplorerMenu,
+            "browse-context" => Self::BrowseContext,
+            "result-context" => Self::ResultContext,
+            "connection-context" => Self::ConnectionContext,
+            "table-context" => Self::TableContext,
+            "menu-file" => Self::MenuFile,
+            "menu-edit" => Self::MenuEdit,
+            "menu-view" => Self::MenuView,
+            "menu-connection" => Self::MenuConnection,
+            "menu-query" => Self::MenuQuery,
+            "menu-help" => Self::MenuHelp,
+            "settings" => Self::Settings,
             "tree-columns" => Self::TreeColumns,
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
@@ -173,8 +204,26 @@ impl Scenario {
                 Do(|window, cx| window.dispatch_action(CloseActiveTab.boxed_clone(), cx)),
             ],
             Self::RunTooltip => vec![Connect, Sql("select 1"), Hover(RUN_BUTTON)],
-            Self::BrowseMenu => vec![Connect, ExpandPublic, OpenUsers, Click(BROWSE_OVERFLOW)],
-            Self::ExplorerMenu => vec![Connect, ExpandPublic, Click(EXPLORER_OVERFLOW)],
+            Self::BrowseContext => {
+                vec![Connect, ExpandPublic, OpenUsers, RightClick(BROWSE_CELL)]
+            }
+            Self::ResultContext => vec![Connect, Sql("select 40"), RunAll, RightClick(RESULT_CELL)],
+            Self::ConnectionContext => vec![Connect, ExpandPublic, RightClick(CONNECTION_ROW)],
+            Self::TableContext => vec![Connect, ExpandPublic, RightClick(TABLE_ROW)],
+            Self::MenuFile => menu(0),
+            Self::MenuEdit => {
+                let mut steps = vec![Connect, ExpandPublic, OpenUsers];
+                steps.extend(menu(1));
+                steps
+            }
+            Self::MenuView => menu(2),
+            Self::MenuConnection => menu(3),
+            Self::MenuQuery => menu(4),
+            Self::MenuHelp => menu(5),
+            Self::Settings => vec![
+                Connect,
+                Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
+            ],
             Self::TreeColumns => tree_columns(),
             Self::IconTooltip => {
                 let mut steps = tree_columns();
@@ -185,6 +234,14 @@ impl Scenario {
             Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
         }
     }
+}
+
+// @NOTE: F10 opens the first menu and each arrow moves one to the right.
+fn menu(index: usize) -> Vec<Step> {
+    use Step::*;
+    let mut steps = vec![Connect, Sql("select 1"), Key("f10")];
+    steps.extend((0..index).map(|_| Key("right")));
+    steps
 }
 
 // @NOTE: one key per step, so each level has loaded before the next key.
@@ -211,6 +268,7 @@ enum Step {
     CommitEdit,
     Do(fn(&mut Window, &mut gpui::App)),
     Click((f32, f32)),
+    RightClick((f32, f32)),
     Hover((f32, f32)),
     Key(&'static str),
 }
@@ -273,7 +331,7 @@ impl Workspace {
                     panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
                 }
             }
-            Step::Do(_) | Step::Click(_) | Step::Hover(_) | Step::Key(_) => {}
+            Step::Do(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Key(_) => {}
         }
     }
 
@@ -322,7 +380,8 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
         }
         Step::Key(key) => press(key, window, cx),
         Step::Do(action) => action(window, cx),
-        Step::Click(target) => click(*target, window, cx),
+        Step::Click(target) => click(*target, MouseButton::Left, window, cx),
+        Step::RightClick(target) => click(*target, MouseButton::Right, window, cx),
         Step::Hover(target) => hover(*target, window, cx),
         _ => {}
     }
@@ -342,18 +401,18 @@ fn hover((x, y): (f32, f32), window: &mut Window, cx: &mut gpui::App) {
     window.dispatch_event(PlatformInput::MouseMove(moved), cx);
 }
 
-fn click(target: (f32, f32), window: &mut Window, cx: &mut gpui::App) {
+fn click(target: (f32, f32), button: MouseButton, window: &mut Window, cx: &mut gpui::App) {
     hover(target, window, cx);
     let position = point(px(target.0), px(target.1));
     let down = MouseDownEvent {
-        button: MouseButton::Left,
+        button,
         position,
         click_count: 1,
         ..Default::default()
     };
     window.dispatch_event(PlatformInput::MouseDown(down), cx);
     let up = MouseUpEvent {
-        button: MouseButton::Left,
+        button,
         position,
         click_count: 1,
         ..Default::default()

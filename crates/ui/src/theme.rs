@@ -1,11 +1,10 @@
-//! The Ayu Dark and Ayu Light themes (docs/PROJECT.md 6.4) and the choice between them,
-//! kept across runs.
+//! The Ayu Dark and Ayu Light themes (docs/PROJECT.md 6.4), the choice between them and the
+//! text sizes laid over them.
 
-use std::path::{Path, PathBuf};
-
-use etcetera::BaseStrategy as _;
-use gpui::{App, WindowAppearance};
+use gpui::{App, WindowAppearance, px};
 use gpui_component::{Theme, ThemeMode, ThemeRegistry};
+
+use crate::settings::Settings;
 
 const AYU: &str = include_str!("../themes/ayu.json");
 const NAMES: [&str; 2] = ["Ayu Light", "Ayu Dark"];
@@ -27,6 +26,17 @@ pub fn install(cx: &mut App) {
 
 pub fn show(mode: ThemeMode, cx: &mut App) {
     Theme::change(mode, None, cx);
+}
+
+/// Shows the theme and text sizes of `settings`; `system` is what the OS reports.
+pub fn apply(settings: Settings, system: WindowAppearance, cx: &mut App) {
+    show(settings.theme.mode(system), cx);
+    // @NOTE: changing the mode reloads the theme file, so sizes go on top afterwards.
+    Theme::update(cx, |theme| {
+        theme.font_size = px(settings.interface_size.font_size());
+        theme.mono_font_size = px(f32::from(settings.editor_font_size));
+    });
+    cx.refresh_windows();
 }
 
 /// What the user picked. `System` follows the appearance the OS reports.
@@ -57,43 +67,17 @@ impl ThemeChoice {
         }
     }
 
-    fn file_name(self) -> &'static str {
+    /// The value stored in the config file.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Light => "light",
             Self::Dark => "dark",
             Self::System => "system",
         }
     }
-}
 
-// @TODO: move into config.toml once the contract carries settings (docs/PROJECT.md 5.2).
-#[derive(Debug, Clone)]
-pub struct ThemeChoiceFile(PathBuf);
-
-impl ThemeChoiceFile {
-    pub fn in_config_dir() -> Option<Self> {
-        let strategy = etcetera::choose_base_strategy().ok()?;
-        Some(Self::at(
-            &strategy.config_dir().join("dbased").join("theme"),
-        ))
-    }
-
-    pub fn at(path: &Path) -> Self {
-        Self(path.to_path_buf())
-    }
-
-    pub fn load(&self) -> Option<ThemeChoice> {
-        let saved = std::fs::read_to_string(&self.0).ok()?;
-        ThemeChoice::ALL
-            .into_iter()
-            .find(|choice| choice.file_name() == saved.trim())
-    }
-
-    pub fn save(&self, choice: ThemeChoice) -> std::io::Result<()> {
-        if let Some(directory) = self.0.parent() {
-            std::fs::create_dir_all(directory)?;
-        }
-        std::fs::write(&self.0, choice.file_name())
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.name() == name)
     }
 }
 
@@ -117,19 +101,6 @@ mod tests {
 
             assert_eq!(cx.theme().theme_name(), "Ayu Light");
         });
-    }
-
-    #[test]
-    fn the_choice_survives_a_reload() {
-        let directory = std::env::temp_dir().join(format!("dbased-theme-{}", std::process::id()));
-        let file = ThemeChoiceFile::at(&directory.join("dbased").join("theme"));
-        assert_eq!(file.load(), None);
-
-        for choice in ThemeChoice::ALL {
-            file.save(choice).unwrap();
-            assert_eq!(file.load(), Some(choice));
-        }
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

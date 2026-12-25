@@ -25,15 +25,20 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
     best.into_iter().flatten().max()
 }
 
-/// Indices of the matching candidates, best first; ties keep the given order.
+/// Indices of the matching candidates, best first. On a tie a candidate that is exactly the
+/// query wins, else the given order holds.
 pub fn rank<'a>(query: &str, candidates: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
-    let mut scored: Vec<(usize, i32)> = candidates
+    let wanted = query.trim().to_lowercase();
+    let mut scored: Vec<(usize, i32, bool)> = candidates
         .into_iter()
         .enumerate()
-        .filter_map(|(index, candidate)| Some((index, fuzzy_score(query, candidate)?)))
+        .filter_map(|(index, candidate)| {
+            let score = fuzzy_score(query, candidate)?;
+            Some((index, score, candidate.to_lowercase() == wanted))
+        })
         .collect();
-    scored.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
-    scored.into_iter().map(|(index, _)| index).collect()
+    scored.sort_by_key(|(_, score, exact)| (std::cmp::Reverse(*score), !*exact));
+    scored.into_iter().map(|(index, _, _)| index).collect()
 }
 
 fn position_score(characters: &[char], position: usize) -> i32 {

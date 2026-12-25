@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _,
     dock::{DockArea, DockPlacement, DockSkin, PanelStyle, panel_handle},
-    v_flex,
+    h_resizable, resizable_panel, v_flex,
 };
 
 use crate::{
@@ -28,29 +28,37 @@ use crate::{
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
+    settings::{Settings, SettingsStore},
     state::{UiState, rollback_consequence},
-    theme::{ThemeChoice, ThemeChoiceFile},
 };
 
 mod chrome;
 mod export_strip;
+mod menu_bar;
 mod palette_actions;
 mod panels;
+mod preferences;
+pub use menu_bar::install_native_menus;
 #[cfg(feature = "scenarios")]
 mod scenario;
 #[cfg(feature = "scenarios")]
 pub use scenario::Scenario;
 
 const EXPLORER_WIDTH: f32 = 280.0;
+const EXPLORER_MIN_WIDTH: f32 = 180.0;
+const EXPLORER_MAX_WIDTH: f32 = 560.0;
 const RESULTS_HEIGHT: f32 = 300.0;
 
-/// The main window's view: dock (explorer, editor tabs, result tabs) and status bar.
+/// The main window's view: menu bar, explorer beside the dock (editor tabs, result tabs) and
+/// status bar.
 pub struct Workspace {
     state: Entity<UiState>,
     sink: CommandSink,
     dock: Entity<DockArea>,
     _dock_skin: Rc<DockSkin>,
     explorer: Entity<ExplorerPanel>,
+    explorer_shown: bool,
+    menu: Option<menu_bar::OpenMenu>,
     placeholder: Entity<ResultsPlaceholder>,
     placeholder_shown: bool,
     editors: Vec<Entity<EditorPanel>>,
@@ -60,8 +68,8 @@ pub struct Workspace {
     password_dialog: WeakEntity<PasswordDialog>,
     command_palette: WeakEntity<CommandPalette>,
     focus_handle: FocusHandle,
-    theme_choice: ThemeChoice,
-    theme_file: Option<ThemeChoiceFile>,
+    settings: Settings,
+    settings_store: Option<SettingsStore>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -74,15 +82,6 @@ impl Workspace {
         skin.set_panel_style(PanelStyle::TabBar, cx);
         skin.set_close_button_visible(true, cx);
         let explorer = cx.new(|cx| ExplorerPanel::new(state.clone(), sink.clone(), cx));
-        dock.update(cx, |dock, cx| {
-            dock.add_panel_view(
-                panel_handle(explorer.clone()),
-                DockPlacement::Left,
-                Some(px(EXPLORER_WIDTH)),
-                window,
-                cx,
-            );
-        });
         let placeholder = cx.new(ResultsPlaceholder::new);
         dock.update(cx, |dock, cx| {
             dock.add_panel_view(
@@ -106,7 +105,7 @@ impl Workspace {
             },
         );
         let follow_system = cx.observe_window_appearance(window, |workspace, window, cx| {
-            workspace.apply_theme(window.appearance(), cx);
+            workspace.apply_settings(window.appearance(), cx);
         });
         let focus_handle = cx.focus_handle();
         // @NOTE: shortcuts need a focused element inside the workspace.
@@ -127,6 +126,8 @@ impl Workspace {
             dock,
             _dock_skin: skin,
             explorer,
+            explorer_shown: true,
+            menu: None,
             placeholder,
             placeholder_shown: true,
             editors: Vec::new(),
@@ -136,8 +137,8 @@ impl Workspace {
             password_dialog: WeakEntity::new_invalid(),
             command_palette: WeakEntity::new_invalid(),
             focus_handle,
-            theme_choice: ThemeChoice::default(),
-            theme_file: None,
+            settings: Settings::default(),
+            settings_store: None,
             subscriptions: vec![observe_state, observe_explorer, keep_focus, follow_system],
         };
         workspace.pump_events(events, window, cx);
@@ -462,6 +463,10 @@ impl Workspace {
         &self.explorer
     }
 
+    pub fn explorer_shown(&self) -> bool {
+        self.explorer_shown
+    }
+
     pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
         self.connection_dialog.upgrade()
     }
@@ -490,6 +495,44 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// The explorer beside the dock. It is not a dock panel: the dock would give it a tab bar
+    /// with its own overflow menu above the explorer's header.
+    fn render_body(&self, cx: &App) -> impl IntoElement + use<> {
+        let explorer = resizable_panel()
+            .size(px(EXPLORER_WIDTH))
+            .size_range(px(EXPLORER_MIN_WIDTH)..px(EXPLORER_MAX_WIDTH))
+            .visible(self.explorer_shown)
+            .child(
+                div()
+                    .size_full()
+                    .border_r_1()
+                    .border_color(cx.theme().border)
+                    .child(self.explorer.clone()),
+            );
+        h_resizable("workspace-body")
+            .child(explorer)
+            .child(resizable_panel().child(self.dock.clone()))
+    }
+
+    pub fn toggle_explorer(&mut self, cx: &mut Context<Self>) {
+        self.explorer_shown = !self.explorer_shown;
+        cx.notify();
+    }
+
+    fn show_explorer(&mut self, cx: &mut Context<Self>) {
+        self.explorer_shown = true;
+        cx.notify();
+    }
+
+    /// Closes the window, asking first when that would lose work.
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_window_asking(window, cx) {
+            window.remove_window();
+        }
+    }
+}
+
 impl Focusable for Workspace {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -497,7 +540,7 @@ impl Focusable for Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let running = {
             let state = self.state.read(cx);
             state
@@ -510,6 +553,8 @@ impl Render for Workspace {
         } else {
             WORKSPACE_CONTEXT.to_string()
         };
+        let menu_bar = self.render_menu_bar(window, cx);
+        let body = self.render_body(cx);
         let export_strip = self.render_export_strip(cx);
         let status_bar = self.render_status_bar(cx);
         let root = v_flex()
@@ -532,8 +577,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &CloseActiveTab, window, cx| {
                 workspace.close_active_tab(window, cx);
             }));
+        let root = Self::register_menu_actions(root, cx);
         Self::register_palette_actions(root, cx)
-            .child(div().flex_1().min_h_0().child(self.dock.clone()))
+            .children(menu_bar)
+            .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)
             .child(status_bar)
     }

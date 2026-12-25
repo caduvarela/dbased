@@ -11,6 +11,7 @@ dbased-sql.workspace = true
 async-channel.workspace = true
 etcetera.workspace = true
 secrecy.workspace = true
+toml_edit.workspace = true
 unicode-segmentation.workspace = true
 gpui.workspace = true
 # @NOTE: tree-sitter-sql gives the editor SQL highlighting.
@@ -27,6 +28,7 @@ gpui-platform = { workspace = true, features = ["wayland", "x11"] }
 scenarios = []
 
 [dev-dependencies]
+tempfile.workspace = true
 dbased-commands = { workspace = true, features = ["fake"] }
 gpui = { workspace = true, features = ["test-support"] }
 gpui-component = { workspace = true, features = ["test-support"] }

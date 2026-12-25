@@ -1,0 +1,223 @@
+//! The menu bar across the top of the window (docs/PROJECT.md 6.4). The upstream
+//! `AppMenuBar` cannot be opened from the keyboard, so this one draws the same popup menus
+//! and adds F10.
+
+use gpui::{
+    AnyElement, App, Context, Focusable as _, InteractiveElement, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
+};
+use gpui_component::{
+    ActiveTheme as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+};
+
+use super::Workspace;
+use crate::{
+    actions::{MENU_BAR_CONTEXT, NextMenu, OpenMenuBar, PreviousMenu},
+    menus::{self, Entry, EntryState, MENUS},
+    popup::Popup,
+    registry::ActionId,
+    theme::ThemeChoice,
+};
+
+const HEIGHT: f32 = 30.0;
+
+/// The menu that is down.
+pub(super) struct OpenMenu {
+    index: usize,
+    popup: Popup,
+}
+
+impl Workspace {
+    pub(super) fn register_menu_actions<E: InteractiveElement>(
+        element: E,
+        cx: &mut Context<Self>,
+    ) -> E {
+        element.on_action(cx.listener(|workspace, _: &OpenMenuBar, window, cx| {
+            if workspace.menu.is_some() {
+                workspace.close_menu(window, cx);
+            } else {
+                workspace.open_menu(0, window, cx);
+            }
+        }))
+    }
+
+    pub fn open_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(spec) = MENUS.get(index) else {
+            return;
+        };
+        let previous_focus = match self.menu.take() {
+            Some(open) => open.popup.previous_focus,
+            None => window
+                .focused(cx)
+                .unwrap_or_else(|| self.focus_handle.clone()),
+        };
+        let entries: Vec<(Entry, Option<EntryState>)> = spec
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Action(id) => (*entry, Some(self.entry_state(*id, cx))),
+                Entry::Separator => (*entry, None),
+            })
+            .collect();
+        let target = self.focus_handle(cx);
+        let popup = Popup::open(
+            previous_focus,
+            move |menu| {
+                entries
+                    .into_iter()
+                    .fold(menu, |menu, (_, state)| match state {
+                        Some(state) => menus::entry(menu, state, &target),
+                        None => menu.separator(),
+                    })
+            },
+            |workspace: &mut Self, cx| {
+                workspace.menu = None;
+                cx.notify();
+            },
+            window,
+            cx,
+        );
+        self.menu = Some(OpenMenu { index, popup });
+        cx.notify();
+    }
+
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = self.menu.take() {
+            open.popup.previous_focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Opens the menu `steps` to the right of the one that is down, wrapping around.
+    fn move_menu(&mut self, steps: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(open) = &self.menu {
+            let index = (open.index + steps) % MENUS.len();
+            self.open_menu(index, window, cx);
+        }
+    }
+
+    fn entry_state(&self, id: ActionId, cx: &App) -> EntryState {
+        let checked = match id {
+            ActionId::LightTheme => self.settings.theme == ThemeChoice::Light,
+            ActionId::DarkTheme => self.settings.theme == ThemeChoice::Dark,
+            ActionId::SystemTheme => self.settings.theme == ThemeChoice::System,
+            ActionId::ToggleExplorer => self.explorer_shown,
+            _ => false,
+        };
+        EntryState {
+            id,
+            enabled: self.is_available(id, cx),
+            checked,
+        }
+    }
+
+    /// Nothing on macOS, where the same menus are in the system's menu bar.
+    pub(super) fn render_menu_bar(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if cfg!(target_os = "macos") {
+            return None;
+        }
+        let open = self.menu.as_ref().map(|open| open.index);
+        let buttons: Vec<_> = MENUS
+            .iter()
+            .enumerate()
+            .map(|(index, spec)| {
+                let popup = self
+                    .menu
+                    .as_ref()
+                    .filter(|open| open.index == index)
+                    .map(|open| open.popup.element(cx));
+                let button = Button::new(spec.selector)
+                    .label(SharedString::from(spec.title))
+                    .small()
+                    .compact()
+                    .ghost()
+                    .selected(open == Some(index))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |workspace, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            if workspace
+                                .menu
+                                .as_ref()
+                                .is_some_and(|open| open.index == index)
+                            {
+                                workspace.close_menu(window, cx);
+                            } else {
+                                workspace.open_menu(index, window, cx);
+                            }
+                        }),
+                    );
+                div()
+                    .id(spec.selector)
+                    .debug_selector(move || spec.selector.to_string())
+                    .on_hover(cx.listener(move |workspace, hovered, window, cx| {
+                        let other = workspace
+                            .menu
+                            .as_ref()
+                            .is_some_and(|open| open.index != index);
+                        if *hovered && other {
+                            workspace.open_menu(index, window, cx);
+                        }
+                    }))
+                    .child(button)
+                    .child(div().h_0().children(popup))
+            })
+            .collect();
+        let bar = h_flex()
+            .id("menu-bar")
+            .key_context(MENU_BAR_CONTEXT)
+            .on_action(cx.listener(|workspace, _: &PreviousMenu, window, cx| {
+                workspace.move_menu(MENUS.len() - 1, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &NextMenu, window, cx| {
+                workspace.move_menu(1, window, cx);
+            }))
+            .h(px(HEIGHT))
+            .px_2()
+            .gap_1()
+            .flex_shrink_0()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().title_bar)
+            .children(buttons);
+        Some(bar.into_any_element())
+    }
+}
+
+#[cfg(test)]
+impl Workspace {
+    /// The title of the menu that is down.
+    pub fn open_menu_title(&self) -> Option<&'static str> {
+        self.menu.as_ref().map(|open| MENUS[open.index].title)
+    }
+}
+
+/// Puts the same menus in the macOS menu bar, which draws its own shortcuts and states.
+pub fn install_native_menus(cx: &mut App) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let menus = MENUS.iter().map(|spec| {
+        let items = spec.entries.iter().filter_map(|entry| match entry {
+            Entry::Action(id) => crate::registry::find(*id).map(|spec| gpui::MenuItem::Action {
+                name: spec.title.into(),
+                action: spec.action(),
+                os_action: None,
+                checked: false,
+                disabled: false,
+            }),
+            Entry::Separator => Some(gpui::MenuItem::Separator),
+        });
+        gpui::Menu::new(spec.title).items(items)
+    });
+    cx.set_menus(menus.collect::<Vec<_>>());
+}

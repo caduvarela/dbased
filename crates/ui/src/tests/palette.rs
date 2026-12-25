@@ -61,7 +61,7 @@ fn the_shortcut_opens_the_palette_listing_every_action(cx: &mut TestAppContext) 
     let (workspace, cx) = launch(cx);
     let palette = open_palette(&workspace, cx);
     let titles = visible(&palette, cx);
-    assert_eq!(titles.len(), 29);
+    assert_eq!(titles.len(), 36);
     assert_eq!(titles.first(), Some(&"New tab"));
     assert!(!titles.contains(&"Command palette"));
 }
@@ -144,7 +144,7 @@ fn run_all_from_the_palette_executes_the_script(cx: &mut TestAppContext) {
 fn connect_and_disconnect_act_on_the_selected_connection(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     select_connection(&workspace, 1, cx);
-    run_from_palette(&workspace, "connect selected", cx);
+    run_from_palette(&workspace, "connect", cx);
     assert_eq!(
         connection_state(&workspace, 2, cx),
         Some(ConnectionState::Connected)
@@ -225,9 +225,9 @@ fn refresh_metadata_reloads_the_expanded_nodes(cx: &mut TestAppContext) {
 fn toggle_theme_switches_between_light_and_dark(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let before = cx.update(|_, cx| cx.theme().is_dark());
-    run_from_palette(&workspace, "theme", cx);
+    run_from_palette(&workspace, "toggle theme", cx);
     assert_ne!(cx.update(|_, cx| cx.theme().is_dark()), before);
-    run_from_palette(&workspace, "theme", cx);
+    run_from_palette(&workspace, "toggle theme", cx);
     assert_eq!(cx.update(|_, cx| cx.theme().is_dark()), before);
 }
 
