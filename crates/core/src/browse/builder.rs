@@ -32,6 +32,10 @@ pub struct EditPlan {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApplyReport {
     Committed(ChangeCounts),
+    /// The commit was sent and nothing says whether it happened.
+    Unknown {
+        message: String,
+    },
     RolledBack {
         /// `None`: the commit itself failed.
         change: Option<u32>,
@@ -54,8 +58,15 @@ pub fn plan_changes(
             continue;
         };
         let (kind, template) = match change {
+            // @NOTE: a delete checks the whole loaded row: removing it would also discard
+            // what someone else just wrote into any column.
             RowChange::Delete { row } => {
-                let matched = row_match(dialect, shape, changes.key, *row, loaded, &[])?;
+                let compared: Vec<u32> = (0..)
+                    .zip(&shape.columns)
+                    .map(|(index, _)| index)
+                    .filter(|index| !shape.key_columns().contains(index))
+                    .collect();
+                let matched = row_match(dialect, shape, changes.key, *row, loaded, &compared)?;
                 (ChangeKind::Delete, delete(&table, matched))
             }
             RowChange::Update { row, cells } => {
@@ -89,14 +100,14 @@ fn execution_order(changes: &[RowChange]) -> Vec<usize> {
 }
 
 /// The `WHERE` of one statement (docs/PROJECT.md 13.5): the identity match, plus the conflict
-/// check of every edited column.
+/// check of every `compared` column.
 fn row_match(
     dialect: &dyn EditDialect,
     shape: &TableShape,
     key: KeyMode,
     row: u64,
     loaded: &dyn Fn(u64) -> Option<LoadedRow>,
-    edited: &[u32],
+    compared: &[u32],
 ) -> Result<Template, CoreError> {
     let row = loaded(row).ok_or(CoreError::InvalidChange("the row is not loaded"))?;
     let mut out = Template::default();
@@ -108,7 +119,13 @@ fn row_match(
             dialect.key_match(&mut out, &rowid_column(alias), &rowid);
             every_column(dialect, shape, &row, &mut conjunction, &mut out);
         }
-        (_, KeyMode::AllColumns) => every_column(dialect, shape, &row, &mut conjunction, &mut out),
+        (_, KeyMode::AllColumns) => {
+            if let Some(origin) = row.rowid.filter(|_| shape.rows_from_children) {
+                conjunction.next(&mut out);
+                dialect.origin_match(&mut out, origin);
+            }
+            every_column(dialect, shape, &row, &mut conjunction, &mut out);
+        }
         (_, KeyMode::Identity) => {
             for index in shape.key_columns() {
                 let Some(column) = shape.columns.get(*index as usize) else {
@@ -117,7 +134,7 @@ fn row_match(
                 conjunction.next(&mut out);
                 dialect.key_match(&mut out, column, value_at(&row, *index as usize));
             }
-            for index in edited {
+            for index in compared {
                 let Some(column) = shape.columns.get(*index as usize) else {
                     continue;
                 };
@@ -176,7 +193,7 @@ fn update(
     matched: Template,
 ) -> Result<Template, CoreError> {
     let mut out = Template::default();
-    out.sql("UPDATE ").sql(table).sql(" SET ");
+    out.sql(dialect.update_verb()).sql(table).sql(" SET ");
     for (position, cell) in cells.iter().enumerate() {
         let column = column_of(shape, cell.column)?;
         if position > 0 {
@@ -205,7 +222,7 @@ fn insert(
         out.sql(&dialect.default_values_insert(table));
         return Ok(out);
     }
-    out.sql("INSERT INTO ").sql(table).sql(" (");
+    out.sql(dialect.insert_verb()).sql(table).sql(" (");
     let mut columns = Vec::with_capacity(named.len());
     for cell in &named {
         columns.push(dialect.quote_identifier(&column_of(shape, cell.column)?.name));

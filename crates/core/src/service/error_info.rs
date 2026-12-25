@@ -47,6 +47,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::EmptyScript => ErrorKind::EmptyScript,
         CoreError::UnknownBrowse => ErrorKind::UnknownBrowse,
         CoreError::BrowseBusy => ErrorKind::BrowseBusy,
+        CoreError::StaleBrowse => ErrorKind::StaleBrowse,
         CoreError::InvalidChange(_) => ErrorKind::InvalidChange,
         CoreError::Storage(_) => ErrorKind::Storage,
         CoreError::SecretStore(_) => ErrorKind::SecretStore,

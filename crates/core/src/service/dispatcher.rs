@@ -90,6 +90,7 @@ enum TaskRole {
         request: RequestId,
         browse: BrowseId,
         generation: u64,
+        applying: bool,
     },
 }
 
@@ -100,6 +101,8 @@ enum Completion {
         // @NOTE: `None` for the connect an execute starts on its own.
         request: Option<RequestId>,
         id: ConnectionId,
+        /// What the attempt connected with, which a save may have replaced meanwhile.
+        settings: Box<ConnectionSettings>,
         result: Result<Arc<dyn Driver>, CoreError>,
     },
     Closed {
@@ -642,6 +645,7 @@ impl Dispatcher {
             Completion::Connected {
                 request,
                 id,
+                settings: Box::new(settings),
                 result,
             }
         };
@@ -658,8 +662,19 @@ impl Dispatcher {
             self.fail(request, &error).await;
             return;
         }
-        let Some(driver) = entry.driver.take() else {
+        if entry.driver.is_none() {
             self.emit(Event::RequestCompleted { request }).await;
+            return;
+        }
+        self.close_connection(id, Some(request)).await;
+    }
+
+    /// Releases every session of an open connection, then closes its driver.
+    async fn close_connection(&mut self, id: ConnectionId, request: Option<RequestId>) {
+        let Some(entry) = self.connections.get_mut(&id) else {
+            return;
+        };
+        let Some(driver) = entry.driver.take() else {
             return;
         };
         entry.state = ConnectionState::Disconnected;
@@ -670,7 +685,7 @@ impl Dispatcher {
             state: ConnectionState::Disconnected,
         })
         .await;
-        self.spawn_close(Some(driver), Some(request), released);
+        self.spawn_close(Some(driver), request, released);
     }
 
     fn create_database(&mut self, request: RequestId, path: PathBuf) {
@@ -764,8 +779,34 @@ impl Dispatcher {
             Completion::Connected {
                 request,
                 id,
+                settings,
                 result,
-            } => self.finish_connect(request, id, result).await,
+            } => {
+                let result = self.still_wanted(id, &settings, result).await;
+                self.finish_connect(request, id, result).await;
+            }
+        }
+    }
+
+    /// Refuses a driver opened with settings that no longer say where the connection leads.
+    async fn still_wanted(
+        &self,
+        id: ConnectionId,
+        used: &ConnectionSettings,
+        result: Result<Arc<dyn Driver>, CoreError>,
+    ) -> Result<Arc<dyn Driver>, CoreError> {
+        let replaced = self
+            .connections
+            .get(&id)
+            .is_some_and(|entry| !entry.settings.same_target(used));
+        match result {
+            Ok(driver) if replaced => {
+                driver.close().await;
+                Err(CoreError::Connection(
+                    "the connection settings changed while connecting".to_owned(),
+                ))
+            }
+            other => other,
         }
     }
 
@@ -799,7 +840,11 @@ impl Dispatcher {
                 request,
                 browse,
                 generation,
-            }) => self.browse_task_failed(request, browse, generation).await,
+                applying,
+            }) => {
+                self.browse_task_failed(request, browse, generation, applying)
+                    .await;
+            }
         }
     }
 

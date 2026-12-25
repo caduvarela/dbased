@@ -230,3 +230,44 @@ pub async fn run_with(
 pub async fn run(session: &mut Box<dyn Session>, sql: &str) -> Collected {
     run_with(session, sql, CancellationToken::new()).await
 }
+
+/// Forwards bytes to a server until the client sends `COMMIT`: the server gets it, but its
+/// answer never comes back.
+pub async fn commit_swallowing_proxy(target: u16) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("proxy port");
+    let port = listener.local_addr().expect("proxy address").port();
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let Ok(server) = tokio::net::TcpStream::connect(("127.0.0.1", target)).await else {
+                    return;
+                };
+                let (mut from_client, mut to_client) = client.into_split();
+                let (mut from_server, mut to_server) = server.into_split();
+                let mut request = vec![0_u8; 65_536];
+                let mut response = vec![0_u8; 65_536];
+                loop {
+                    tokio::select! {
+                        read = from_client.read(&mut request) => {
+                            let Ok(length @ 1..) = read else { return };
+                            to_server.write_all(&request[..length]).await.ok();
+                            if request[..length].windows(6).any(|word| word == b"COMMIT") {
+                                tokio::time::sleep(Duration::from_millis(500)).await;
+                                return;
+                            }
+                        }
+                        read = from_server.read(&mut response) => {
+                            let Ok(length @ 1..) = read else { return };
+                            to_client.write_all(&response[..length]).await.ok();
+                        }
+                    }
+                }
+            });
+        }
+    });
+    port
+}

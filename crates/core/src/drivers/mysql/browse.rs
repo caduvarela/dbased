@@ -1,7 +1,7 @@
 //! Describing, paging and editing a table on the pool (docs/PROJECT.md Part 13).
 
 use dbased_commands::{BrowseReadOnly, ChangeCounts, ChangeRejection, ColumnReadOnly};
-use sqlx::mysql::{MySqlPool, MySqlRow};
+use sqlx::mysql::{MySqlDatabaseError, MySqlPool, MySqlRow};
 use sqlx::{Connection as _, MySql, MySqlConnection, Row as _};
 
 use super::dialect::DIALECT;
@@ -24,8 +24,8 @@ pub(super) async fn describe_table(
     pool: &MySqlPool,
     table: &TableRef,
 ) -> Result<TableShape, CoreError> {
-    let table_type = sqlx::query_scalar::<_, String>(
-        "SELECT CAST(TABLE_TYPE AS CHAR) FROM information_schema.TABLES \
+    let found = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT CAST(TABLE_TYPE AS CHAR), CAST(ENGINE AS CHAR) FROM information_schema.TABLES \
          WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
     )
     .bind(&table.schema)
@@ -33,7 +33,7 @@ pub(super) async fn describe_table(
     .fetch_optional(pool)
     .await
     .map_err(map_sqlx_error)?;
-    let Some(table_type) = table_type else {
+    let Some((table_type, engine)) = found else {
         return Err(missing_table(table));
     };
     let kind = if table_type == "BASE TABLE" {
@@ -53,14 +53,28 @@ pub(super) async fn describe_table(
     .await
     .map_err(map_sqlx_error)?;
     let columns: Vec<ShapeColumn> = records.into_iter().map(shape_column).collect();
+    let timestamps_repeat = kind == TableKind::Table
+        && columns.iter().any(is_timestamp)
+        && !timestamps_are_exact(pool).await?;
     let identity = match kind {
         TableKind::Table => {
-            let (primary, unique) = identity_candidates(pool, table, &columns).await?;
+            let (mut primary, mut unique) = identity_candidates(pool, table, &columns).await?;
+            if timestamps_repeat {
+                primary = primary.filter(|key| !has_timestamp(key, &columns));
+                unique.retain(|(_, key)| !has_timestamp(key, &columns));
+            }
             choose_identity(primary, unique, &columns)
         }
         _ => ShapeIdentity::None,
     };
     let read_only = match kind {
+        TableKind::Table if !engine.as_deref().is_some_and(rolls_back) => {
+            Some(BrowseReadOnly::NonTransactional)
+        }
+        // @NOTE: matching every column would compare the same ambiguous text.
+        TableKind::Table if timestamps_repeat && identity == ShapeIdentity::None => {
+            Some(BrowseReadOnly::InexactKey)
+        }
         TableKind::Table => None,
         _ => Some(BrowseReadOnly::View),
     };
@@ -70,7 +84,49 @@ pub(super) async fn describe_table(
         columns,
         identity,
         read_only,
+        rows_from_children: false,
     })
+}
+
+/// Only engines known to be transactional are edited: apply relies on `ROLLBACK` (13.6).
+fn rolls_back(engine: &str) -> bool {
+    ["InnoDB", "ndbcluster", "ROCKSDB"]
+        .iter()
+        .any(|known| engine.eq_ignore_ascii_case(known))
+}
+
+fn is_timestamp(column: &ShapeColumn) -> bool {
+    column.decode_type == "TIMESTAMP"
+}
+
+fn has_timestamp(key: &[u32], columns: &[ShapeColumn]) -> bool {
+    key.iter()
+        .any(|position| columns.get(*position as usize).is_some_and(is_timestamp))
+}
+
+/// A `TIMESTAMP` is an instant shown in the session's time zone, so it identifies a row only
+/// where no wall clock time happens twice. Pool sessions run in the server's global zone.
+async fn timestamps_are_exact(pool: &MySqlPool) -> Result<bool, CoreError> {
+    let (zone, system_zone) = sqlx::query_as::<_, (String, String)>(
+        "SELECT CAST(@@session.time_zone AS CHAR), CAST(@@system_time_zone AS CHAR)",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(zone_is_fixed(&zone, &system_zone))
+}
+
+/// Whether a zone is an offset from UTC that never changes. A named zone is not trusted.
+fn zone_is_fixed(zone: &str, system_zone: &str) -> bool {
+    let zone = if zone.eq_ignore_ascii_case("SYSTEM") {
+        system_zone
+    } else {
+        zone
+    };
+    let is_utc = ["UTC", "GMT", "Etc/UTC"]
+        .iter()
+        .any(|name| zone.eq_ignore_ascii_case(name));
+    is_utc || zone.starts_with(['+', '-'])
 }
 
 fn missing_table(table: &TableRef) -> CoreError {
@@ -86,6 +142,8 @@ fn missing_table(table: &TableRef) -> CoreError {
 fn shape_column(record: ColumnRecord) -> ShapeColumn {
     let (name, data_type, column_type, nullable, default, extra) = record;
     let data_type = data_type.to_ascii_lowercase();
+    // @NOTE: the member names of `ENUM` and `SET` keep their case: paging looks them up.
+    let shown_type = column_type.clone();
     let column_type = column_type.to_ascii_lowercase();
     let extra = extra.to_ascii_lowercase();
     let generated = extra.contains("generated") && !extra.contains("default_generated");
@@ -103,12 +161,13 @@ fn shape_column(record: ColumnRecord) -> ShapeColumn {
     };
     ShapeColumn {
         name,
-        declared_type: column_type.clone(),
+        declared_type: shown_type,
         nullable: nullable == "YES",
         has_default,
         read_only,
         decode_type: decode_type(&data_type, &column_type),
         assign_type: cast_target(&data_type, &column_type),
+        collation: None,
     }
 }
 
@@ -174,8 +233,8 @@ fn cast_target(data_type: &str, column_type: &str) -> Option<String> {
         }
         "year" => Some("SIGNED".to_owned()),
         "decimal" | "numeric" => Some(with_arguments("DECIMAL")),
-        "float" => Some("FLOAT".to_owned()),
-        "double" => Some("DOUBLE".to_owned()),
+        // @NOTE: a `FLOAT` is read and compared widened to `DOUBLE`, which is exact.
+        "float" | "double" => Some("DOUBLE".to_owned()),
         "datetime" | "timestamp" => Some(with_arguments("DATETIME")),
         "date" => Some("DATE".to_owned()),
         "time" => Some(with_arguments("TIME")),
@@ -319,7 +378,7 @@ async fn run_transaction(
     }
     match sqlx::raw_sql("COMMIT").execute(&mut *connection).await {
         Ok(_) => Ok(ApplyReport::Committed(counts)),
-        Err(sqlx::Error::Database(error)) => {
+        Err(sqlx::Error::Database(error)) if !ends_the_session(error.as_ref()) => {
             let info = database_error_info(error.as_ref());
             rollback(connection).await;
             Ok(ApplyReport::RolledBack {
@@ -327,8 +386,18 @@ async fn run_transaction(
                 reason: ChangeRejection::Database(database_error(&info)),
             })
         }
-        Err(error) => Err(map_sqlx_error(error)),
+        Err(error) => Ok(ApplyReport::Unknown {
+            message: map_sqlx_error(error).to_string(),
+        }),
     }
+}
+
+/// Server shutdown, a killed connection or an interrupted statement: none of them proves that
+/// a `COMMIT` did not happen.
+fn ends_the_session(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error
+        .try_downcast_ref::<MySqlDatabaseError>()
+        .is_some_and(|error| matches!(error.number(), 1053 | 1317 | 1927 | 2013))
 }
 
 fn with_hint(mut info: DatabaseErrorInfo) -> DatabaseErrorInfo {
@@ -341,4 +410,19 @@ fn with_hint(mut info: DatabaseErrorInfo) -> DatabaseErrorInfo {
 // @NOTE: the connection is closed right after, which rolls back whatever is left open.
 async fn rollback(connection: &mut MySqlConnection) {
     sqlx::raw_sql("ROLLBACK").execute(connection).await.ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_zones_without_clock_changes_are_fixed() {
+        assert!(zone_is_fixed("+00:00", "CET"));
+        assert!(zone_is_fixed("-03:00", "CET"));
+        assert!(zone_is_fixed("SYSTEM", "UTC"));
+        assert!(zone_is_fixed("UTC", "CET"));
+        assert!(!zone_is_fixed("SYSTEM", "CET"));
+        assert!(!zone_is_fixed("America/New_York", "UTC"));
+    }
 }

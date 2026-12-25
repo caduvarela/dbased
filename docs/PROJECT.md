@@ -4170,9 +4170,16 @@ event per request (11.1), the dispatcher that never awaits database I/O
   editor tab: it has no session (2.2) and runs nothing typed by the user.
   Opening a table that already has a browse tab on that connection focuses
   it. Browse tabs are not persisted in the workspace in the MVP.
+- **MySQL `ENUM` and `SET` keys** sort by their number but compare with a
+  string as text, so the keyset condition compares `column + 0` with the
+  number of the last value. That condition cannot seek in the index.
+  *(2026-12.)*
 - **Shape first.** The Core describes the table (columns in table order,
   declared types, nullability, defaults, generated and identity columns, the
   row identity of 13.2) on the pool, then loads the first portion.
+- **MySQL pool connections set `autocommit = 1`**, so a server configured
+  without it cannot serve a browse or the explorer from an old snapshot. Tab
+  sessions keep the server's setting. *(2026-12.)*
 - **Loading.** Keyset pagination on the row identity, as 2.4 decides:
   `ORDER BY` the key columns, `WHERE (k1, k2, …) > (…)` from the last loaded
   row, `LIMIT portion + 1` (the extra row only tells whether more exist).
@@ -4186,6 +4193,11 @@ event per request (11.1), the dispatcher that never awaits database I/O
   sends when the visible range nears the end of the loaded rows; nothing
   loads on its own. The 2.3 caps apply to the accumulated rows; reaching
   one ends the browse with "cap reached" (refine or export instead).
+- **MySQL `FLOAT` is the exception:** the browse reads it widened to
+  `DOUBLE` (`CAST(c + 0e0 AS CHAR)`) and matches it as such, because the
+  server renders a `FLOAT` with about six digits, which hit the wrong row on
+  a key and missed conflicts. A browse therefore shows `0.10000000149011612`
+  where `SELECT *` shows `0.1`. *(2026-12.)*
 - **Values: one rendering for ad-hoc and browse.** Browse statements carry
   bound values, so on Postgres and MySQL they run on the extended / binary
   protocol, whose decoding differs from the text protocol of ad-hoc SQL
@@ -4217,6 +4229,16 @@ event per request (11.1), the dispatcher that never awaits database I/O
   `Disconnect` waits for a running apply to finish (bounded by the lock
   timeout of 13.6) before closing the pool; it never interrupts one.
   `DeleteConnection` closes the connection's browses (`BrowseClosed`).
+- **A save that changes where the connection leads** (kind, host, port,
+  user, database, file path or read-only flag; not the name or the TLS
+  mode) closes the open connection exactly like `Disconnect`, so no tab,
+  explorer node or export keeps running on the old target, and marks its
+  browses stale (`BrowseStale`). A stale browse keeps its rows readable;
+  `BrowseMore`, `PreviewChanges` and `ApplyChanges` fail with
+  `StaleBrowse` until it is opened again. A connect attempt that was
+  running with the replaced settings fails instead of being installed.
+  Because closing rolls open transactions back, the UI refuses such a save
+  while a tab of the connection holds one. *(2026-12.)*
 
 **Why.** A browse is stateless work, so it belongs on the pool (2.2) and
 needs no session. Reusing the result store and `FetchRows` gives the grid
@@ -4242,6 +4264,13 @@ all-columns opt-in) when not.
 
 Rules:
 
+- **MySQL `TIMESTAMP` identifies a row only in a fixed time zone.** It is an
+  instant shown as local time, so two rows an hour apart read the same when
+  the clock goes back, and an edit would hit the wrong one. Unless the
+  session time zone is a fixed offset or UTC, keys with a `TIMESTAMP` column
+  are not identities, and a table with a `TIMESTAMP` column and no other
+  identity is read-only. Named zones are not trusted even if they have no
+  daylight saving today. *(2026-12.)*
 - **Nullable unique indexes are not identities**: several rows may hold
   `NULL` there, so a match could not be exact.
 - **SQLite `rowid`** is selected as a hidden column (whichever of `rowid`,
@@ -4262,8 +4291,18 @@ Rules:
   an insert into a keyless table waits for the all-columns opt-in.
 - **Postgres `ctid`** orders keyless pages (13.1) but is never an identity:
   it changes on every update.
+- **A Postgres table with inheritance children has no identity:** its
+  primary key does not hold across them. Each row is loaded with its
+  `tableoid`, and an all-columns match includes it, so an edit cannot land on
+  a look-alike in another table. Keyless tables (partitioned ones too) order
+  by `tableoid, ctid`. A child attached while the browse is open is not
+  noticed. *(2026-12.)*
 - **Read-only browses**, whatever the identity: views (MVP), virtual and
-  foreign tables, and SQLite connections opened read-only (12.2). The
+  foreign tables, SQLite connections opened read-only (12.2), and MySQL
+  tables whose engine is not InnoDB, NDB or RocksDB (MyISAM, MERGE and the
+  like ignore `ROLLBACK`, so a stopped apply would stay half written;
+  partitioned InnoDB tables are fine). A trigger that writes into such a
+  table from an InnoDB one is not detected. The
   reason travels in the contract so the UI can say it.
 - **Tier 3, all-columns key (2.6).** Offered only when the identity is
   none and the browse is not read-only otherwise. The user turns it on per
@@ -4291,6 +4330,9 @@ never parses dates, numbers or JSON.
 - **Initial text** is the cell's full value, not its grid display (the grid
   cache holds truncated, single-line text, 6.3): starting an edit fetches
   that row with a one-row `FetchRows`. The editor preserves line breaks.
+- **MySQL specifics:** `ZEROFILL` columns are matched as numbers, `BIT`
+  keys and values are bound as integers, and a `TINYINT(1)` accepts `true`
+  and `false` as well as `1` and `0`. *(2026-12.)*
 - **Read-only columns** (the cell cannot be edited, the column is left out
   of inserts): generated columns (Postgres `GENERATED ALWAYS AS … STORED`,
   MySQL `VIRTUAL` / `STORED GENERATED`, SQLite hidden columns 2 and 3 of
@@ -4308,7 +4350,7 @@ never parses dates, numbers or JSON.
 
 | | Postgres | MySQL | SQLite |
 |---|---|---|---|
-| assigned value (`SET`, `VALUES`) | text, `CAST($n AS t)` | text, no cast: the column's own assignment conversion applies | typed text that is a canonical integer or real binds as `INTEGER` / `REAL`, anything else as `TEXT`; column affinity then applies as for a literal |
+| assigned value (`SET`, `VALUES`) | text, `CAST($n AS t)` | text, no cast: the column's own assignment conversion applies | text, so the column's affinity converts it; a column without affinity gets `INTEGER` / `REAL` for a canonical number and `TEXT` otherwise |
 | key match | `k = CAST($n AS t)` | `k = CAST(? AS ct)`; binary keys bind bytes | `k IS ?` with the loaded storage class |
 | value match (13.5) | `CAST(c AS text) IS NOT DISTINCT FROM CAST(CAST($n AS t) AS text)` | `CAST(c AS CHAR) COLLATE utf8mb4_0900_bin <=> CAST(CAST(? AS ct) AS CHAR)`; binary columns `c <=> ?` with bytes | `c IS ?` with the loaded storage class |
 
@@ -4317,7 +4359,7 @@ never parses dates, numbers or JSON.
   still apply: a too-long `varchar(10)` value fails instead of being cut by
   the cast. `ct` is the MySQL `CAST` target derived from the column type
   (`SIGNED` / `UNSIGNED` for integers, `DECIMAL(p,s)`, `DATETIME(n)`,
-  `DATE`, `TIME(n)`, `DOUBLE`, `FLOAT`, `JSON`; string types are compared
+  `DATE`, `TIME(n)`, `DOUBLE` (also for `FLOAT`), `JSON`; string types are compared
   without a cast, under their own collation). MySQL compares a string with
   a number as `DOUBLE`, which is wrong above 2^53, hence the cast; it is
   not applied to assignments because a `DECIMAL(p,s)` cast clips with only
@@ -4330,28 +4372,39 @@ never parses dates, numbers or JSON.
   *(Settled 2026-12, by those tests.)* Postgres: `format_type(…, NULL)`
   gives `character` and `bit`, which `CAST` reads as `char(1)` and
   `bit(1)` and silently truncates, so the cast target maps them to
-  `bpchar` and `bit varying` (and their array forms); domains resolve to
-  their base type. MySQL: the value match compares under `utf8mb4_0900_bin`,
+  `bpchar` and `bit varying` (and their array forms); domains, nested ones too, resolve to
+  their base type without a modifier, so the assignment into the column
+  still raises `22001` instead of the cast cutting the value. MySQL: the value match compares under `utf8mb4_0900_bin`,
   a `NO PAD` collation, because `utf8mb4_bin` is `PAD SPACE` and would call
   `'abc '` equal to `'abc'`; an unsigned `BIGINT` key casts to
   `DECIMAL(20,0)`, since `CAST(? AS UNSIGNED)` saturates a bound string above
   2^63 - 1 in a prepared statement; `TINYINT(1)` decodes as boolean like the
   result set names it; `STRICT_ALL_TABLES` makes an out-of-range value fail
-  (`1264`) instead of clipping. SQLite: typed text binds as `INTEGER` or
-  `REAL` only in its canonical spelling (the text Rust prints for that
-  number: `7`, `1.5`, never `007`, `1e3` or `-0`), so a cell edited to its
-  own text keeps its value; a `STRICT` table coerces by its column type;
-  an `ANY` column that holds the text `'7'` becomes the integer `7` when
-  its cell is set to `7`, a known limit of binding text without the
-  column's stored class.
+  (`1264`) instead of clipping. SQLite: typed text binds as `TEXT` wherever the column has an affinity
+(`TEXT`, `INTEGER`, `REAL`, `NUMERIC`), which then converts it as it would a
+literal; guessing the class in DBased stored `3e25` typed into a text column
+as `3.0e+25`. Only a column without affinity (no declared type, `BLOB`,
+`ANY`) takes `INTEGER` or `REAL`, and only for the canonical spelling of that
+number (`7`, `1.5`, never `007`, `1e3` or `-0`), so a cell edited to its own
+text keeps its value; a column that holds the text `'7'` becomes the integer
+`7` when its cell is set to `7`, a known limit of binding without the cell's
+stored class. *(Revised 2026-12.)*
+
+**Exact matching under collations.** A key match keeps the plain term, so
+the index is used, and adds the exact one: `COLLATE BINARY` on SQLite,
+`COLLATE "C"` on the text rendering on Postgres (which also covers
+nondeterministic collations) and `utf8mb4_0900_bin` on MySQL string keys.
+Value matches are exact in the same way. SQLite keyset paging orders and
+compares each key column under the collation of the index that makes it
+unique, which can be stricter than the column's own. *(2026-12.)*
 
 **Why.** The text the server renders is the text it parses back, so typing
 over it is lossless without DBased knowing every type, and errors come from
 the server with its own message. Serves Simplicity and No Magic.
 
-**Trade-off.** No date pickers or typed widgets in the MVP. The SQLite
-numeric rule means the text `007` stays text but `7` becomes an integer, as
-an SQL literal would. A text-rendering comparison cannot use an index; it
+**Trade-off.** No date pickers or typed widgets in the MVP. In a SQLite
+column without affinity the text `007` stays text but `7` becomes an
+integer, as an SQL literal would. A text-rendering comparison cannot use an index; it
 only ever runs next to an indexed key match, or on keyless tables, which
 are small by assumption (2.4).
 
@@ -4396,7 +4449,8 @@ identifiers (`quote_identifier`) and placeholders; never `UserSql`.
 
 - `UPDATE t SET c = <assigned>, … WHERE <identity match> [AND <value
   match of each edited column>]`
-- `DELETE FROM t WHERE <identity match>`
+- `DELETE FROM t WHERE <identity match> [AND <value match of every other
+  column>]`
 - `INSERT INTO t (c, …) VALUES (<assigned>, …)`; a row left entirely at
   Default is `INSERT INTO t DEFAULT VALUES` (Postgres, SQLite) or
   `INSERT INTO t () VALUES ()` (MySQL).
@@ -4405,6 +4459,26 @@ The identity match is the key match on the key columns (13.2). With a
 SQLite `rowid` identity or the all-columns opt-in it is the value match of
 **every** column (plus `rowid` for SQLite). The extra value match of the
 edited columns on `UPDATE` is the conflict check of 13.6 (OPEN-15).
+
+**A delete matches the whole loaded row,** not only its key: removing a row
+also discards whatever someone else just wrote into any column, so any
+difference is a conflict. No column is left out: each type compares through
+its text rendering or its bytes. On MySQL, dates and times compare with the
+loaded text itself (zero dates cannot be cast back under strict mode) and
+`YEAR` as a number; on SQLite, a value loaded as bytes compares the
+column's bytes, since text that is not valid UTF-8 is loaded that way. Text
+that had to be decoded lossily (a Postgres `SQL_ASCII` database, a
+mismatched MySQL column charset) never matches, so such a row is refused
+rather than deleted. *(Decided by the product owner, 2026-12.)*
+
+SQLite writes `UPDATE OR ABORT` and `INSERT OR ABORT`: a constraint declared
+`ON CONFLICT REPLACE` would otherwise delete another row without a word.
+*(2026-12.)*
+
+A MySQL preview with a backslash in a literal opens with a comment saying the
+literals assume default backslash escapes. SQLite page queries qualify every
+column, so a column renamed during the browse is an error rather than its old
+name read as a string. *(2026-12.)*
 
 **Execution order** is deletes, then updates, then inserts, each group in
 change-set order, so "delete the row with key 5, insert a new row with key
@@ -4455,6 +4529,13 @@ transaction** on one pool connection, all or nothing:
    error closes the connection instead of returning it. A `COMMIT` that
    fails (for example a deferred constraint) is reported against no
    single change.
+   **A lost answer is not a failure.** When the `COMMIT` was sent and no
+   answer says what happened (the connection dropped, the server is shutting
+   down or killed the session, a SQLite I/O error, a crash of the apply
+   task), the outcome is `Unknown`: saying "failed" would invite a retry that
+   duplicates an insert. The browse becomes stale (13.1), and the UI keeps
+   the staged edits visible, says the outcome is unknown and asks for a
+   Refresh before another apply. *(2026-12.)*
 5. **Reload.** After a commit, the Core reloads the browse from its first
    portion up to the number of rows that were loaded (capped as in 13.1),
    replacing the buffer under the same `ResultId`, then sends the terminal
@@ -4471,6 +4552,9 @@ Outcomes, all reported in the terminal `ChangesApplied`:
   the user can revert that row and apply the rest, or Refresh, which asks
   to discard every staged change first (row indexes do not survive a
   reload).
+  An insert that writes no row is worded as such, since nothing was deleted
+  or changed. A SQLite database that is busy at `BEGIN IMMEDIATE` fails the
+  request (`RequestFailed`, with the busy hint): no transaction started.
 - **Conflict, more than 1 row:** only possible with the all-columns key or
   a full-row match: "N rows match; this row cannot be told apart from
   others". Rolled back.
@@ -4521,7 +4605,7 @@ pub enum RowIdentity {
     RowId,                                      // SQLite, 13.2
     None,                                       // tier 2; AllColumns may be chosen
 }
-pub enum BrowseReadOnly { View, VirtualTable, ForeignTable, ReadOnlyConnection }
+pub enum BrowseReadOnly { View, VirtualTable, ForeignTable, ReadOnlyConnection, InexactKey, NonTransactional }
 pub enum ColumnReadOnly { Generated, IdentityAlways, Binary, Unsupported }
 
 pub struct LoadedRows { pub count: u64, pub end: BrowseEnd }
@@ -4541,6 +4625,7 @@ pub struct ChangeCounts { pub updated: u64, pub inserted: u64, pub deleted: u64 
 pub enum ApplyOutcome {
     Applied { counts: ChangeCounts, rows: Option<LoadedRows>, reload_error: Option<ErrorInfo> },
     RolledBack { change: Option<u32>, reason: ChangeRejection },   // None: the COMMIT failed
+    Unknown { error: ErrorInfo },               // 13.6: the COMMIT may or may not have happened
 }
 pub enum ChangeRejection { Conflict { matched: u64 }, Database(DatabaseError) }
 ```
@@ -4563,10 +4648,11 @@ BrowseRows     { request: RequestId, browse: BrowseId, rows: LoadedRows },   // 
 ChangesPreview { request: RequestId, browse: BrowseId, sql: String },
 ChangesApplied { request: RequestId, browse: BrowseId, outcome: ApplyOutcome },
 BrowseClosed   { browse: BrowseId },                    // DeleteConnection closed it
+BrowseStale    { browse: BrowseId },                    // 13.1: only a new OpenBrowse helps
 ```
 
-`ErrorKind` and `CoreError` gain `UnknownBrowse`, `BrowseBusy` and
-`InvalidChange`. A conflict or a database error during apply is **not** a
+`ErrorKind` and `CoreError` gain `UnknownBrowse`, `BrowseBusy`,
+`StaleBrowse` and `InvalidChange`. A conflict or a database error during apply is **not** a
 `RequestFailed`: the request did what it was asked (try, and roll back
 when unsafe), and `ChangesApplied` carries the change index the UI needs.
 `RequestFailed` is for everything before the transaction starts: unknown
@@ -4643,7 +4729,7 @@ terminal event per request keeps spinners honest. Reusing `ResultId` and
   appended inserts) that the reload reads, so the UI sees its edits
   persist. Scripted text values drive outcomes: a cell set to `conflict`
   rejects with `Conflict { matched: 0 }`, `duplicate` with `matched: 2`,
-  `fail` with a `DatabaseError`. Preview returns a deterministic text.
+  `fail` with a `DatabaseError`, and `lost` ends with an unknown outcome. Preview returns a deterministic text.
   *(2026-12.)* Two choices made while building it: `public.sleep`, a table
   the explorer does not list, keeps its `BrowseMore` in flight until the
   browse or the connection is closed, so `BrowseBusy` can be exercised
@@ -5324,6 +5410,7 @@ fallback paths (a wrapped or custom editor element) remain available.
     *Recommendation:* key plus edited columns (13.5): it prevents silent
     lost updates at the cost of a rare false conflict, which is safe (the
     apply rolls back and says so).
+    **Revised 2026-12:** a delete matches the whole loaded row (13.5).
   - **OPEN-16, binary values.** Binary columns and SQLite `BLOB` cells are
     read-only in the MVP (13.3). The alternative is typing hex (`\x…`).
     *Recommendation:* read-only for the MVP; binary editing belongs with

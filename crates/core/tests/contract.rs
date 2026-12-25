@@ -800,6 +800,30 @@ mod browse {
         log.push(("open missing", open(rig, "public", "nope").await));
         rig.send(Command::CloseBrowse { browse: BROWSE }).await;
         log.push(("more after close", more(rig).await));
+        log.push(("open before the save", open(rig, "public", "users").await));
+        let elsewhere = ConnectionSettings {
+            name: "contract".into(),
+            endpoint: Endpoint::Server(ServerEndpoint {
+                kind: ServerKind::Postgres,
+                host: "127.0.0.1".into(),
+                port: 1,
+                user: "postgres".into(),
+                database: "elsewhere".into(),
+                tls: TlsMode::Disable,
+            }),
+        };
+        let save = ask(rig, |request| Command::SaveConnection {
+            request,
+            id: Some(connection),
+            settings: elsewhere,
+            password: PasswordUpdate::Keep,
+        })
+        .await;
+        log.push(("save another database", save));
+        log.push((
+            "apply when stale",
+            apply(rig, by_identity(Vec::new())).await,
+        ));
         log
     }
 

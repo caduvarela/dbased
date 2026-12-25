@@ -97,6 +97,11 @@ pub enum Event {
         browse: BrowseId,
         outcome: ApplyOutcome,
     },
+    /// The browse no longer reflects what its connection points to: its rows stay readable,
+    /// and it takes nothing but a new `OpenBrowse` or a close.
+    BrowseStale {
+        browse: BrowseId,
+    },
     /// The Core closed the browse because its connection was deleted.
     BrowseClosed {
         browse: BrowseId,

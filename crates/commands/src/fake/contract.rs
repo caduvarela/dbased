@@ -152,6 +152,7 @@ pub fn event_shape(event: &Event) -> String {
         Event::ChangesPreview { .. } => "ChangesPreview".to_string(),
         Event::ChangesApplied { outcome, .. } => match outcome {
             ApplyOutcome::Applied { .. } => "ChangesApplied(Applied)".to_string(),
+            ApplyOutcome::Unknown { .. } => "ChangesApplied(Unknown)".to_string(),
             ApplyOutcome::RolledBack { reason, .. } => match reason {
                 ChangeRejection::Conflict { matched } => {
                     format!("ChangesApplied(Conflict({matched}))")
@@ -159,6 +160,7 @@ pub fn event_shape(event: &Event) -> String {
                 ChangeRejection::Database(_) => "ChangesApplied(Database)".to_string(),
             },
         },
+        Event::BrowseStale { .. } => "BrowseStale".to_string(),
         Event::BrowseClosed { .. } => "BrowseClosed".to_string(),
     }
 }

@@ -30,6 +30,14 @@ impl BrowseRequest {
     }
 }
 
+/// Why the Core will not take anything from a browse but a new open (docs/PROJECT.md 13.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stale {
+    ConnectionChanged,
+    /// An apply may or may not have been committed.
+    OutcomeUnknown,
+}
+
 /// One browse tab: a table or view read through the Core's result store. Rows are not
 /// here: the grid pulls them in windows.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +53,8 @@ pub struct BrowseModel {
     pub failure: Option<String>,
     /// The edits waiting for Apply (docs/PROJECT.md 13.4).
     pub staging: StagedChanges,
+    /// Set until the table is opened again.
+    pub stale: Option<Stale>,
     /// The user's opt-in to match rows by every column on a table without a key.
     pub all_columns_key: bool,
     /// The SQL text of the last preview, until its dialog is closed.
@@ -73,6 +83,7 @@ impl BrowseModel {
             request: Some(BrowseRequest::Opening(request)),
             failure: None,
             staging: StagedChanges::default(),
+            stale: None,
             all_columns_key: false,
             preview: None,
             sent: Vec::new(),
@@ -110,6 +121,7 @@ impl BrowseModel {
         self.request = None;
         self.failure = None;
         self.applied = None;
+        self.stale = None;
         // @NOTE: a reload moves rows, so staged row indexes would point at other rows.
         self.staging.discard_all();
         self.preview = None;
@@ -145,7 +157,7 @@ impl BrowseModel {
         let more = self
             .loaded
             .is_some_and(|loaded| loaded.end == BrowseEnd::MoreAvailable);
-        more && connected && self.request.is_none()
+        more && connected && self.request.is_none() && self.stale.is_none()
     }
 
     /// Whether edits can be staged right now, whatever the connection says: the table
@@ -154,7 +166,7 @@ impl BrowseModel {
         let Some(info) = &self.info else {
             return false;
         };
-        if info.read_only.is_some() {
+        if info.read_only.is_some() || self.stale.is_some() {
             return false;
         }
         info.identity != RowIdentity::None || self.all_columns_key
@@ -165,7 +177,8 @@ impl BrowseModel {
         let Some(info) = &self.info else {
             return false;
         };
-        info.read_only.is_none() && info.identity == RowIdentity::None && !self.all_columns_key
+        let editable_by_request = info.read_only.is_none() && self.stale.is_none();
+        editable_by_request && info.identity == RowIdentity::None && !self.all_columns_key
     }
 
     pub fn key_mode(&self) -> KeyMode {
@@ -246,13 +259,27 @@ impl BrowseModel {
                 }
                 self.applied = Some(applied_summary(counts));
             }
+            ApplyOutcome::Unknown { error } => {
+                self.stale = Some(Stale::OutcomeUnknown);
+                self.sent.clear();
+                self.failure = Some(format!(
+                    "The outcome is unknown: {}. The changes may or may not be saved.",
+                    error.message
+                ));
+            }
             ApplyOutcome::RolledBack { change, reason } => {
-                let message = rejection_message(&reason);
+                let row = change.and_then(|position| self.sent.get(position as usize).copied());
+                let message = match (&reason, row) {
+                    (ChangeRejection::Conflict { matched: 0 }, Some(RowRef::New(_))) => {
+                        "The database did not insert the new row: a trigger or rule may have skipped it."
+                            .to_string()
+                    }
+                    _ => rejection_message(&reason),
+                };
                 self.failure = Some(match change {
                     Some(_) => format!("Nothing was applied. {message}"),
                     None => format!("Nothing was applied: the commit failed. {message}"),
                 });
-                let row = change.and_then(|position| self.sent.get(position as usize).copied());
                 if let Some(row) = row {
                     self.staging.mark(row, message);
                 }
@@ -272,12 +299,28 @@ impl BrowseModel {
 
     /// Why the table cannot be edited, when it cannot (docs/PROJECT.md 13.9).
     pub fn read_only_reason(&self) -> Option<&'static str> {
+        if let Some(stale) = self.stale {
+            return Some(match stale {
+                Stale::OutcomeUnknown => {
+                    "Outcome unknown: the changes may or may not be saved. Refresh and check the table before applying again."
+                }
+                Stale::ConnectionChanged => {
+                    "Out of date: the connection settings changed, so these rows come from the previous database. Refresh to load from the new one."
+                }
+            });
+        }
         let reason = self.info.as_ref()?.read_only?;
         Some(match reason {
             BrowseReadOnly::View => "Read-only: this is a view.",
             BrowseReadOnly::VirtualTable => "Read-only: this is a virtual table.",
             BrowseReadOnly::ForeignTable => "Read-only: this is a foreign table.",
             BrowseReadOnly::ReadOnlyConnection => "Read-only: the connection is read-only.",
+            BrowseReadOnly::NonTransactional => {
+                "Read-only: this table's storage engine cannot roll back a failed apply."
+            }
+            BrowseReadOnly::InexactKey => {
+                "Read-only: TIMESTAMP values repeat when this server's time zone sets the clock back, so rows cannot be matched exactly."
+            }
         })
     }
 

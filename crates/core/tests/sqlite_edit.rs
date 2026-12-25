@@ -4,16 +4,27 @@
 
 mod support;
 
+use std::sync::Arc;
+
+use async_trait::async_trait;
 use dbased_commands::{
-    ApplyOutcome, BrowseEnd, BrowseReadOnly, CellEdit, ChangeRejection, ColumnReadOnly, EditValue,
-    ErrorKind, RowChange, RowIdentity, Value,
+    ApplyOutcome, BrowseEnd, BrowseId, BrowseReadOnly, CellEdit, ChangeRejection, ColumnReadOnly,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, EditValue, Endpoint, ErrorKind,
+    Event, ExecuteTarget, FileEndpoint, PasswordSource, PasswordUpdate, RowChange, RowIdentity,
+    TabId, Value,
 };
+use dbased_core::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan};
 use dbased_core::browse::{PageCursor, ShapeIdentity, TableShape};
+use dbased_core::drivers::sqlite::SqliteConfig;
 use dbased_core::drivers::sqlite::SqliteDriver;
+use dbased_core::{
+    Column, CoreError, DefaultConnector, DriverConnector, Routine, Schema, Session, ViewRef,
+};
 use dbased_core::{Driver, DriverFactory, TableRef};
+use secrecy::SecretString;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection as _, Row as _, SqliteConnection};
-use support::browse::{all_columns, delete, failure_kind, identity, insert, update};
+use support::browse::{all_columns, delete, failure, failure_kind, identity, insert, update};
 use support::rig::Rig;
 use support::sqlite::Database;
 
@@ -408,14 +419,14 @@ async fn the_preview_is_valid_sql_with_escaped_literals() {
         "BEGIN;\n\
          \n\
          -- expects 1 row\n\
-         DELETE FROM \"main\".\"items\" WHERE \"id\" IS 2;\n\
+         DELETE FROM \"main\".\"items\" WHERE \"id\" IS 2 AND \"name\" IS 'two' COLLATE BINARY AND \"qty\" IS 20;\n\
          \n\
          -- expects 1 row\n\
-         UPDATE \"main\".\"items\" SET \"name\" = 'uno', \"qty\" = 1.5 WHERE \"id\" IS 1 \
-         AND \"name\" IS 'one' AND \"qty\" IS 10;\n\
+         UPDATE OR ABORT \"main\".\"items\" SET \"name\" = 'uno', \"qty\" = '1.5' WHERE \"id\" IS 1 \
+         AND \"name\" IS 'one' COLLATE BINARY AND \"qty\" IS 10;\n\
          \n\
          -- expects 1 row\n\
-         INSERT INTO \"main\".\"items\" (\"id\", \"name\") VALUES (9, 'o''neil\\x\nnext');\n\
+         INSERT OR ABORT INTO \"main\".\"items\" (\"id\", \"name\") VALUES ('9', 'o''neil\\x\nnext');\n\
          \n\
          COMMIT;"
     );
@@ -821,20 +832,17 @@ async fn a_busy_database_fails_the_apply_after_the_busy_timeout_with_a_hint() {
         .await
         .unwrap();
 
-    let outcome = rig
-        .apply_outcome(1, identity(vec![update(0, &[(1, "blocked")])]))
+    let events = rig
+        .apply(1, identity(vec![update(0, &[(1, "blocked")])]))
         .await;
 
     sqlx::raw_sql("ROLLBACK")
         .execute(&mut holder)
         .await
         .unwrap();
-    let ApplyOutcome::RolledBack {
-        change: None,
-        reason: ChangeRejection::Database(error),
-    } = outcome
-    else {
-        panic!("expected a busy rejection, got {outcome:?}");
+    // Nothing started, so this is not an outcome of an apply.
+    let Some(error) = failure(&events).database.clone() else {
+        panic!("expected the database's busy error, got {events:?}");
     };
     assert_eq!(error.sqlstate, "5");
     assert!(error.hint.is_some());
@@ -970,5 +978,468 @@ async fn the_editing_ui_flow_runs_end_to_end_on_sqlite() {
         "1",
         "nothing of the rolled back set was written"
     );
+    rig.close().await;
+}
+
+fn file_settings(database: &Database) -> ConnectionSettings {
+    ConnectionSettings {
+        name: "browse".into(),
+        endpoint: Endpoint::File(FileEndpoint {
+            path: database.path.clone(),
+            read_only: false,
+        }),
+    }
+}
+
+async fn repoint(rig: &mut Rig, id: ConnectionId, settings: ConnectionSettings) -> Vec<Event> {
+    rig.ask(|request| Command::SaveConnection {
+        request,
+        id: Some(id),
+        settings,
+        password: PasswordUpdate::Keep,
+    })
+    .await
+}
+
+async fn reconnect(rig: &mut Rig, id: ConnectionId) {
+    let events = rig
+        .ask(|request| Command::Connect {
+            request,
+            id,
+            password: PasswordSource::Saved,
+        })
+        .await;
+    assert!(matches!(
+        events.last(),
+        Some(Event::RequestCompleted { .. })
+    ));
+}
+
+async fn production(database: &Database) {
+    setup(
+        database,
+        &[
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, qty INTEGER)",
+            "INSERT INTO items VALUES (1, 'prod one', 10), (2, 'prod two', 20)",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_browse_never_applies_to_the_database_a_saved_connection_now_points_to() {
+    let first = Database::create().await;
+    let second = Database::create().await;
+    items(&first).await;
+    production(&second).await;
+    let (mut rig, connection) = rig_for(&first, false).await;
+    rig.open_ok(1, connection, "main", "items").await;
+    rig.ask(|request| Command::Disconnect {
+        request,
+        id: connection,
+    })
+    .await;
+
+    let saved = repoint(&mut rig, connection, file_settings(&second)).await;
+    assert!(
+        saved
+            .iter()
+            .any(|event| matches!(event, Event::BrowseStale { browse } if *browse == BrowseId(1))),
+        "{saved:?}"
+    );
+    reconnect(&mut rig, connection).await;
+
+    let apply = rig.apply(1, identity(vec![delete(0)])).await;
+    assert_eq!(failure_kind(&apply), ErrorKind::StaleBrowse);
+    let preview = rig.preview(1, identity(vec![delete(0)])).await;
+    assert_eq!(failure_kind(&preview), ErrorKind::StaleBrowse);
+    assert_eq!(failure_kind(&rig.more(1).await), ErrorKind::StaleBrowse);
+    assert_eq!(scalar(&second, "SELECT count(*) FROM items").await, "2");
+
+    // Opening again under the same id is the explicit refresh.
+    let reopened = rig.open_ok(1, connection, "main", "items").await;
+    assert_eq!(reopened.rows.count, 2);
+    let outcome = rig.apply_outcome(1, identity(vec![delete(0)])).await;
+    assert!(
+        matches!(outcome, ApplyOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn saving_another_database_on_an_open_connection_closes_it() {
+    let first = Database::create().await;
+    let second = Database::create().await;
+    items(&first).await;
+    production(&second).await;
+    let (mut rig, connection) = rig_for(&first, false).await;
+    let tab = TabId(1);
+    rig.send(Command::OpenTab { tab, connection }).await;
+    let script = "UPDATE items SET qty = qty + 1 WHERE id = 1";
+    let run = |request| Command::Execute {
+        request,
+        tab,
+        script: script.to_owned(),
+        target: ExecuteTarget::All,
+    };
+    rig.ask(run).await;
+
+    let saved = repoint(&mut rig, connection, file_settings(&second)).await;
+    assert!(
+        saved.iter().any(|event| matches!(
+            event,
+            Event::ConnectionStateChanged {
+                state: ConnectionState::Disconnected,
+                ..
+            }
+        )),
+        "{saved:?}"
+    );
+    rig.ask(run).await;
+
+    assert_eq!(
+        scalar(&first, "SELECT qty FROM items WHERE id = 1").await,
+        "11"
+    );
+    assert_eq!(
+        scalar(&second, "SELECT qty FROM items WHERE id = 1").await,
+        "11"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn renaming_a_connection_keeps_its_browses() {
+    let database = Database::create().await;
+    items(&database).await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "items").await;
+    let mut settings = file_settings(&database);
+    settings.name = "renamed".into();
+    repoint(&mut rig, connection, settings).await;
+    let outcome = rig.apply_outcome(1, identity(vec![delete(0)])).await;
+    assert!(
+        matches!(outcome, ApplyOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    rig.close().await;
+}
+
+/// The SQLite driver with an apply that panics, as a bug in a driver would.
+struct PanickingConnector;
+
+struct PanickingDriver(Box<dyn Driver>);
+
+#[async_trait]
+impl DriverConnector for PanickingConnector {
+    async fn connect(
+        &self,
+        settings: &ConnectionSettings,
+        password: Option<SecretString>,
+    ) -> Result<Arc<dyn Driver>, CoreError> {
+        let Endpoint::File(file) = &settings.endpoint else {
+            return DefaultConnector.connect(settings, password).await;
+        };
+        let driver = SqliteDriver::connect(SqliteConfig::new(file.path.clone())).await?;
+        Ok(Arc::new(PanickingDriver(driver)))
+    }
+}
+
+#[async_trait]
+impl Driver for PanickingDriver {
+    async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
+        self.0.open_session().await
+    }
+    async fn open_export_session(&self) -> Result<Box<dyn Session>, CoreError> {
+        self.0.open_export_session().await
+    }
+    async fn list_schemas(&self) -> Result<Vec<Schema>, CoreError> {
+        self.0.list_schemas().await
+    }
+    async fn list_tables(&self, schema: &str) -> Result<Vec<TableRef>, CoreError> {
+        self.0.list_tables(schema).await
+    }
+    async fn list_columns(&self, table: &TableRef) -> Result<Vec<Column>, CoreError> {
+        self.0.list_columns(table).await
+    }
+    async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError> {
+        self.0.list_views(schema).await
+    }
+    async fn list_routines(&self, schema: &str) -> Result<Vec<Routine>, CoreError> {
+        self.0.list_routines(schema).await
+    }
+    async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
+        self.0.describe_table(table).await
+    }
+    async fn fetch_browse_page(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        limit: u64,
+    ) -> Result<BrowsePage, CoreError> {
+        self.0.fetch_browse_page(shape, cursor, limit).await
+    }
+    async fn apply_edits(&self, _plan: &EditPlan) -> Result<ApplyReport, CoreError> {
+        panic!("the apply task dies")
+    }
+    fn edit_dialect(&self) -> Option<&'static dyn EditDialect> {
+        self.0.edit_dialect()
+    }
+    async fn close(&self) {
+        self.0.close().await;
+    }
+}
+
+#[tokio::test]
+async fn an_apply_that_panics_has_an_unknown_outcome() {
+    let database = Database::create().await;
+    items(&database).await;
+    let mut rig = Rig::start_with(Arc::new(PanickingConnector)).await;
+    let connection = rig.connect_file(&database.path, false).await;
+    rig.open_ok(1, connection, "main", "items").await;
+
+    let outcome = rig.apply_outcome(1, identity(vec![delete(0)])).await;
+    let retry = rig.apply(1, identity(vec![delete(0)])).await;
+
+    assert!(
+        matches!(outcome, ApplyOutcome::Unknown { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(failure_kind(&retry), ErrorKind::StaleBrowse);
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn typed_numbers_reach_a_column_as_its_affinity_reads_them() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE codes (id INTEGER PRIMARY KEY, code TEXT, v VARCHAR(40), \
+             n INTEGER, r REAL, free)",
+            "INSERT INTO codes VALUES (1, 'x', 'x', 0, 0, 'x')",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "codes").await;
+
+    for typed in ["3e25", "1e16", "5e20", "3.141592653589793", "007"] {
+        rig.apply_outcome(1, identity(vec![update(0, &[(1, typed), (2, typed)])]))
+            .await;
+        let stored = scalar(&database, "SELECT code || '|' || v FROM codes").await;
+        assert_eq!(stored, format!("{typed}|{typed}"));
+    }
+    rig.apply_outcome(1, identity(vec![update(0, &[(3, "007"), (4, "1e3")])]))
+        .await;
+    assert_eq!(
+        scalar(
+            &database,
+            "SELECT typeof(n) || n || typeof(r) || r FROM codes"
+        )
+        .await,
+        "integer7real1000.0"
+    );
+    rig.apply_outcome(1, identity(vec![update(0, &[(5, "007")])]))
+        .await;
+    assert_eq!(
+        scalar(&database, "SELECT typeof(free) || free FROM codes").await,
+        "text007"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn an_edit_never_replaces_another_row() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, \
+             email TEXT UNIQUE ON CONFLICT REPLACE, note TEXT)",
+            "INSERT INTO users VALUES (1, 'a', 'keep me'), (2, 'b', 'two')",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "users").await;
+
+    let updated = rig
+        .apply_outcome(1, identity(vec![update(1, &[(1, "a")])]))
+        .await;
+    let inserted = rig
+        .apply_outcome(1, identity(vec![insert(&[(1, "a")])]))
+        .await;
+
+    for outcome in [updated, inserted] {
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Database(_),
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+    }
+    assert_eq!(
+        scalar(&database, "SELECT group_concat(id || note) FROM users").await,
+        "1keep me,2two"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn matches_ignore_the_collation_that_would_call_different_texts_equal() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, \
+             tag TEXT COLLATE RTRIM)",
+            "INSERT INTO people VALUES (1, 'bob', 'x')",
+            "CREATE TABLE codes (code TEXT COLLATE NOCASE NOT NULL, v TEXT)",
+            "CREATE UNIQUE INDEX codes_code ON codes (code COLLATE BINARY)",
+            "INSERT INTO codes VALUES ('abc', 'lower'), ('ABC', 'upper'), ('Abc', 'mixed')",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+
+    rig.open_ok(1, connection, "main", "people").await;
+    setup(&database, &["UPDATE people SET name = 'BOB'"]).await;
+    let name = rig
+        .apply_outcome(1, identity(vec![update(0, &[(1, "alice")])]))
+        .await;
+    setup(&database, &["UPDATE people SET name = 'bob', tag = 'x  '"]).await;
+    let tag = rig
+        .apply_outcome(1, identity(vec![update(0, &[(2, "y")])]))
+        .await;
+    for outcome in [name, tag] {
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Conflict { matched: 0 },
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+    }
+
+    let driver = database.driver().await;
+    let shape = describe(driver.as_ref(), "codes").await;
+    let paged = browse_all(driver.as_ref(), &shape, 1).await;
+    assert_eq!(paged.len(), 3, "{paged:?}");
+    let codes = rig.open_ok(2, connection, "main", "codes").await;
+    let rows = rig.all_rows(codes.info.result, codes.rows).await;
+    let lower = rows
+        .iter()
+        .position(|row| row[0] == Value::Text("abc".into()))
+        .unwrap() as u64;
+    setup(&database, &["DELETE FROM codes WHERE v = 'lower'"]).await;
+    let gone = rig.apply_outcome(2, identity(vec![delete(lower)])).await;
+    assert!(matches!(gone, ApplyOutcome::RolledBack { .. }), "{gone:?}");
+    assert_eq!(scalar(&database, "SELECT count(*) FROM codes").await, "2");
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn a_column_renamed_while_browsing_is_an_error_not_its_name_as_data() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE renamed (id INTEGER PRIMARY KEY, label TEXT)",
+            "INSERT INTO renamed VALUES (1, 'one')",
+        ],
+    )
+    .await;
+    let driver = database.driver().await;
+    let shape = describe(driver.as_ref(), "renamed").await;
+    setup(
+        &database,
+        &["ALTER TABLE renamed RENAME COLUMN label TO title"],
+    )
+    .await;
+
+    let page = driver
+        .fetch_browse_page(&shape, &PageCursor::Start, 10)
+        .await;
+
+    assert!(page.is_err(), "{page:?}");
+}
+
+#[tokio::test]
+async fn a_delete_is_refused_when_any_loaded_value_changed() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, size REAL)",
+            "INSERT INTO notes VALUES (1, 'a', 1.5), (2, 'b', NULL)",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "notes").await;
+    setup(
+        &database,
+        &[
+            "UPDATE notes SET title = 'A' WHERE id = 1",
+            "UPDATE notes SET size = 0 WHERE id = 2",
+        ],
+    )
+    .await;
+
+    for row in [0, 1] {
+        let outcome = rig.apply_outcome(1, identity(vec![delete(row)])).await;
+        assert!(
+            matches!(
+                outcome,
+                ApplyOutcome::RolledBack {
+                    reason: ChangeRejection::Conflict { matched: 0 },
+                    ..
+                }
+            ),
+            "{row}: {outcome:?}"
+        );
+    }
+    assert_eq!(scalar(&database, "SELECT count(*) FROM notes").await, "2");
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn an_unchanged_row_of_every_type_deletes() {
+    let database = Database::create().await;
+    setup(
+        &database,
+        &[
+            "CREATE TABLE every (id INTEGER PRIMARY KEY, i INTEGER, r REAL, n NUMERIC, t TEXT, \
+             b BLOB, free, flag BOOLEAN, at DATETIME, doc JSON, big TEXT, \
+             double INTEGER AS (id * 2))",
+            "INSERT INTO every (id, i, r, n, t, b, free, flag, at, doc, big) VALUES \
+             (1, -9223372036854775808, 0.1, '12.50', 'q''x', x'00ff', 7, 1, \
+             '2026-01-02 03:04:05', '{\"a\": 1}', replace(hex(zeroblob(1000000)), '0', 'y'))",
+            "INSERT INTO every (id, r, free, t) VALUES (2, 9e999, x'41', CAST(x'80ff' AS TEXT))",
+            "INSERT INTO every (id) VALUES (3)",
+        ],
+    )
+    .await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "every").await;
+
+    let outcome = rig
+        .apply_outcome(1, identity(vec![delete(0), delete(1), delete(2)]))
+        .await;
+
+    assert!(
+        matches!(outcome, ApplyOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(scalar(&database, "SELECT count(*) FROM every").await, "0");
     rig.close().await;
 }

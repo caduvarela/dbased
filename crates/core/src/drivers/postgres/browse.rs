@@ -8,8 +8,8 @@ use super::dialect::DIALECT;
 use super::errors::{database_error_info, map_sqlx_error};
 use super::values::value_from_browse_text;
 use crate::browse::{
-    ApplyReport, BrowsePage, BrowseRow, EditPlan, LOCK_TIMEOUT_HINT, PageCursor, ShapeColumn,
-    TableKind, TableShape, choose_identity, finish_page, page_template,
+    ApplyReport, BrowsePage, BrowseRow, EditDialect as _, EditPlan, LOCK_TIMEOUT_HINT, PageCursor,
+    ShapeColumn, TableKind, TableShape, choose_identity, finish_page, page_template,
 };
 use crate::drivers::binding::query_builder;
 use crate::service::database_error;
@@ -72,8 +72,10 @@ pub(super) async fn describe_table(
     for record in records {
         columns.push(shape_column(pool, record).await?);
     }
+    // @NOTE: a partitioned table also has children, but its keys hold across them.
+    let rows_from_children = relkind == "r" && has_children(pool, oid).await?;
     let identity = match kind {
-        TableKind::Table => {
+        TableKind::Table if !rows_from_children => {
             let (primary, unique) = identity_candidates(pool, oid, &columns).await?;
             choose_identity(primary, unique, &columns)
         }
@@ -90,7 +92,18 @@ pub(super) async fn describe_table(
         columns,
         identity,
         read_only,
+        rows_from_children,
     })
+}
+
+async fn has_children(pool: &PgPool, oid: i64) -> Result<bool, CoreError> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (SELECT 1 FROM pg_inherits WHERE inhparent = ($1::int8)::oid)",
+    )
+    .bind(oid)
+    .fetch_one(pool)
+    .await
+    .map_err(map_sqlx_error)
 }
 
 fn missing_table(table: &TableRef) -> CoreError {
@@ -116,10 +129,12 @@ async fn shape_column(pool: &PgPool, record: ColumnRecord) -> Result<ShapeColumn
         generated,
         identity,
     ) = record;
-    let decode_type = if type_kind == "d" {
-        base_type_name(pool, base).await?
+    // @NOTE: an explicit `CAST` to a domain applies the domain's length and silently cuts the
+    // value, so it is bound as the base type and the assignment does the checking (13.3).
+    let (decode_type, assign_type) = if type_kind == "d" {
+        base_type(pool, base).await?
     } else {
-        type_name
+        (type_name, assign_type)
     };
     let read_only = if generated == "s" {
         Some(ColumnReadOnly::Generated)
@@ -138,6 +153,7 @@ async fn shape_column(pool: &PgPool, record: ColumnRecord) -> Result<ShapeColumn
         read_only,
         decode_type,
         assign_type: Some(cast_target(assign_type)),
+        collation: None,
     })
 }
 
@@ -154,25 +170,26 @@ fn cast_target(formatted: String) -> String {
     }
 }
 
-/// Follows a domain to the type it is built on.
-async fn base_type_name(pool: &PgPool, mut oid: i64) -> Result<String, CoreError> {
-    let mut name = String::new();
+/// Follows a domain to the type it is built on: its name, and its name in SQL without a
+/// modifier.
+async fn base_type(pool: &PgPool, mut oid: i64) -> Result<(String, String), CoreError> {
+    let mut names = (String::new(), String::new());
     for _ in 0..DOMAIN_DEPTH {
-        let (found, kind, base) = sqlx::query_as::<_, (String, String, i64)>(
-            "SELECT typname::text, typtype::text, typbasetype::int8 FROM pg_type \
-             WHERE oid = ($1::int8)::oid",
+        let (name, formatted, kind, base) = sqlx::query_as::<_, (String, String, String, i64)>(
+            "SELECT typname::text, format_type(oid, NULL), typtype::text, typbasetype::int8 \
+             FROM pg_type WHERE oid = ($1::int8)::oid",
         )
         .bind(oid)
         .fetch_one(pool)
         .await
         .map_err(map_sqlx_error)?;
-        name = found;
+        names = (name, formatted);
         if kind != "d" {
             break;
         }
         oid = base;
     }
-    Ok(name)
+    Ok(names)
 }
 
 /// The primary key and the usable unique indexes, as indexes into `columns` (13.2). Partial and
@@ -244,11 +261,18 @@ pub(super) async fn fetch_page(
         .fetch_all(pool)
         .await
         .map_err(map_sqlx_error)?;
+    let hidden = DIALECT.hidden_select_items(shape);
     let mut decoded = Vec::with_capacity(rows.len());
     for row in &rows {
+        let origin = if shape.rows_from_children {
+            let origin = row.try_get::<i64, _>(0).map_err(map_sqlx_error)?;
+            Some(origin)
+        } else {
+            None
+        };
         decoded.push(BrowseRow {
-            values: decode_row(shape, row)?,
-            rowid: None,
+            values: decode_row(shape, row, hidden)?,
+            rowid: origin,
         });
     }
     Ok(finish_page(shape, cursor, decoded, limit))
@@ -256,10 +280,10 @@ pub(super) async fn fetch_page(
 
 /// Every cell has the `Value` an ad-hoc `SELECT *` gives it: casts to text decode with the same
 /// text decoder, keyed by the catalog type (docs/PROJECT.md 13.1).
-fn decode_row(shape: &TableShape, row: &PgRow) -> Result<Vec<Value>, CoreError> {
+fn decode_row(shape: &TableShape, row: &PgRow, hidden: usize) -> Result<Vec<Value>, CoreError> {
     let mut values = Vec::with_capacity(shape.columns.len());
     for (index, column) in shape.columns.iter().enumerate() {
-        values.push(decode_cell(row, index, column)?);
+        values.push(decode_cell(row, hidden + index, column)?);
     }
     Ok(values)
 }
@@ -335,7 +359,7 @@ pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyR
     }
     match sqlx::raw_sql("COMMIT").execute(&mut *connection).await {
         Ok(_) => Ok(ApplyReport::Committed(counts)),
-        Err(sqlx::Error::Database(error)) => {
+        Err(sqlx::Error::Database(error)) if !ends_the_session(error.as_ref()) => {
             let reason =
                 ChangeRejection::Database(database_error(&database_error_info(error.as_ref())));
             rollback(connection).await;
@@ -346,9 +370,22 @@ pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyR
         }
         Err(error) => {
             connection.detach().close_hard().await.ok();
-            Err(map_sqlx_error(error))
+            Ok(ApplyReport::Unknown {
+                message: map_sqlx_error(error).to_string(),
+            })
         }
     }
+}
+
+/// Errors that come from the session or the server going away, or that say outright that the
+/// outcome is not known. They do not prove that a `COMMIT` did not happen.
+fn ends_the_session(error: &dyn sqlx::error::DatabaseError) -> bool {
+    error.code().is_some_and(|code| {
+        let connection_or_shutdown = ["08", "57P", "58", "XX"]
+            .iter()
+            .any(|class| code.starts_with(class));
+        connection_or_shutdown || code == "40003"
+    })
 }
 
 fn with_hint(mut info: DatabaseErrorInfo) -> DatabaseErrorInfo {
