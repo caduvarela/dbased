@@ -1,5 +1,5 @@
-//! Interaction tests of word motion and deletion in the SQL editor: the real keymap over
-//! the real input.
+//! Interaction tests of the SQL editor's own keys (word motion and deletion, statement
+//! selection): the real keymap over the real input.
 
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
@@ -111,4 +111,29 @@ fn a_double_click_selects_one_part_of_a_name(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert_eq!(selected(&editor, cx), "tables");
+}
+
+#[gpui::test]
+fn alt_arrows_select_the_statements_in_order(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, "select 1;\nselect 2;\nselect 3", cx);
+
+    press("alt-up", cx);
+    assert_eq!(selected(&editor, cx), "select 2");
+    press("alt-up", cx);
+    press("alt-up", cx);
+    assert_eq!(selected(&editor, cx), "select 1");
+    press("alt-down", cx);
+    assert_eq!(selected(&editor, cx), "select 2");
+    assert_eq!(text(&editor, cx), "select 1;\nselect 2;\nselect 3");
+}
+
+#[gpui::test]
+fn alt_up_on_the_only_statement_selects_it(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, SCRIPT, cx);
+
+    press("alt-up", cx);
+
+    assert_eq!(selected(&editor, cx), SCRIPT);
 }

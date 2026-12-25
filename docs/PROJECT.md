@@ -2679,15 +2679,17 @@ editor's upstream per-OS bindings) stay selectable, and any binding can be
 remapped. Presets are needed because the same shortcut collides across tools:
 VS Code Alt+Up/Down *moves lines*, DBeaver Alt+Up/Down *navigates between query
 blocks*. In the default preset block navigation (which reuses the statement
-boundaries from 9.2) gets a non-colliding binding, chosen with the preset, and
-is always in the command palette. DBased's bindings live in its own
+boundaries from 9.2) takes Alt+Up/Down *(2026-12, product owner: statements
+matter more here than moving lines; move line has no binding until it is built)*,
+and is always in the command palette. DBased's bindings live in its own
 `bind_keys` in the editor's `"Input"` key context.
 
 Default preset (Linux and Windows; macOS uses Cmd for Ctrl, as VS Code does):
 
 | Action | Binding | Upstream (gpui-base 0.9.1) |
 |---|---|---|
-| Move line(s) up / down | Alt+Up / Down | build |
+| Select previous / next statement | Alt+Up / Down | built |
+| Move line(s) up / down | none yet | build |
 | Copy line(s) up / down | Shift+Alt+Up / Down | build |
 | Add cursor above / below | Ctrl+Alt+Up / Down | exists; rebind on Linux; smart by default (9.4.1) |
 | Add cursor at click | Alt+click, also Ctrl+Alt+click | Alt+click exists; Ctrl+Alt+click to verify |

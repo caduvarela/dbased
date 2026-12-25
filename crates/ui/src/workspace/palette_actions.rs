@@ -11,10 +11,11 @@ use crate::{
         DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
         OpenCommandPalette, OpenSelectedTable, PreviewChanges, RefreshMetadata, RevertRow,
-        SetCellDefault, SetCellNull, ToggleTheme,
+        SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ToggleTheme,
     },
     browse_panel::BrowsePanel,
     command_palette,
+    editor_panel::Step,
     registry::ActionId,
     results_panel::ResultPanel,
     theme,
@@ -122,9 +123,29 @@ impl Workspace {
                     editor.update(cx, |editor, cx| editor.focus(window, cx));
                 }
             }))
+            .on_action(
+                cx.listener(|workspace, _: &SelectPreviousStatement, window, cx| {
+                    workspace.select_statement(Step::Previous, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|workspace, _: &SelectNextStatement, window, cx| {
+                    workspace.select_statement(Step::Next, window, cx);
+                }),
+            )
             .on_action(cx.listener(|workspace, _: &FocusResults, window, cx| {
                 workspace.focus_results(window, cx);
             }))
+    }
+
+    /// Only for the editor on screen: a browse tab's cell editor binds the same keys.
+    fn select_statement(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.read(cx).browses.active().is_some() {
+            return;
+        }
+        if let Some(editor) = self.active_editor(cx) {
+            editor.update(cx, |editor, cx| editor.select_statement(step, window, cx));
+        }
     }
 
     fn toggle_theme(&mut self, cx: &mut Context<Self>) {
@@ -174,6 +195,9 @@ impl Workspace {
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
             ActionId::FocusEditor => active.is_some(),
+            ActionId::SelectPreviousStatement | ActionId::SelectNextStatement => {
+                editing && active.is_some()
+            }
             ActionId::RunCurrent | ActionId::RunAll => {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }

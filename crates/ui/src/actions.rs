@@ -23,6 +23,8 @@ actions!(
         ToggleTheme,
         FocusExplorer,
         FocusEditor,
+        SelectPreviousStatement,
+        SelectNextStatement,
         FocusResults,
         EditCell,
         SetCellNull,

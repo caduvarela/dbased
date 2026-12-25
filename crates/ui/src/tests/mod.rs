@@ -4,7 +4,7 @@
 mod browse;
 mod browse_edit;
 mod connection;
-mod editor_words;
+mod editor_keys;
 mod error_underline;
 mod export;
 mod metadata;

@@ -14,9 +14,10 @@ use std::collections::HashMap;
 
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
-    ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus, MetadataItem, MetadataNode,
-    RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId,
+    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus, MetadataItem,
+    MetadataNode, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId,
 };
+use dbased_sql::Dialect;
 
 use super::{
     browse::BrowsesModel,
@@ -68,6 +69,21 @@ impl UiState {
 
     pub fn result(&self, id: ResultId) -> Option<&ResultModel> {
         self.results.get(&id)
+    }
+
+    /// The SQL dialect of the connection `tab` runs on.
+    pub fn tab_dialect(&self, tab: TabId) -> Option<Dialect> {
+        let connection = self.tabs.get(tab)?.connection;
+        self.connection_dialect(connection)
+    }
+
+    fn connection_dialect(&self, connection: ConnectionId) -> Option<Dialect> {
+        let kind = self.connections.get(connection)?.settings.kind();
+        Some(match kind {
+            DatabaseKind::Postgres => Dialect::Postgres,
+            DatabaseKind::MySql => Dialect::MySql,
+            DatabaseKind::Sqlite => Dialect::Sqlite,
+        })
     }
 
     /// What the result tab says when the database ended the user's transaction by itself

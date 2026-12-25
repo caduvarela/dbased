@@ -24,7 +24,10 @@ use crate::{
 };
 
 mod error_underline;
+mod statement_selection;
 mod word_motion;
+
+pub use statement_selection::Step;
 
 /// The connection dot colour, label and engine shown by the selector.
 struct ConnectionRow {

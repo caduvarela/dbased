@@ -10,8 +10,8 @@ use crate::actions::{
     DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
     EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
     NewTab, OpenCommandPalette, OpenSelectedTable, PreviewChanges, RUNNING_CONTEXT,
-    RefreshMetadata, RevertRow, RunAll, RunCurrent, SetCellDefault, SetCellNull, ToggleTheme,
-    WORKSPACE_CONTEXT,
+    RefreshMetadata, RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement,
+    SetCellDefault, SetCellNull, ToggleTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub enum ActionId {
     RunCurrent,
     RunAll,
     Cancel,
+    SelectPreviousStatement,
+    SelectNextStatement,
     ExportCsv,
     AutosizeColumns,
     NewConnection,
@@ -123,6 +125,7 @@ const WORKSPACE: &[&str] = &[WORKSPACE_CONTEXT];
 const EDITOR_AND_WORKSPACE: &[&str] = &["Input", WORKSPACE_CONTEXT];
 // @NOTE: scoped to inputs inside the workspace, so dialog inputs keep their own keys.
 const ANYWHERE_IN_WORKSPACE: &[&str] = &["Workspace > Input", WORKSPACE_CONTEXT];
+const IN_EDITOR: &[&str] = &["Workspace > Input"];
 // @NOTE: deeper than the tree's own "Tree" context, so Enter reaches this action first; it
 // passes the key on when the selected row is not a table.
 const IN_EXPLORER_TREE: &[&str] = &["Explorer > Tree"];
@@ -183,6 +186,16 @@ pub const ACTIONS: &[ActionSpec] = &[
         bound(secondary!("shift-enter"), EDITOR_AND_WORKSPACE),
     ),
     spec::<CancelExecution>(ActionId::Cancel, "Cancel", bound("escape", WHILE_RUNNING)),
+    spec::<SelectPreviousStatement>(
+        ActionId::SelectPreviousStatement,
+        "Select previous statement",
+        bound("alt-up", IN_EDITOR),
+    ),
+    spec::<SelectNextStatement>(
+        ActionId::SelectNextStatement,
+        "Select next statement",
+        bound("alt-down", IN_EDITOR),
+    ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,
         "Export CSV",
