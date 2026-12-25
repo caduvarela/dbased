@@ -1,4 +1,6 @@
 mod browse;
+mod connections;
+mod metadata;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -8,8 +10,8 @@ use async_channel::{Receiver, Sender};
 use dbased_commands::BrowseId;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
-    Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, MetadataItem, MetadataItemKind,
-    MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, TabId,
+    Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, PasswordSource, RequestId, ResultId,
+    TabId,
 };
 use secrecy::SecretString;
 use tokio::sync::oneshot;
@@ -17,16 +19,17 @@ use tokio::task::{Id as TaskId, JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
 
 use self::browse::{BrowseCompletion, BrowseEntry, PendingOpen};
+use self::connections::check_file;
+use self::metadata::PendingChildren;
 use super::error_info::error_info;
 use super::export::{ExportJob, run_export};
 use super::results::ResultStore;
-use super::store::StoredConnection;
 use super::tab::{
     PendingExecute, RunningSlot, TabHandle, TabMessage, dialect_of, new_tab, plan_statements,
 };
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
-use crate::{CoreError, Driver, Routine, RoutineKind, TableRef};
+use crate::{CoreError, Driver};
 
 struct ConnectionEntry {
     settings: ConnectionSettings,
@@ -62,11 +65,6 @@ impl ConnectionEntry {
             .clone()
             .ok_or_else(|| CoreError::Connection("the connection is not open".to_owned()))
     }
-}
-
-struct PendingChildren {
-    request: RequestId,
-    node: MetadataNode,
 }
 
 /// What a spawned task serves, so a panic can still end its request (11.1: one terminal event).
@@ -324,172 +322,6 @@ impl Dispatcher {
             })
             .collect();
         self.emit(Event::ConnectionsChanged { connections }).await;
-    }
-
-    fn stored_connections(&self) -> Vec<StoredConnection> {
-        self.connections
-            .iter()
-            .map(|(id, entry)| StoredConnection {
-                id: *id,
-                settings: entry.settings.clone(),
-                password_saved: entry.password_saved,
-            })
-            .collect()
-    }
-
-    async fn persist(&self, connections: Vec<StoredConnection>) -> Result<(), CoreError> {
-        if let Some(reason) = &self.storage_blocked {
-            return Err(CoreError::Storage(format!(
-                "the config file could not be read at startup: {reason}"
-            )));
-        }
-        let store = self.store.clone();
-        blocking(move || store.save(&connections)).await
-    }
-
-    async fn save_connection(
-        &mut self,
-        request: RequestId,
-        id: Option<ConnectionId>,
-        settings: ConnectionSettings,
-        password: PasswordUpdate,
-    ) {
-        match self.try_save(id, settings, password).await {
-            Ok(id) => self.emit(Event::ConnectionSaved { request, id }).await,
-            Err(error) => self.fail(request, &error).await,
-        }
-    }
-
-    async fn try_save(
-        &mut self,
-        id: Option<ConnectionId>,
-        settings: ConnectionSettings,
-        password: PasswordUpdate,
-    ) -> Result<ConnectionId, CoreError> {
-        validate_settings(&settings)?;
-        let (id, is_new) = match id {
-            Some(id) if self.connections.contains_key(&id) => (id, false),
-            Some(_) => return Err(CoreError::UnknownConnection),
-            None => (self.next_id(), true),
-        };
-        let previously_saved = self
-            .connections
-            .get(&id)
-            .is_some_and(|entry| entry.password_saved);
-        let password = effective_password_update(&settings, password, previously_saved)?;
-        let password_saved = match &password {
-            PasswordUpdate::Keep => previously_saved,
-            PasswordUpdate::Save(_) => true,
-            PasswordUpdate::Forget => false,
-        };
-
-        // @NOTE: the secret is written first so a failure here leaves the file untouched.
-        self.apply_password_update(id, &password).await?;
-
-        let mut stored = self.stored_connections();
-        let record = StoredConnection {
-            id,
-            settings: settings.clone(),
-            password_saved,
-        };
-        match stored.iter_mut().find(|existing| existing.id == id) {
-            Some(existing) => *existing = record,
-            None => stored.push(record),
-        }
-        if let Err(error) = self.persist(stored).await {
-            if is_new && matches!(password, PasswordUpdate::Save(_)) {
-                self.delete_secret(id).await.ok();
-            }
-            return Err(error);
-        }
-
-        match self.connections.get_mut(&id) {
-            Some(entry) => {
-                entry.settings = settings;
-                entry.password_saved = password_saved;
-            }
-            None => {
-                self.connections
-                    .insert(id, ConnectionEntry::new(settings, password_saved));
-            }
-        }
-        self.emit_connections_changed().await;
-        Ok(id)
-    }
-
-    fn next_id(&self) -> ConnectionId {
-        let highest = self.connections.keys().next_back().map_or(0, |id| id.0);
-        ConnectionId(highest + 1)
-    }
-
-    async fn apply_password_update(
-        &self,
-        id: ConnectionId,
-        update: &PasswordUpdate,
-    ) -> Result<(), CoreError> {
-        match update {
-            PasswordUpdate::Keep => Ok(()),
-            PasswordUpdate::Save(password) => {
-                let secrets = self.secrets.clone();
-                let password = password.clone();
-                blocking(move || secrets.set(id, &password)).await
-            }
-            PasswordUpdate::Forget => self.delete_secret(id).await,
-        }
-    }
-
-    async fn delete_secret(&self, id: ConnectionId) -> Result<(), CoreError> {
-        let secrets = self.secrets.clone();
-        blocking(move || secrets.delete(id)).await
-    }
-
-    async fn delete_connection(&mut self, request: RequestId, id: ConnectionId) {
-        let Some(entry) = self.connections.remove(&id) else {
-            self.fail(request, &CoreError::UnknownConnection).await;
-            return;
-        };
-        if let Err(error) = self.persist(self.stored_connections()).await {
-            self.connections.insert(id, entry);
-            self.fail(request, &error).await;
-            return;
-        }
-        let has_secret_slot = entry.settings.needs_password();
-        let ConnectionEntry {
-            driver,
-            waiting_executes: waiting,
-            joined_connects: joined,
-            waiting_children: children,
-            ..
-        } = entry;
-        for pending in waiting {
-            self.fail(pending.request, &CoreError::UnknownConnection)
-                .await;
-        }
-        for request in joined {
-            self.fail(request, &CoreError::UnknownConnection).await;
-        }
-        self.fail_children(children, &error_info(&CoreError::UnknownConnection))
-            .await;
-        let mut closing_tabs = self.cancel_exports_of(id);
-        closing_tabs.extend(self.close_tabs_of(id));
-        closing_tabs.extend(self.apply_waiters_of(id));
-        self.close_browses_of(id).await;
-        let secret_result = if has_secret_slot {
-            self.delete_secret(id).await
-        } else {
-            Ok(())
-        };
-        self.emit_connections_changed().await;
-
-        let close_reply = secret_result.is_ok().then_some(request);
-        if driver.is_some() || !closing_tabs.is_empty() {
-            self.spawn_close(driver, close_reply, closing_tabs);
-        } else if secret_result.is_ok() {
-            self.emit(Event::RequestCompleted { request }).await;
-        }
-        if let Err(error) = secret_result {
-            self.fail(request, &error).await;
-        }
     }
 
     /// Waits for the tabs first: cancels use the pool, so it must outlive every session (11.2).
@@ -854,65 +686,6 @@ impl Dispatcher {
         self.spawn_task(TaskRole::Request(request), task);
     }
 
-    async fn load_children(
-        &mut self,
-        request: RequestId,
-        connection: ConnectionId,
-        node: MetadataNode,
-    ) {
-        let Some(entry) = self.connections.get_mut(&connection) else {
-            self.fail(request, &CoreError::UnknownConnection).await;
-            return;
-        };
-        let pending = PendingChildren { request, node };
-        if entry.state == ConnectionState::Connecting {
-            entry.waiting_children.push(pending);
-            return;
-        }
-        let driver = match entry.open_driver() {
-            Ok(driver) => driver,
-            Err(error) => {
-                self.fail(request, &error).await;
-                return;
-            }
-        };
-        self.spawn_children(connection, pending, driver);
-    }
-
-    fn spawn_children(
-        &mut self,
-        connection: ConnectionId,
-        pending: PendingChildren,
-        driver: Arc<dyn Driver>,
-    ) {
-        let PendingChildren { request, node } = pending;
-        let events = self.events.clone();
-        let task = async move {
-            let event = match children_of(driver.as_ref(), &node).await {
-                Ok(items) => Event::ChildrenLoaded {
-                    request,
-                    connection,
-                    node,
-                    items,
-                },
-                Err(error) => Event::RequestFailed {
-                    request,
-                    error: error_info(&error),
-                },
-            };
-            // @NOTE: sent even after a disconnect; the UI drops it by request id (3.2.4).
-            events.send(event).await.ok();
-            Completion::Done
-        };
-        self.spawn_task(TaskRole::Request(request), task);
-    }
-
-    async fn fail_children(&self, waiting: Vec<PendingChildren>, error: &ErrorInfo) {
-        for pending in waiting {
-            self.fail_with(pending.request, error.clone()).await;
-        }
-    }
-
     async fn export_csv(
         &mut self,
         request: RequestId,
@@ -1172,48 +945,6 @@ fn take_waiting_request(
     Some(entry.waiting_executes.remove(position))
 }
 
-fn validate_settings(settings: &ConnectionSettings) -> Result<(), CoreError> {
-    if settings.name.trim().is_empty() {
-        return Err(CoreError::Configuration(
-            "the connection needs a name".into(),
-        ));
-    }
-    match &settings.endpoint {
-        Endpoint::Server(server) if server.host.trim().is_empty() => Err(CoreError::Configuration(
-            "the connection needs a host".into(),
-        )),
-        Endpoint::Server(_) => Ok(()),
-        Endpoint::File(file) => check_file(file),
-    }
-}
-
-fn check_file(file: &FileEndpoint) -> Result<(), CoreError> {
-    file.check_path()
-        .map_err(|problem| CoreError::Configuration(problem.message().into()))
-}
-
-/// A file has no password: asking to save one can only be a UI bug, and the secret store is
-/// touched only to drop what a former server endpoint left behind.
-fn effective_password_update(
-    settings: &ConnectionSettings,
-    requested: PasswordUpdate,
-    previously_saved: bool,
-) -> Result<PasswordUpdate, CoreError> {
-    if settings.needs_password() {
-        return Ok(requested);
-    }
-    if matches!(requested, PasswordUpdate::Save(_)) {
-        return Err(CoreError::Configuration(
-            "a database file has no password to save".into(),
-        ));
-    }
-    if previously_saved {
-        Ok(PasswordUpdate::Forget)
-    } else {
-        Ok(PasswordUpdate::Keep)
-    }
-}
-
 /// Validates the endpoint, fetches the password it needs, if any, and connects.
 async fn open_driver(
     secrets: Arc<dyn SecretStore>,
@@ -1267,80 +998,4 @@ async fn resolve_password(
             saved.map(Some).ok_or(CoreError::PasswordRequired)
         }
     }
-}
-
-async fn children_of(
-    driver: &dyn Driver,
-    node: &MetadataNode,
-) -> Result<Vec<MetadataItem>, CoreError> {
-    match node {
-        MetadataNode::Connection => {
-            let schemas = driver.list_schemas().await?;
-            Ok(schemas
-                .into_iter()
-                .map(|schema| item(MetadataItemKind::Schema, schema.name))
-                .collect())
-        }
-        MetadataNode::Schema { schema } => {
-            let tables = driver.list_tables(schema).await?;
-            let views = driver.list_views(schema).await?;
-            let tables = tables
-                .into_iter()
-                .map(|table| item(MetadataItemKind::Table, table.name));
-            let views = views
-                .into_iter()
-                .map(|view| item(MetadataItemKind::View, view.name));
-            Ok(tables.chain(views).collect())
-        }
-        MetadataNode::Table { schema, name } => {
-            let table = TableRef {
-                schema: schema.clone(),
-                name: name.clone(),
-            };
-            let columns = driver.list_columns(&table).await?;
-            Ok(columns
-                .into_iter()
-                .map(|column| {
-                    let kind = MetadataItemKind::Column {
-                        type_name: column.data_type,
-                        nullable: column.nullable,
-                    };
-                    item(kind, column.name)
-                })
-                .collect())
-        }
-        MetadataNode::Functions { schema } => {
-            let routines = driver.list_routines(schema).await?;
-            Ok(routines.into_iter().filter_map(function_item).collect())
-        }
-        MetadataNode::Procedures { schema } => {
-            let routines = driver.list_routines(schema).await?;
-            Ok(routines.into_iter().filter_map(procedure_item).collect())
-        }
-    }
-}
-
-fn function_item(routine: Routine) -> Option<MetadataItem> {
-    let RoutineKind::Function { return_type } = routine.kind else {
-        return None;
-    };
-    let kind = MetadataItemKind::Function {
-        arguments: routine.arguments,
-        return_type,
-    };
-    Some(item(kind, routine.name))
-}
-
-fn procedure_item(routine: Routine) -> Option<MetadataItem> {
-    if routine.kind != RoutineKind::Procedure {
-        return None;
-    }
-    let kind = MetadataItemKind::Procedure {
-        arguments: routine.arguments,
-    };
-    Some(item(kind, routine.name))
-}
-
-fn item(kind: MetadataItemKind, name: String) -> MetadataItem {
-    MetadataItem { kind, name }
 }
