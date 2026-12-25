@@ -83,7 +83,7 @@ fn render(steps: &[Step], flavor: Flavor) -> String {
     statements.join("; ")
 }
 
-// -- scripted driver: the statement text picks the behavior, like the fake's cues --
+// @NOTE: the scripted driver picks its behavior from the statement text, like the fake's cues.
 
 struct ScriptedConnector;
 
@@ -231,8 +231,6 @@ impl Session for ScriptedSession {
 
     async fn close(self: Box<Self>) {}
 }
-
-// -- the harness: one Core behind a bridge, whichever kind it is --
 
 struct Harness {
     rig: Rig,
@@ -409,8 +407,6 @@ fn shapes(events: &[Event]) -> Vec<String> {
         .map(event_shape)
         .collect()
 }
-
-// -- scenarios --
 
 #[derive(Clone, Copy, Debug)]
 enum Scenario {
@@ -590,8 +586,6 @@ async fn the_postgres_core_matches_the_fake() {
     .await;
     compare(Flavor::Postgres, real, Harness::fake(FAKE_SERVER).await).await;
 }
-
-// -- browse and edit: the fake's tables against the same tables in a real server --
 
 #[cfg(feature = "integration")]
 mod browse {
@@ -781,7 +775,7 @@ mod browse {
         fake.shutdown().await;
         real.shutdown().await;
         assert!(failures.is_empty(), "drift:\n{}", failures.join("\n"));
-        // The scripts must have done real work for the comparison to mean anything.
+        // @NOTE: the scripts must have done real work for the comparison to mean anything.
         let applied = real_log
             .iter()
             .find(|(name, _)| *name == "apply")

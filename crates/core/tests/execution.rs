@@ -233,7 +233,7 @@ async fn run_current_on_the_first_statement_never_reaches_the_second() {
     assert_eq!(spans(&events).len(), 1);
     assert!(table_exists(&database, "t").await, "t must still exist");
 
-    // Control: the same script run in full does drop it, one statement at a time.
+    // @NOTE: control: the same script run in full does drop it, one statement at a time.
     let (_, events) = service.execute(script, ExecuteTarget::All).await;
     assert_eq!(status(&events), ExecutionStatus::Completed);
     assert!(!table_exists(&database, "t").await);
@@ -273,7 +273,7 @@ async fn several_statements_give_several_results_with_their_own_columns() {
     assert_eq!(service.fetch(request, 1, 10).await.len(), 1);
     assert_eq!(outcome(&events, 2).rows_affected, Some(0));
 
-    // The tab keeps its session: the temp table is still there.
+    // @NOTE: the tab keeps its session: the temp table is still there.
     let (_, events) = service
         .execute("SELECT count(*) FROM scratch", ExecuteTarget::All)
         .await;
@@ -343,7 +343,7 @@ async fn cancelling_pg_sleep_in_a_script_stops_it_and_keeps_the_session() {
     assert_eq!(status(&events), ExecutionStatus::Cancelled { statement: 1 });
     assert_eq!(outcome(&events, 1).status, ResultStatus::Cancelled);
 
-    // Clean cancel: same session, state intact.
+    // @NOTE: clean cancel: same session, state intact.
     let (request, events) = service
         .execute("SHOW application_name", ExecuteTarget::All)
         .await;

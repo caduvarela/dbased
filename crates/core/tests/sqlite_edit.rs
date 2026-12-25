@@ -158,7 +158,7 @@ async fn identity_follows_the_tiers_of_13_2() {
     let rowid = ShapeIdentity::RowId {
         alias: "rowid".into(),
     };
-    // A primary key that may hold NULL is not an exact identity; neither is a nullable,
+    // @NOTE: a primary key that may hold NULL is not an exact identity; neither is a nullable,
     // partial or expression unique index. Each falls to the rowid.
     for name in [
         "nullable_pk",
@@ -494,7 +494,7 @@ async fn a_rowid_edit_cannot_land_on_a_renumbered_row() {
     let (mut rig, connection) = rig_for(&database, false).await;
     let opened = rig.open_ok(1, connection, "main", "loose").await;
     assert_eq!(opened.info.identity, RowIdentity::RowId);
-    // What a renumbering does: another row now answers to rowid 1.
+    // @NOTE: what a renumbering does: another row now answers to rowid 1.
     setup(
         &database,
         &[
@@ -519,7 +519,7 @@ async fn a_rowid_edit_cannot_land_on_a_renumbered_row() {
         scalar(&database, "SELECT b FROM loose WHERE rowid = 1").await,
         "z"
     );
-    // A row that did not move is still editable.
+    // @NOTE: a row that did not move is still editable.
     let fine = rig
         .apply_outcome(1, identity(vec![update(1, &[(1, "mine")])]))
         .await;
@@ -689,7 +689,7 @@ async fn a_blob_cell_cannot_be_edited_but_its_row_can_be_deleted() {
     let (mut rig, connection) = rig_for(&database, false).await;
     rig.open_ok(1, connection, "main", "mixed").await;
 
-    // Row 0 holds a BLOB in column `b` and row 3 one in `anything`.
+    // @NOTE: row 0 holds a BLOB in column `b` and row 3 one in `anything`.
     let blob_cell = rig
         .apply(1, identity(vec![update(0, &[(5, "text")])]))
         .await;
@@ -718,7 +718,7 @@ async fn a_blob_cell_cannot_be_edited_but_its_row_can_be_deleted() {
 async fn editing_every_cell_to_its_own_text_leaves_the_stored_value_unchanged() {
     let database = Database::create().await;
     mixed_rows(&database).await;
-    // Mixed numbers and text only: blobs are read-only and `anything` rows keep their class.
+    // @NOTE: mixed numbers and text only: blobs are read-only and `anything` rows keep their class.
     setup(&database, &["DELETE FROM mixed WHERE id IN (1, 4)"]).await;
     let (mut rig, connection) = rig_for(&database, false).await;
     rig.open_ok(1, connection, "main", "mixed").await;

@@ -34,7 +34,7 @@ pub enum CellLookup<'cache> {
 pub struct WindowCache {
     total_rows: u64,
     windows: HashMap<u64, Vec<Vec<DisplayCell>>>,
-    // Least recently used first.
+    /// Least recently used first.
     order: VecDeque<u64>,
     in_flight: HashSet<u64>,
     visible: Range<u64>,

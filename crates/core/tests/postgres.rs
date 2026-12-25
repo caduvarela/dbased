@@ -179,7 +179,7 @@ async fn value_matrix() {
     assert_eq!(row[13], Value::Text("abc".into()));
     assert_eq!(row[14], Value::Date("2024-03-05".into()));
     assert_eq!(row[15], Value::Time("10:20:30".into()));
-    // Enum and composite OIDs are resolved through pg_type (docs/PROJECT.md 2.5).
+    // @NOTE: enum and composite OIDs are resolved through pg_type (docs/PROJECT.md 2.5).
     assert_eq!(result.columns[7].type_name, "mood");
     assert_eq!(result.columns[8].type_name, "pair");
 }
@@ -278,7 +278,7 @@ async fn drain_timeout_closes_the_session() {
     config.drain_timeout = Duration::from_millis(400);
     let (_driver, mut session) = open_with(config).await;
 
-    // A loop that swallows every cancel, so the statement never reaches its end in time.
+    // @NOTE: a loop that swallows every cancel, so the statement never reaches its end in time.
     let stubborn = "DO $$ BEGIN FOR i IN 1..40 LOOP BEGIN PERFORM pg_sleep(0.25); \
                     EXCEPTION WHEN query_canceled THEN NULL; END; END LOOP; END $$";
     let token = CancellationToken::new();
@@ -380,7 +380,7 @@ async fn a_dropped_execute_future_poisons_the_session() {
         Err(CoreError::SessionClosed(CloseReason::FutureDropped))
     ));
 
-    // The abandoned statement was cancelled and the connection closed on release.
+    // @NOTE: the abandoned statement was cancelled and the connection closed on release.
     let mut admin = database.admin().await;
     for _ in 0..40 {
         let alive: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE pid = $1")
@@ -420,7 +420,7 @@ async fn a_full_channel_with_a_cancel_does_not_block_execute() {
     let database = TestDatabase::create().await;
     let (_driver, mut session) = open(&database).await;
 
-    // Nobody reads, so the channel fills up and the driver waits on the sink.
+    // @NOTE: nobody reads, so the channel fills up and the driver waits on the sink.
     let (sink, receiver) = RowSink::channel(1);
     let token = CancellationToken::new();
     cancel_after(&token, Duration::from_millis(300));
@@ -476,7 +476,7 @@ async fn cancel_works_when_the_pool_is_busy_and_falls_back_to_a_one_off_connecti
     let driver = PostgresDriver::connect(config).await.expect("connects");
     let mut session = driver.open_session().await.unwrap();
 
-    // Keep the single pool connection busy so acquiring it for the cancel times out.
+    // @NOTE: keep the single pool connection busy so acquiring it for the cancel times out.
     let driver: std::sync::Arc<dyn Driver> = driver.into();
     let busy: Vec<_> = (0..8)
         .map(|_| {
@@ -532,7 +532,8 @@ async fn a_server_side_termination_closes_the_session() {
         terminate
     );
 
-    // The server reports 57P01 (outcome) or the socket just dies (error): both end the session.
+    // @NOTE: the server reports 57P01 (outcome) or the socket just dies (error): both end the
+    // session.
     if let Ok(outcome) = result {
         assert_eq!(
             outcome.session,
@@ -659,7 +660,7 @@ async fn metadata_lists_overloaded_functions_and_procedures_per_schema() {
         "CREATE FUNCTION shop.pairs() RETURNS TABLE (id int, label text) \
          LANGUAGE sql AS 'SELECT 1, ''one'''",
         "CREATE PROCEDURE shop.archive(before date) LANGUAGE sql AS 'SELECT 1'",
-        // The server generates constructor functions for a range type.
+        // @NOTE: the server generates constructor functions for a range type.
         "CREATE TYPE shop.span AS RANGE (subtype = float8)",
         "CREATE EXTENSION pgcrypto SCHEMA shop",
         "CREATE FUNCTION public.elsewhere() RETURNS int LANGUAGE sql AS 'SELECT 1'",
@@ -863,7 +864,7 @@ async fn a_cancel_handle_after_close_is_a_harmless_no_op() {
     assert_eq!(handle.cancel().await.unwrap(), CancelOutcome::SessionClosed);
     assert_eq!(clone.cancel().await.unwrap(), CancelOutcome::SessionClosed);
 
-    // A stranger session keeps running; the closed handle never reaches it.
+    // @NOTE: a stranger session keeps running; the closed handle never reaches it.
     let mut stranger = driver.open_session().await.unwrap();
     let result = run(&mut stranger, "SELECT pg_sleep(0.5), 1").await;
     assert_eq!(result.outcome.status, StatementStatus::Completed);

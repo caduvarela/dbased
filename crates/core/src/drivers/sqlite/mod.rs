@@ -114,7 +114,7 @@ impl Driver for SqliteDriver {
     }
 
     async fn list_routines(&self, _schema: &str) -> Result<Vec<Routine>, CoreError> {
-        // SQLite has no stored functions or procedures.
+        // @NOTE: SQLite has no stored functions or procedures.
         Ok(Vec::new())
     }
 

@@ -154,7 +154,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
     ));
     assert_eq!(std::fs::read_to_string(path).unwrap().lines().count(), 101);
 
-    // A procedure that returns rows answers with more than one result.
+    // @NOTE: a procedure that returns rows answers with more than one result.
     let path = directory.path().join("procedure.csv");
     let exported = rig
         .request(

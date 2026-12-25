@@ -114,7 +114,8 @@ impl SqliteSession {
         // @NOTE: left raised, so an abandoned statement stops and its thread can exit.
         self.interrupt.raise();
         if reason == CloseReason::DrainTimeout {
-            // The worker is stuck where the flag is not read; waiting for it would stall us too.
+            // @NOTE: the worker is stuck where the flag is not read; waiting for it would stall us
+            // too.
             connection.close_hard().await.ok();
             return;
         }

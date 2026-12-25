@@ -66,7 +66,6 @@ pub enum Event {
         node: MetadataNode,
         items: Vec<MetadataItem>,
     },
-    // Table browse and row editing (docs/PROJECT.md 13.7).
     BrowseOpened {
         request: RequestId,
         browse: BrowseId,

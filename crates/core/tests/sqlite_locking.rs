@@ -67,7 +67,7 @@ async fn a_held_write_lock_ends_in_busy_after_the_timeout() {
     assert!(waited >= BUSY_TIMEOUT.mul_f32(0.8), "waited {waited:?}");
     assert_eq!(result.outcome.session, SessionHealth::Healthy);
 
-    // Nothing is retried behind the user's back.
+    // @NOTE: nothing is retried behind the user's back.
     succeed(&mut files.holder, "COMMIT").await;
     assert_eq!(count(&mut files.waiter, "t").await, 0);
     succeed(&mut files.waiter, "INSERT INTO t VALUES (1)").await;
@@ -77,7 +77,7 @@ async fn a_held_write_lock_ends_in_busy_after_the_timeout() {
 #[tokio::test]
 async fn a_busy_statement_keeps_the_transaction_open() {
     let mut files = contended(|_| {}).await;
-    // A reader holds its shared lock, so the writer cannot commit.
+    // @NOTE: a reader holds its shared lock, so the writer cannot commit.
     succeed(&mut files.holder, "BEGIN").await;
     count(&mut files.holder, "t").await;
     succeed(&mut files.waiter, "BEGIN IMMEDIATE").await;
@@ -108,7 +108,7 @@ async fn a_lock_wait_is_cancelled_when_the_busy_timeout_ends_it() {
 
     let result = run_with(&mut files.waiter, "INSERT INTO t VALUES (1)", token).await;
 
-    // The wait runs no instructions, so the interrupt cannot cut it short (12.4).
+    // @NOTE: the wait runs no instructions, so the interrupt cannot cut it short (12.4).
     assert!(started.elapsed() >= BUSY_TIMEOUT.mul_f32(0.8));
     assert_eq!(result.outcome.status, StatementStatus::Cancelled);
     assert_eq!(result.outcome.session, SessionHealth::Healthy);
@@ -174,7 +174,7 @@ async fn a_short_write_still_happens_if_the_lock_frees_after_its_cancel() {
         release_after_cancel
     );
 
-    // Too short to reach the progress handler: DBased records the cancel and, with no error
+    // @NOTE: too short to reach the progress handler: DBased records the cancel and, with no error
     // from SQLite, says that the statement may have taken effect (3.2 rule 5).
     assert_eq!(result.outcome.status, StatementStatus::Cancelled);
     assert_eq!(result.outcome.server_error, None);

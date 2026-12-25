@@ -503,7 +503,7 @@ async fn the_preview_is_valid_sql_with_escaped_literals() {
         )
         .replace("CAST('9' AS SIGNED)?", "'9'")
     );
-    // The preview text runs as it is, under the default sql_mode.
+    // @NOTE: the preview text runs as it is, under the default sql_mode.
     let mut connection = database.connection().await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
         .execute(&mut connection)
@@ -578,8 +578,8 @@ async fn the_value_match_tells_case_and_trailing_spaces_apart() {
         .await;
     let (mut rig, connection) = rig_for(&database).await;
     rig.open_ok(1, connection, &database.name, "words").await;
-    // Equal under the column's own collation (case, accents) or under PAD SPACE rules; not equal
-    // to what was loaded.
+    // @NOTE: equal under the column's own collation (case, accents) or under PAD SPACE rules; not
+    // equal to what was loaded.
     database
         .setup(&["UPDATE words SET w = 'ABC' WHERE id = 1"])
         .await;
@@ -691,7 +691,7 @@ async fn a_constraint_violation_reports_its_change() {
         rejection(too_long),
         (Some(0), "MySQL error 1406".to_owned())
     );
-    // Rejected, not clipped to 127.
+    // @NOTE: rejected, not clipped to 127.
     assert_eq!(
         rejection(out_of_range),
         (Some(0), "MySQL error 1264".to_owned())
@@ -751,7 +751,7 @@ async fn a_locked_row_fails_after_the_lock_timeout_and_the_apply_connection_is_n
         elapsed.as_secs() >= 4 && elapsed.as_secs() < 15,
         "{elapsed:?}"
     );
-    // No server connection of this database still carries the apply's sql_mode.
+    // @NOTE: no server connection of this database still carries the apply's sql_mode.
     let carrying = scalar(
         &database,
         &format!(
@@ -825,7 +825,7 @@ async fn binary_keys_and_keyless_inserts_work() {
         scalar(&database, "SELECT GROUP_CONCAT(v) FROM defaults_only").await,
         "7,7"
     );
-    // A default in an insert leaves the column out.
+    // @NOTE: a default in an insert leaves the column out.
     let with_default = rig
         .apply_outcome(
             2,

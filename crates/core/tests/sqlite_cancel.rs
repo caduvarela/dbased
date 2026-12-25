@@ -124,7 +124,7 @@ async fn the_cancel_handle_only_reaches_the_running_statement() {
     let mut session = driver.open_session().await.unwrap();
     let handle = session.cancel_handle();
 
-    // A cancel while idle never hits the next statement.
+    // @NOTE: a cancel while idle never hits the next statement.
     assert_eq!(handle.cancel().await.unwrap(), CancelOutcome::Sent);
     succeed(&mut session, BUSY_WORK).await;
 
@@ -135,7 +135,7 @@ async fn the_cancel_handle_only_reaches_the_running_statement() {
     });
     let result = run(&mut session, ENDLESS).await;
     cancelling.await.unwrap().unwrap();
-    // The token was never cancelled, so the Core did not record a cancel.
+    // @NOTE: the token was never cancelled, so the Core did not record a cancel.
     assert_eq!(result.outcome.status, StatementStatus::Failed);
     assert_eq!(error_code(&result), Some("9"));
 
@@ -367,7 +367,7 @@ async fn a_dropped_execution_closes_the_session_and_stops_the_statement() {
         Err(CoreError::SessionClosed(CloseReason::FutureDropped))
     ));
     session.close().await;
-    // The write lock of the abandoned session is gone, so its thread did stop.
+    // @NOTE: the write lock of the abandoned session is gone, so its thread did stop.
     let mut other = driver.open_session().await.unwrap();
     succeed(&mut other, "BEGIN IMMEDIATE").await;
     other.close().await;
