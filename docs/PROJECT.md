@@ -2481,6 +2481,28 @@ such a session, rolling the transaction back.
 
 ---
 
+### 6.5 Wheel scrolling *(new 2026-12, product owner)*
+
+On Linux a wheel notch arrives as one event of three lines and the toolkit
+applies it in one jump; neither gpui nor gpui-component 0.9.1 eases it. The grids
+(results and browse) and the explorer tree do, through one small piece in `ui`
+that listens in the capture phase and moves the public scroll handles:
+
+- A notch adds to a target; the offset eases out towards it (exponential, time
+  constant 40 ms, so the path is the same at any frame rate), is clamped to the
+  content, ends exactly on the target and asks for no further frames.
+- Input that is already fine-grained is applied by the toolkit as before and
+  ends the motion: pixel deltas, and line deltas under one line (X11 reports
+  touchpads and high-resolution wheels as lines).
+- A key press, a mouse button (cell, scrollbar) or any other change of the
+  offset (`scroll_to_row`, a reload) ends the motion: it never pulls the view
+  back.
+- The system's reduced-motion setting turns it off.
+
+The SQL editor is not covered. Its offset can only be set for the next layout
+and its content height is not public, so it would need its own variant of this;
+it is revisited if the upstream input exposes a scroll handle.
+
 ## Part 7 — Testing *(revised 2026-11)*
 
 **Decision.** The Core is tested with (a) unit tests using a mock `Driver` impl

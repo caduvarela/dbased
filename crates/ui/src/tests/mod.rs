@@ -10,6 +10,7 @@ mod export;
 mod hints;
 mod metadata;
 mod palette;
+mod smooth_scroll;
 mod sqlite;
 mod theme_choice;
 mod transaction;

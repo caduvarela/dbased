@@ -18,6 +18,7 @@ use crate::{
     export_dialog::{self, ExportDialog},
     grid::GridDelegate,
     registry::{self, ActionId},
+    smooth_scroll::{Scrolled, SmoothScroll},
     state::{ResultModel, UiState},
     toolbar,
 };
@@ -30,6 +31,7 @@ pub struct ResultPanel {
     sink: CommandSink,
     table: Option<Entity<TableState<GridDelegate>>>,
     focus_handle: FocusHandle,
+    smooth_scroll: SmoothScroll,
     /// Whether this is the displayed tab of its dock group.
     shown: bool,
     export_dialog: WeakEntity<ExportDialog>,
@@ -52,6 +54,7 @@ impl ResultPanel {
             sink,
             table,
             focus_handle: cx.focus_handle(),
+            smooth_scroll: SmoothScroll::new(cx),
             shown: false,
             export_dialog: WeakEntity::new_invalid(),
             _observe_state: observe_state,
@@ -289,10 +292,14 @@ impl Render for ResultPanel {
                 .flex_1()
                 .min_h_0()
                 .child(
-                    DataTable::new(table)
-                        .stripe(true)
-                        .bordered(false)
-                        .focus_ring(false),
+                    self.smooth_scroll.wrap(
+                        Scrolled::table(table, cx),
+                        table.entity_id(),
+                        DataTable::new(table)
+                            .stripe(true)
+                            .bordered(false)
+                            .focus_ring(false),
+                    ),
                 )
                 .into_any_element(),
             None => message_body(&model, cx).into_any_element(),
