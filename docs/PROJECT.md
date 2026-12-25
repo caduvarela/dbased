@@ -133,6 +133,11 @@ reasoning kept, rather than deleted.
   2 to 6 and Part 13 step 1 are done (the manual SQLite run is pending),
   OPEN-11 is implemented, metadata asked for while a connection is opening
   now waits for it (11.2, 11.4), and a MySQL `CALL` limit is recorded (9.2).
+- **2026-12 — Global search.** New Part 14 **(new 2026-12)**: one box
+  (`Ctrl+K` / `Ctrl+P`, `Ctrl+Shift+P` for commands only) over commands, tabs,
+  connections and objects, fed by a name index per connection. `Ctrl+K` stops
+  being a chord prefix (9.4). Three product calls are listed as OPEN-17 to
+  OPEN-19.
 
 ---
 
@@ -174,7 +179,7 @@ Jobs, Cancellation, Errors · Part 4, Metadata and Explorer · Part 5,
 Persistence and Security · Part 6, Frontend (GPUI) · Part 7, Testing ·
 Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
 Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
-Open Decisions ·
+Part 14, Global Search · Open Decisions ·
 Part 8, Constitution and Philosophy Alignment
 
 ---
@@ -2723,7 +2728,7 @@ Default preset (Linux and Windows; macOS uses Cmd for Ctrl, as VS Code does):
 | Add cursor at click | Alt+click, also Ctrl+Alt+click | Alt+click exists; Ctrl+Alt+click to verify |
 | Select next occurrence | Ctrl+D | build on `add_selection` |
 | Select all occurrences | Ctrl+Shift+L | build on `add_selection` |
-| Skip occurrence | Ctrl+K Ctrl+D | build, needs upstream |
+| Skip occurrence | to be chosen, one stroke (14.1) | build, needs upstream |
 | Undo last cursor | Ctrl+U | build, needs upstream |
 | Toggle line comment | Ctrl+/ | build |
 | Format document or selection | Shift+Alt+F | 9.6 (Later) |
@@ -2733,6 +2738,7 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 
 | Action | Binding |
 |---|---|
+| Search everything (Part 14) | Ctrl+P, also Ctrl+K |
 | Command palette | Ctrl+Shift+P |
 | Focus explorer | Ctrl+Shift+E |
 | Focus editor | Ctrl+1 |
@@ -4763,6 +4769,434 @@ Postgres and MySQL first. SQLite parts land with or after 12.13 step 3
 
 ---
 
+## Part 14 — Global search: one box for commands and objects *(new 2026-12)*
+
+Turns "Command Palette" and "Search" of Part A into one mechanism: a box
+opened with `Ctrl+K` or `Ctrl+P` that finds commands, open tabs, connections,
+schemas, tables, views and routines. It replaces the command palette dialog
+and serves UX First (keyboard-first, no tree to expand), Performance First
+and No Magic. Not in the first version: columns (OPEN-18), names of
+disconnected connections (OPEN-19), search inside data, query history,
+recents kept across restarts.
+
+### 14.1 The box
+
+**Decision.** One dialog, one list, one prefix.
+
+| Key | Opens |
+|---|---|
+| `Ctrl+P`, `Ctrl+K` | The box, empty: everything is searched |
+| `Ctrl+Shift+P` | The same box with `>` typed: commands only |
+
+- **`>` is the only prefix.** Deleting it turns the box into the full search;
+  typing it first turns it into the command list. `Ctrl+Shift+P` therefore
+  keeps its meaning. With `>`, unavailable commands are listed disabled, as
+  today; without it they are left out.
+- **One flat ranked list** once something is typed, not one group per kind, so
+  the best match is always the first row and `Enter` is predictable. Each row
+  shows the kind's icon (the explorer's), the name with the matched letters
+  highlighted, and a muted detail on the right: `schema · connection` for
+  objects, the connection for schemas and tabs, the endpoint and
+  "not connected" for connections, the shortcut for commands. The icon has a
+  tooltip naming the kind.
+- **Empty box:** groups **Recent** (up to 5), **Open tabs** (up to 10),
+  **Connections** (up to 10), then **Commands** (all available ones, in registry
+  order), so the box also teaches what exists. Recent holds the last objects
+  opened in a browse tab or picked in the box, in memory, for this session; an
+  object whose connection is not connected is not listed.
+- **At most 50 rows** are shown for a query. The footer says "50 of 3,250" when
+  there are more.
+- `Esc` clears the text, then closes (the `Command` component's behavior).
+  Closing returns the focus to where it was.
+
+*Keys, checked in the pinned sources (gpui-base and gpui-component 0.9.1,
+gpui-pre 0.3.12).* Neither crate binds `Ctrl+K`, `Ctrl+P` or their Cmd forms,
+in inputs, editor, lists or dialogs, so nothing upstream is lost. All three
+shortcuts use the registry's `ANYWHERE_IN_WORKSPACE` contexts, so they work in
+the editor and the grid, and not while another dialog is open. The one
+conflict is ours: 9.4 planned the chord `Ctrl+K Ctrl+D` (skip occurrence).
+GPUI holds a key that both is a binding and starts a chord for 1 second
+(`PENDING_INPUT_TIMEOUT`) when the chord was bound last, and never reaches
+the chord when it was bound first. **`Ctrl+K` therefore never starts a chord in
+the default preset**, and skip occurrence gets a single-stroke default when it
+is built (OPEN-17).
+
+*Registry.* `Shortcut` gains `alternates: &'static [&'static str]`, bound like
+`keys` but never shown; `ActionId::Search` ("Search everything") has `Ctrl+P`
+with the alternate `Ctrl+K`. `ActionId::CommandPalette` stays. Neither is
+listed in the box. The uniqueness test covers alternates.
+
+**Why.** VS Code users expect exactly this split, and one box means one thing to
+learn. A second prefix per kind (`#`, `@`) would be syntax to memorize for what
+ranking and icons already do.
+
+**Trade-off.** A command and a table can compete for a word such as "run"; the
+table wins a tie (14.4), and `Ctrl+Shift+P` is the unambiguous way to a command.
+
+### 14.2 What is searched
+
+| Kind | Source | Searched text |
+|---|---|---|
+| Command | action registry | title |
+| Editor tab | UI state | tab title |
+| Browse tab | UI state | table name, `schema.table` |
+| Connection | UI state, connected or not | connection name |
+| Schema | name index | schema name |
+| Table, view (materialized too) | name index | name, `schema.name` |
+| Function, procedure | name index | name, `schema.name`; overloads are one row |
+
+- **All connected connections** are searched together, not only the active
+  one; the active tab's connection wins ties. A table that has an open browse
+  tab is listed once, as the tab.
+- **A disconnected connection appears only as itself**, marked "not connected";
+  its objects are not searched, and the footer says so ("2 connections are not
+  connected"). Typing never connects anything (No Magic).
+- **System schemas are left out**, by the same rule as the explorer (4.1).
+- **No columns in the first version.** In the test catalogs (14.3) they
+  multiply the entries by about ten: 505,000 columns against 55,000 objects on
+  Postgres, 800 ms and 16 MB of names instead of 60 ms and 1.5 MB. They also
+  bury the answer: `id` matches every table. A column search is worth having as
+  its own scoped query later (OPEN-18).
+
+### 14.3 Where the names come from: a name index per connection
+
+**Decision.** The UI keeps a compact **name index** per connected connection,
+loaded whole by one Core request the first time the box needs it. Typing never
+touches the database.
+
+- **Load on demand.** Opening the box sends `LoadObjectNames` for every
+  connected connection with no index, or a stale one, and no load in flight.
+  Connecting still loads nothing but schemas (4.1). A connection that becomes
+  connected while the box is open is loaded then.
+- **At most one load per connection is in flight**, so at most one of the
+  pool's connections (2.2) is busy with it, for one short burst.
+- **Invalidation.** `MetadataInvalidated` (4.2) and the manual "Refresh
+  metadata" mark the index stale. A stale index stays searchable and is
+  reloaded when the box is next opened, or at once if it is open: a migration
+  of 200 statements costs one reload, not 200. If the mark arrives during a
+  load, the answer is used but stays stale, and is loaded again by the same rule.
+- **Disconnecting drops the index**, like the explorer's metadata. A late answer
+  is ignored by its `RequestId`.
+- **Cap: 100,000 objects per connection** (tables, views and routines). Past it
+  the event says `truncated` and the footer says "Only the first 100,000 names
+  of `<connection>` are searched".
+
+*Compared with a catalog query per keystroke* (debounced, cancelled,
+`LIMIT 50`), measured on 50,000 tables, 5,000 views and 5,000 functions in 20
+schemas (one schema in SQLite). Local Postgres 17 and MySQL 8.4 in throwaway
+containers on tmpfs; SQLite file, timed with 3.40.1. Times include fetching:
+
+| | Index load, tables and views | Index load, routines | One keystroke query | All columns |
+|---|---|---|---|---|
+| Postgres 17 | 60 ms (180 ms with `ORDER BY`, which spilled to disk) | 21-27 ms | 37-47 ms | 800-840 ms |
+| MySQL 8.4 | 180-230 ms | 10-20 ms | 20-40 ms | 1.0-1.1 s (3 columns per table) |
+| SQLite, schema already read | 50-70 ms | none | 12-15 ms | not measured |
+| SQLite, first statement of a connection | 3.2-5.8 s | none | 3.4-4.7 s | not measured |
+
+| Concern | Query per keystroke | Name index (chosen) |
+|---|---|---|
+| Slow link | A round trip per pause in typing | One transfer, then none: about 2.6 MB for 55,000 names, 2 s at 10 Mbit/s (computed) |
+| Pool | A pool connection per search per connection, plus a side connection to cancel each stale one (3.2) | One pool connection, once |
+| Several connections | N queries per pause, answers arrive one by one and reorder the list | One local search |
+| Ranking and fuzzy | Only what `LIKE` can say; three dialects | One matcher (14.4) |
+| Huge catalogs | Scales with the server | Capped at 100,000, and says so |
+| Freshness | Always current | As fresh as the explorer (4.2) |
+| Core rules | Every keystroke needs a cancel; a sqlx future must not be dropped (1.2) | Nothing to cancel |
+
+**Why.** A keystroke query is affordable for the server, but it pays latency,
+pool use and cancellation on every pause to get worse ranking. The index pays
+once, is about 1.5 MB of names, and fits the existing rule that the UI holds
+metadata and the Core caches none (4.2).
+
+**Trade-off.** The first search on a large database waits for the load, with
+commands, tabs and connections usable meanwhile. Objects created by another tool
+are missing until a refresh, the same limit as the explorer.
+
+**Queries.** Static SQL on the pool, no `ORDER BY` (the box ranks). `LIMIT` is the
+cap plus one, which tells whether there were more. Schemas come from the existing
+`list_schemas`, so empty schemas are found too.
+
+Postgres, relations then routines:
+
+```sql
+SELECT n.nspname, c.relname, c.relkind IN ('v', 'm')
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm')
+  AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+LIMIT $1;
+
+SELECT DISTINCT n.nspname, p.proname, p.prokind = 'p'
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
+  AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+                    AND d.deptype IN ('e', 'i'))
+LIMIT $1;
+```
+
+MySQL (casts as in the driver's other catalog queries):
+
+```sql
+SELECT CAST(TABLE_SCHEMA AS CHAR), CAST(TABLE_NAME AS CHAR), TABLE_TYPE = 'VIEW'
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
+  AND TABLE_TYPE IN ('BASE TABLE', 'VIEW')
+LIMIT ?;
+
+SELECT CAST(ROUTINE_SCHEMA AS CHAR), CAST(ROUTINE_NAME AS CHAR), ROUTINE_TYPE = 'PROCEDURE'
+FROM information_schema.ROUTINES
+WHERE ROUTINE_SCHEMA NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
+  AND ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE')
+LIMIT ?;
+```
+
+SQLite (no routines):
+
+```sql
+SELECT name, type = 'view', type = 'table' AND rootpage = 0   -- the last one: a virtual table
+FROM main.sqlite_schema
+WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!'
+LIMIT ?;
+```
+
+- **SQLite does not use `pragma_table_list` here**, unlike 12.10. On its first
+  use in a connection that pragma resolves every view and restarts its scan of
+  all tables after each one, so it is quadratic: 20 to 24 s for this catalog,
+  against 3.2 to 3.8 s for `sqlite_schema` in the same run. The bundled 3.51.3
+  still has that code. `sqlite_schema` does not mark shadow tables, so the driver
+  drops a name `V_suffix` when `V` is a virtual table and the suffix is one of
+  SQLite's own: `config`, `content`, `data`, `docsize`, `idx`, `node`, `parent`,
+  `rowid`, `segdir`, `segments`, `stat`.
+  *@TODO:* the explorer's `list_tables` and `list_views` have the same cost.
+- The seconds of a first SQLite statement are SQLite reading the whole schema;
+  any statement pays them once per connection.
+- **Permissions, verified.** Postgres' `pg_class` lists every object whatever the
+  role may read (a role without grants saw all 50,000 tables;
+  `information_schema.tables` showed it none), so the box can list a table that
+  then fails to open, exactly as the explorer does; the browse tab shows the
+  server's error. MySQL filters by privilege itself: a user granted one schema saw
+  only that schema's objects.
+
+### 14.4 Matching and ranking
+
+**Decision.** One pure matcher in `ui` (`state/matcher.rs`) for every kind. It
+replaces `state/fuzzy.rs`, whose tests it must keep passing.
+
+*Normalizing.* Query and names are lowercased (Unicode, no accent folding); case
+never matters. White space in the query is dropped, so `order item` finds
+`order_item`. Underscores are ordinary characters that can be typed or skipped.
+
+*Tiers*, best first. A word start is the first character, or one after a
+character that is neither a letter nor a digit:
+
+| Tier | Meaning | Example |
+|---|---|---|
+| Exact | the whole name | `orders` → `orders` |
+| Prefix | the name starts with it | `ord` → `orders` |
+| WordStart | contained, at a word start | `item` → `order_item` |
+| WordRuns | in order, every run starting at a word start | `oi`, `ordit` → `order_item` |
+| Inside | contained anywhere else | `oi` → `invoice` |
+| Scattered | in order, anywhere | `odtm` → `order_item` |
+
+Runs are found greedily: continue the current run if the next character matches,
+else jump to the next word start with that character, else to its next
+occurrence. No backtracking.
+
+*Order.* By tier; then recent objects first; then kind (tab, table or view,
+connection or schema, routine, command); then position (WordStart, Inside) or
+number of runs (WordRuns, Scattered); then shorter name; then name; then the
+active connection first; then connection and schema name. The order is total, so
+the same text always gives the same list.
+
+*`schema.table`.* When the query has a dot, the part before the first dot must
+match the schema (any tier) and the part after it the object name; the tier is
+the name's. `sales.` lists the objects of the matching schemas. Tabs that are not
+browse tabs, connections, schemas and commands are matched against the whole
+text, dot included.
+
+*Highlight.* The matched ranges are computed only for the rows shown, on the
+original name, and drawn with `StyledText::with_highlights`.
+
+*Index layout.* Per connection: the names as received, one lowercased text buffer
+with a byte range and a schema number per entry, and the lowercased schema names.
+A schema is matched once per query, not once per table. The index is built on
+GPUI's background executor when the event arrives and then swapped in.
+
+**Performance budget: p50 under 5 ms and p99 under 16 ms for 50,000 names on the
+UI thread, release build.** The search therefore runs synchronously on each
+change, with no debounce and no stale answers. A prototype of this algorithm,
+keeping the best 50 with `select_nth_unstable`, on a desktop CPU that was busy with other
+work (single p99 peaks reached 16 ms, so the budget test needs a quiet machine):
+
+| | 50,000 names | 200,000 names |
+|---|---|---|
+| This matcher, p50 by query | 2.2-4.8 ms | 6-14 ms |
+| Today's `fuzzy.rs` | 45-111 ms | not measured |
+| Building the index (background) | 18 ms | 64-74 ms |
+
+*@TODO:* move the search to the background executor, dropping answers for old
+text, if real use passes 200,000 names over all connections.
+
+**Why.** Tiers are explainable ("starts with" beats "contains"), unlike a single
+score, and cheap: most names fail on the first scan.
+
+**Trade-off.** Greedy runs can miss the best alignment of an odd abbreviation; it
+still matches, one tier lower. No typo tolerance.
+
+### 14.5 What Enter does
+
+| Row | `Enter` | `Ctrl+Enter` (Cmd on macOS) |
+|---|---|---|
+| Command | run it, as today | none |
+| Tab | focus it | none |
+| Table, view | open its browse tab, or focus the open one (13.1) | insert the name |
+| Schema | reveal in the explorer, expanded | insert the name |
+| Function, procedure | reveal in the explorer (the first overload) | insert the name |
+| Connection, connected | reveal in the explorer, expanded | none |
+| Connection, not connected | connect (password prompt as usual) and reveal | none |
+
+- The box closes first, then the action runs, so an action that moves the focus or
+  opens a dialog wins (the palette's rule today).
+- **Insert the name** replaces the selection of the active editor with the
+  qualified name (`EditorState::replace`, one undo step) and focuses the editor. It is
+  offered, with a hint in the footer, only when an editor tab **of the same
+  connection** is active: a name from another database would be a silent mistake.
+- **Quoting.** `dbased_sql::quote_if_needed(name, dialect)`, new and pure: a name is
+  written bare when it is `[a-z_][a-z0-9_]*` (upper case too on MySQL and SQLite) and
+  not a reserved word, else quoted with doubled quotes (`"` or a backtick on MySQL).
+  Reserved words are one list for all dialects, since extra quotes are harmless:
+  Postgres' `pg_get_keywords()` with `catcode` `R` or `T` (101), MySQL's
+  `information_schema.KEYWORDS` with `RESERVED = 1` (259), and SQLite's documented
+  keywords. Names are written `schema.name`; SQLite's `main` is left out.
+- **Reveal** is new in `ExplorerModel`: `reveal(target)` expands the ancestors,
+  sending the usual `LoadChildren` for what is not loaded, and remembers the target;
+  each `ChildrenLoaded` continues it, and once the row exists it is selected,
+  scrolled to and focused. A click or key in the tree, another reveal, or a failed
+  load ends it. A target missing from the loaded list ends it with the notice
+  "`name` no longer exists" and marks the index stale.
+- `Ctrl+Enter` is bound in the context `SearchBox > Input`, deeper than the input's
+  own secondary Enter.
+
+### 14.6 Contract additions (`commands`)
+
+```rust
+pub enum ObjectKind { Table, View, Function, Procedure }
+pub struct ObjectName { pub kind: ObjectKind, pub name: String }
+pub struct SchemaObjects { pub schema: String, pub objects: Vec<ObjectName> }   // may be empty
+pub struct ObjectNames {
+    pub schemas: Vec<SchemaObjects>,
+    pub truncated: bool,                     // the cap was reached; which names are missing is unspecified
+    pub routines_error: Option<ErrorInfo>,   // tables and views are complete, routines are missing
+}
+
+// Command
+LoadObjectNames { request: RequestId, connection: ConnectionId },
+// Event: the terminal event of LoadObjectNames when it did not fail
+ObjectNamesLoaded { request: RequestId, connection: ConnectionId, names: ObjectNames },
+```
+
+- **One terminal event** (11.1): `ObjectNamesLoaded` or `RequestFailed`. No progress
+  events: one message moves the vector without copying it.
+- **No search command and no cancel command.** Searches are local, so none can be
+  stale. A load is a short metadata query, never cancelled (11.2), and stays useful
+  after the box closes.
+- **Core.** The dispatcher spawns it like `LoadChildren`, through a new
+  `Driver::object_names(limit) -> Result<ObjectNames, CoreError>`: schemas, relations,
+  routines, one after another, so one pool connection at a time. Routines get what is
+  left of the cap, and are skipped when nothing is. A failure of the first two fails the
+  request; a failure of the routines alone goes to `routines_error`. The limit is a
+  constant of the service, `OBJECT_NAME_LIMIT = 100_000`, passed in so tests can
+  lower it.
+- **State rules.** An unknown connection fails with `UnknownConnection`; one that is not
+  connected fails with `Connection`. It does not wait for a connect in progress, unlike
+  `LoadChildren`: the UI sends it only for connected connections.
+- **FakeCore** builds the answer from its catalog and overlay (the same source as
+  `LoadChildren`, so `create table x` then a reload finds `x`), with overloads
+  collapsed. Two constructors for tests: `with_generated_tables(count)` adds a schema
+  `generated` to each server connection, visible to `LoadChildren` too, and sets
+  `truncated` past the cap; `with_failing_object_names(connection)` answers
+  `RequestFailed`.
+
+### 14.7 Loading, partial and failed states
+
+The list always shows what is known. The footer has one status line, the first that
+applies:
+
+| State | List | Status line |
+|---|---|---|
+| First load running | commands, tabs, connections, loaded indexes | "Loading names of `prod`…" and the input's spinner |
+| Load failed, no index | the same | "Names of `prod` could not be loaded: message" |
+| Reload failed | the old names | "Names of `prod` may be outdated: message" |
+| `routines_error` | all but its routines | "Functions of `prod` could not be loaded: message" |
+| Truncated | what is indexed | "Only the first 100,000 names of `prod` are searched" |
+| Some connections not connected | as above | "2 connections are not connected" |
+| No connections saved | commands, "New connection" first | none |
+| Nothing matches | "No matches" and the text searched | as above |
+
+- A failed load is retried when the box is next opened, not in a loop.
+- **Connection lost.** The names stay until the connection is reported disconnected;
+  `Enter` opens the browse tab, which shows its own error (13.1). When the event
+  arrives while the box is open, the rows of that connection disappear.
+- **Late rows never steal Enter.** `Command` keeps its highlight by position, not by
+  item. When the list changes without a change of text, the box selects the previously
+  highlighted item again by identity if the user had moved the highlight; otherwise the
+  first row stays highlighted.
+- `Command` lays out every row whenever its rows change, not only the visible ones. The
+  50-row cap is what keeps that cheap, so it is not to be raised without measuring.
+
+### 14.8 Implementation plan
+
+One pull request per step. After step 1, C and U can run in parallel; the UI works
+against FakeCore. File names are those of today; follow any later move.
+
+1. **Contract and FakeCore.** 14.6 types, command, event and fake; the real Core answers
+   `NotImplemented` until C1. *Tests:* one terminal event per request; the overlay is
+   reflected; overloads collapsed; not connected and unknown connections fail; both
+   constructors.
+2. **C1, Core.** `Driver::object_names` for the three drivers and the dispatcher handler.
+   *Tests:* unit, with the scripted driver: `routines_error`, relations failing, the cap.
+   SQLite (no Docker): tables, views, a virtual table without its shadow tables, a
+   broken view does not fail the load, truncation with a limit of 2. Integration,
+   Postgres and MySQL: names in two schemas, an empty schema, a materialized view and a
+   partitioned table (Postgres), overloads as one entry, extension functions absent,
+   system schemas absent, MySQL privileges filter. The contract test compares shapes with
+   FakeCore.
+3. **C2, `dbased-sql`.** `quote_if_needed` and the reserved words. *Tests:* `user` and
+   `order` are quoted, `users` is not, mixed case per dialect, embedded quotes, a leading
+   digit, an empty name.
+4. **U1, matcher and index** (pure). *Tests:* the tier table above; today's `fuzzy.rs`
+   tests; `schema.table`, `sales.`; total order; non-ASCII names and highlight ranges;
+   an ignored benchmark test with 50,000 names that asserts the budget in release.
+5. **U2, the box** (after U1). `search_box.rs` replaces `command_palette.rs`; registry
+   alternates, the three shortcuts, the empty state, index life cycle, status line,
+   `Enter` for commands, tabs, tables, views and disconnected connections. *Tests
+   (`#[gpui::test]`, real keymap):* the acceptance list below.
+6. **U3, reveal and insert** (after U2; insert needs C2). `ExplorerModel::reveal`,
+   `Ctrl+Enter`. *Tests:* reveal through unloaded levels, reveal of a routine, a click
+   ends a pending reveal, a missing target; insert with quoting, not offered for another
+   connection.
+
+**Acceptance tests** (FakeCore, U2 unless marked):
+
+- `Ctrl+K` and `Ctrl+P` open the same empty box from the editor, the grid and the
+  explorer, at once (no chord delay); `Ctrl+Shift+P` opens it with `>` and lists every
+  command, and all existing palette tests pass.
+- Connect, open the box, type `ord`, `Enter`: the browse tab of `public.orders` opens
+  without the explorer ever being expanded. Doing it again focuses the same tab.
+- `sales.inv` finds `invoices`, and `public.inv` does not.
+- With two connected connections, `users` is found in both, the active one first.
+- Opening the box twice sends one `LoadObjectNames` per connection; after
+  `create table audit` the next opening sends one more and finds it; typing sends none.
+- A disconnected connection is found by name, `Enter` connects it, and its tables are
+  found on the next opening; a missing saved password shows the prompt.
+- A failed load shows the status line, commands still run, and reopening retries.
+- Disconnecting while the box is open removes its rows; a late answer is ignored.
+- Rows arriving after the user moved the highlight do not change the highlighted item.
+- Reveal (U3): `Enter` on `order_total` expands `public` and Functions and selects it.
+- Manual: a real 50,000-table database, typing without a dropped frame.
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -4894,6 +5328,19 @@ fallback paths (a wrapped or custom editor element) remain available.
     read-only in the MVP (13.3). The alternative is typing hex (`\x…`).
     *Recommendation:* read-only for the MVP; binary editing belongs with
     "load from file / save to file", which is Later.
+- **Global search (Part 14), product calls** *(new 2026-12)*:
+  - **OPEN-17, `Ctrl+K` as a direct key.** In VS Code `Ctrl+K` starts two-key
+    shortcuts, such as the planned `Ctrl+K Ctrl+D` (skip occurrence). It cannot
+    do both without a one-second wait (14.1). *Recommendation:* `Ctrl+K` opens
+    the search; two-key shortcuts, if ever needed, use another first key.
+  - **OPEN-18, searching columns.** About ten times more names, and common ones
+    such as `id` match everywhere (14.2). *Recommendation:* not in the first
+    version; later as a separate scoped search ("which tables have
+    `customer_id`"), one server query on request.
+  - **OPEN-19, objects of disconnected connections.** Remembering their names
+    would let the box find a table and connect on `Enter`, but it means saving
+    schema names on disk and showing possibly outdated ones. *Recommendation:*
+    no; they appear as connections, one `Enter` away from being searchable.
 
 ---
 
