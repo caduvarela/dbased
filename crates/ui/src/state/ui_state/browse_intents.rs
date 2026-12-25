@@ -4,7 +4,7 @@ use dbased_commands::{
 };
 
 use super::UiState;
-use crate::state::browse::{BrowseModel, BrowseRequest};
+use crate::state::browse::{BrowseModel, BrowseRequest, Stale};
 
 /// User intents and Core answers of the table browse (docs/PROJECT.md 13.1).
 impl UiState {
@@ -141,6 +141,12 @@ impl UiState {
             return;
         }
         browse.rows_loaded(rows);
+    }
+
+    pub(super) fn browse_stale(&mut self, id: BrowseId) {
+        if let Some(browse) = self.browses.get_mut(id) {
+            browse.stale = Some(Stale::ConnectionChanged);
+        }
     }
 
     /// True when `request` belonged to a browse and has been dealt with.

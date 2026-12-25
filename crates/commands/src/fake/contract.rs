@@ -153,6 +153,7 @@ pub fn event_shape(event: &Event) -> String {
                 ChangeRejection::Database(_) => "ChangesApplied(Database)".to_string(),
             },
         },
+        Event::BrowseStale { .. } => "BrowseStale".to_string(),
         Event::BrowseClosed { .. } => "BrowseClosed".to_string(),
     }
 }

@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
-use dbased_commands::{Command, ConnectionId, Endpoint, PasswordSource, PasswordUpdate, TlsMode};
+use dbased_commands::{
+    Command, ConnectionId, ConnectionSettings, Endpoint, PasswordSource, PasswordUpdate, TlsMode,
+};
 use secrecy::SecretString;
 
 use super::UiState;
@@ -36,6 +38,13 @@ impl UiState {
         if self.flow.save == SaveStatus::Saving {
             return Ok(Vec::new());
         }
+        if self.save_would_roll_back(form.editing(), &settings) {
+            self.show_notice(
+                "Commit or roll back the open transaction before pointing this connection elsewhere."
+                    .to_string(),
+            );
+            return Ok(Vec::new());
+        }
         let request = self.ids.request();
         self.flow.save = SaveStatus::Saving;
         self.flow.track(request, Pending::Save);
@@ -45,6 +54,21 @@ impl UiState {
             settings,
             password: form.password_update(),
         }])
+    }
+
+    fn save_would_roll_back(
+        &self,
+        editing: Option<ConnectionId>,
+        settings: &ConnectionSettings,
+    ) -> bool {
+        let Some(connection) = editing else {
+            return false;
+        };
+        let repointed = self
+            .connections
+            .get(connection)
+            .is_some_and(|summary| !summary.settings.same_target(settings));
+        repointed && self.transaction_count_of(connection) > 0
     }
 
     /// Asks the Core for an empty database file. Nothing is sent while one is being made.

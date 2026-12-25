@@ -68,6 +68,10 @@ pub enum CoreError {
     UnknownBrowse,
     #[error("the browse already has a request in flight")]
     BrowseBusy,
+
+    /// The browse no longer reflects the database; only a new open brings it back.
+    #[error("the browse is out of date; refresh it")]
+    StaleBrowse,
     #[error("invalid change set: {0}")]
     InvalidChange(&'static str),
     #[error("storage failure: {0}")]

@@ -240,3 +240,25 @@ fn a_core_side_close_removes_the_browse() {
     harness.state.apply(Event::BrowseClosed { browse: id });
     assert!(harness.state.browse(id).is_none());
 }
+
+#[test]
+fn a_stale_browse_keeps_its_rows_and_takes_no_edit() {
+    let mut harness = connected();
+    let id = open(&mut harness, "public", "users");
+
+    harness.state.apply(Event::BrowseStale { browse: id });
+
+    let browse = harness.state.browse(id).expect("browse");
+    assert_eq!(browse.row_count(), 200);
+    assert!(!harness.state.browse_can_edit(id));
+    assert!(!harness.state.browse_wants_more(id));
+    let reason = harness
+        .state
+        .browse(id)
+        .and_then(|browse| browse.read_only_reason());
+    assert!(reason.is_some_and(|reason| reason.contains("Refresh")));
+
+    let commands = harness.state.refresh_browse(id);
+    harness.run(commands);
+    assert!(harness.state.browse_can_edit(id));
+}

@@ -23,6 +23,7 @@ struct Browse {
     rows: Vec<KeyedRow>,
     end: BrowseEnd,
     in_flight: Option<RequestId>,
+    stale: bool,
 }
 
 impl Browse {
@@ -99,6 +100,12 @@ fn idle(
     let Some(browse) = browses.get_mut(&id) else {
         return Err((ErrorKind::UnknownBrowse, "unknown browse"));
     };
+    if browse.stale {
+        return Err((
+            ErrorKind::StaleBrowse,
+            "the browse is out of date; refresh it",
+        ));
+    }
     if browse.in_flight.is_some() {
         return Err((ErrorKind::BrowseBusy, "the browse is busy"));
     }
@@ -139,6 +146,7 @@ impl FakeCore {
             rows: Vec::new(),
             end: BrowseEnd::EndOfTable,
             in_flight: None,
+            stale: false,
         };
         let data = self
             .browsing
@@ -257,6 +265,21 @@ impl FakeCore {
                 .and_then(|browse| browse.in_flight.take());
             events.extend(in_flight.map(not_open));
         }
+        events
+    }
+
+    pub(super) fn invalidate_browses_of(&mut self, connection: ConnectionId) -> Vec<Event> {
+        let mut events = Vec::new();
+        for id in self.browsing.ids_of(connection) {
+            if let Some(browse) = self.browsing.browses.get_mut(&id) {
+                browse.stale = true;
+                events.push(Event::BrowseStale { browse: id });
+            }
+        }
+        // @NOTE: another database has its own rows.
+        self.browsing
+            .tables
+            .retain(|(owner, _), _| *owner != connection);
         events
     }
 

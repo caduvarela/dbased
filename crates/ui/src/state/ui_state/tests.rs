@@ -1155,3 +1155,19 @@ fn an_open_transaction_is_counted_and_blocks_the_selector() {
     assert_eq!(harness.state.transaction_count(), 0);
     assert_eq!(harness.state.connection_switch_block(tab), None);
 }
+
+#[test]
+fn an_open_transaction_blocks_pointing_the_connection_elsewhere() {
+    let mut harness = Harness::new();
+    harness.execute("begin");
+    let Some(summary) = harness.state.connections.get(ConnectionId(1)).cloned() else {
+        panic!("the connection exists");
+    };
+    let mut form = crate::state::connection_form::ConnectionForm::from_summary(&summary);
+    form.database = "elsewhere".to_string();
+
+    let commands = harness.state.save_connection(&form);
+
+    assert!(commands.is_ok_and(|commands| commands.is_empty()));
+    assert!(harness.state.notice.is_some());
+}

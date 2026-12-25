@@ -4181,6 +4181,16 @@ event per request (11.1), the dispatcher that never awaits database I/O
   `Disconnect` waits for a running apply to finish (bounded by the lock
   timeout of 13.6) before closing the pool; it never interrupts one.
   `DeleteConnection` closes the connection's browses (`BrowseClosed`).
+- **A save that changes where the connection leads** (kind, host, port,
+  user, database, file path or read-only flag; not the name or the TLS
+  mode) closes the open connection exactly like `Disconnect`, so no tab,
+  explorer node or export keeps running on the old target, and marks its
+  browses stale (`BrowseStale`). A stale browse keeps its rows readable;
+  `BrowseMore`, `PreviewChanges` and `ApplyChanges` fail with
+  `StaleBrowse` until it is opened again. A connect attempt that was
+  running with the replaced settings fails instead of being installed.
+  Because closing rolls open transactions back, the UI refuses such a save
+  while a tab of the connection holds one. *(2026-12.)*
 
 **Why.** A browse is stateless work, so it belongs on the pool (2.2) and
 needs no session. Reusing the result store and `FetchRows` gives the grid
@@ -4527,10 +4537,11 @@ BrowseRows     { request: RequestId, browse: BrowseId, rows: LoadedRows },   // 
 ChangesPreview { request: RequestId, browse: BrowseId, sql: String },
 ChangesApplied { request: RequestId, browse: BrowseId, outcome: ApplyOutcome },
 BrowseClosed   { browse: BrowseId },                    // DeleteConnection closed it
+BrowseStale    { browse: BrowseId },                    // 13.1: only a new OpenBrowse helps
 ```
 
-`ErrorKind` and `CoreError` gain `UnknownBrowse`, `BrowseBusy` and
-`InvalidChange`. A conflict or a database error during apply is **not** a
+`ErrorKind` and `CoreError` gain `UnknownBrowse`, `BrowseBusy`,
+`StaleBrowse` and `InvalidChange`. A conflict or a database error during apply is **not** a
 `RequestFailed`: the request did what it was asked (try, and roll back
 when unsafe), and `ChangesApplied` carries the change index the UI needs.
 `RequestFailed` is for everything before the transaction starts: unknown

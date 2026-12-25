@@ -5,8 +5,10 @@
 mod support;
 
 use dbased_commands::{
-    ApplyOutcome, BrowseEnd, BrowseReadOnly, CellEdit, ChangeRejection, ColumnReadOnly, EditValue,
-    ErrorKind, RowChange, RowIdentity, Value,
+    ApplyOutcome, BrowseEnd, BrowseId, BrowseReadOnly, CellEdit, ChangeRejection, ColumnReadOnly,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, EditValue, Endpoint, ErrorKind,
+    Event, ExecuteTarget, FileEndpoint, PasswordSource, PasswordUpdate, RowChange, RowIdentity,
+    TabId, Value,
 };
 use dbased_core::browse::{PageCursor, ShapeIdentity, TableShape};
 use dbased_core::drivers::sqlite::SqliteDriver;
@@ -969,6 +971,151 @@ async fn the_editing_ui_flow_runs_end_to_end_on_sqlite() {
         scalar(&database, "SELECT count(*) FROM notes WHERE id = 1").await,
         "1",
         "nothing of the rolled back set was written"
+    );
+    rig.close().await;
+}
+
+fn file_settings(database: &Database) -> ConnectionSettings {
+    ConnectionSettings {
+        name: "browse".into(),
+        endpoint: Endpoint::File(FileEndpoint {
+            path: database.path.clone(),
+            read_only: false,
+        }),
+    }
+}
+
+async fn repoint(rig: &mut Rig, id: ConnectionId, settings: ConnectionSettings) -> Vec<Event> {
+    rig.ask(|request| Command::SaveConnection {
+        request,
+        id: Some(id),
+        settings,
+        password: PasswordUpdate::Keep,
+    })
+    .await
+}
+
+async fn reconnect(rig: &mut Rig, id: ConnectionId) {
+    let events = rig
+        .ask(|request| Command::Connect {
+            request,
+            id,
+            password: PasswordSource::Saved,
+        })
+        .await;
+    assert!(matches!(
+        events.last(),
+        Some(Event::RequestCompleted { .. })
+    ));
+}
+
+async fn production(database: &Database) {
+    setup(
+        database,
+        &[
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, qty INTEGER)",
+            "INSERT INTO items VALUES (1, 'prod one', 10), (2, 'prod two', 20)",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_browse_never_applies_to_the_database_a_saved_connection_now_points_to() {
+    let first = Database::create().await;
+    let second = Database::create().await;
+    items(&first).await;
+    production(&second).await;
+    let (mut rig, connection) = rig_for(&first, false).await;
+    rig.open_ok(1, connection, "main", "items").await;
+    rig.ask(|request| Command::Disconnect {
+        request,
+        id: connection,
+    })
+    .await;
+
+    let saved = repoint(&mut rig, connection, file_settings(&second)).await;
+    assert!(
+        saved
+            .iter()
+            .any(|event| matches!(event, Event::BrowseStale { browse } if *browse == BrowseId(1))),
+        "{saved:?}"
+    );
+    reconnect(&mut rig, connection).await;
+
+    let apply = rig.apply(1, identity(vec![delete(0)])).await;
+    assert_eq!(failure_kind(&apply), ErrorKind::StaleBrowse);
+    let preview = rig.preview(1, identity(vec![delete(0)])).await;
+    assert_eq!(failure_kind(&preview), ErrorKind::StaleBrowse);
+    assert_eq!(failure_kind(&rig.more(1).await), ErrorKind::StaleBrowse);
+    assert_eq!(scalar(&second, "SELECT count(*) FROM items").await, "2");
+
+    // Opening again under the same id is the explicit refresh.
+    let reopened = rig.open_ok(1, connection, "main", "items").await;
+    assert_eq!(reopened.rows.count, 2);
+    let outcome = rig.apply_outcome(1, identity(vec![delete(0)])).await;
+    assert!(
+        matches!(outcome, ApplyOutcome::Applied { .. }),
+        "{outcome:?}"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn saving_another_database_on_an_open_connection_closes_it() {
+    let first = Database::create().await;
+    let second = Database::create().await;
+    items(&first).await;
+    production(&second).await;
+    let (mut rig, connection) = rig_for(&first, false).await;
+    let tab = TabId(1);
+    rig.send(Command::OpenTab { tab, connection }).await;
+    let script = "UPDATE items SET qty = qty + 1 WHERE id = 1";
+    let run = |request| Command::Execute {
+        request,
+        tab,
+        script: script.to_owned(),
+        target: ExecuteTarget::All,
+    };
+    rig.ask(run).await;
+
+    let saved = repoint(&mut rig, connection, file_settings(&second)).await;
+    assert!(
+        saved.iter().any(|event| matches!(
+            event,
+            Event::ConnectionStateChanged {
+                state: ConnectionState::Disconnected,
+                ..
+            }
+        )),
+        "{saved:?}"
+    );
+    rig.ask(run).await;
+
+    assert_eq!(
+        scalar(&first, "SELECT qty FROM items WHERE id = 1").await,
+        "11"
+    );
+    assert_eq!(
+        scalar(&second, "SELECT qty FROM items WHERE id = 1").await,
+        "11"
+    );
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn renaming_a_connection_keeps_its_browses() {
+    let database = Database::create().await;
+    items(&database).await;
+    let (mut rig, connection) = rig_for(&database, false).await;
+    rig.open_ok(1, connection, "main", "items").await;
+    let mut settings = file_settings(&database);
+    settings.name = "renamed".into();
+    repoint(&mut rig, connection, settings).await;
+    let outcome = rig.apply_outcome(1, identity(vec![delete(0)])).await;
+    assert!(
+        matches!(outcome, ApplyOutcome::Applied { .. }),
+        "{outcome:?}"
     );
     rig.close().await;
 }

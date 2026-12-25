@@ -90,6 +90,10 @@ impl Dispatcher {
             return Err(error);
         }
 
+        let repointed = self
+            .connections
+            .get(&id)
+            .is_some_and(|entry| !entry.settings.same_target(&settings));
         match self.connections.get_mut(&id) {
             Some(entry) => {
                 entry.settings = settings;
@@ -99,6 +103,12 @@ impl Dispatcher {
                 self.connections
                     .insert(id, ConnectionEntry::new(settings, password_saved));
             }
+        }
+        // @NOTE: the open driver still leads to the old target, which the settings no longer
+        // name; nothing may keep reading or writing there.
+        if repointed {
+            self.close_connection(id, None).await;
+            self.invalidate_browses_of(id).await;
         }
         self.emit_connections_changed().await;
         Ok(id)

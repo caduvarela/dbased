@@ -33,6 +33,9 @@ pub(super) struct BrowseEntry {
     end: BrowseEnd,
     bytes: usize,
     busy: bool,
+    // @NOTE: set when the buffer stopped reflecting the database, so nothing is read or
+    // written on the strength of it again (13.1).
+    stale: bool,
     // @NOTE: resolves when a running apply has finished, so a disconnect can wait for it (13.1).
     applying: Option<oneshot::Receiver<()>>,
 }
@@ -81,6 +84,17 @@ impl BrowseEntry {
         self.rows
             .read()
             .map_or(0, |rows| u64::try_from(rows.len()).unwrap_or(u64::MAX))
+    }
+
+    /// Whether the browse can take another request.
+    fn available(&self) -> Result<(), CoreError> {
+        if self.stale {
+            return Err(CoreError::StaleBrowse);
+        }
+        if self.busy {
+            return Err(CoreError::BrowseBusy);
+        }
+        Ok(())
     }
 
     fn loaded(&self) -> LoadedRows {
@@ -292,8 +306,8 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownBrowse).await;
             return;
         };
-        if entry.busy {
-            self.fail(request, &CoreError::BrowseBusy).await;
+        if let Err(error) = entry.available() {
+            self.fail(request, &error).await;
             return;
         }
         let connection = entry.connection;
@@ -353,6 +367,24 @@ impl Dispatcher {
         }
     }
 
+    /// The connection now points elsewhere: what its browses loaded belongs to another
+    /// database (13.1). Opens still loading are dropped with them.
+    pub(super) async fn invalidate_browses_of(&mut self, connection: ConnectionId) {
+        self.opening
+            .retain(|_, pending| pending.connection != connection);
+        let mut ids: Vec<BrowseId> = Vec::new();
+        for (id, entry) in &mut self.browses {
+            if entry.connection == connection {
+                entry.stale = true;
+                ids.push(*id);
+            }
+        }
+        ids.sort();
+        for browse in ids {
+            self.emit(Event::BrowseStale { browse }).await;
+        }
+    }
+
     /// The connection was deleted: its browses are gone (13.1).
     pub(super) async fn close_browses_of(&mut self, connection: ConnectionId) {
         self.opening
@@ -393,8 +425,8 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownBrowse).await;
             return;
         };
-        if entry.busy {
-            self.fail(request, &CoreError::BrowseBusy).await;
+        if let Err(error) = entry.available() {
+            self.fail(request, &error).await;
             return;
         }
         match entry.plan(&changes) {
@@ -421,8 +453,8 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownBrowse).await;
             return;
         };
-        if entry.busy {
-            self.fail(request, &CoreError::BrowseBusy).await;
+        if let Err(error) = entry.available() {
+            self.fail(request, &error).await;
             return;
         }
         let driver = match self.driver_of(entry.connection) {
@@ -565,6 +597,7 @@ impl Dispatcher {
             end: BrowseEnd::EndOfTable,
             bytes: 0,
             busy: false,
+            stale: false,
             applying: None,
         };
         if let Err(error) = entry.absorb(loaded) {

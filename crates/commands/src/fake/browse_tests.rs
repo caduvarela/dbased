@@ -6,8 +6,8 @@ use super::contract::{check_one_terminal, event_shape, send_and_collect};
 use super::*;
 use crate::{
     ApplyOutcome, BrowseColumn, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, CellEdit,
-    ChangeCounts, ChangeSet, ColumnReadOnly, EditValue, KeyMode, LoadedRows, RowChange,
-    RowIdentity, TableName, bridge,
+    ChangeCounts, ChangeSet, ColumnReadOnly, EditValue, Endpoint, KeyMode, LoadedRows,
+    PasswordUpdate, RowChange, RowIdentity, TableName, bridge,
 };
 
 const POSTGRES: ConnectionId = ConnectionId(1);
@@ -631,4 +631,44 @@ fn browse_types_are_plain_comparable_data() {
         changes: by_identity(vec![update(0, 1, "x")]),
     };
     assert!(format!("{:?}", command.clone()).contains("ApplyChanges"));
+}
+
+#[test]
+fn saving_another_database_marks_the_browse_stale() {
+    let mut core = opened("public", "users");
+    let Some(mut settings) = core
+        .connections
+        .iter()
+        .find(|known| known.id == POSTGRES)
+        .map(|known| known.settings.clone())
+    else {
+        panic!("the fake has its Postgres connection");
+    };
+    let Endpoint::Server(server) = &mut settings.endpoint else {
+        panic!("a server connection");
+    };
+    server.database = "elsewhere".to_string();
+
+    let events = core.handle(Command::SaveConnection {
+        request: RequestId(2),
+        id: Some(POSTGRES),
+        settings,
+        password: PasswordUpdate::Keep,
+    });
+
+    assert!(
+        shapes(&events).contains(&"BrowseStale".to_string()),
+        "{events:?}"
+    );
+    connect(&mut core, POSTGRES);
+    let change = by_identity(vec![update(0, 1, "x")]);
+    assert_eq!(
+        shapes(&apply(&mut core, 3, change.clone())),
+        ["RequestFailed(StaleBrowse)"]
+    );
+    assert_eq!(
+        shapes(&preview(&mut core, 4, change)),
+        ["RequestFailed(StaleBrowse)"]
+    );
+    assert_eq!(shapes(&more(&mut core, 5)), ["RequestFailed(StaleBrowse)"]);
 }

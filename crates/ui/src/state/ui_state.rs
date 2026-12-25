@@ -406,6 +406,10 @@ impl UiState {
                 self.browse_rows(request, browse, rows);
                 Vec::new()
             }
+            Event::BrowseStale { browse } => {
+                self.browse_stale(browse);
+                Vec::new()
+            }
             Event::BrowseClosed { browse } => {
                 self.browses.close(browse);
                 Vec::new()
