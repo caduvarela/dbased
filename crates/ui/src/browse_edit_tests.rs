@@ -530,3 +530,17 @@ fn reloading_with_an_open_field_asks_about_its_text(cx: &mut TestAppContext) {
     assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
     assert_eq!(pending(&workspace, browse, cx), 1);
 }
+
+#[gpui::test]
+fn deleting_the_only_new_row_twice_leaves_the_loaded_rows_alone(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let (browse, panel) = users(&workspace, cx);
+    panel.update_in(cx, |panel, window, cx| panel.add_row(window, cx));
+    cx.run_until_parked();
+
+    panel.update_in(cx, |panel, window, cx| panel.delete_row(window, cx));
+    panel.update_in(cx, |panel, window, cx| panel.delete_row(window, cx));
+    cx.run_until_parked();
+
+    assert_eq!(pending(&workspace, browse, cx), 0);
+}

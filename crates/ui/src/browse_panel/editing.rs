@@ -1,7 +1,7 @@
 //! Cell editing of a browse tab (docs/PROJECT.md 13.3, 13.9): the text field over one
 //! cell, and the intents that stage what the user did.
 
-use dbased_commands::{Command, EditValue, Value};
+use dbased_commands::{BrowseId, Command, EditValue, Value};
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 
@@ -434,31 +434,40 @@ impl BrowsePanel {
 
     pub fn delete_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_edit(window, cx);
-        self.on_selected_row(cx, |state, browse, row| {
+        self.remove_selected_row(cx, |state, browse, row| {
             state.delete_browse_row(browse, row)
         });
     }
 
     pub fn revert_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_edit(window, cx);
-        self.on_selected_row(cx, |state, browse, row| {
+        self.remove_selected_row(cx, |state, browse, row| {
             state.revert_browse_row(browse, row)
         });
     }
 
-    fn on_selected_row(
+    /// Runs `intent` on the selected row. A new row is gone afterwards, so the selection
+    /// goes too: it would otherwise land on the row that moved into its place.
+    fn remove_selected_row(
         &mut self,
         cx: &mut Context<Self>,
-        intent: impl FnOnce(&mut UiState, dbased_commands::BrowseId, RowRef),
+        intent: impl FnOnce(&mut UiState, BrowseId, RowRef),
     ) {
         let Some((row, _)) = self.selected_target(cx) else {
             return;
         };
         let browse = self.browse;
-        self.state.update(cx, |state, cx| {
+        let new_row_removed = self.state.update(cx, |state, cx| {
+            let before = state.staged_change_count(browse);
             intent(state, browse, row);
             cx.notify();
+            matches!(row, RowRef::New(_)) && state.staged_change_count(browse) < before
         });
+        if let Some((_, table)) = &self.table
+            && new_row_removed
+        {
+            table.update(cx, |table, cx| table.clear_selection(cx));
+        }
     }
 
     pub fn discard_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
