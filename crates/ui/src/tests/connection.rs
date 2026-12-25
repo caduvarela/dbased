@@ -5,48 +5,19 @@ use dbased_commands::{
     ConnectionId, ConnectionState, DatabaseKind, Endpoint, TlsMode, fake::NO_TLS_HOST,
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use gpui_component::WindowExt as _;
 
+use super::{dialog_open, launch, open_dialog, set_text};
 use crate::{
     connection_dialog::{ConnectionDialog, Field},
     explorer_panel::ExplorerEvent,
     state::{SaveStatus, TestStatus},
-    tests::launch,
     workspace::Workspace,
 };
-
-fn open_dialog(
-    workspace: &Entity<Workspace>,
-    editing: Option<ConnectionId>,
-    cx: &mut VisualTestContext,
-) -> Entity<ConnectionDialog> {
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.open_connection_dialog(editing, window, cx);
-    });
-    cx.run_until_parked();
-    workspace
-        .read_with(cx, |workspace, _| workspace.connection_dialog())
-        .expect("the dialog is open")
-}
-
-fn set_text(
-    dialog: &Entity<ConnectionDialog>,
-    field: Field,
-    text: &str,
-    cx: &mut VisualTestContext,
-) {
-    let input = dialog.read_with(cx, |dialog, _| dialog.input(field).clone());
-    input.update_in(cx, |input, window, cx| input.set_value(text, window, cx));
-}
 
 fn fill_required(dialog: &Entity<ConnectionDialog>, cx: &mut VisualTestContext) {
     set_text(dialog, Field::Name, "Reports", cx);
     set_text(dialog, Field::User, "reader", cx);
     set_text(dialog, Field::Password, "s3cret", cx);
-}
-
-fn dialog_open(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| window.has_active_dialog(cx))
 }
 
 fn connection_count(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
@@ -310,7 +281,7 @@ fn cancelling_the_delete_keeps_everything(cx: &mut TestAppContext) {
 }
 
 /// Saves connection 2 without its password, so the next connect needs a prompt.
-pub(crate) fn forget_password_of_second(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+pub(super) fn forget_password_of_second(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
     let dialog = open_dialog(workspace, Some(ConnectionId(2)), cx);
     dialog.update(cx, |dialog, cx| dialog.set_save_password(false, cx));
     dialog.update_in(cx, |dialog, window, cx| dialog.submit(window, cx));

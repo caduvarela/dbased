@@ -3,14 +3,9 @@
 
 use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use gpui_component::WindowExt as _;
 
-use crate::{
-    editor_panel::{EditorPanelEvent, RunMode},
-    state::TabStatus,
-    tests::launch,
-    workspace::Workspace,
-};
+use super::{connection_state, dialog_open, launch, run_script, tab_count};
+use crate::{editor_panel::EditorPanelEvent, state::TabStatus, workspace::Workspace};
 
 const FIRST: ConnectionId = ConnectionId(1);
 
@@ -21,38 +16,11 @@ fn begin(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext)
     (workspace, cx)
 }
 
-fn run_script(workspace: &Entity<Workspace>, script: &str, cx: &mut VisualTestContext) {
-    let editor = workspace
-        .read_with(cx, |workspace, cx| workspace.active_editor(cx))
-        .expect("an editor");
-    editor.update_in(cx, |editor, window, cx| editor.set_text(script, window, cx));
-    workspace.update(cx, |workspace, cx| workspace.run(RunMode::All, cx));
-    cx.run_until_parked();
-}
-
 fn status(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<TabStatus> {
     workspace.read_with(cx, |workspace, cx| {
         let state = workspace.state().read(cx);
         state.tab_status(state.tabs.active_id()?)
     })
-}
-
-fn tab_count(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
-    workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len())
-}
-
-fn connection_state(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Option<ConnectionState> {
-    workspace.read_with(cx, |workspace, cx| {
-        let state = workspace.state().read(cx);
-        state.connections.state_of(Some(FIRST))
-    })
-}
-
-fn dialog_open(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| window.has_active_dialog(cx))
 }
 
 fn press(keystroke: &str, cx: &mut VisualTestContext) {
@@ -143,14 +111,14 @@ fn disconnecting_with_a_transaction_asks_first(cx: &mut TestAppContext) {
     assert!(dialog_open(cx));
     press("escape", cx);
     assert_eq!(
-        connection_state(&workspace, cx),
+        connection_state(&workspace, FIRST.0, cx),
         Some(ConnectionState::Connected)
     );
 
     disconnect(cx);
     press("enter", cx);
     assert_eq!(
-        connection_state(&workspace, cx),
+        connection_state(&workspace, FIRST.0, cx),
         Some(ConnectionState::Disconnected)
     );
     assert_eq!(status(&workspace, cx), Some(TabStatus::NotConnected));

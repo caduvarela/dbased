@@ -21,25 +21,7 @@ mod unencrypted_alert;
 mod workspace;
 
 #[cfg(test)]
-mod browse_edit_tests;
-#[cfg(test)]
-mod browse_tests;
-#[cfg(test)]
-mod connection_tests;
-#[cfg(test)]
-mod error_underline_tests;
-#[cfg(test)]
-mod export_tests;
-#[cfg(test)]
-mod metadata_tests;
-#[cfg(test)]
-mod palette_tests;
-#[cfg(test)]
-mod sqlite_tests;
-#[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod transaction_tests;
 
 use dbased_commands::UiLink;
 use gpui::{AppContext as _, TitlebarOptions, WindowOptions};

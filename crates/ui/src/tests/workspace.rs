@@ -1,30 +1,12 @@
 //! Interaction tests (docs/PROJECT.md 7.1, layer 2): the real UI over `FakeCore`, driven
 //! with simulated keystrokes, no display and no GPU.
 
-use dbased_commands::{COMMAND_CAPACITY, EVENT_CAPACITY, ResultId, TabId, bridge, fake::FakeCore};
+use dbased_commands::{COMMAND_CAPACITY, EVENT_CAPACITY, ResultId, TabId, bridge};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use gpui_component::{Root, table::TableDelegate as _};
 
+use super::launch;
 use crate::{editor_panel::RunMode, init, state::TabStatus, workspace::Workspace};
-
-/// Opens a window on a fresh `FakeCore` and lets the first events through.
-pub(crate) fn launch(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-    cx.update(init);
-    let (ui_link, core_link) = bridge(COMMAND_CAPACITY, EVENT_CAPACITY);
-    cx.executor()
-        .spawn(FakeCore::new().serve(core_link))
-        .detach();
-    let (root, cx) = cx.add_window_view(|window, cx| {
-        let workspace = cx.new(|cx| Workspace::new(ui_link, window, cx));
-        Root::new(workspace, window, cx)
-    });
-    cx.run_until_parked();
-    let workspace = root.read_with(cx, |root, _| root.view().clone());
-    let workspace = workspace
-        .downcast::<Workspace>()
-        .unwrap_or_else(|_| panic!("the root view is the workspace"));
-    (workspace, cx)
-}
 
 fn first_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> TabId {
     workspace.read_with(cx, |workspace, cx| {

@@ -1,16 +1,13 @@
 //! Interaction tests for SQLite connections (docs/PROJECT.md 12.13 step 6, 7.1 layer 2) over
 //! `FakeCore`, which never touches a file.
 
-use std::time::Duration;
-
 use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, Endpoint, Event, FileEndpoint};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
-use gpui_component::WindowExt as _;
+use gpui::{Entity, TestAppContext, VisualTestContext};
 
+use super::{click, dialog_open, labels, launch, open_dialog, set_text, settle};
 use crate::{
     connection_dialog::{ConnectionDialog, Field},
     state::CreateFileStatus,
-    tests::launch,
     workspace::Workspace,
 };
 
@@ -24,30 +21,11 @@ const SERVER_FIELDS: [&str; 6] = [
     "field-TLS",
 ];
 
-fn settle(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
-}
-
-fn open_dialog(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Entity<ConnectionDialog> {
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.open_connection_dialog(None, window, cx);
-    });
-    settle(cx);
-    workspace
-        .read_with(cx, |workspace, _| workspace.connection_dialog())
-        .expect("the dialog is open")
-}
-
 fn open_sqlite_dialog(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Entity<ConnectionDialog> {
-    let dialog = open_dialog(workspace, cx);
+    let dialog = open_dialog(workspace, None, cx);
     dialog.update_in(cx, |dialog, window, cx| {
         dialog.set_kind(DatabaseKind::Sqlite, window, cx);
     });
@@ -55,44 +33,14 @@ fn open_sqlite_dialog(
     dialog
 }
 
-fn set_text(
-    dialog: &Entity<ConnectionDialog>,
-    field: Field,
-    text: &str,
-    cx: &mut VisualTestContext,
-) {
-    let input = dialog.read_with(cx, |dialog, _| dialog.input(field).clone());
-    input.update_in(cx, |input, window, cx| input.set_value(text, window, cx));
-    dialog.update(cx, |_, cx| cx.notify());
-    settle(cx);
-}
-
 fn path_of(dialog: &Entity<ConnectionDialog>, cx: &mut VisualTestContext) -> String {
     dialog.read_with(cx, |dialog, cx| dialog.collect(cx).path)
-}
-
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let bounds = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is not on screen"));
-    cx.simulate_click(bounds.center(), Modifiers::none());
-    settle(cx);
-}
-
-fn dialog_open(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| window.has_active_dialog(cx))
-}
-
-fn labels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace.explorer().read(cx).visible_labels(cx)
-    })
 }
 
 #[gpui::test]
 fn switching_the_driver_to_sqlite_hides_the_server_fields(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
-    let dialog = open_dialog(&workspace, cx);
+    let dialog = open_dialog(&workspace, None, cx);
     for selector in SERVER_FIELDS {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }

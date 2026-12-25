@@ -7,92 +7,10 @@ use gpui::{
 };
 use gpui_component::table::TableDelegate as _;
 
-use crate::{browse_panel::BrowsePanel, registry::ActionId, tests::launch, workspace::Workspace};
+use super::{browse_ids, grid_rows, labels, launch, open_public, open_with_enter, panel, select};
+use crate::{browse_panel::BrowsePanel, registry::ActionId, workspace::Workspace};
 
 const POSTGRES: ConnectionId = ConnectionId(1);
-
-fn labels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace.explorer().read(cx).visible_labels(cx)
-    })
-}
-
-/// Expands Postgres and `public`, leaving the tree focused.
-pub(crate) fn open_public(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
-    let tree = workspace.read_with(cx, |workspace, cx| {
-        workspace.explorer().read(cx).tree().clone()
-    });
-    tree.update_in(cx, |tree, window, cx| {
-        tree.set_selected_index(Some(0), cx);
-        tree.focus(window, cx);
-    });
-    for keys in ["right", "down", "right"] {
-        cx.simulate_keystrokes(keys);
-        cx.run_until_parked();
-    }
-}
-
-fn select(workspace: &Entity<Workspace>, label: &str, cx: &mut VisualTestContext) {
-    let index = labels(workspace, cx)
-        .iter()
-        .position(|shown| shown == label)
-        .unwrap_or_else(|| panic!("{label} is in the tree"));
-    let tree = workspace.read_with(cx, |workspace, cx| {
-        workspace.explorer().read(cx).tree().clone()
-    });
-    tree.update_in(cx, |tree, window, cx| {
-        tree.set_selected_index(Some(index), cx);
-        tree.focus(window, cx);
-    });
-    cx.run_until_parked();
-}
-
-/// Opens `label` of `public` with the Enter key.
-pub(crate) fn open_with_enter(
-    workspace: &Entity<Workspace>,
-    label: &str,
-    cx: &mut VisualTestContext,
-) {
-    select(workspace, label, cx);
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-}
-
-pub(crate) fn browse_ids(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Vec<BrowseId> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace
-            .state()
-            .read(cx)
-            .browses
-            .iter()
-            .map(|browse| browse.id)
-            .collect()
-    })
-}
-
-pub(crate) fn panel(
-    workspace: &Entity<Workspace>,
-    browse: BrowseId,
-    cx: &mut VisualTestContext,
-) -> Entity<BrowsePanel> {
-    workspace
-        .read_with(cx, |workspace, cx| workspace.browse_panel(browse, cx))
-        .expect("a browse panel")
-}
-
-pub(crate) fn grid_rows(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> u64 {
-    panel.read_with(cx, |panel, cx| {
-        panel
-            .table()
-            .expect("a grid")
-            .read(cx)
-            .delegate()
-            .total_rows()
-    })
-}
 
 fn scroll_to_last_row(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) {
     let table = panel.read_with(cx, |panel, _| panel.table().expect("a grid").clone());

@@ -1,42 +1,22 @@
 //! Interaction tests for CSV export (docs/PROJECT.md 3.3, 7.1, layer 2) over `FakeCore`,
 //! which never writes a file.
 
-use std::{path::PathBuf, time::Duration};
+use std::path::PathBuf;
 
 use dbased_commands::{ConnectionId, Event, RequestId};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
-use gpui_component::WindowExt as _;
+use gpui::{Entity, TestAppContext, VisualTestContext};
 
+use super::{click, dialog_open, launch, run_script, settle};
 use crate::{
     export_dialog::{self, ExportDialog},
     registry::ActionId,
     results_panel::ResultPanel,
     state::{Delimiter, ExportJob, ExportPhase, ResultOrigin},
-    tests::launch,
     workspace::Workspace,
 };
 
 // @NOTE: under a directory that does not exist, so no run finds a file to replace.
 const TARGET: &str = "/nonexistent-dbased-test/orders.csv";
-
-fn settle(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
-}
-
-fn run_script(workspace: &Entity<Workspace>, script: &str, cx: &mut VisualTestContext) {
-    let editor = workspace
-        .read_with(cx, |workspace, cx| workspace.active_editor(cx))
-        .expect("an editor");
-    editor.update_in(cx, |editor, window, cx| {
-        editor.set_text(script, window, cx);
-        editor.focus(window, cx);
-    });
-    cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-enter");
-    settle(cx);
-}
 
 fn first_result(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<ResultPanel> {
     workspace
@@ -45,18 +25,6 @@ fn first_result(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> En
             workspace.result_panel(*tab.results.first()?, cx)
         })
         .expect("a result panel")
-}
-
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let bounds = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is not on screen"));
-    cx.simulate_click(bounds.center(), Modifiers::none());
-    settle(cx);
-}
-
-fn dialog_open(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| window.has_active_dialog(cx))
 }
 
 fn open_from_toolbar(

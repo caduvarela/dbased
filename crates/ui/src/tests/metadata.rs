@@ -5,13 +5,9 @@ use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::WindowExt as _;
 
-use crate::{connection_tests::forget_password_of_second, tests::launch, workspace::Workspace};
-
-fn labels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
-    workspace.read_with(cx, |workspace, cx| {
-        workspace.explorer().read(cx).visible_labels(cx)
-    })
-}
+use super::connection::forget_password_of_second;
+use super::{labels, launch, open_public, run_script};
+use crate::workspace::Workspace;
 
 fn selected_label(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
@@ -19,34 +15,6 @@ fn selected_label(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> 
         let item = explorer.tree().read(cx).selected_item()?;
         Some(item.label.to_string())
     })
-}
-
-/// Expands Postgres and its `public` schema with the keyboard, leaving `public` selected.
-fn open_public(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
-    let tree = workspace.read_with(cx, |workspace, cx| {
-        workspace.explorer().read(cx).tree().clone()
-    });
-    tree.update_in(cx, |tree, window, cx| {
-        tree.set_selected_index(Some(0), cx);
-        tree.focus(window, cx);
-    });
-    for keys in ["right", "down", "right"] {
-        cx.simulate_keystrokes(keys);
-        cx.run_until_parked();
-    }
-}
-
-fn run_script(workspace: &Entity<Workspace>, script: &str, cx: &mut VisualTestContext) {
-    let editor = workspace
-        .read_with(cx, |workspace, cx| workspace.active_editor(cx))
-        .expect("an editor");
-    editor.update_in(cx, |editor, window, cx| {
-        editor.set_text(script, window, cx);
-        editor.focus(window, cx);
-    });
-    cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-enter");
-    cx.run_until_parked();
 }
 
 #[gpui::test]

@@ -1,16 +1,12 @@
 //! Interaction tests for the command palette and its actions (docs/PROJECT.md 7.1,
 //! layer 2), driven through the real keymap.
 
-use std::time::Duration;
-
 use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use gpui_component::{ActiveTheme as _, WindowExt as _, table::TableDelegate as _};
+use gpui_component::{ActiveTheme as _, table::TableDelegate as _};
 
-use crate::{
-    command_palette::CommandPalette, editor_panel::EditorPanel, registry::ActionId, tests::launch,
-    workspace::Workspace,
-};
+use super::{active_editor, connection_state, dialog_open, launch, run_script, settle, tab_count};
+use crate::{command_palette::CommandPalette, registry::ActionId, workspace::Workspace};
 
 fn open_palette(
     workspace: &Entity<Workspace>,
@@ -32,34 +28,13 @@ fn run_from_palette(workspace: &Entity<Workspace>, query: &str, cx: &mut VisualT
     settle(cx);
 }
 
-/// Lets a closing dialog finish its transition and hand focus back.
-fn settle(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
-}
-
-fn dialog_open(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| window.has_active_dialog(cx))
-}
-
 fn visible(palette: &Entity<CommandPalette>, cx: &mut VisualTestContext) -> Vec<&'static str> {
     palette.read_with(cx, |palette, _| palette.visible_titles())
-}
-
-fn active_editor(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<EditorPanel> {
-    workspace
-        .read_with(cx, |workspace, cx| workspace.active_editor(cx))
-        .expect("an editor")
 }
 
 fn editor_focused(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
     let editor = active_editor(workspace, cx);
     editor.update_in(cx, |editor, window, cx| editor.is_focused(window, cx))
-}
-
-fn tab_count(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
-    workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len())
 }
 
 fn select_connection(workspace: &Entity<Workspace>, row: usize, cx: &mut VisualTestContext) {
@@ -79,27 +54,6 @@ fn select_label(workspace: &Entity<Workspace>, label: &str, cx: &mut VisualTestC
         .position(|visible| visible == label)
         .unwrap_or_else(|| panic!("no row {label:?} in {labels:?}"));
     select_connection(workspace, row, cx);
-}
-
-fn connection_state(
-    workspace: &Entity<Workspace>,
-    id: u64,
-    cx: &mut VisualTestContext,
-) -> Option<ConnectionState> {
-    workspace.read_with(cx, |workspace, cx| {
-        let state = workspace.state().read(cx);
-        state.connections.state_of(Some(ConnectionId(id)))
-    })
-}
-
-fn type_and_run(workspace: &Entity<Workspace>, script: &str, cx: &mut VisualTestContext) {
-    active_editor(workspace, cx).update_in(cx, |editor, window, cx| {
-        editor.set_text(script, window, cx);
-        editor.focus(window, cx);
-    });
-    cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-enter");
-    cx.run_until_parked();
 }
 
 #[gpui::test]
@@ -280,7 +234,7 @@ fn toggle_theme_switches_between_light_and_dark(cx: &mut TestAppContext) {
 #[gpui::test]
 fn focus_shortcuts_move_between_explorer_editor_and_results(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
-    type_and_run(&workspace, "select 3", cx);
+    run_script(&workspace, "select 3", cx);
     let explorer = workspace.read_with(cx, |workspace, _| workspace.explorer().clone());
 
     cx.simulate_keystrokes("ctrl-shift-e down");
@@ -307,7 +261,7 @@ fn focus_shortcuts_move_between_explorer_editor_and_results(cx: &mut TestAppCont
 #[gpui::test]
 fn focus_results_works_for_a_result_without_a_grid(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
-    type_and_run(&workspace, "fail now", cx);
+    run_script(&workspace, "fail now", cx);
     run_from_palette(&workspace, "focus results", cx);
     // @NOTE: the shortcuts must keep working from there.
     open_palette(&workspace, cx);
@@ -316,7 +270,7 @@ fn focus_results_works_for_a_result_without_a_grid(cx: &mut TestAppContext) {
 #[gpui::test]
 fn autosize_all_columns_fits_each_column_to_its_content(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
-    type_and_run(&workspace, "select 50", cx);
+    run_script(&workspace, "select 50", cx);
     settle(cx);
     let panel = workspace
         .read_with(cx, |workspace, cx| {

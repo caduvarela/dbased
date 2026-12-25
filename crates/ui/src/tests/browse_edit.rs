@@ -5,13 +5,8 @@ use dbased_commands::{BrowseId, ConnectionId, ConnectionState, EditValue, Event}
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{WindowExt as _, table::TableDelegate as _};
 
-use crate::{
-    browse_panel::BrowsePanel,
-    browse_tests::{browse_ids, grid_rows, open_public, open_with_enter, panel},
-    state::RowRef,
-    tests::launch,
-    workspace::Workspace,
-};
+use super::{browse_ids, grid_rows, launch, open_public, open_with_enter, panel};
+use crate::{browse_panel::BrowsePanel, state::RowRef, workspace::Workspace};
 
 /// Opens `public.users` and returns its browse and panel.
 fn users(
