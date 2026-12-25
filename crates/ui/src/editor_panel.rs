@@ -24,6 +24,7 @@ use crate::{
 };
 
 mod error_underline;
+mod word_motion;
 
 /// The connection dot colour, label and engine shown by the selector.
 struct ConnectionRow {
@@ -405,7 +406,7 @@ impl Render for EditorPanel {
             .bg(cx.theme().background)
             .child(self.render_toolbar(cx))
             .child(
-                div()
+                Self::capture_word_actions(div(), cx)
                     .flex_1()
                     .min_h_0()
                     .child(Editor::new(&self.editor).size_full()),

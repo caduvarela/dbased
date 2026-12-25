@@ -11,6 +11,7 @@ dbased-sql.workspace = true
 async-channel.workspace = true
 etcetera.workspace = true
 secrecy.workspace = true
+unicode-segmentation.workspace = true
 gpui.workspace = true
 # @NOTE: tree-sitter-sql gives the editor SQL highlighting.
 gpui-component = { workspace = true, features = ["tree-sitter-sql"] }
