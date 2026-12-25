@@ -5,7 +5,7 @@ use gpui::{
     Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _, FocusableExt as _, Sizable as _,
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     table::{DataTable, TableDelegate as _, TableState},
@@ -296,7 +296,12 @@ impl Render for ResultPanel {
             Some(table) => div()
                 .flex_1()
                 .min_h_0()
-                .child(DataTable::new(table).stripe(true))
+                .child(
+                    DataTable::new(table)
+                        .stripe(true)
+                        .bordered(false)
+                        .focus_ring(false),
+                )
                 .into_any_element(),
             None => message_body(&model, cx).into_any_element(),
         };

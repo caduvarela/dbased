@@ -5,7 +5,7 @@ use gpui::{
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
@@ -418,12 +418,7 @@ impl BrowsePanel {
         if !editable {
             return bar.child(div().flex_1()).child(overflow);
         }
-        let summary = (pending > 0).then(|| {
-            format!(
-                "{pending} pending: {} updated, {} inserted, {} deleted",
-                counts.updated, counts.inserted, counts.deleted
-            )
-        });
+        let summary = (pending > 0).then(|| counts.summary());
         bar.child(toolbar::divider(cx))
             .child(
                 toolbar::icon_button("browse-add-row", IconName::ListPlus, ActionId::AddRow)
@@ -575,7 +570,12 @@ impl Render for BrowsePanel {
                 .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
                     panel.on_grid_key(event, window, cx);
                 }))
-                .child(DataTable::new(table).stripe(true))
+                .child(
+                    DataTable::new(table)
+                        .stripe(true)
+                        .bordered(false)
+                        .focus_ring(false),
+                )
                 .into_any_element(),
             None => {
                 let message = self

@@ -97,6 +97,11 @@ pub enum TabStatus {
 }
 
 impl TabStatus {
+    /// Whether the toolbar should spell it out; a connected tab needs no words.
+    pub fn needs_attention(self) -> bool {
+        self != TabStatus::Connected
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             TabStatus::NotConnected => "Not connected",
@@ -345,6 +350,14 @@ mod tests {
             TabStatus::derive(idle, SessionState::TransactionAborted, None),
             TabStatus::TransactionAborted
         );
+    }
+
+    #[test]
+    fn only_a_connected_tab_goes_without_a_status_chip() {
+        assert!(!TabStatus::Connected.needs_attention());
+        assert!(TabStatus::NotConnected.needs_attention());
+        assert!(TabStatus::Running.needs_attention());
+        assert!(TabStatus::TransactionAborted.needs_attention());
     }
 
     #[test]
