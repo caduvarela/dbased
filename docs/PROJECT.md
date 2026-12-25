@@ -2411,9 +2411,14 @@ displays (6.9-8.3 ms per frame) are not reachable at today's cost.
 **Decision.** DBased ships Ayu Dark (default) and Ayu Light, defined in
 `crates/ui/themes/ayu.json` after `ayu-theme/ayu-colors`. Text colours that
 fall short of WCAG AA in the upstream palette (mostly light syntax colours and
-muted text) are darkened or lightened with the hue kept. The dark/light choice
-is stored in `<config dir>/dbased/theme` until the Core contract carries
-settings, when it moves into the TOML config (5.2).
+muted text) are darkened or lightened with the hue kept. The choice (`light`,
+`dark` or `system`; dark when there is none) is made from an always visible
+button at the end of the status bar *(2026-12, product owner: it was not found
+in the overflow menu)*; Ctrl+Shift+D and the palette toggle light and dark.
+`system` follows the appearance the OS reports, which on Linux comes from the
+XDG desktop portal (without one it reads as light). The choice is stored in
+`<config dir>/dbased/theme` until the Core contract carries settings, when it
+moves into the TOML config (5.2).
 
 There is no window-wide toolbar. Each toolbar belongs to what it acts on: the
 editor tab (run, run all, cancel, connection selector, session status when it

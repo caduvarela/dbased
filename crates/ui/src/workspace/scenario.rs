@@ -8,13 +8,12 @@ use gpui::{
     Action, AsyncWindowContext, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PlatformInput, Window, point, px,
 };
-use gpui_component::ThemeMode;
 
 use super::Workspace;
 use crate::{
     actions::{ApplyChanges, CloseActiveTab, ExportCsv, NewConnection, OpenCommandPalette},
     editor_panel::RunMode,
-    theme,
+    theme::ThemeChoice,
 };
 
 // @NOTE: toolbar positions in the fixed 1440x900 scenario window; update them with the layout.
@@ -24,6 +23,7 @@ const BROWSE_OVERFLOW: (f32, f32) = (1423.0, 49.0);
 const EXPLORER_OVERFLOW: (f32, f32) = (263.0, 49.0);
 const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 162.0);
 const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 109.0);
+const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 const STEP_PAUSE: Duration = Duration::from_millis(350);
@@ -53,6 +53,7 @@ pub enum Scenario {
     TreeColumns,
     IconTooltip,
     KeyTooltip,
+    ThemeMenu,
 }
 
 impl Scenario {
@@ -76,6 +77,7 @@ impl Scenario {
         "tree-columns",
         "icon-tooltip",
         "key-tooltip",
+        "theme-menu",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -99,6 +101,7 @@ impl Scenario {
             "tree-columns" => Self::TreeColumns,
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
+            "theme-menu" => Self::ThemeMenu,
             _ => return None,
         };
         Some(scenario)
@@ -178,6 +181,7 @@ impl Scenario {
                 steps.push(Hover(FIRST_COLUMN_ICON));
                 steps
             }
+            Self::ThemeMenu => vec![Connect, Click(THEME_BUTTON)],
             Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
         }
     }
@@ -212,7 +216,7 @@ enum Step {
 }
 
 impl Workspace {
-    /// Applies the scenario's theme, then its steps with a pause after each, then reports
+    /// Applies the scenario's theme::ThemeChoice, then its steps with a pause after each, then reports
     /// readiness.
     pub fn run_scenario(
         &mut self,
@@ -221,12 +225,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mode = if dark {
-            ThemeMode::Dark
+        let choice = if dark {
+            ThemeChoice::Dark
         } else {
-            ThemeMode::Light
+            ThemeChoice::Light
         };
-        theme::show(mode, cx);
+        self.choose_theme(choice, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             pause(cx, SETTLE_PAUSE).await;
             for step in scenario.steps() {

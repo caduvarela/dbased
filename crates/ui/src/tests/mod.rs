@@ -11,6 +11,7 @@ mod hints;
 mod metadata;
 mod palette;
 mod sqlite;
+mod theme_choice;
 mod transaction;
 mod workspace;
 

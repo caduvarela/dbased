@@ -29,7 +29,7 @@ use crate::{
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
     state::{UiState, rollback_consequence},
-    theme::{self, ThemeChoiceFile},
+    theme::{ThemeChoice, ThemeChoiceFile},
 };
 
 mod chrome;
@@ -60,6 +60,7 @@ pub struct Workspace {
     password_dialog: WeakEntity<PasswordDialog>,
     command_palette: WeakEntity<CommandPalette>,
     focus_handle: FocusHandle,
+    theme_choice: ThemeChoice,
     theme_file: Option<ThemeChoiceFile>,
     subscriptions: Vec<Subscription>,
 }
@@ -104,6 +105,9 @@ impl Workspace {
                 workspace.on_explorer_event(*event, window, cx);
             },
         );
+        let follow_system = cx.observe_window_appearance(window, |workspace, window, cx| {
+            workspace.apply_theme(window.appearance(), cx);
+        });
         let focus_handle = cx.focus_handle();
         // @NOTE: shortcuts need a focused element inside the workspace.
         let keep_focus = cx.on_focus_lost(window, |workspace, window, cx| {
@@ -132,19 +136,12 @@ impl Workspace {
             password_dialog: WeakEntity::new_invalid(),
             command_palette: WeakEntity::new_invalid(),
             focus_handle,
+            theme_choice: ThemeChoice::default(),
             theme_file: None,
-            subscriptions: vec![observe_state, observe_explorer, keep_focus],
+            subscriptions: vec![observe_state, observe_explorer, keep_focus, follow_system],
         };
         workspace.pump_events(events, window, cx);
         workspace
-    }
-
-    /// Shows the theme saved in `file` and saves later switches there.
-    pub fn remember_theme(&mut self, file: ThemeChoiceFile, cx: &mut Context<Self>) {
-        if let Some(mode) = file.load() {
-            theme::show(mode, cx);
-        }
-        self.theme_file = Some(file);
     }
 
     /// Drains the Core's events on GPUI's executor: wait for one, take whatever else is

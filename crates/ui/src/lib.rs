@@ -43,11 +43,13 @@ pub fn run(link: UiLink) {
     run_with(
         link,
         |_| {},
-        |workspace, _, cx| {
+        |workspace, window, cx| {
             let Some(file) = theme::ThemeChoiceFile::in_config_dir() else {
                 return;
             };
-            workspace.update(cx, |workspace, cx| workspace.remember_theme(file, cx));
+            workspace.update(cx, |workspace, cx| {
+                workspace.remember_theme(file, window, cx)
+            });
         },
     );
 }

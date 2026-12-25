@@ -201,8 +201,7 @@ impl ExplorerPanel {
                 let menu = toolbar::menu_entry(menu, ActionId::EditConnection, has_selection);
                 let menu = toolbar::menu_entry(menu, ActionId::DeleteConnection, has_selection);
                 let menu = menu.separator();
-                let menu = toolbar::menu_entry(menu, ActionId::CommandPalette, true);
-                toolbar::menu_entry(menu, ActionId::ToggleTheme, true)
+                toolbar::menu_entry(menu, ActionId::CommandPalette, true)
             });
         toolbar::bar(cx)
             .child(

@@ -2,7 +2,7 @@
 
 use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{App, Context, Entity, InteractiveElement, Window};
-use gpui_component::{ActiveTheme as _, ThemeMode};
+use gpui_component::ActiveTheme as _;
 
 use super::Workspace;
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
     editor_panel::Step,
     registry::ActionId,
     results_panel::ResultPanel,
-    theme,
+    theme::ThemeChoice,
 };
 
 impl Workspace {
@@ -85,7 +85,9 @@ impl Workspace {
                     panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
                 }
             }))
-            .on_action(cx.listener(|workspace, _: &ToggleTheme, _, cx| workspace.toggle_theme(cx)))
+            .on_action(cx.listener(|workspace, _: &ToggleTheme, window, cx| {
+                workspace.toggle_theme(window, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
                 workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));
             }))
@@ -148,22 +150,13 @@ impl Workspace {
         }
     }
 
-    fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+    fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let next = if cx.theme().is_dark() {
-            ThemeMode::Light
+            ThemeChoice::Light
         } else {
-            ThemeMode::Dark
+            ThemeChoice::Dark
         };
-        theme::show(next, cx);
-        let Some(file) = &self.theme_file else {
-            return;
-        };
-        if let Err(error) = file.save(next) {
-            self.state.update(cx, |state, cx| {
-                state.notice = Some(format!("The theme choice was not saved: {error}"));
-                cx.notify();
-            });
-        }
+        self.choose_theme(next, window, cx);
     }
 
     fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
