@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use dbased_core::drivers::postgres::{PostgresConfig, TlsMode};
+use dbased_commands::TlsMode;
+use dbased_core::drivers::postgres::PostgresConfig;
 use dbased_core::{RowSink, RowSinkMessage, Session, StatementOutcome, UserSql};
 use secrecy::SecretString;
 use sqlx::{Connection, PgConnection};

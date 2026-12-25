@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use dbased_core::drivers::mysql::{MysqlConfig, TlsMode};
+use dbased_commands::TlsMode;
+use dbased_core::drivers::mysql::MysqlConfig;
 use secrecy::SecretString;
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
 use sqlx::{Connection, MySqlConnection};

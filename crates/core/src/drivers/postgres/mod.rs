@@ -30,7 +30,7 @@ use crate::{
     SessionId, SessionLimits, TableRef, ViewRef,
 };
 
-pub use self::config::{PostgresConfig, TlsMode};
+pub use self::config::PostgresConfig;
 
 /// Resolved names of type OIDs that simple-protocol results report as `?`
 /// (enums, composites; docs/PROJECT.md 2.5).

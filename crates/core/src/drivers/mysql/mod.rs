@@ -28,7 +28,7 @@ use crate::{
     SessionId, SessionLimits, TableRef, ViewRef,
 };
 
-pub use self::config::{MysqlConfig, TlsMode};
+pub use self::config::MysqlConfig;
 
 /// @NOTE: must never derive `Debug`; `MySqlConnectOptions` holds the password (guarded by a test).
 pub struct MysqlDriver {

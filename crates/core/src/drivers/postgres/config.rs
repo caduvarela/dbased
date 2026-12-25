@@ -1,20 +1,10 @@
 use std::time::Duration;
 
+use dbased_commands::TlsMode;
 use secrecy::SecretString;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 
 use crate::SessionLimits;
-
-/// Transport security as the user chose it (docs/PROJECT.md 5.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TlsMode {
-    /// Plaintext only; an explicit, warned choice.
-    Disable,
-    /// TLS when offered, silent plaintext fallback; an explicit, warned choice.
-    Prefer,
-    #[default]
-    Require,
-}
 
 #[derive(Debug, Clone)]
 pub struct PostgresConfig {
@@ -47,7 +37,7 @@ impl PostgresConfig {
             user: user.into(),
             password,
             database: database.into(),
-            tls: TlsMode::default(),
+            tls: TlsMode::Require,
             limits: SessionLimits::default(),
             drain_timeout: Duration::from_secs(10),
             health_check_timeout: Duration::from_secs(5),
@@ -67,17 +57,15 @@ impl PostgresConfig {
             .password(self.password.expose_secret())
             .database(&self.database)
             .application_name("dbased")
-            .ssl_mode(self.tls.into())
+            .ssl_mode(ssl_mode(self.tls))
     }
 }
 
-impl From<TlsMode> for PgSslMode {
-    fn from(mode: TlsMode) -> Self {
-        match mode {
-            TlsMode::Disable => PgSslMode::Disable,
-            TlsMode::Prefer => PgSslMode::Prefer,
-            TlsMode::Require => PgSslMode::Require,
-        }
+fn ssl_mode(mode: TlsMode) -> PgSslMode {
+    match mode {
+        TlsMode::Disable => PgSslMode::Disable,
+        TlsMode::Prefer => PgSslMode::Prefer,
+        TlsMode::Require => PgSslMode::Require,
     }
 }
 
@@ -87,7 +75,6 @@ mod tests {
 
     #[test]
     fn tls_defaults_to_require() {
-        assert_eq!(TlsMode::default(), TlsMode::Require);
         let config = PostgresConfig::new("h", 5432, "u", SecretString::from("p"), "d");
         assert!(matches!(
             config.connect_options().get_ssl_mode(),
@@ -97,14 +84,8 @@ mod tests {
 
     #[test]
     fn explicit_modes_are_mapped() {
-        assert!(matches!(
-            PgSslMode::from(TlsMode::Disable),
-            PgSslMode::Disable
-        ));
-        assert!(matches!(
-            PgSslMode::from(TlsMode::Prefer),
-            PgSslMode::Prefer
-        ));
+        assert!(matches!(ssl_mode(TlsMode::Disable), PgSslMode::Disable));
+        assert!(matches!(ssl_mode(TlsMode::Prefer), PgSslMode::Prefer));
     }
 
     #[test]
