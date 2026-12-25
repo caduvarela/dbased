@@ -26,6 +26,7 @@ use crate::{
     editor_panel::{EditorPanel, EditorPanelEvent, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     password_dialog::{self, PasswordDialog},
+    registry::{self, ActionId},
     results_panel::{ResultPanel, ResultsPlaceholder},
     state::{ConnectionForm, UiState},
     theme::{self, ThemeChoiceFile},
@@ -781,7 +782,7 @@ impl Workspace {
                     .small()
                     .primary()
                     .disabled(!can_run)
-                    .tooltip("Run the selection or the current statement (Ctrl+Enter)")
+                    .tooltip(registry::tooltip(ActionId::RunCurrent))
                     .on_click(
                         cx.listener(|workspace, _, _, cx| workspace.run(RunMode::Current, cx)),
                     ),
@@ -792,7 +793,7 @@ impl Workspace {
                     .small()
                     .outline()
                     .disabled(!can_run)
-                    .tooltip("Run the whole script (Ctrl+Shift+Enter)")
+                    .tooltip(registry::tooltip(ActionId::RunAll))
                     .on_click(cx.listener(|workspace, _, _, cx| workspace.run(RunMode::All, cx))),
             )
             .child(
@@ -801,7 +802,7 @@ impl Workspace {
                     .small()
                     .outline()
                     .disabled(!can_cancel)
-                    .tooltip("Cancel the running statement (Esc)")
+                    .tooltip(registry::tooltip(ActionId::Cancel))
                     .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel(cx))),
             )
             .child(div().w(px(8.0)))
@@ -811,7 +812,7 @@ impl Workspace {
                     .small()
                     .ghost()
                     .disabled(!can_open)
-                    .tooltip("Open a new editor tab (Ctrl+T)")
+                    .tooltip(registry::tooltip(ActionId::NewTab))
                     .on_click(cx.listener(|workspace, _, _, cx| workspace.new_tab(cx))),
             )
             .into_any_element()

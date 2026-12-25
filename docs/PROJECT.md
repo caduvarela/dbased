@@ -2652,8 +2652,27 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Focus results | Ctrl+2 |
 | Run current statement or selection | Ctrl+Enter |
 | Run all statements | Ctrl+Shift+Enter |
+| Cancel the running statement | Esc |
+| New tab / close tab | Ctrl+T / Ctrl+W |
+| New connection | Ctrl+Shift+N |
+| Connect / disconnect the selected connection | Ctrl+Shift+O / Ctrl+Alt+O |
+| Edit the selected connection | F4 |
+| Delete the selected connection (explorer) | Shift+Delete |
+| Refresh metadata | F5 |
+| Open the selected table (explorer) | Enter |
+| Export CSV | Ctrl+Shift+X |
+| Toggle theme | Ctrl+Shift+D |
+| Edit cell | F2 |
+| Set cell to NULL | Ctrl+Alt+N |
+| Add row / delete row | Alt+Insert / Alt+Delete |
+| Revert row | Ctrl+Alt+Z |
+| Preview / apply changes | Ctrl+Shift+S / Ctrl+S |
+| Discard all changes | Ctrl+Alt+Backspace |
 
-The keymap and the command palette are built from one action registry in `ui`.
+The keymap, the command palette and the toolbar tooltips are built from one action
+registry in `ui`: a control says its action's title and shortcut on hover, with Cmd
+for Ctrl on macOS. Add row and delete row follow DBeaver. Autosize columns and set
+cell to its default have no default binding.
 
 **This mapping is VS Code's on Windows and macOS, not on Linux.** VS Code on
 Linux uses Shift+Alt+Up/Down for *add cursor* and Ctrl+Shift+Alt+Up/Down for
