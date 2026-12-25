@@ -229,8 +229,8 @@ fn cast_target(data_type: &str, column_type: &str) -> Option<String> {
         }
         "year" => Some("SIGNED".to_owned()),
         "decimal" | "numeric" => Some(with_arguments("DECIMAL")),
-        "float" => Some("FLOAT".to_owned()),
-        "double" => Some("DOUBLE".to_owned()),
+        // @NOTE: a `FLOAT` is read and compared widened to `DOUBLE`, which is exact.
+        "float" | "double" => Some("DOUBLE".to_owned()),
         "datetime" | "timestamp" => Some(with_arguments("DATETIME")),
         "date" => Some("DATE".to_owned()),
         "time" => Some(with_arguments("TIME")),

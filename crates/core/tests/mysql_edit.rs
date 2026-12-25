@@ -395,6 +395,14 @@ async fn browse_values_equal_ad_hoc_values_over_the_type_matrix() {
     assert_eq!(browsed.len(), adhoc.len());
     for (row, (browsed, expected)) in browsed.iter().zip(&adhoc).enumerate() {
         for (column, (found, wanted)) in browsed.iter().zip(expected).enumerate() {
+            // @NOTE: a browse reads a `FLOAT` widened to `DOUBLE`, so it shows more digits of
+            // the same single precision number.
+            if shape.columns[column].decode_type == "FLOAT"
+                && let (Value::Float(found), Value::Float(wanted)) = (found, wanted)
+            {
+                assert_eq!(*found as f32, *wanted as f32, "row {row}");
+                continue;
+            }
             assert_eq!(
                 found, wanted,
                 "row {row}, column {} ({})",
@@ -955,5 +963,60 @@ async fn tables_that_cannot_roll_back_are_read_only() {
     assert_eq!(split.info.read_only, None, "partitioned InnoDB rolls back");
     assert_eq!(failure_kind(&refused), ErrorKind::InvalidChange);
     assert_eq!(scalar(&database, "SELECT COUNT(*) FROM plain").await, "3");
+    rig.close().await;
+}
+
+#[tokio::test]
+async fn float_keys_and_conflicts_compare_every_digit() {
+    let database = TestDatabase::create().await;
+    let (mut rig, connection) = rig_for(&database).await;
+    let cases = [
+        ("FLOAT", "16777216", "16777200"),
+        ("FLOAT", "1.2345678", "1.2345700"),
+        ("FLOAT(9,5)", "123.45678", "123.45679"),
+    ];
+    for (number, (column_type, target, neighbour)) in cases.iter().enumerate() {
+        let table = format!("float_key_{number}");
+        database
+            .setup(&[
+                &format!("CREATE TABLE {table} (k {column_type} PRIMARY KEY, v VARCHAR(9))"),
+                &format!("INSERT INTO {table} VALUES ({target}, 'target'), ({neighbour}, 'other')"),
+            ])
+            .await;
+        let opened = rig.open_ok(1, connection, &database.name, &table).await;
+        let rows = rig.all_rows(opened.info.result, opened.rows).await;
+        let target = rows
+            .iter()
+            .position(|row| row[1] == Value::Text("target".into()))
+            .unwrap() as u64;
+
+        let outcome = rig.apply_outcome(1, identity(vec![delete(target)])).await;
+
+        assert!(
+            matches!(outcome, ApplyOutcome::Applied { .. }),
+            "{column_type}: {outcome:?}"
+        );
+        let left = scalar(&database, &format!("SELECT GROUP_CONCAT(v) FROM {table}")).await;
+        assert_eq!(left, "other", "{column_type}");
+    }
+
+    database
+        .setup(&[
+            "CREATE TABLE measures (id INT PRIMARY KEY, f FLOAT)",
+            "INSERT INTO measures VALUES (1, 16777216)",
+        ])
+        .await;
+    rig.open_ok(2, connection, &database.name, "measures").await;
+    database.setup(&["UPDATE measures SET f = 16777223"]).await;
+    let outcome = rig
+        .apply_outcome(2, identity(vec![update(0, &[(1, "5")])]))
+        .await;
+    assert_eq!(
+        outcome,
+        ApplyOutcome::RolledBack {
+            change: Some(0),
+            reason: ChangeRejection::Conflict { matched: 0 }
+        }
+    );
     rig.close().await;
 }

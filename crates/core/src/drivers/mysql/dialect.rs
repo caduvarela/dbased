@@ -15,6 +15,16 @@ fn is_binary(column: &ShapeColumn) -> bool {
     is_binary_type(&column.decode_type)
 }
 
+/// The column as the browse reads it. A `FLOAT` is widened first, because its own rendering
+/// keeps about six digits and would not tell neighbouring values apart.
+fn rendered(name: &str, column: &ShapeColumn) -> String {
+    if column.decode_type == "FLOAT" {
+        format!("CAST({name} + 0e0 AS CHAR)")
+    } else {
+        format!("CAST({name} AS CHAR)")
+    }
+}
+
 /// A loaded value as what is bound: binary stays bytes, everything else is its text.
 fn bind_of(value: &Value) -> Bind {
     let text = match value {
@@ -66,7 +76,7 @@ impl EditDialect for MysqlDialect {
                 if is_binary(column) {
                     name
                 } else {
-                    format!("CAST({name} AS CHAR)")
+                    rendered(&name, column)
                 }
             })
             .collect();
@@ -93,9 +103,8 @@ impl EditDialect for MysqlDialect {
             out.sql(&name).sql(" <=> ").bind(bind_of(value));
             return;
         }
-        out.sql("CAST(")
-            .sql(&name)
-            .sql(" AS CHAR) COLLATE ")
+        out.sql(&rendered(&name, column))
+            .sql(" COLLATE ")
             .sql(EXACT_COLLATION)
             .sql(" <=> CAST(");
         operand(out, column, value);

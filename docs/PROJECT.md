@@ -4150,6 +4150,11 @@ event per request (11.1), the dispatcher that never awaits database I/O
   sends when the visible range nears the end of the loaded rows; nothing
   loads on its own. The 2.3 caps apply to the accumulated rows; reaching
   one ends the browse with "cap reached" (refine or export instead).
+- **MySQL `FLOAT` is the exception:** the browse reads it widened to
+  `DOUBLE` (`CAST(c + 0e0 AS CHAR)`) and matches it as such, because the
+  server renders a `FLOAT` with about six digits, which hit the wrong row on
+  a key and missed conflicts. A browse therefore shows `0.10000000149011612`
+  where `SELECT *` shows `0.1`. *(2026-12.)*
 - **Values: one rendering for ad-hoc and browse.** Browse statements carry
   bound values, so on Postgres and MySQL they run on the extended / binary
   protocol, whose decoding differs from the text protocol of ad-hoc SQL
@@ -4302,7 +4307,7 @@ never parses dates, numbers or JSON.
   still apply: a too-long `varchar(10)` value fails instead of being cut by
   the cast. `ct` is the MySQL `CAST` target derived from the column type
   (`SIGNED` / `UNSIGNED` for integers, `DECIMAL(p,s)`, `DATETIME(n)`,
-  `DATE`, `TIME(n)`, `DOUBLE`, `FLOAT`, `JSON`; string types are compared
+  `DATE`, `TIME(n)`, `DOUBLE` (also for `FLOAT`), `JSON`; string types are compared
   without a cast, under their own collation). MySQL compares a string with
   a number as `DOUBLE`, which is wrong above 2^53, hence the cast; it is
   not applied to assignments because a `DECIMAL(p,s)` cast clips with only
