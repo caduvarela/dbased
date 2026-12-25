@@ -7,9 +7,9 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
-    dock::{DockArea, DockPlacement, DockSkin, PanelStyle, panel_handle},
+    ActiveTheme as _, Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariant},
+    dock::{DockArea, DockPlacement, DockSkin, PanelId, PanelStyle, panel_handle},
     h_flex, v_flex,
 };
 
@@ -28,6 +28,7 @@ use crate::{
     password_dialog::{self, PasswordDialog},
     results_panel::{ResultPanel, ResultsPlaceholder},
     state::{ConnectionForm, UiState},
+    theme::{self, ThemeChoiceFile},
     unencrypted_alert,
 };
 
@@ -38,10 +39,10 @@ mod scenario;
 #[cfg(feature = "scenarios")]
 pub use scenario::Scenario;
 
-const EXPLORER_WIDTH: f32 = 260.0;
+const EXPLORER_WIDTH: f32 = 280.0;
 const RESULTS_HEIGHT: f32 = 300.0;
 
-/// The main window's view: toolbar, dock (explorer, editor tabs, result tabs) and status bar.
+/// The main window's view: dock (explorer, editor tabs, result tabs) and status bar.
 pub struct Workspace {
     state: Entity<UiState>,
     sink: CommandSink,
@@ -57,6 +58,7 @@ pub struct Workspace {
     password_dialog: WeakEntity<PasswordDialog>,
     command_palette: WeakEntity<CommandPalette>,
     focus_handle: FocusHandle,
+    theme_file: Option<ThemeChoiceFile>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -120,10 +122,19 @@ impl Workspace {
             password_dialog: WeakEntity::new_invalid(),
             command_palette: WeakEntity::new_invalid(),
             focus_handle,
+            theme_file: None,
             subscriptions: vec![observe_state, observe_explorer, keep_focus],
         };
         workspace.pump_events(events, window, cx);
         workspace
+    }
+
+    /// Shows the theme saved in `file` and saves later switches there.
+    pub fn remember_theme(&mut self, file: ThemeChoiceFile, cx: &mut Context<Self>) {
+        if let Some(mode) = file.load() {
+            theme::show(mode, cx);
+        }
+        self.theme_file = Some(file);
     }
 
     #[cfg(test)]
@@ -149,6 +160,19 @@ impl Workspace {
     #[cfg(test)]
     pub fn command_palette(&self) -> Option<Entity<CommandPalette>> {
         self.command_palette.upgrade()
+    }
+
+    #[cfg(test)]
+    pub fn center_tab_count(&self, cx: &App) -> usize {
+        self.dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .map_or(0, |tree| tree.panels().count())
+    }
+
+    #[cfg(test)]
+    pub fn bottom_dock_open(&self, cx: &App) -> bool {
+        self.dock.read(cx).is_dock_open(DockPlacement::Bottom)
     }
 
     #[cfg(test)]
@@ -287,6 +311,17 @@ impl Workspace {
         self.sync_editors(window, cx);
         self.sync_browses(window, cx);
         self.sync_results(window, cx);
+        self.sync_bottom_dock(window, cx);
+    }
+
+    /// A browse tab has no results, so it gets the whole center.
+    fn sync_bottom_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self.state.read(cx).browses.active().is_none();
+        self.dock.update(cx, |dock, cx| {
+            if dock.is_dock_open(DockPlacement::Bottom) != wanted {
+                dock.toggle_dock(DockPlacement::Bottom, window, cx);
+            }
+        });
     }
 
     fn sync_browses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -315,16 +350,6 @@ impl Workspace {
         let sink = self.sink.clone();
         let panel = cx.new(|cx| BrowsePanel::new(browse, state, sink, window, cx));
         self.browses.push(panel.clone());
-        self.show_browse(&panel, window, cx);
-    }
-
-    /// Brings a browse tab to the front of the center dock and gives it the keyboard.
-    fn show_browse(
-        &mut self,
-        panel: &Entity<BrowsePanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         self.dock.update(cx, |dock, cx| {
             dock.add_panel_view(
                 panel_handle(panel.clone()),
@@ -334,6 +359,19 @@ impl Workspace {
                 cx,
             );
         });
+        panel.update(cx, |panel, cx| panel.focus(window, cx));
+    }
+
+    /// Brings an open browse tab to the front of the center dock and gives it the keyboard.
+    fn show_browse(
+        &mut self,
+        panel: &Entity<BrowsePanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = PanelId::from(panel.entity_id());
+        self.dock
+            .update(cx, |dock, cx| dock.select_panel(id, window, cx));
         panel.update(cx, |panel, cx| panel.focus(window, cx));
     }
 
@@ -484,10 +522,6 @@ impl Workspace {
     ) {
         match event {
             ExplorerEvent::NewConnection => self.open_connection_dialog(None, window, cx),
-            ExplorerEvent::Edit(connection) => {
-                self.open_connection_dialog(Some(connection), window, cx);
-            }
-            ExplorerEvent::Delete(connection) => self.confirm_delete(connection, window, cx),
             ExplorerEvent::Connect(connection) => self.connect(connection, cx),
             ExplorerEvent::Disconnect(connection) => self.disconnect(connection, cx),
         }
@@ -608,6 +642,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let already_open = self.state.read(cx).browses.find(connection, &table);
         let opened = self.state.update(cx, |state, cx| {
             cx.notify();
             state.open_browse(connection, table)
@@ -617,7 +652,10 @@ impl Workspace {
         };
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
-        if let Some(panel) = self.browse_panel(browse, cx) {
+        // @NOTE: a new tab is already on top; adding it to the dock again would double it.
+        if already_open.is_some()
+            && let Some(panel) = self.browse_panel(browse, cx)
+        {
             self.show_browse(&panel, window, cx);
         }
     }
@@ -715,78 +753,9 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.state.read(cx);
-        let active = state.tabs.active_id();
-        let editing = state.browses.active().is_none();
-        let can_run = editing && active.is_some_and(|tab| state.can_run(tab));
-        let can_cancel = editing && active.is_some_and(|tab| state.can_cancel(tab));
-        let can_open = state.default_connection().is_some();
-        h_flex()
-            .h(px(38.0))
-            .px_2()
-            .gap_1()
-            .flex_shrink_0()
-            .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().title_bar)
-            .child(
-                Button::new("run-current")
-                    .label("Run")
-                    .small()
-                    .primary()
-                    .disabled(!can_run)
-                    .tooltip("Run the selection or the current statement (Ctrl+Enter)")
-                    .on_click(
-                        cx.listener(|workspace, _, _, cx| workspace.run(RunMode::Current, cx)),
-                    ),
-            )
-            .child(
-                Button::new("run-all")
-                    .label("Run all")
-                    .small()
-                    .outline()
-                    .disabled(!can_run)
-                    .tooltip("Run the whole script (Ctrl+Shift+Enter)")
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.run(RunMode::All, cx))),
-            )
-            .child(
-                Button::new("cancel")
-                    .label("Cancel")
-                    .small()
-                    .outline()
-                    .disabled(!can_cancel)
-                    .tooltip("Cancel the running statement (Esc)")
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel(cx))),
-            )
-            .child(div().w(px(8.0)))
-            .child(
-                Button::new("new-tab")
-                    .label("New tab")
-                    .small()
-                    .ghost()
-                    .disabled(!can_open)
-                    .tooltip("Open a new editor tab (Ctrl+T)")
-                    .on_click(cx.listener(|workspace, _, _, cx| workspace.new_tab(cx))),
-            )
-            .into_any_element()
-    }
-
     fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        let tab_text = state
-            .tabs
-            .active()
-            .and_then(|tab| {
-                let status = state.tab_status(tab.id)?;
-                Some(format!(
-                    "{} · {}",
-                    state.connections.name(tab.connection),
-                    status.label()
-                ))
-            })
-            .unwrap_or_else(|| "No open tab".to_string());
+        let tab_text = state.status_text();
         let notice = state.notice.clone();
         let offer = state.notice_offer;
         let danger = cx.theme().danger;
@@ -849,7 +818,6 @@ impl Render for Workspace {
         } else {
             WORKSPACE_CONTEXT.to_string()
         };
-        let toolbar = self.render_toolbar(cx);
         let export_strip = self.render_export_strip(cx);
         let status_bar = self.render_status_bar(cx);
         let root = v_flex()
@@ -873,7 +841,6 @@ impl Render for Workspace {
                 workspace.close_active_tab(window, cx);
             }));
         Self::register_palette_actions(root, cx)
-            .child(toolbar)
             .child(div().flex_1().min_h_0().child(self.dock.clone()))
             .children(export_strip)
             .child(status_bar)

@@ -425,3 +425,40 @@ fn autosize_works_on_the_browse_grid(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(panel.read_with(cx, |panel, _| panel.has_grid()));
 }
+
+fn center_tabs(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+    workspace.read_with(cx, |workspace, cx| workspace.center_tab_count(cx))
+}
+
+#[gpui::test]
+fn a_browse_is_one_dock_tab_however_often_it_is_opened(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    open_public(&workspace, cx);
+    let before = center_tabs(&workspace, cx);
+
+    open_with_enter(&workspace, "users", cx);
+    open_with_enter(&workspace, "users", cx);
+
+    assert_eq!(center_tabs(&workspace, cx), before + 1);
+}
+
+#[gpui::test]
+fn a_browse_takes_the_bottom_dock_and_reports_its_connection(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    open_public(&workspace, cx);
+
+    open_with_enter(&workspace, "users", cx);
+
+    workspace.read_with(cx, |workspace, cx| {
+        assert!(!workspace.bottom_dock_open(cx));
+        assert_eq!(
+            workspace.state().read(cx).status_text(),
+            "Local Postgres · Connected"
+        );
+    });
+
+    cx.dispatch_action(crate::actions::CloseActiveTab);
+    cx.run_until_parked();
+
+    workspace.read_with(cx, |workspace, cx| assert!(workspace.bottom_dock_open(cx)));
+}

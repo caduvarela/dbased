@@ -1,6 +1,6 @@
 use dbased_commands::{
-    ConnectionId, ConnectionState, ExecutionStatus, RequestId, ResultId, SessionResetReason,
-    SessionState, StatementSpan, TabId,
+    ConnectionId, ConnectionState, ErrorInfo, ErrorKind, ExecutionStatus, RequestId, ResultId,
+    SessionResetReason, SessionState, StatementSpan, TabId,
 };
 
 /// Where a tab is in its run cycle. The request is the `Execute` being served.
@@ -33,12 +33,29 @@ impl Activity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LastRun {
     Completed,
-    StoppedOnError { statement: u32 },
-    Cancelled { statement: u32 },
-    Failed { message: String },
+    StoppedOnError {
+        statement: u32,
+    },
+    Cancelled {
+        statement: u32,
+    },
+    Failed {
+        message: String,
+    },
+    /// The script held no statement: not a failure worth naming one.
+    NothingToRun,
 }
 
 impl LastRun {
+    pub fn from_error(error: &ErrorInfo) -> Self {
+        if error.kind == ErrorKind::EmptyScript {
+            return Self::NothingToRun;
+        }
+        Self::Failed {
+            message: error.message.clone(),
+        }
+    }
+
     pub fn from_status(status: &ExecutionStatus) -> Self {
         match status {
             ExecutionStatus::Completed => LastRun::Completed,
@@ -48,9 +65,7 @@ impl LastRun {
             ExecutionStatus::Cancelled { statement } => LastRun::Cancelled {
                 statement: *statement,
             },
-            ExecutionStatus::Aborted { error, .. } => LastRun::Failed {
-                message: error.message.clone(),
-            },
+            ExecutionStatus::Aborted { error, .. } => LastRun::from_error(error),
         }
     }
 
@@ -64,6 +79,7 @@ impl LastRun {
                 format!("Cancelled at statement {}", statement + 1)
             }
             LastRun::Failed { message } => format!("Failed: {message}"),
+            LastRun::NothingToRun => "Nothing to run".to_string(),
         }
     }
 }
@@ -108,6 +124,10 @@ impl TabStatus {
             Activity::Idle => {}
         }
         match session {
+            // @NOTE: a tab session opens on its first run; until then the connection speaks.
+            SessionState::NotOpen if connection == Some(ConnectionState::Connected) => {
+                TabStatus::Connected
+            }
             SessionState::NotOpen if connecting => TabStatus::Connecting,
             SessionState::NotOpen => TabStatus::NotConnected,
             SessionState::Open => TabStatus::Connected,
@@ -288,6 +308,14 @@ mod tests {
                 Some(ConnectionState::Disconnected)
             ),
             TabStatus::NotConnected
+        );
+        assert_eq!(
+            TabStatus::derive(
+                idle,
+                SessionState::NotOpen,
+                Some(ConnectionState::Connected)
+            ),
+            TabStatus::Connected
         );
         assert_eq!(
             TabStatus::derive(idle, SessionState::Open, Some(ConnectionState::Connected)),

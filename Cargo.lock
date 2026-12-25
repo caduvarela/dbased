@@ -1691,6 +1691,7 @@ dependencies = [
  "async-channel",
  "dbased-commands",
  "dbased-sql",
+ "etcetera",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",

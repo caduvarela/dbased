@@ -4,14 +4,23 @@
 use std::time::Duration;
 
 use dbased_commands::{ConnectionId, TableName};
-use gpui::{Action, AsyncWindowContext, Context, Keystroke, Window};
-use gpui_component::{Theme, ThemeMode};
+use gpui::{
+    Action, AsyncWindowContext, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput, Window, point, px,
+};
+use gpui_component::ThemeMode;
 
 use super::Workspace;
 use crate::{
     actions::{ApplyChanges, ExportCsv, NewConnection, OpenCommandPalette},
     editor_panel::RunMode,
+    theme,
 };
+
+// @NOTE: toolbar positions in the fixed 1440x900 scenario window; update them with the layout.
+const RUN_BUTTON: (f32, f32) = (299.0, 49.0);
+const CONNECTION_SELECTOR: (f32, f32) = (465.0, 49.0);
+const BROWSE_OVERFLOW: (f32, f32) = (1423.0, 49.0);
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 const STEP_PAUSE: Duration = Duration::from_millis(350);
@@ -31,6 +40,10 @@ pub enum Scenario {
     Palette,
     ErrorUnderline,
     ExportDialog,
+    ConnectedIdle,
+    ConnectionPicker,
+    RunTooltip,
+    BrowseMenu,
 }
 
 impl Scenario {
@@ -44,6 +57,10 @@ impl Scenario {
         "palette",
         "error-underline",
         "export-dialog",
+        "connected-idle",
+        "connection-picker",
+        "run-tooltip",
+        "browse-menu",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -57,6 +74,10 @@ impl Scenario {
             "palette" => Self::Palette,
             "error-underline" => Self::ErrorUnderline,
             "export-dialog" => Self::ExportDialog,
+            "connected-idle" => Self::ConnectedIdle,
+            "connection-picker" => Self::ConnectionPicker,
+            "run-tooltip" => Self::RunTooltip,
+            "browse-menu" => Self::BrowseMenu,
             _ => return None,
         };
         Some(scenario)
@@ -113,6 +134,10 @@ impl Scenario {
                 RunAll,
                 Do(|window, cx| window.dispatch_action(ExportCsv.boxed_clone(), cx)),
             ],
+            Self::ConnectedIdle => vec![Connect, ExpandPublic, Sql("select * from users")],
+            Self::ConnectionPicker => vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)],
+            Self::RunTooltip => vec![Connect, Sql("select 1"), Hover(RUN_BUTTON)],
+            Self::BrowseMenu => vec![Connect, ExpandPublic, OpenUsers, Click(BROWSE_OVERFLOW)],
         }
     }
 }
@@ -126,6 +151,8 @@ enum Step {
     Edit { row: usize, text: &'static str },
     CommitEdit,
     Do(fn(&mut Window, &mut gpui::App)),
+    Click((f32, f32)),
+    Hover((f32, f32)),
 }
 
 impl Workspace {
@@ -143,7 +170,7 @@ impl Workspace {
         } else {
             ThemeMode::Light
         };
-        Theme::change(mode, Some(window), cx);
+        theme::show(mode, cx);
         cx.spawn_in(window, async move |this, cx| {
             pause(cx, SETTLE_PAUSE).await;
             for step in scenario.steps() {
@@ -186,7 +213,7 @@ impl Workspace {
                     panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
                 }
             }
-            Step::Do(_) => {}
+            Step::Do(_) | Step::Click(_) | Step::Hover(_) => {}
         }
     }
 
@@ -236,8 +263,37 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
             }
         }
         Step::Do(action) => action(window, cx),
+        Step::Click(target) => click(*target, window, cx),
+        Step::Hover(target) => hover(*target, window, cx),
         _ => {}
     }
+}
+
+fn hover((x, y): (f32, f32), window: &mut Window, cx: &mut gpui::App) {
+    let moved = MouseMoveEvent {
+        position: point(px(x), px(y)),
+        ..Default::default()
+    };
+    window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+}
+
+fn click(target: (f32, f32), window: &mut Window, cx: &mut gpui::App) {
+    hover(target, window, cx);
+    let position = point(px(target.0), px(target.1));
+    let down = MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 1,
+        ..Default::default()
+    };
+    window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    let up = MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 1,
+        ..Default::default()
+    };
+    window.dispatch_event(PlatformInput::MouseUp(up), cx);
 }
 
 fn users_table() -> TableName {

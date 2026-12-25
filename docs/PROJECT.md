@@ -2405,6 +2405,31 @@ change on minor versions. Contained to `ui` and pinned per 0.1. The grid's
 fixed per-frame cost is the tightest performance margin in the UI; 120/144 Hz
 displays (6.9-8.3 ms per frame) are not reachable at today's cost.
 
+### 6.4 Theme and toolbars *(new 2026-12)*
+
+**Decision.** DBased ships Ayu Dark (default) and Ayu Light, defined in
+`crates/ui/themes/ayu.json` after `ayu-theme/ayu-colors`. Text colours that
+fall short of WCAG AA in the upstream palette (mostly light syntax colours and
+muted text) are darkened or lightened with the hue kept. The dark/light choice
+is stored in `<config dir>/dbased/theme` until the Core contract carries
+settings, when it moves into the TOML config (5.2).
+
+There is no window-wide toolbar. Each toolbar belongs to what it acts on: the
+editor tab (run, run all, cancel, connection selector, session status, new
+tab), the browse tab (reload, add and delete row, preview, apply), the result
+tab (autosize, export) and the explorer (new connection, connect or
+disconnect, new tab, refresh). Universal actions are icon buttons whose
+tooltip names the action and its shortcut; rarer ones sit in an overflow menu
+of the same toolbar. A tab cannot change connection while it runs or after a
+failed transaction.
+
+**Why.** What a button affects is visible from where it sits, and the idle
+screen shows few controls. Serves UX and Simplicity.
+
+**Trade-off.** Icon buttons need a hover to be learned. The contract does not
+say whether a session has an open transaction, so changing connection closes
+such a session, rolling the transaction back.
+
 ---
 
 ## Part 7 — Testing *(revised 2026-11)*
@@ -2650,8 +2675,27 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Focus results | Ctrl+2 |
 | Run current statement or selection | Ctrl+Enter |
 | Run all statements | Ctrl+Shift+Enter |
+| Cancel the running statement | Esc |
+| New tab / close tab | Ctrl+T / Ctrl+W |
+| New connection | Ctrl+Shift+N |
+| Connect / disconnect the selected connection | Ctrl+Shift+O / Ctrl+Alt+O |
+| Edit the selected connection | F4 |
+| Delete the selected connection (explorer) | Shift+Delete |
+| Refresh metadata | F5 |
+| Open the selected table (explorer) | Enter |
+| Export CSV | Ctrl+Shift+X |
+| Toggle theme | Ctrl+Shift+D |
+| Edit cell | F2 |
+| Set cell to NULL | Ctrl+Alt+N |
+| Add row / delete row | Alt+Insert / Alt+Delete |
+| Revert row | Ctrl+Alt+Z |
+| Preview / apply changes | Ctrl+Shift+S / Ctrl+S |
+| Discard all changes | Ctrl+Alt+Backspace |
 
-The keymap and the command palette are built from one action registry in `ui`.
+The keymap, the command palette and the toolbar tooltips are built from one action
+registry in `ui`: a control says its action's title and shortcut on hover, with Cmd
+for Ctrl on macOS. Add row and delete row follow DBeaver. Autosize columns and set
+cell to its default have no default binding.
 
 **This mapping is VS Code's on Windows and macOS, not on Linux.** VS Code on
 Linux uses Shift+Alt+Up/Down for *add cursor* and Ctrl+Shift+Alt+Up/Down for

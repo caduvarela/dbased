@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use dbased_commands::{Command, ConnectionId, Event, ExecuteTarget, RequestId, ResultId, TabId};
+use dbased_commands::{
+    Command, ConnectionId, Event, ExecuteTarget, RequestId, ResultId, SessionState, TabId,
+};
 
 use super::{
     browse::BrowsesModel,
@@ -80,10 +82,44 @@ impl UiState {
         Some(TabStatus::derive(tab.activity, tab.session, connection))
     }
 
+    /// The connection and state of whatever tab is on screen, for the status bar.
+    pub fn status_text(&self) -> String {
+        if let Some(browse) = self.browses.active().and_then(|id| self.browses.get(id)) {
+            let connection = self
+                .connections
+                .get(browse.connection)
+                .map(|item| item.state);
+            let status = TabStatus::derive(Activity::Idle, SessionState::NotOpen, connection);
+            return self.connection_status(browse.connection, status);
+        }
+        let shown = self.tabs.active().and_then(|tab| {
+            let status = self.tab_status(tab.id)?;
+            Some(self.connection_status(tab.connection, status))
+        });
+        shown.unwrap_or_else(|| "No open tab".to_string())
+    }
+
+    fn connection_status(&self, connection: ConnectionId, status: TabStatus) -> String {
+        format!("{} · {}", self.connections.name(connection), status.label())
+    }
+
     pub fn can_run(&self, tab: TabId) -> bool {
         self.tabs
             .get(tab)
             .is_some_and(|tab| !tab.activity.is_busy())
+    }
+
+    /// Why the tab cannot move to another connection right now. Moving closes its session.
+    // @TODO: also refuse an open transaction once the contract reports one.
+    pub fn connection_switch_block(&self, tab: TabId) -> Option<&'static str> {
+        let tab = self.tabs.get(tab)?;
+        if tab.activity.is_busy() {
+            return Some("Wait for the running statement, or cancel it, to change connection");
+        }
+        if tab.session == SessionState::TransactionAborted {
+            return Some("Roll back the failed transaction before changing connection");
+        }
+        None
     }
 
     pub fn can_cancel(&self, tab: TabId) -> bool {
@@ -157,7 +193,7 @@ impl UiState {
     ) -> Option<(TabId, Vec<Command>)> {
         self.connections.get(connection)?;
         let current = self.tabs.get(tab)?;
-        if current.activity.is_busy() || current.connection == connection {
+        if self.connection_switch_block(tab).is_some() || current.connection == connection {
             return None;
         }
         let fresh = self.ids.tab();
@@ -472,9 +508,7 @@ impl UiState {
             }
             model.activity = Activity::Idle;
             let connection = model.connection;
-            model.last_run = Some(LastRun::Failed {
-                message: error.message.clone(),
-            });
+            model.last_run = Some(LastRun::from_error(&error));
             if error.kind == dbased_commands::ErrorKind::TlsUnsupported {
                 self.offer_unencrypted(connection, error.message);
             }
