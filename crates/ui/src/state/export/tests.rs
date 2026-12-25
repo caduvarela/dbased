@@ -42,13 +42,6 @@ fn the_destination_must_be_an_absolute_file_path() {
 }
 
 #[test]
-fn risks_name_writes_and_replaced_files() {
-    assert!(export_risks("select 1", false).is_empty());
-    assert_eq!(export_risks("select 1", true).len(), 1);
-    assert_eq!(export_risks("delete from a returning *", true).len(), 2);
-}
-
-#[test]
 fn progress_updates_the_message() {
     let mut exports = running();
     exports.progress(REQUEST, 12_000, 2_048);

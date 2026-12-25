@@ -655,6 +655,26 @@ fn a_result_remembers_the_statement_that_produced_it() {
 }
 
 #[test]
+fn export_risks_name_writes_and_replaced_files() {
+    let harness = Harness::new();
+    let risks = |connection: u64, sql: &str, replaces_file: bool| {
+        let origin = ResultOrigin {
+            connection: ConnectionId(connection),
+            sql: sql.to_string(),
+        };
+        harness.state.export_risks(&origin, replaces_file).len()
+    };
+    assert_eq!(risks(1, "select 1", false), 0);
+    assert_eq!(risks(1, "select 1", true), 1);
+    assert_eq!(risks(1, "delete from a returning *", true), 2);
+    assert_eq!(risks(1, "select 'delete' -- update", false), 0);
+    // @NOTE: `#` starts a comment only in MySQL.
+    assert_eq!(risks(2, "select 1 # delete", false), 0);
+    assert_eq!(risks(1, "select 1 # delete", false), 1);
+    assert_eq!(risks(99, "select 1", false), 1, "unknown connection");
+}
+
+#[test]
 fn an_export_runs_the_origin_again_and_finishes() {
     let mut harness = Harness::new();
     let tab = harness.execute("select 3");

@@ -5,10 +5,7 @@ use std::path::PathBuf;
 
 use dbased_commands::{ConnectionId, CsvOptions, ExportStatus, RequestId};
 
-use super::{
-    format::{format_bytes, format_count},
-    read_only::is_clearly_read_only,
-};
+use super::format::{format_bytes, format_count};
 
 /// The statement behind a result and where it ran: what an export runs again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,18 +94,6 @@ impl ExportForm {
         }
         Ok(path)
     }
-}
-
-/// What the user has to accept before an export starts; empty when there is nothing to.
-pub fn export_risks(sql: &str, replaces_file: bool) -> Vec<&'static str> {
-    let mut risks = Vec::new();
-    if !is_clearly_read_only(sql) {
-        risks.push("This statement is not clearly read-only. Running it again may change data.");
-    }
-    if replaces_file {
-        risks.push("The file already exists and will be replaced.");
-    }
-    risks
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

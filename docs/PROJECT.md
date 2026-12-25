@@ -1406,22 +1406,21 @@ dbased/
     │                 workspace/settings persistence, credential storage.
     │                 No GPUI. Depends on `commands`.
     ├── ui/         # dbased-ui: GPUI + gpui-component: panels, editor, grid,
-    │                 dock, entities (UI state). Depends only on `commands`,
-    │                 never on `core` directly (see 0.2).
+    │                 dock, entities (UI state). Depends on `commands` and the
+    │                 pure `sql` crate, never on `core` directly (see 0.2).
     └── app/        # dbased-app: binary `dbased`. Depends on `ui` and `core`.
                       Starts the tokio runtime and the GPUI event loop, and
                       wires Core's command executor to the UI's command/event
                       channel (the seam in 0.3).
 ```
 
-`core` and `ui` both depend on `commands`; `ui` does not depend on `core`;
+`core` and `ui` both depend on `commands` and `sql`; `ui` does not depend on `core`;
 `app` depends on `ui` and `core`. Dependency direction: `app → ui → commands`
 and `app → core → commands`, so nothing points away from the Core toward the
 UI. Drivers stay as modules inside `core` until a concrete architectural need
 (for example a plugin system) justifies splitting them. *(Revised 2026-11,
-editor UX.)* One such split is planned: the SQL scanner (2.7) moves into a
-pure `dbased-sql` crate, used by `core` and `ui`, when the first synchronous
-editor feature needs it (9.4.1). Approved by the product owner (2026-11).
+editor UX.)* One such split exists: the SQL scanner (2.7) is the pure `dbased-sql`
+crate, used by `core` and `ui` (9.4.1). Approved by the product owner (2026-11).
 
 Workspace-wide enforcement (in the root manifest): `unsafe` code is forbidden,
 clippy denies `unwrap_used` and `expect_used`, `[workspace.dependencies]`
@@ -1984,8 +1983,9 @@ the grid widget (its `dump` helpers call the delegate for every row, see 6.3).
 
 *(Revised 2026-12.)* An export runs the statement again, so the UI **asks for
 confirmation** before exporting a statement that is not clearly read-only, or
-onto a file that already exists. The UI applies its own cautious textual check,
-since it depends only on `commands`. If the file cannot be written, the Core
+onto a file that already exists. The UI uses the same
+`dbased_sql::is_clearly_read_only` as the Core, with the connection's dialect;
+a statement whose connection is gone counts as a possible write. If the file cannot be written, the Core
 cancels only a clearly read-only statement; any other one is read to the end
 with its rows discarded (3.2.4), and the export then fails with the storage
 error although the statement's changes were applied.
@@ -3433,7 +3433,7 @@ awaits `link.events.recv()`, then drains whatever else is ready with
 `try_recv`, and applies the whole batch in one `update` (one notify per batch,
 not per event). The UI sends with `try_send`, never blocking; a full command
 channel shows "the Core is not responding" instead of freezing. `ui` still
-depends only on `commands`; `cargo tree` checks are unchanged.
+does not depend on `core`; `cargo tree` checks are unchanged.
 
 **Why.** Keeps tokio and sqlx out of `ui` and keeps `app` a dozen lines of
 wiring (1.3). Closing the channel as the shutdown signal works whatever the

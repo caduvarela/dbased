@@ -21,7 +21,7 @@ Durable decisions go in `docs/PROJECT.md`, never only in `HANDOFF.md`. Update `H
 crates/commands  dbased-commands  Command/Event enums and shared DTOs (the contract)
 crates/sql       dbased-sql       pure SQL scanner, statement splitter, parameter finder (no deps)
 crates/core      dbased-core      business logic, sqlx drivers, jobs, cache
-crates/ui        dbased-ui        GPUI + gpui-component, depends only on `commands`
+crates/ui        dbased-ui        GPUI + gpui-component, depends only on `commands` and `sql`
 crates/app       dbased-app       binary `dbased`, wires core and ui
 ```
 

@@ -21,7 +21,7 @@ use gpui_component::{
 
 use crate::{
     client::CommandSink,
-    state::{Delimiter, ExportForm, ResultOrigin, UiState, export_risks},
+    state::{Delimiter, ExportForm, ResultOrigin, UiState},
 };
 
 const DIALOG_WIDTH: f32 = 520.0;
@@ -196,7 +196,10 @@ impl ExportDialog {
             return false;
         }
         let replaces_file = target.exists() && self.picked.as_ref() != Some(&target);
-        self.risks = export_risks(&self.origin.sql, replaces_file);
+        self.risks = self
+            .state
+            .read(cx)
+            .export_risks(&self.origin, replaces_file);
         if !self.risks.is_empty() {
             self.error = None;
             cx.notify();

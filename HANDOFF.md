@@ -12,10 +12,9 @@ Stacked PRs open on GitHub (HANDOFF-free copies of old history): #1 scaffold + d
 1. Manual end-to-end run by a human (nothing has been checked on screen): connect, run, cancel, palette, error underline, SQLite on a real file, explorer auto refresh, autofit double-click, browse and edit a table, unencrypted retry.
 2. Row editing step 7 (SQLite specifics) mostly landed with steps 4 and 6; review what remains in Part 13.
 3. Edit UI follow-ups: booleans edit as true/false text (MySQL TINYINT(1) may want 1/0); dock close button hidden while changes are staged; row-level (not cell-level) error marks.
-4. Unify the UI read-only heuristic with `dbased_sql::is_clearly_read_only`.
-5. Warn when a MySQL `CALL` returns more result sets than shown.
-6. Global search, layout and theme persistence.
-7. Next round of PRs (only when asked). PR branches must exclude `HANDOFF.md`.
+4. Warn when a MySQL `CALL` returns more result sets than shown.
+5. Global search, layout and theme persistence.
+6. Next round of PRs (only when asked). PR branches must exclude `HANDOFF.md`.
 
 ## Open questions (user)
 - OPEN-11..16 approved as recommended (2026-12). OPEN-10 (`:memory:`) decided: out of the MVP.
