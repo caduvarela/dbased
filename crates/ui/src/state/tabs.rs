@@ -167,6 +167,15 @@ impl TabModel {
             last_run: None,
         }
     }
+
+    /// Whether releasing the session would roll work back. An aborted transaction counts: a
+    /// savepoint can still recover what it holds.
+    pub fn in_transaction(&self) -> bool {
+        matches!(
+            self.session,
+            SessionState::InTransaction | SessionState::TransactionAborted
+        )
+    }
 }
 
 /// The open editor tabs, in tab-bar order.

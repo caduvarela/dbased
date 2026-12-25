@@ -38,6 +38,8 @@ mod palette_tests;
 mod sqlite_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transaction_tests;
 
 use dbased_commands::UiLink;
 use gpui::{AppContext as _, TitlebarOptions, WindowOptions};

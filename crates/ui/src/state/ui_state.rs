@@ -116,10 +116,31 @@ impl UiState {
         if tab.activity.is_busy() {
             return Some("Wait for the running statement, or cancel it, to change connection");
         }
-        if tab.session == SessionState::TransactionAborted {
-            return Some("Roll back the failed transaction before changing connection");
+        match tab.session {
+            SessionState::InTransaction => {
+                Some("Commit or roll back the transaction before changing connection")
+            }
+            SessionState::TransactionAborted => {
+                Some("Roll back the failed transaction before changing connection")
+            }
+            SessionState::NotOpen | SessionState::Open | SessionState::Reset { .. } => None,
         }
-        None
+    }
+
+    pub fn tab_in_transaction(&self, tab: TabId) -> bool {
+        self.tabs.get(tab).is_some_and(TabModel::in_transaction)
+    }
+
+    /// How many tabs of `connection` hold a transaction that releasing them would roll back.
+    pub fn transaction_count_of(&self, connection: ConnectionId) -> usize {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.connection == connection && tab.in_transaction())
+            .count()
+    }
+
+    pub fn transaction_count(&self) -> usize {
+        self.tabs.iter().filter(|tab| tab.in_transaction()).count()
     }
 
     pub fn can_cancel(&self, tab: TabId) -> bool {

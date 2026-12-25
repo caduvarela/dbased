@@ -132,6 +132,7 @@ impl UiState {
             connection,
             name: self.connections.name(connection),
             open_tabs,
+            open_transactions: self.transaction_count_of(connection),
         })
     }
 
