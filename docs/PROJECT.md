@@ -233,7 +233,8 @@ Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
 Part 19, Table Details and DDL · Part 20, Query History · Part 21, Faster
 Result Grid · Part 22, Grid Selection and Copy · Part 23, Value Viewer ·
 Part 24, Configurable Numbers ·
-Part 25, Export Formats and the Result Bar · Open Decisions · Part 8, Constitution and Philosophy Alignment
+Part 25, Export Formats and the Result Bar ·
+Part 26, Loading a Result in Portions, and Totals · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -1687,7 +1688,7 @@ visible (No Magic). Table-browse pagination (2.4) re-queries per portion on the
 pool, an extra round trip per page versus a held cursor; cheap, and it frees
 connections.
 
-### 2.3 Result loading: ad-hoc queries *(revised 2026-11, spike)*
+### 2.3 Result loading: ad-hoc queries *(revised 2026-11, spike; 2026-12: portions, Part 26)*
 
 **Decision.** Running arbitrary SQL streams rows from `sqlx` into a **bounded**
 in-memory buffer inside the Core, then frees the session. The UI paginates
@@ -8679,7 +8680,7 @@ indexed_objects = 100000    # 1,000 to 1,000,000   names searched and suggested
 connect_seconds = 15        # 1 to 300
 ```
 
-Part 23 adds its own to the same table.
+Parts 23 and 26 add their own to the same table.
 
 - **Reading.** One pure type, `Limits`, in `commands`, with `Default` and one table of
   (key, default, range) from which the file, the settings page and the tests are made. A
@@ -8785,6 +8786,81 @@ the count updates while rows load; both languages. X2: each cell of the tables a
 bytes; the workbook read back by an independent reader in the integration job; the sheet break
 with a lowered limit; cancel and a full disk for each format; memory flat at a million rows. X3:
 format, extension and the existing-file question; a statement of 50,000 lines opens within a frame.
+
+---
+
+## Part 26 — Loading a Result in Portions, and Totals *(new 2026-12)*
+
+Asked for by the product owner: a query must not bring a huge table by accident, more rows must
+come N at a time, never only "all", and the total should be known if it is cheap. Revises 2.3 for
+statements typed by the user. Serves Performance and No Magic.
+
+### 26.1 Portions
+
+**Decision.** A clearly read-only statement stops after `rows_per_query` rows (default 1,000) and is
+**paused, not cancelled**: it stays open on the tab's own session (2.2), and the driver stops reading.
+
+- The bar (25.1) says "1,000+ rows" and offers **"Load 1,000 more"**. Reaching the end of the grid
+  does the same, as a table tab does. Its menu has 200, 1,000, 10,000 for this tab.
+- Continuing reads on from where it stopped: nothing runs again, and the rows belong to one run.
+- The caps of 2.3 (200,000 rows, 512 MB) stay above it, for the whole result, both configurable.
+- No `LIMIT` is ever added to the user's SQL.
+
+**A pause ends** when the tab runs something else, disconnects or closes, or after `pause_seconds`
+(default 120). Outside a transaction the statement is then cancelled. Inside one it is drained, as in
+3.2.4, because a cancel would abort the user's transaction; that wait can be cancelled by hand.
+
+**After a pause ended**, "Load 1,000 more" runs the statement again and reads what was loaded plus one
+portion, replacing all rows at once, so none is repeated or missing. The tooltip says it runs again.
+Scrolling never does that by itself.
+
+**Never paused:**
+
+- *A statement that may write* runs to its end, up to the caps.
+- *A script:* the next statement needs the session, so a result that is not the last is closed at its
+  portion, and continues only by running again.
+- *SQLite:* an open read blocks writers of the file outside WAL. It is local, so running again is cheap.
+
+**What an open statement costs the server.** Postgres keeps a snapshot and a shared lock on the tables,
+so an `ALTER TABLE` waits: hence the time limit. MySQL drops a client that does not read for
+`net_write_timeout` (60 s by default), so the driver raises it on its own sessions above
+`pause_seconds`, and a dropped session during a pause counts as a pause that ended.
+
+### 26.2 Totals
+
+| Where | At once, for free | On request |
+|---|---|---|
+| Table tab, Postgres and MySQL | the server's estimate: "about 1.2 million" | exact |
+| Table tab, SQLite, or no estimate | nothing | exact |
+| Table tab with a filter | nothing: the estimate is of the whole table | exact, with the filter |
+| Query result read to its end | exact | |
+| Query result with more rows | "1,000+" | exact, if clearly read-only |
+
+- **An exact count is never automatic.** On a large table it can read all of it. A click on the
+  number runs it as a Job, with a spinner in its place, and a second click cancels it.
+- An estimate always looks like one ("about"), is rounded, and is read from the statistics with the
+  table's details (19), never by another round trip per scroll.
+- The count of a query is `SELECT count(*) FROM (<statement>) AS t`, on a connection prepared like
+  the export's (3.3), with the same refusals. MySQL refuses two columns of one name in a subquery;
+  the error then says so.
+- A count is of its own moment: rows may have changed since. The tooltip gives the time.
+
+### 26.3 Settings and steps
+
+`[limits]` (Part 24): `rows_per_query = 1000` (50 to 100,000), `pause_seconds = 120` (5 to 3,600),
+`max_rows = 200000` (1,000 to 5,000,000), `max_result_mb = 512` (16 to 8,192).
+
+| Step | Needs | Not parallel with |
+|---|---|---|
+| P1 contract, fake, Core and drivers: pause, continue, end | C2, N1 | C3, V1 |
+| P2 Core: estimate and count | D2, D4 | P1 |
+| P3 UI: the bar, the end of the grid, totals | X1, P1, P2, G3 | S2, S3 |
+
+*Tests.* P1, per driver: the next portion holds the next rows, once each; a run, a disconnect, a close
+and a timeout during a pause; a transaction survives each of them; `ALTER TABLE` from another session
+goes on after the time limit; a MySQL pause longer than 60 s; memory flat while paused. P2: count with a
+filter, with staged changes, cancelled, duplicate names. P3: fast scrolling asks for one portion at a
+time; selection and scroll position stay when rows arrive.
 
 ---
 
