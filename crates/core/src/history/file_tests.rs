@@ -1,7 +1,6 @@
 //! The file itself: who may read it, and what happens when it cannot be used.
 
 use std::fs;
-use std::path::Path;
 
 use dbased_commands::{HistoryNotice, HistoryProblem, HistoryQuery, StorageProblem};
 use sqlx::{Connection, Row};
@@ -20,7 +19,7 @@ async fn only_the_user_can_read_the_files() {
     add(&mut store, "select 1", now_ms()).await;
 
     let history = directory.path().join("history");
-    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&history), 0o700);
     let mut names = Vec::new();
     for entry in fs::read_dir(&history).unwrap() {
