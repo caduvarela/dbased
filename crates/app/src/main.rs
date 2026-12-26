@@ -34,15 +34,16 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    #[cfg(feature = "fake-core")]
-    let empty = scenario.is_some_and(|(scenario, ..)| scenario.starts_empty());
-    #[cfg(not(feature = "fake-core"))]
-    let empty = false;
     let Started {
         core_task,
         notices,
         restored,
-    } = start_core(&runtime, core_link, empty);
+    } = start_core(
+        &runtime,
+        core_link,
+        #[cfg(feature = "fake-core")]
+        scenario.map(|(scenario, ..)| scenario),
+    );
 
     #[cfg(feature = "fake-core")]
     match scenario {
@@ -72,13 +73,17 @@ struct Started {
 }
 
 #[cfg(feature = "fake-core")]
-fn start_core(runtime: &Runtime, core_link: CoreLink, empty: bool) -> Started {
+fn start_core(
+    runtime: &Runtime,
+    core_link: CoreLink,
+    scenario: Option<dbased_ui::Scenario>,
+) -> Started {
     use dbased_commands::fake::FakeCore;
 
-    let core = if empty {
-        FakeCore::without_connections()
-    } else {
-        FakeCore::new()
+    let core = match scenario {
+        Some(scenario) if scenario.starts_empty() => FakeCore::without_connections(),
+        Some(scenario) if scenario.saving_fails() => FakeCore::with_failing_session(),
+        _ => FakeCore::new(),
     };
     let restored = core.saved_session();
     Started {
@@ -122,7 +127,7 @@ fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool, bool)>, Str
 }
 
 #[cfg(not(feature = "fake-core"))]
-fn start_core(runtime: &Runtime, core_link: CoreLink, _empty: bool) -> Started {
+fn start_core(runtime: &Runtime, core_link: CoreLink) -> Started {
     use dbased_commands::{SessionNotice, StorageProblem};
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,

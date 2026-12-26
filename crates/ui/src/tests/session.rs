@@ -505,6 +505,23 @@ fn a_failed_save_shows_in_the_status_bar_until_one_works(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn the_screenshot_of_a_session_that_is_not_saved_shows_the_warning(cx: &mut TestAppContext) {
+    let scenario = crate::workspace::scenario_sessions::saving_nothing();
+    let core = if scenario.saving_fails {
+        FakeCore::with_failing_session()
+    } else {
+        FakeCore::new()
+    };
+    let (workspace, _, cx) = start(core, scenario.restored, cx);
+
+    wait(Duration::from_secs(35), cx);
+
+    let warning = workspace.update(cx, |workspace, cx| workspace.session_warning(cx));
+    assert!(warning.is_some_and(|warning| warning.contains("disk is full")));
+    assert!(cx.debug_bounds("session-status").is_some());
+}
+
+#[gpui::test]
 fn quitting_while_saving_fails_asks_first(cx: &mut TestAppContext) {
     let (_, _, cx) = start(FakeCore::with_failing_session(), fresh(), cx);
     cx.simulate_input("select 7");

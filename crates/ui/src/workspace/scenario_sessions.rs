@@ -1,20 +1,32 @@
-//! The sessions the screenshot scenarios start from.
+//! The sessions the screenshot scenarios start from, also built in tests so that what a
+//! screenshot must show is checked.
 
 use dbased_commands::{
     ConnectionId, RestoredSession, SavedConnection, SavedEditor, SavedTab, SavedTabId, SavedText,
-    SessionLayout, SessionNotice, StorageProblem,
+    SessionLayout, SessionNotice, StorageProblem, TableName,
 };
 
-use super::users_table;
+/// A start, and whether the Core behind it refuses to save.
+pub struct ScenarioSession {
+    pub restored: RestoredSession,
+    pub saving_fails: bool,
+}
 
-pub(super) fn empty() -> RestoredSession {
+pub fn saving_nothing() -> ScenarioSession {
+    ScenarioSession {
+        restored: not_saving(),
+        saving_fails: true,
+    }
+}
+
+pub fn empty() -> RestoredSession {
     RestoredSession {
         saving: true,
         ..RestoredSession::default()
     }
 }
 
-pub(super) fn tabs() -> RestoredSession {
+pub fn tabs() -> RestoredSession {
     // @NOTE: no connection of this name exists, so the second tab shows as unknown.
     let gone = SavedConnection {
         id: ConnectionId(1),
@@ -50,7 +62,7 @@ pub(super) fn tabs() -> RestoredSession {
     }
 }
 
-pub(super) fn table() -> RestoredSession {
+pub fn table() -> RestoredSession {
     let connection = SavedConnection {
         id: ConnectionId(1),
         name: "Local Postgres".to_string(),
@@ -59,7 +71,10 @@ pub(super) fn table() -> RestoredSession {
         layout: SessionLayout {
             tabs: vec![SavedTab::Browse {
                 connection,
-                table: users_table(),
+                table: TableName {
+                    schema: "public".to_string(),
+                    name: "users".to_string(),
+                },
             }],
             active: Some(0),
             ..SessionLayout::default()
@@ -68,10 +83,10 @@ pub(super) fn table() -> RestoredSession {
     }
 }
 
-pub(super) fn not_saving() -> RestoredSession {
+fn not_saving() -> RestoredSession {
     RestoredSession {
         notices: vec![SessionNotice::NotSaving {
-            problem: StorageProblem::PermissionDenied,
+            problem: StorageProblem::DiskFull,
         }],
         ..empty()
     }

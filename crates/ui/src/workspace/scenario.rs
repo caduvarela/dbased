@@ -3,15 +3,16 @@
 
 use std::time::Duration;
 
-use dbased_commands::{ConnectionId, RestoredSession, TableName};
+use dbased_commands::{ConnectionId, TableName};
 use gpui::{
     Action, AsyncWindowContext, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PlatformInput, Window, point, px,
 };
 
-use super::Workspace;
-
-mod restored;
+use super::{
+    Workspace,
+    scenario_sessions::{self as restored, ScenarioSession},
+};
 use crate::{
     actions::{
         ApplyChanges, CloseActiveTab, ExportCsv, NewConnection, OpenCommandPalette, OpenSettings,
@@ -187,15 +188,23 @@ impl Scenario {
     }
 
     /// Restored before the first event, as a real start would be.
-    fn session(self) -> Option<RestoredSession> {
-        let session = match self {
+    fn session(self) -> Option<ScenarioSession> {
+        let restored = match self {
             Self::SessionRestored | Self::SessionTurnOff => restored::tabs(),
             Self::SessionNotLoaded => restored::table(),
-            Self::SessionNotSaving => restored::not_saving(),
+            Self::SessionNotSaving => return Some(restored::saving_nothing()),
             Self::SessionTooLarge | Self::SessionQuit | Self::Settings => restored::empty(),
             _ => return None,
         };
-        Some(session)
+        Some(ScenarioSession {
+            restored,
+            saving_fails: false,
+        })
+    }
+
+    /// Whether the scenario runs on a Core that refuses to save.
+    pub fn saving_fails(self) -> bool {
+        self.session().is_some_and(|session| session.saving_fails)
     }
 
     fn steps(self) -> Vec<Step> {
@@ -401,7 +410,7 @@ impl Workspace {
         self.change_setting(Setting::Language(language), window, cx);
         // @NOTE: after the language, so the notices are told in it, and before any event.
         if let Some(session) = scenario.session() {
-            self.restore_session(session, window, cx);
+            self.restore_session(session.restored, window, cx);
         }
         cx.spawn_in(window, async move |this, cx| {
             pause(cx, SETTLE_PAUSE).await;

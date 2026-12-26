@@ -54,7 +54,7 @@ fn read_sources(directory: &Path, found: &mut Vec<(String, String, String)>) {
             .unwrap_or_default();
         let test_code = name == "tests"
             || name.ends_with("tests.rs")
-            || name == "scenario"
+            || name == "scenario_sessions.rs"
             || name == "scenario.rs";
         if test_code {
             continue;
