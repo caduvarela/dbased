@@ -1,14 +1,13 @@
-//! The menu bar across the top of the window (docs/PROJECT.md 6.4). The upstream
+//! The application menus, in the title bar or in a row of their own (docs/PROJECT.md 6.4). The upstream
 //! `AppMenuBar` cannot be opened from the keyboard, so this one draws the same popup menus
 //! and adds F10.
 
 use gpui::{
     AnyElement, App, Context, Focusable as _, InteractiveElement, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
 };
 use gpui_component::{
-    ActiveTheme as _, Selectable as _, Sizable as _,
+    ActiveTheme as _, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT,
     button::{Button, ButtonVariants as _},
     h_flex,
 };
@@ -21,8 +20,6 @@ use crate::{
     registry::ActionId,
     theme::ThemeChoice,
 };
-
-const HEIGHT: f32 = 30.0;
 
 /// The menu that is down.
 pub(super) struct OpenMenu {
@@ -95,7 +92,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = self.menu.take() {
             open.popup.previous_focus.focus(window, cx);
             cx.notify();
@@ -140,7 +137,8 @@ impl Workspace {
         Some(tr!(key, name = name).into())
     }
 
-    /// Nothing on macOS, where the same menus are in the system's menu bar.
+    /// The row under the system's title bar. Nothing on macOS, where the same menus are in
+    /// the system's menu bar.
     pub(super) fn render_menu_bar(
         &mut self,
         _window: &mut Window,
@@ -149,6 +147,21 @@ impl Workspace {
         if cfg!(target_os = "macos") {
             return None;
         }
+        let row = h_flex()
+            .id("menu-bar")
+            .h(TITLE_BAR_HEIGHT)
+            .px_2()
+            .flex_shrink_0()
+            .items_center()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().title_bar)
+            .child(self.render_menu_words(cx));
+        Some(row.into_any_element())
+    }
+
+    /// The menus' names, with the one that is down under its name.
+    pub(super) fn render_menu_words(&self, cx: &mut Context<Self>) -> AnyElement {
         let open = self.menu.as_ref().map(|open| open.index);
         let buttons: Vec<_> = MENUS
             .iter()
@@ -197,8 +210,8 @@ impl Workspace {
                     .child(div().h_0().children(popup))
             })
             .collect();
-        let bar = h_flex()
-            .id("menu-bar")
+        h_flex()
+            .id("menu-words")
             .key_context(MENU_BAR_CONTEXT)
             .on_action(cx.listener(|workspace, _: &PreviousMenu, window, cx| {
                 workspace.move_menu(MENUS.len() - 1, window, cx);
@@ -206,16 +219,10 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &NextMenu, window, cx| {
                 workspace.move_menu(1, window, cx);
             }))
-            .h(px(HEIGHT))
-            .px_2()
             .gap_1()
-            .flex_shrink_0()
             .items_center()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().title_bar)
-            .children(buttons);
-        Some(bar.into_any_element())
+            .children(buttons)
+            .into_any_element()
     }
 }
 

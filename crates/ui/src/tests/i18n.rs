@@ -183,7 +183,8 @@ fn no_text_is_written_into_the_code() {
         "PopupMenuItem::new(",
     ];
     // Names that are the same in every language, and messages for the log.
-    const ALLOWED: [&str; 6] = [
+    const ALLOWED: [&str; 7] = [
+        "DBased",
         "Ayu Light",
         "Ayu Dark",
         "Português (Brasil)",

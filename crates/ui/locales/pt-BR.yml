@@ -394,3 +394,6 @@ core:
 startup:
   keychain_unavailable: "O chaveiro do sistema não está disponível (%{reason}); as senhas serão pedidas uma vez por sessão."
   no_config_directory: "Não há pasta de configuração (%{reason}); as conexões são salvas em um arquivo temporário."
+
+title_bar:
+  menu_tooltip: "Menu (F10)"

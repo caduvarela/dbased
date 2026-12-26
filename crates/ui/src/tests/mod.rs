@@ -19,6 +19,7 @@ mod settings;
 mod smooth_scroll;
 mod sqlite;
 mod theme_choice;
+mod title_bar;
 mod transaction;
 mod workspace;
 

@@ -106,8 +106,13 @@ fn run_with(
             let mut options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("DBased".into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(gpui::px(9.0), gpui::px(9.0))),
                 }),
+                // @NOTE: we draw the title bar. Where the display cannot do that, it keeps
+                // its own and the workspace shows a menu row instead.
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                app_owns_titlebar_drag: true,
                 ..Default::default()
             };
             // @NOTE: GPUI's default size ignores the title bar on Windows, which leaves part of

@@ -150,6 +150,9 @@ reasoning kept, rather than deleted.
   holds every action, a small settings dialog holds appearance and language,
   the overflow menus gave way to right-click menus, and English and Brazilian
   Portuguese join the MVP (6.4, 6.6, 5.2, 9.4, MVP Scope).
+- **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
+  behind a button, as the Zed editor does. It replaces the system's title bar
+  and the menu row (6.4).
 
 ---
 
@@ -2501,19 +2504,35 @@ follows the appearance the OS reports, which on Linux comes from the XDG
 desktop portal (without one it reads as light). The choice is kept in the TOML
 config (5.2).
 
-**Menu bar** *(2026-12, product owner: the options were hard to find)*. A slim
-row of words at the top of the window: File, Edit, View, Connection, Query,
-Help. Its entries come from the action registry, as the palette and the
+**Title bar and menu** *(2026-12, product owner: the options were hard to find,
+then: one slim row that hides the menu)*. We draw the title bar. Folded, it is
+one row: the window's buttons, a menu button (tooltip "Menu (F10)"), the
+application name and the active tab's connection and engine, and room to drag.
+The button or F10 replaces the context with the words File, Edit, View,
+Connection, Query and Help, the first menu open; pointing at another word
+switches, and closing the menu folds them back. The connection's environment
+goes after its name and a search entry before the right-hand buttons.
+
+The window's buttons sit where the desktop's layout puts them (left on MATE,
+right on Windows); macOS keeps its traffic lights and native menu bar. Dragging,
+double-click to maximize, edge resizing and the right-click window menu work as
+in any window, and closing asks as Quit does. Where Linux only offers the
+system's title bar (X11 without a compositor or without `_GTK_FRAME_EXTENTS`,
+some Wayland compositors), it stays and the menu words get a row of their own,
+never two title bars. The library tells compositing apart loosely: an X11 window
+manager with compositing switched off can leave a dark margin around the window.
+While a dialog is open the bar is dimmed like the rest of the window.
+
+Its entries come from the action registry, as the palette and the
 tooltips do, with their shortcuts; every action is in exactly one menu (the theme toggle is in none: the three
 theme entries are enough), one
 that does not apply is disabled, and the current theme and the shown explorer
 are ticked. Connect, disconnect, edit and delete (menu, explorer toolbar and
 palette) act on the connection selected in the explorer, else on the one of the
-tab on screen; the menu entry names it and delete still asks. F10 opens the menu, arrows move, Esc closes. It is built on the upstream
-popup menu because upstream's `AppMenuBar` cannot be opened from the keyboard.
-It is not drawn into the title bar: that needs client-side window decorations,
-which would replace the desktop's own title bar and which X11 gives only with a
-compositor. Alt alone does not open it. On macOS the same entries go to the
+tab on screen; the menu entry names it and delete still asks. F10 opens the menu, arrows move, Esc closes. The menus are built on the upstream popup menu because upstream's `AppMenuBar`
+cannot be opened from the keyboard, and the bar is our own because upstream's
+`TitleBar` draws its buttons on the right only, whatever the desktop says.
+Alt alone does not open it. On macOS the same entries go to the
 native menu bar, which shows no ticks or disabled states.
 
 **Edit menu and copying.** The Edit menu starts with undo, redo, cut, copy,
@@ -2913,7 +2932,7 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Open the selected table (explorer) | Enter |
 | Export CSV | Ctrl+Shift+X |
 | Toggle theme | Ctrl+Shift+D |
-| Open the menu bar | F10 |
+| Open the menu | F10 |
 | Settings | Ctrl+, |
 | Show or hide the explorer | Ctrl+B |
 | Quit | Ctrl+Q |

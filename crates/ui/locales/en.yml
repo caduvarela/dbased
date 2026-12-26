@@ -394,3 +394,6 @@ core:
 startup:
   keychain_unavailable: "The system keychain is unavailable (%{reason}); passwords will be asked once per session."
   no_config_directory: "There is no configuration directory (%{reason}); connections are saved to a temporary file."
+
+title_bar:
+  menu_tooltip: "Menu (F10)"
