@@ -145,6 +145,11 @@ reasoning kept, rather than deleted.
   context finder joins `dbased-sql`, and the popup is ours, because the upstream
   one cannot keep a selection, show a status or accept with `Tab`. Three product
   calls are listed as OPEN-20 to OPEN-22.
+- **2026-12 — Menu bar, settings and two languages.** Product owner: options
+  were hard to find, the theme choice above all. A menu bar with words now
+  holds every action, a small settings dialog holds appearance and language,
+  the overflow menus gave way to right-click menus, and English and Brazilian
+  Portuguese join the MVP (6.4, 6.6, 5.2, 9.4, MVP Scope).
 
 ---
 
@@ -436,6 +441,7 @@ The MVP must provide:
 * Result visualization
 * Simple row editing
 * CSV export
+* The interface in English and in Brazilian Portuguese *(added 2026-12)*
 
 Anything beyond this belongs to future milestones. Detailed elaboration of the
 SQL editor and query execution items (tabs, multi-statement scripts, execution
@@ -2242,6 +2248,34 @@ verified when those targets are first built.
   `Driver` trait or user SQL.
 - Credentials stay in the OS keychain (5.1), never in either store.
 
+**The settings in `<config dir>/dbased/config.toml`** *(2026-12)*:
+
+```toml
+[general]
+language = "system"        # "system", "en" or "pt-BR"
+
+[appearance]
+theme = "dark"             # "light", "dark" or "system"
+editor_font_size = 13      # 10 to 24
+interface_size = "default" # "small", "default" or "large"
+```
+
+`ui` owns these two tables and `core` owns `[[connections]]`. The settings are
+read and written in `ui`, not through the contract: only the UI uses them, they
+must apply before the first frame, and `ui` may not depend on `core`. A save
+rewrites one key with `toml_edit`, so comments, unknown keys and the
+connections are kept. A missing or unknown value is its default. A file that is
+not valid TOML is reported and left as it is; it never blocks startup and is
+never overwritten by a setting. The earlier `<config dir>/dbased/theme` file is
+moved into `[appearance]` and removed once that is saved. Custom themes read
+from files and custom shortcuts would each be a further table or file here.
+
+**Known gaps.** `core` still rewrites the whole file with `toml` when a
+connection is saved, which drops comments; it should move to `toml_edit`. Both
+sides write the file, each atomically under its own temporary name; two writes
+at the very same moment could lose one, which a single user's clicks do not
+produce.
+
 **Why.** Config is small, mostly static, and benefits from being readable and
 diffable, which a flat file gives and a database does not. History is unbounded
 and needs indexed search and cheap incremental writes, which a flat file handles
@@ -2455,21 +2489,40 @@ displays (6.9-8.3 ms per frame) are not reachable at today's cost.
 `crates/ui/themes/ayu.json` after `ayu-theme/ayu-colors`. Text colours that
 fall short of WCAG AA in the upstream palette (mostly light syntax colours and
 muted text) are darkened or lightened with the hue kept. The choice (`light`,
-`dark` or `system`; dark when there is none) is made from an always visible
-button at the end of the status bar *(2026-12, product owner: it was not found
-in the overflow menu)*; Ctrl+Shift+D and the palette toggle light and dark.
-`system` follows the appearance the OS reports, which on Linux comes from the
-XDG desktop portal (without one it reads as light). The choice is stored in
-`<config dir>/dbased/theme` until the Core contract carries settings, when it
-moves into the TOML config (5.2).
+`dark` or `system`; dark when there is none) is made in the View menu, in the
+settings dialog or from the button at the end of the status bar, which stays as
+a shortcut; Ctrl+Shift+D and the palette toggle light and dark. `system`
+follows the appearance the OS reports, which on Linux comes from the XDG
+desktop portal (without one it reads as light). The choice is kept in the TOML
+config (5.2).
+
+**Menu bar** *(2026-12, product owner: the options were hard to find)*. A slim
+row of words at the top of the window: File, Edit, View, Connection, Query,
+Help. Its entries come from the action registry, as the palette and the
+tooltips do, with their shortcuts; every action is in exactly one menu, one
+that does not apply is disabled, and the current theme and the shown explorer
+are ticked. F10 opens it, arrows move, Esc closes. It is built on the upstream
+popup menu because upstream's `AppMenuBar` cannot be opened from the keyboard.
+It is not drawn into the title bar: that needs client-side window decorations,
+which would replace the desktop's own title bar and which X11 gives only with a
+compositor. Alt alone does not open it. On macOS the same entries go to the
+native menu bar, which shows no ticks or disabled states.
+
+**Settings** (Ctrl+comma, File menu, palette): theme, interface size, editor
+font size and language, each applied and saved as it is picked. It is our own
+small dialog; upstream's `setting` page brings a sidebar and a search box.
 
 There is no window-wide toolbar. Each toolbar belongs to what it acts on: the
 editor tab (run, run all, cancel, connection selector, session status when it
 needs attention, new tab), the browse tab (reload, add and delete row, preview, apply), the result
 tab (autosize, export) and the explorer (new connection, connect or
 disconnect, refresh). Universal actions are icon buttons whose
-tooltip names the action and its shortcut; rarer ones sit in an overflow menu
-of the same toolbar. A tab cannot change connection while it runs or after a
+tooltip names the action and its shortcut. What concerns one row or cell is in
+its right-click menu, in the explorer tree and in both grids, and everything is
+also in the menu bar; toolbars have no overflow menu of their own. The explorer
+stands beside the dock, not in it, so the dock adds no menu to it (Ctrl+B hides
+it). The editor and result tab bars keep the dock's own "⋯" (zoom and close),
+which upstream always draws. A tab cannot change connection while it runs or after a
 failed transaction.
 
 **Why.** What a button affects is visible from where it sits, and the idle
@@ -2502,6 +2555,27 @@ that listens in the capture phase and moves the public scroll handles:
 The SQL editor is not covered. Its offset can only be set for the next layout
 and its content height is not public, so it would need its own variant of this;
 it is revisited if the upstream input exposes a scroll handle.
+
+### 6.6 Languages *(new 2026-12, product owner)*
+
+**Decision.** English and Brazilian Portuguese, with `rust-i18n`, the library
+gpui-component uses for its own texts, at the same version, so one switch
+changes both. One file per language in `crates/ui/locales`, keys grouped by
+area. The choice is `system` (the OS locale, any `pt` being Portuguese, anything
+else English), `en` or `pt-BR`, and applies without a restart. Counts have
+`one` and `other` keys, and numbers take the language's separators. The palette
+finds a command by its English or its translated name.
+
+Not translated: SQL, object names, database server messages, logs, and the
+names of TLS modes and drivers. An error from the core is put into words from
+its `ErrorKind`, keeping the detail as sent; sentences `core` writes inside that
+detail stay in English until the contract gives them a structure. A notice
+already on screen keeps the language it was written in.
+
+Tests check that both files have the same keys and placeholders, that every key
+is used and exists, and that no text is written straight into the code.
+
+---
 
 ## Part 7 — Testing *(revised 2026-11)*
 
@@ -2800,6 +2874,10 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Open the selected table (explorer) | Enter |
 | Export CSV | Ctrl+Shift+X |
 | Toggle theme | Ctrl+Shift+D |
+| Open the menu bar | F10 |
+| Settings | Ctrl+, |
+| Show or hide the explorer | Ctrl+B |
+| Quit | Ctrl+Q |
 | Edit cell | F2 |
 | Set cell to NULL | Ctrl+Alt+N |
 | Add row / delete row | Alt+Insert / Alt+Delete |

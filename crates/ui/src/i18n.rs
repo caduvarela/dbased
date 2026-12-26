@@ -1,4 +1,4 @@
-//! The language of the interface (docs/PROJECT.md 6.5). Texts live in `locales/`, one file
+//! The language of the interface (docs/PROJECT.md 6.6). Texts live in `locales/`, one file
 //! per language; SQL, object names, server messages and logs are never translated.
 
 use std::borrow::Cow;
