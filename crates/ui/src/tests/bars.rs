@@ -293,15 +293,9 @@ fn scrolling_the_grid_builds_neither_bar(cx: &mut TestAppContext) {
     let (workspace, cx) = with_title_bar(cx);
     run_script(&workspace, "select 100000 40", cx);
     let table = workspace.read_with(cx, |workspace, cx| workspace.result_tables(cx))[0].clone();
-    let offset = |cx: &mut VisualTestContext| {
-        table.read_with(cx, |table, _| {
-            table.vertical_scroll_handle.0.borrow().base_handle.offset()
-        })
-    };
-    let position = table.read_with(cx, |table, _| {
-        let handle = table.vertical_scroll_handle.0.borrow();
-        handle.base_handle.bounds().center()
-    });
+    let offset =
+        |cx: &mut VisualTestContext| table.read_with(cx, |table, cx| table.scroll_position(cx));
+    let position = table.read_with(cx, |table, cx| table.viewport(cx).center());
     cx.simulate_mouse_move(position, None, Modifiers::none());
     settle(cx);
     let before = draws(&workspace, cx);

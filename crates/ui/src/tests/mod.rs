@@ -18,6 +18,7 @@ mod error_underline;
 mod export;
 mod folders;
 mod format;
+mod grid;
 mod hints;
 mod history;
 mod history_settings;
@@ -273,7 +274,7 @@ fn grid_rows(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> u64 {
             .table()
             .expect("a grid")
             .read(cx)
-            .delegate()
+            .delegate(cx)
             .total_rows()
     })
 }

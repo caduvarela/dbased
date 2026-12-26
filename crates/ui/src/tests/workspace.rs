@@ -3,7 +3,7 @@
 
 use dbased_commands::{COMMAND_CAPACITY, EVENT_CAPACITY, ResultId, TabId, bridge};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-use gpui_component::{Root, table::TableDelegate as _};
+use gpui_component::Root;
 
 use super::launch;
 use crate::{editor_panel::RunMode, init, state::TabStatus, workspace::Workspace};
@@ -129,8 +129,8 @@ fn ctrl_enter_runs_the_script_and_fills_the_grid(cx: &mut TestAppContext) {
     let (total, windows) = panel.read_with(cx, |panel, cx| {
         let table = panel.table().expect("a grid").read(cx);
         (
-            table.delegate().total_rows(),
-            table.delegate().cached_windows(),
+            table.delegate(cx).total_rows(),
+            table.delegate(cx).cached_windows(),
         )
     });
     assert_eq!(total, 1_000);
@@ -165,7 +165,7 @@ fn the_grid_shows_the_rows_the_core_sent(cx: &mut TestAppContext) {
         .expect("a result panel");
     let (label, null, loaded) = panel.read_with(cx, |panel, cx| {
         let table = panel.table().expect("a grid").read(cx);
-        let delegate = table.delegate();
+        let delegate = table.delegate(cx);
         (
             delegate.cell_text(3, 4, cx),
             delegate.cell_text(5, 5, cx),

@@ -5,12 +5,11 @@ use gpui::{
     SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     input::{Copy, Escape},
-    table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
 
@@ -19,10 +18,10 @@ use crate::{
     cell_copy::CellCopy,
     client::{self, CommandSink},
     discard_alert, environment,
-    grid::GridDelegate,
+    grid::{Grid, GridDelegate, GridEvent},
     modal,
     popup::Popup,
-    smooth_scroll::{Scrolled, SmoothScroll},
+    smooth_scroll::SmoothScroll,
     state::{DetailView, UiState},
     toolbar,
 };
@@ -48,7 +47,7 @@ pub struct BrowsePanel {
     state: Entity<UiState>,
     sink: CommandSink,
     /// The grid, with the result it was made for: a refresh brings a new result.
-    table: Option<(ResultId, Entity<TableState<GridDelegate>>)>,
+    table: Option<(ResultId, Entity<Grid>)>,
     /// The text field over the cell being edited, if any.
     editor: Option<CellEditor>,
     /// An edit waiting for the full row it starts from.
@@ -133,7 +132,7 @@ impl BrowsePanel {
         self.table.is_some()
     }
 
-    pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
+    pub fn table(&self) -> Option<&Entity<Grid>> {
         self.table.as_ref().map(|(_, table)| table)
     }
 
@@ -142,12 +141,7 @@ impl BrowsePanel {
         let Some((_, table)) = &self.table else {
             return;
         };
-        table.update(cx, |table, cx| {
-            let column_count = table.delegate().columns_count(cx);
-            for column_index in 0..column_count {
-                table.fit_col(column_index, window, cx);
-            }
-        });
+        table.update(cx, |table, cx| table.autosize_columns(window, cx));
     }
 
     /// The table's name, with how many changes wait to be applied.
@@ -227,8 +221,7 @@ impl BrowsePanel {
             return;
         };
         table.update(cx, |table, cx| {
-            table.delegate_mut().apply_window(start, rows);
-            cx.notify();
+            table.update_delegate(cx, |delegate, _| delegate.apply_window(start, rows));
         });
     }
 
@@ -328,24 +321,16 @@ impl BrowsePanel {
             let delegate =
                 GridDelegate::new(result, &columns, self.sink.clone(), self.state.clone())
                     .with_browse(self.browse, model.key_columns());
-            let table = cx.new(|cx| {
-                TableState::new(delegate, window, cx)
-                    .sortable(false)
-                    .col_movable(false)
-                    .loop_selection(false)
-                    .cell_selectable(true)
-                    .row_header(false)
-            });
+            let table = cx.new(|cx| Grid::new(delegate, window, cx));
             self.cancel_pending_edit(window, cx);
             self._observe_table = Some(cx.subscribe_in(
                 &table,
                 window,
-                |panel, _, event: &TableEvent, window, cx| match *event {
-                    TableEvent::DoubleClickedCell(..) => panel.start_edit(None, window, cx),
-                    TableEvent::RightClickedCell(row, column) => {
+                |panel, _, event: &GridEvent, window, cx| match *event {
+                    GridEvent::DoubleClickedCell(..) => panel.start_edit(None, window, cx),
+                    GridEvent::RightClickedCell(row, column) => {
                         panel.open_context_menu(row, column, window, cx);
                     }
-                    _ => {}
                 },
             ));
             // @NOTE: the panel held the focus while there was no grid yet.
@@ -359,18 +344,16 @@ impl BrowsePanel {
             self.seen_reloads = model.reloads;
             if let Some((_, table)) = &self.table {
                 table.update(cx, |table, cx| {
-                    table.delegate_mut().reload(total, cx);
-                    cx.notify();
+                    table.update_delegate(cx, |delegate, cx| delegate.reload(total, cx));
                 });
             }
         }
         if let Some((_, table)) = &self.table {
             table.update(cx, |table, cx| {
-                if table.delegate().total_rows() == total {
+                if table.delegate(cx).total_rows() == total {
                     return;
                 }
-                table.delegate_mut().set_total_rows(total, cx);
-                cx.notify();
+                table.update_delegate(cx, |delegate, cx| delegate.set_total_rows(total, cx));
             });
         }
         if model.preview.is_some() && !self.preview_open {
@@ -586,16 +569,11 @@ impl Render for BrowsePanel {
                 .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
                     panel.on_grid_key(event, window, cx);
                 }))
-                .child(
-                    self.smooth_scroll.wrap(
-                        Scrolled::table(table, cx),
-                        table.entity_id(),
-                        DataTable::new(table)
-                            .stripe(true)
-                            .bordered(false)
-                            .focus_ring(false),
-                    ),
-                )
+                .child(self.smooth_scroll.wrap(
+                    table.read(cx).scrolled(cx),
+                    table.read(cx).view_id(),
+                    table.read(cx).element(),
+                ))
                 .into_any_element(),
             None if !on_data => div()
                 .flex_1()

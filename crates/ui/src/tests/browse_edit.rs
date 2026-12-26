@@ -3,7 +3,7 @@
 
 use dbased_commands::{BrowseId, ConnectionId, ConnectionState, EditValue, Event};
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use gpui_component::{WindowExt as _, table::TableDelegate as _};
+use gpui_component::WindowExt as _;
 
 use super::{browse_ids, grid_rows, launch, open_public, open_with_enter, panel};
 use crate::{browse_panel::BrowsePanel, state::RowRef, workspace::Workspace};
@@ -58,7 +58,7 @@ fn cell_text(
             .table()
             .expect("a grid")
             .read(cx)
-            .delegate()
+            .delegate(cx)
             .cell_text(row, column, cx)
     })
 }
@@ -255,7 +255,7 @@ fn a_new_row_sits_on_top_takes_values_and_is_inserted(cx: &mut TestAppContext) {
             .table()
             .expect("a grid")
             .read(cx)
-            .delegate()
+            .delegate(cx)
             .rows_count(cx)
     });
     assert_eq!(table_rows as u64, before + 1);

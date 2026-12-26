@@ -1,0 +1,349 @@
+use std::ops::Range;
+
+use dbased_commands::{BrowseId, ColumnMeta, Command, EditValue, ResultId, Value};
+use gpui::{App, Entity, SharedString, TextRun, Window};
+use gpui_component::{ActiveTheme as _, input::TextareaState};
+
+use crate::{
+    client::{self, CommandSink},
+    state::{
+        CellLookup, FetchRequest, MEASURED_CELLS, RowRef, UiState, WindowCache, display_edit_value,
+        fit_content_width, is_numeric_type, longest_texts,
+    },
+};
+
+/// What a grid shows, from a bounded window cache (docs/PROJECT.md 6.3). Rows are pulled with
+/// `FetchRows` and arrive as `RowsWindow`; nothing is pushed.
+pub struct GridDelegate {
+    result: ResultId,
+    columns: Vec<GridColumn>,
+    cache: WindowCache,
+    sink: CommandSink,
+    state: Entity<UiState>,
+    /// Set for a table browse: scrolling near the end loads the next portion.
+    browse: Option<BrowseId>,
+    key_columns: Vec<usize>,
+    /// The cell being edited: the grid row, the column and its text field.
+    editor: Option<(usize, usize, Entity<TextareaState>)>,
+    /// An edit is in progress, from the fetch of its row until its field closes.
+    editing: bool,
+}
+
+/// How a whole row stands against the staged changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowChange {
+    New,
+    Deleted,
+    /// The last apply refused this row.
+    Rejected,
+}
+
+pub struct GridColumn {
+    pub name: SharedString,
+    pub width: f32,
+    pub numeric: bool,
+}
+
+/// One cell as it is to be drawn.
+pub struct CellView {
+    /// None while the row is on its way.
+    pub value: Option<ShownValue>,
+    pub change: Option<RowChange>,
+    /// A loaded cell with a staged value.
+    pub edited: bool,
+}
+
+pub struct ShownValue {
+    pub text: SharedString,
+    /// NULL and DEFAULT, told apart from text that reads the same.
+    pub muted: bool,
+}
+
+/// Marks a column that identifies a row in a table browse.
+const KEY_MARK: &str = "◆ ";
+
+impl GridDelegate {
+    pub fn new(
+        result: ResultId,
+        columns: &[ColumnMeta],
+        sink: CommandSink,
+        state: Entity<UiState>,
+    ) -> Self {
+        Self {
+            result,
+            columns: columns.iter().map(grid_column).collect(),
+            cache: WindowCache::default(),
+            sink,
+            state,
+            browse: None,
+            key_columns: Vec::new(),
+            editor: None,
+            editing: false,
+        }
+    }
+
+    /// Turns the grid into the one of a browse (docs/PROJECT.md 13.1): `key_columns` get a
+    /// mark in their header and the end of the loaded rows asks for more.
+    pub fn with_browse(mut self, browse: BrowseId, key_columns: &[u32]) -> Self {
+        self.browse = Some(browse);
+        self.key_columns = key_columns.iter().map(|index| *index as usize).collect();
+        for index in &self.key_columns {
+            let Some(column) = self.columns.get_mut(*index) else {
+                continue;
+            };
+            column.name = format!("{KEY_MARK}{}", column.name).into();
+        }
+        self
+    }
+
+    pub fn result(&self) -> ResultId {
+        self.result
+    }
+
+    /// The value staged for a cell of a browse, if one is.
+    pub fn staged_value(&self, row: RowRef, column_index: usize, cx: &App) -> Option<EditValue> {
+        let model = self.state.read(cx).browse(self.browse?)?;
+        model.staging.value(row, column_index as u32).cloned()
+    }
+
+    /// Loaded rows only; the new rows pinned above them are counted by the grid.
+    pub fn total_rows(&self) -> u64 {
+        self.cache.total_rows()
+    }
+
+    /// Shows a text field in place of one cell, or none.
+    pub fn set_editor(&mut self, editor: Option<(usize, usize, Entity<TextareaState>)>) {
+        self.editor = editor;
+    }
+
+    // @NOTE: a load-more makes the browse busy, which refuses the edit being typed.
+    pub fn set_editing(&mut self, editing: bool) {
+        self.editing = editing;
+    }
+
+    /// New rows pinned above the loaded ones (docs/PROJECT.md 13.4).
+    fn new_row_count(&self, cx: &App) -> usize {
+        let Some(browse) = self.browse else {
+            return 0;
+        };
+        self.state
+            .read(cx)
+            .browse(browse)
+            .map_or(0, |model| model.staging.new_row_count())
+    }
+
+    /// What a grid row is: one of the new rows, or a loaded row.
+    pub fn row_ref(&self, row_index: usize, cx: &App) -> RowRef {
+        let new_rows = self.new_row_count(cx);
+        if row_index < new_rows {
+            return RowRef::New(row_index);
+        }
+        RowRef::Loaded((row_index - new_rows) as u64)
+    }
+
+    pub fn row_change(&self, row: RowRef, cx: &App) -> Option<RowChange> {
+        let staging = &self.state.read(cx).browse(self.browse?)?.staging;
+        if staging.mark_of(row).is_some() {
+            return Some(RowChange::Rejected);
+        }
+        match row {
+            RowRef::New(_) => Some(RowChange::New),
+            RowRef::Loaded(index) if staging.is_deleted(index) => Some(RowChange::Deleted),
+            RowRef::Loaded(_) => None,
+        }
+    }
+
+    /// The grid row that shows `row`.
+    pub fn grid_row(&self, row: RowRef, cx: &App) -> usize {
+        match row {
+            RowRef::New(index) => index,
+            RowRef::Loaded(index) => index as usize + self.new_row_count(cx),
+        }
+    }
+
+    /// Forgets the cached rows after the buffer was reloaded and asks for the visible ones.
+    pub fn reload(&mut self, total_rows: u64, cx: &mut App) {
+        let requests = self.cache.reset(total_rows);
+        self.fetch(requests, cx);
+    }
+
+    #[cfg(test)]
+    pub fn cached_windows(&self) -> usize {
+        self.cache.cached_windows()
+    }
+
+    pub fn set_total_rows(&mut self, total_rows: u64, cx: &mut App) {
+        let requests = self.cache.set_total_rows(total_rows);
+        self.fetch(requests, cx);
+    }
+
+    pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>) {
+        self.cache.apply_window(start, rows);
+    }
+
+    pub fn columns_count(&self) -> usize {
+        self.columns.len()
+    }
+
+    pub fn column(&self, column_index: usize) -> &GridColumn {
+        &self.columns[column_index]
+    }
+
+    /// The loaded rows and the new ones above them.
+    pub fn rows_count(&self, cx: &App) -> usize {
+        let loaded = usize::try_from(self.cache.total_rows()).unwrap_or(usize::MAX);
+        loaded.saturating_add(self.new_row_count(cx))
+    }
+
+    /// The tooltip of a column that identifies a row.
+    pub fn key_label(&self, column_index: usize, cx: &App) -> Option<String> {
+        let browse = self
+            .browse
+            .filter(|_| self.key_columns.contains(&column_index))?;
+        self.state.read(cx).browse(browse)?.key_label()
+    }
+
+    /// The text field, if this is the cell being edited.
+    pub fn editor_at(
+        &self,
+        row_index: usize,
+        column_index: usize,
+    ) -> Option<&Entity<TextareaState>> {
+        let (row, column, input) = self.editor.as_ref()?;
+        (*row == row_index && *column == column_index).then_some(input)
+    }
+
+    pub fn cell_view(&self, row_index: usize, column_index: usize, cx: &App) -> CellView {
+        let row = self.row_ref(row_index, cx);
+        let change = self.row_change(row, cx);
+        let staged = self
+            .browse
+            .and_then(|id| self.state.read(cx).browse(id))
+            .and_then(|model| model.staging.value(row, column_index as u32))
+            .map(display_edit_value);
+        let edited = staged.is_some() && matches!(row, RowRef::Loaded(_));
+        let value = match (staged, row) {
+            (Some(shown), _) => Some((shown.text, shown.is_null)),
+            // @NOTE: a new row's cell that was never typed in is at its default.
+            (None, RowRef::New(_)) => Some(("DEFAULT".to_string(), true)),
+            (None, RowRef::Loaded(index)) => match self.cache.cell(index, column_index) {
+                CellLookup::Ready(cell) => Some((cell.text.clone(), cell.is_null)),
+                CellLookup::Loading => None,
+            },
+        };
+        CellView {
+            value: value.map(|(text, muted)| ShownValue {
+                text: text.into(),
+                muted,
+            }),
+            change,
+            edited,
+        }
+    }
+
+    /// The text of a cell as shown; empty while its row is on its way.
+    pub fn cell_text(&self, row_index: usize, column_index: usize, cx: &App) -> String {
+        self.cell_view(row_index, column_index, cx)
+            .value
+            .map_or_else(String::new, |value| value.text.to_string())
+    }
+
+    /// The width that shows the header and the cached cells of a column.
+    pub fn fit_width(&self, column_index: usize, window: &Window, cx: &App) -> Option<f32> {
+        let header = &self.columns.get(column_index)?.name;
+        // @NOTE: only rows in the window cache are measured; the rest stay in the Core, so
+        // the width can grow after a scroll loads longer values. Only the longest strings
+        // are shaped, to keep the double-click instant.
+        let candidates = longest_texts(self.cache.column_texts(column_index), MEASURED_CELLS);
+        let header_width = self.text_width(header, window, cx);
+        let cell_widths = candidates
+            .into_iter()
+            .map(|text| self.text_width(text, window, cx));
+        Some(fit_content_width(header_width, cell_widths))
+    }
+
+    pub fn has_more(&self, cx: &App) -> bool {
+        let Some(browse) = self.browse else {
+            return false;
+        };
+        !self.editing && self.state.read(cx).browse_wants_more(browse)
+    }
+
+    pub fn load_more(&mut self, cx: &mut App) {
+        let Some(browse) = self.browse else {
+            return;
+        };
+        // @NOTE: the grid calls this a frame after `has_more`, when an edit may have started.
+        if self.editing {
+            return;
+        }
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.load_more_browse(browse)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+
+    pub fn visible_rows_changed(&mut self, visible_range: Range<usize>, cx: &mut App) {
+        let new_rows = self.new_row_count(cx);
+        let start = visible_range.start.saturating_sub(new_rows) as u64;
+        let end = visible_range.end.saturating_sub(new_rows) as u64;
+        let range = start..end.max(start);
+        let requests = self.cache.visible_changed(range);
+        self.fetch(requests, cx);
+    }
+
+    fn text_width(&self, text: &str, window: &Window, cx: &App) -> f32 {
+        let font_size = cx.theme().font_size;
+        let mut font = window.text_style().font();
+        font.family = cx.theme().font_family.clone();
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window.text_system().shape_line(
+            SharedString::from(text.to_owned()),
+            font_size,
+            &[run],
+            None,
+        );
+        f32::from(line.width)
+    }
+
+    fn fetch(&mut self, requests: Vec<FetchRequest>, cx: &mut App) {
+        let commands = requests
+            .into_iter()
+            .map(|request| Command::FetchRows {
+                result: self.result,
+                start: request.start,
+                count: request.count,
+            })
+            .collect();
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+}
+
+fn grid_column(meta: &ColumnMeta) -> GridColumn {
+    GridColumn {
+        name: meta.name.clone().into(),
+        width: column_width(meta),
+        numeric: is_numeric_type(&meta.type_name),
+    }
+}
+
+fn column_width(meta: &ColumnMeta) -> f32 {
+    let name_width = meta.name.chars().count() as f32 * 8.0 + 32.0;
+    let type_width = match meta.type_name.as_str() {
+        "boolean" | "bool" => 80.0,
+        "bigint" | "integer" | "int" | "smallint" => 100.0,
+        "timestamp" | "timestamptz" | "datetime" => 180.0,
+        "uuid" => 300.0,
+        "text" | "jsonb" | "json" | "varchar" => 220.0,
+        _ => 140.0,
+    };
+    name_width.max(type_width).min(420.0)
+}
