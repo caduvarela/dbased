@@ -98,7 +98,6 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::LightTheme),
             Action(Id::DarkTheme),
             Action(Id::SystemTheme),
-            Action(Id::ToggleTheme),
         ],
     },
     MenuSpec {
@@ -199,7 +198,7 @@ mod tests {
     use crate::registry::ACTIONS;
 
     #[test]
-    fn every_action_is_in_exactly_one_menu() {
+    fn every_action_but_the_theme_toggle_is_in_exactly_one_menu() {
         let mut listed = HashSet::new();
         for menu in MENUS {
             for item in menu.entries {
@@ -209,7 +208,9 @@ mod tests {
                 }
             }
         }
-        for spec in ACTIONS {
+        // @NOTE: the three theme entries are enough; the toggle is its shortcut, shown by the
+        // status bar's theme button and the palette.
+        for spec in ACTIONS.iter().filter(|spec| spec.id != Id::ToggleTheme) {
             assert!(
                 listed.contains(&Some(spec.title())),
                 "{} is in no menu",

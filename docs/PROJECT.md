@@ -2504,7 +2504,8 @@ config (5.2).
 **Menu bar** *(2026-12, product owner: the options were hard to find)*. A slim
 row of words at the top of the window: File, Edit, View, Connection, Query,
 Help. Its entries come from the action registry, as the palette and the
-tooltips do, with their shortcuts; every action is in exactly one menu, one
+tooltips do, with their shortcuts; every action is in exactly one menu (the theme toggle is in none: the three
+theme entries are enough), one
 that does not apply is disabled, and the current theme and the shown explorer
 are ticked. Connect, disconnect, edit and delete (menu, explorer toolbar and
 palette) act on the connection selected in the explorer, else on the one of the

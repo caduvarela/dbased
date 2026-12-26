@@ -159,6 +159,7 @@ impl Render for SettingsDialog {
         v_flex()
             .gap_3()
             .text_sm()
+            .child(row(crate::i18n::text("settings.language"), language))
             .child(section(crate::i18n::text("settings.appearance"), cx))
             .child(row(crate::i18n::text("settings.theme"), theme))
             .child(row(crate::i18n::text("settings.interface_size"), interface))
@@ -166,7 +167,5 @@ impl Render for SettingsDialog {
                 crate::i18n::text("settings.editor_font_size"),
                 editor_font,
             ))
-            .child(section(crate::i18n::text("settings.language"), cx))
-            .child(row(crate::i18n::text("settings.language"), language))
     }
 }
