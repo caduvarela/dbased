@@ -8763,9 +8763,11 @@ and quoted by the dialect, never pasted raw.
   remembered.
 - Changing the format changes the extension of the file if it was one of ours, and asks about
   an existing file again (3.3).
-- **The statement** scrolls, whole, in a box of fixed height that draws only the visible lines, with
-  "3,214 lines" beside it. This replaces the first 300 characters, and serves the confirmation of
-  16.5 too.
+- **The statement** is there to be recognized, not read: its first 4 lines, small, with a fade
+  when there is more, and "3,214 lines · Show all" below. "Show all" opens it in place, in a
+  scrolling box of fixed height that draws only the visible lines; the dialog's buttons never
+  leave the screen. A short statement has no such line. Only the question of 16.5 starts open,
+  because there the user approves what will run.
 - "Export CSV" becomes "Export…" in menus, palette, tooltip and shortcut help; Ctrl+Shift+X stays.
 
 ### 25.4 Steps
