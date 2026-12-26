@@ -45,6 +45,10 @@ struct ConnectionEntry {
     // @NOTE: metadata asked for while an attempt was running, so expanding a disconnected
     // connection works; it loads once connected or fails with the attempt's error.
     waiting_children: Vec<PendingChildren>,
+    /// Abandons the running connect.
+    attempt: CancellationToken,
+    // @NOTE: a `Disconnect` that abandoned the attempt completes once the attempt has ended.
+    abandoning: Vec<RequestId>,
 }
 
 impl ConnectionEntry {
@@ -57,6 +61,8 @@ impl ConnectionEntry {
             waiting_executes: Vec::new(),
             joined_connects: Vec::new(),
             waiting_children: Vec::new(),
+            attempt: CancellationToken::new(),
+            abandoning: Vec::new(),
         }
     }
 
@@ -637,6 +643,8 @@ impl Dispatcher {
             return;
         };
         entry.state = ConnectionState::Connecting;
+        entry.attempt = CancellationToken::new();
+        let attempt = entry.attempt.clone();
         let settings = entry.settings.clone();
         self.emit(Event::ConnectionStateChanged {
             id,
@@ -647,7 +655,11 @@ impl Dispatcher {
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
         let task = async move {
-            let result = open_driver(secrets, connector, Some(id), &settings, password).await;
+            let opening = open_driver(secrets, connector, Some(id), &settings, password);
+            let result = tokio::select! {
+                () = attempt.cancelled() => Err(abandoned_attempt()),
+                result = opening => result,
+            };
             Completion::Connected {
                 request,
                 id,
@@ -664,8 +676,8 @@ impl Dispatcher {
             return;
         };
         if entry.state == ConnectionState::Connecting {
-            let error = CoreError::Internal("a connection attempt is still running".into());
-            self.fail(request, &error).await;
+            entry.attempt.cancel();
+            entry.abandoning.push(request);
             return;
         }
         if entry.driver.is_none() {
@@ -830,16 +842,20 @@ impl Dispatcher {
         used: &ConnectionSettings,
         result: Result<Arc<dyn Driver>, CoreError>,
     ) -> Result<Arc<dyn Driver>, CoreError> {
-        let replaced = self
-            .connections
-            .get(&id)
-            .is_some_and(|entry| !entry.settings.same_connection(used));
+        let entry = self.connections.get(&id);
+        let replaced = entry.is_some_and(|entry| !entry.settings.same_connection(used));
+        // @NOTE: the attempt may have succeeded just before it was abandoned.
+        let abandoned = entry.is_some_and(|entry| entry.attempt.is_cancelled());
         match result {
             Ok(driver) if replaced => {
                 driver.close().await;
                 Err(CoreError::Connection(
                     "the connection settings changed while connecting".to_owned(),
                 ))
+            }
+            Ok(driver) if abandoned => {
+                driver.close().await;
+                Err(abandoned_attempt())
             }
             other => other,
         }
@@ -937,6 +953,7 @@ impl Dispatcher {
         };
         let waiting = std::mem::take(&mut entry.waiting_executes);
         let children = std::mem::take(&mut entry.waiting_children);
+        let abandoning = std::mem::take(&mut entry.abandoning);
         let requests: Vec<RequestId> = request
             .into_iter()
             .chain(std::mem::take(&mut entry.joined_connects))
@@ -984,6 +1001,9 @@ impl Dispatcher {
                 self.fail_waiting(waiting, &error_info(&error)).await;
             }
         }
+        for request in abandoning {
+            self.emit(Event::RequestCompleted { request }).await;
+        }
     }
 
     /// Closes every tab session first, then every pool (11.2).
@@ -1027,6 +1047,10 @@ fn take_waiting_request(
         .iter()
         .position(|pending| pending.tab == tab && pending.request == request)?;
     Some(entry.waiting_executes.remove(position))
+}
+
+fn abandoned_attempt() -> CoreError {
+    CoreError::Connection("the connection attempt was cancelled".to_owned())
 }
 
 /// Validates the endpoint, fetches the password it needs, if any, and connects.

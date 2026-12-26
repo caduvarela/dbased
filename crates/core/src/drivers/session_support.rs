@@ -8,8 +8,8 @@ use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    CancelHandle, CancelOutcome, CancelReason, CloseReason, RowSink, RowSinkMessage, SessionLimits,
-    StatementOutcome,
+    CancelHandle, CancelOutcome, CancelReason, CloseReason, CoreError, RowSink, RowSinkMessage,
+    SessionLimits, StatementOutcome,
 };
 
 /// How often a cancel is re-sent while draining, in case the first one arrived before the
@@ -19,6 +19,20 @@ const CANCEL_RESEND_INTERVAL: Duration = Duration::from_millis(500);
 const FINAL_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// How long a goodbye may take. Closing a TLS stream can wait on the server for ever.
+pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Ends an attempt to reach a server that does not answer.
+pub(super) async fn within<T>(
+    limit: Duration,
+    opening: impl Future<Output = Result<T, CoreError>>,
+) -> Result<T, CoreError> {
+    tokio::time::timeout(limit, opening)
+        .await
+        .unwrap_or(Err(CoreError::Timeout(
+            "the server did not answer while connecting",
+        )))
+}
+
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Tells the server the connection is over. When that takes too long the socket is dropped.

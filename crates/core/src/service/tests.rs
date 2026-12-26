@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionState, Endpoint, ErrorKind, Event, ExecuteTarget,
-    MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, RequestId, TabId,
-    TlsMode, bridge,
+    ExecutionStatus, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate,
+    RequestId, TabId, TlsMode, bridge,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -922,4 +922,93 @@ async fn a_tls_change_while_connecting_refuses_the_attempt() {
         "{events:?}"
     );
     assert_eq!(harness.connector.closes.load(Ordering::SeqCst), 1);
+}
+
+/// Far longer than the harness waits for an event, so only abandoning it ends it.
+const NEVER: Duration = Duration::from_secs(3_600);
+
+#[tokio::test]
+async fn disconnect_abandons_a_pending_connect() {
+    let connector = ScriptedConnector {
+        connect_delay: NEVER,
+        ..ScriptedConnector::default()
+    };
+    let harness = Harness::with_connector(connector).await;
+    let id = harness.save(1, None, "db").await;
+    harness
+        .send(Command::Connect {
+            request: RequestId(2),
+            id,
+            password: PasswordSource::None,
+        })
+        .await;
+
+    harness
+        .send(Command::Disconnect {
+            request: RequestId(3),
+            id,
+        })
+        .await;
+    let attempt = harness.until_terminal(RequestId(2)).await;
+    let disconnect = harness.until_terminal(RequestId(3)).await;
+
+    assert_eq!(
+        attempt.last().map(failed_kind),
+        Some(ErrorKind::Connection),
+        "{attempt:?}"
+    );
+    assert_eq!(
+        disconnect.last(),
+        Some(&Event::RequestCompleted {
+            request: RequestId(3)
+        })
+    );
+}
+
+#[tokio::test]
+async fn cancelling_an_execute_abandons_the_session_it_is_opening() {
+    let connector = ScriptedConnector {
+        session_delay: NEVER,
+        ..ScriptedConnector::default()
+    };
+    let harness = Harness::with_connector(connector).await;
+    let id = harness.save(1, None, "db").await;
+    harness.connect(2, id, PasswordSource::None).await;
+    let tab = TabId(1);
+    harness
+        .send(Command::OpenTab {
+            tab,
+            connection: id,
+        })
+        .await;
+    harness
+        .send(Command::Execute {
+            request: RequestId(3),
+            tab,
+            script: "select 1".into(),
+            target: ExecuteTarget::All,
+        })
+        .await;
+    while harness.connector.sessions.opens.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    harness
+        .send(Command::Cancel {
+            tab,
+            request: RequestId(3),
+        })
+        .await;
+    let events = harness.until_terminal(RequestId(3)).await;
+
+    assert!(
+        matches!(
+            events.last(),
+            Some(Event::ExecutionFinished {
+                status: ExecutionStatus::Cancelled { .. },
+                ..
+            })
+        ),
+        "{events:?}"
+    );
 }

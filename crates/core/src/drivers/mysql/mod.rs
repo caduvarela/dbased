@@ -23,7 +23,7 @@ use sqlx::{Connection, MySqlConnection};
 use self::canceller::MysqlCanceller;
 use self::errors::map_sqlx_error;
 use self::session::MysqlSession;
-use super::session_support::{SessionSettings, close_connection};
+use super::session_support::{SessionSettings, close_connection, within};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
@@ -37,6 +37,7 @@ pub struct MysqlDriver {
     options: MySqlConnectOptions,
     pool: MySqlPool,
     canceller: Arc<MysqlCanceller>,
+    connect_timeout: Duration,
     settings: SessionSettings,
 }
 
@@ -45,6 +46,12 @@ impl DriverFactory for MysqlDriver {
     type Config = MysqlConfig;
 
     async fn connect(config: MysqlConfig) -> Result<Box<dyn Driver>, CoreError> {
+        within(config.connect_timeout, Self::connect_now(config)).await
+    }
+}
+
+impl MysqlDriver {
+    async fn connect_now(config: MysqlConfig) -> Result<Box<dyn Driver>, CoreError> {
         let options = config.connect_options();
         // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
         let probe = MySqlConnection::connect_with(&options)
@@ -74,6 +81,7 @@ impl DriverFactory for MysqlDriver {
             options,
             pool,
             canceller,
+            connect_timeout: config.connect_timeout,
             settings: SessionSettings {
                 limits: config.limits,
                 drain_timeout: config.drain_timeout,
@@ -115,11 +123,15 @@ impl MysqlDriver {
 #[async_trait]
 impl Driver for MysqlDriver {
     async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
-        self.open_with(self.settings.clone()).await
+        within(self.connect_timeout, self.open_with(self.settings.clone())).await
     }
 
     async fn open_export_session(&self) -> Result<Box<dyn Session>, CoreError> {
-        self.open_with(self.settings.unlimited()).await
+        within(
+            self.connect_timeout,
+            self.open_with(self.settings.unlimited()),
+        )
+        .await
     }
 
     async fn list_schemas(&self) -> Result<Vec<Schema>, CoreError> {

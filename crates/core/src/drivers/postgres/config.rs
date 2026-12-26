@@ -5,6 +5,7 @@ use secrecy::SecretString;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 
 use crate::SessionLimits;
+use crate::drivers::session_support::CONNECT_TIMEOUT;
 
 #[derive(Debug, Clone)]
 pub struct PostgresConfig {
@@ -14,6 +15,8 @@ pub struct PostgresConfig {
     pub password: SecretString,
     pub database: String,
     pub tls: TlsMode,
+    /// How long a connection or a session may take to open.
+    pub connect_timeout: Duration,
     pub limits: SessionLimits,
     /// How long to keep reading after a cancel before giving up on the session (3.2).
     pub drain_timeout: Duration,
@@ -38,6 +41,7 @@ impl PostgresConfig {
             password,
             database: database.into(),
             tls: TlsMode::Require,
+            connect_timeout: CONNECT_TIMEOUT,
             limits: SessionLimits::default(),
             drain_timeout: Duration::from_secs(10),
             health_check_timeout: Duration::from_secs(5),

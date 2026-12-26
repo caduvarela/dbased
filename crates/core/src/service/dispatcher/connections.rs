@@ -162,8 +162,14 @@ impl Dispatcher {
             waiting_executes: waiting,
             joined_connects: joined,
             waiting_children: children,
+            attempt,
+            abandoning,
             ..
         } = entry;
+        attempt.cancel();
+        for request in abandoning {
+            self.emit(Event::RequestCompleted { request }).await;
+        }
         for pending in waiting {
             self.fail(pending.request, &CoreError::UnknownConnection)
                 .await;

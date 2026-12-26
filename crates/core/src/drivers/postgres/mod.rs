@@ -26,7 +26,7 @@ use sqlx::{Connection, postgres::PgConnectOptions};
 use self::canceller::PostgresCanceller;
 use self::errors::map_sqlx_error;
 use self::session::PostgresSession;
-use super::session_support::{SessionSettings, close_connection};
+use super::session_support::{SessionSettings, close_connection, within};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
@@ -59,6 +59,7 @@ pub struct PostgresDriver {
     options: PgConnectOptions,
     pool: PgPool,
     canceller: Arc<PostgresCanceller>,
+    connect_timeout: Duration,
     settings: SessionSettings,
     type_names: Arc<TypeNameCache>,
 }
@@ -68,6 +69,12 @@ impl DriverFactory for PostgresDriver {
     type Config = PostgresConfig;
 
     async fn connect(config: PostgresConfig) -> Result<Box<dyn Driver>, CoreError> {
+        within(config.connect_timeout, Self::connect_now(config)).await
+    }
+}
+
+impl PostgresDriver {
+    async fn connect_now(config: PostgresConfig) -> Result<Box<dyn Driver>, CoreError> {
         let options = config.connect_options();
         // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
         let probe = PgConnection::connect_with(&options)
@@ -98,6 +105,7 @@ impl DriverFactory for PostgresDriver {
             options,
             pool,
             canceller,
+            connect_timeout: config.connect_timeout,
             settings: SessionSettings {
                 limits: config.limits,
                 drain_timeout: config.drain_timeout,
@@ -137,11 +145,15 @@ impl PostgresDriver {
 #[async_trait]
 impl Driver for PostgresDriver {
     async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
-        self.open_with(self.settings.clone()).await
+        within(self.connect_timeout, self.open_with(self.settings.clone())).await
     }
 
     async fn open_export_session(&self) -> Result<Box<dyn Session>, CoreError> {
-        self.open_with(self.settings.unlimited()).await
+        within(
+            self.connect_timeout,
+            self.open_with(self.settings.unlimited()),
+        )
+        .await
     }
     async fn list_schemas(&self) -> Result<Vec<Schema>, CoreError> {
         metadata::list_schemas(&self.pool).await

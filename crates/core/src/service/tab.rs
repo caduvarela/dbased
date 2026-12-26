@@ -353,7 +353,10 @@ impl TabActor {
         // @NOTE: a cancelled request opens no session (it may sit behind a ReleaseSession);
         // `run_plan` then reports it cancelled before statement 0.
         if !job.token.is_cancelled() {
-            self.ensure_session(driver).await?;
+            tokio::select! {
+                () = job.token.cancelled() => {}
+                opened = self.ensure_session(driver) => opened?,
+            }
         }
         emit(
             &self.events,

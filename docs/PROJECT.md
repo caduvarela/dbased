@@ -3709,7 +3709,10 @@ tests:
   dispatcher marks the connection disconnected and emits
   `ConnectionStateChanged { Disconnected }` immediately; `RequestCompleted`
   follows once every session and the pool are closed. A `Disconnect` while a
-  connect is still running fails with `Internal`.
+  connect is still running abandons it: the attempt and everything waiting for
+  it fail with `Connection`, then the `Disconnect` completes. Opening a
+  connection or a session gives up after 15 s with `Timeout`, and `Cancel`
+  ends the wait for a tab's session.
 - **MySQL `Selection` loses a `DELIMITER` above the selection.** The
   selected slice is split alone, so a `DELIMITER` directive earlier in the
   script does not apply to it; select the directive too, or run the whole
