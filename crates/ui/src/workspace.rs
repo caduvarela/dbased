@@ -106,6 +106,7 @@ impl Workspace {
         let observe_state = cx.observe_in(&state, window, |workspace, _, window, cx| {
             workspace.sync_panels(window, cx);
             workspace.sync_dialogs(window, cx);
+            workspace.load_names_of_active_editor(cx);
             workspace.finish_reveal(window, cx);
             cx.notify();
         });
@@ -241,6 +242,22 @@ impl Workspace {
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
         cx.notify();
+    }
+
+    /// An editor tab on a connected connection has its names before the first letter
+    /// (docs/PROJECT.md 15.3).
+    fn load_names_of_active_editor(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.browses.active().is_some() {
+            return;
+        }
+        let Some(tab) = state.tabs.active_id() else {
+            return;
+        };
+        let command = self
+            .state
+            .update(cx, |state, _| state.load_missing_names_for(tab));
+        self.dispatch(command.into_iter().collect(), cx);
     }
 
     /// Indexes the names on the background executor, then swaps the index in.

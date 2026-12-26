@@ -28,6 +28,7 @@ mod error_underline;
 mod line_commands;
 mod line_edges;
 mod statement_selection;
+mod suggestions;
 mod word_motion;
 
 pub use line_commands::LineCommand;
@@ -105,7 +106,19 @@ pub struct EditorPanel {
     shown_error: Option<u64>,
     /// Set by the ways of adding a cursor, until one that leaves a single one.
     may_have_cursors: bool,
-    _subscriptions: [Subscription; 2],
+    popup: Option<suggestions::Popup>,
+    /// Whether the open popup has settled on being under or over its word.
+    side_is_chosen: bool,
+    /// Where the word `Esc` closed the popup for starts.
+    dismissed_word: Option<usize>,
+    /// The next edit is a paste, an undo or an accept, not typing.
+    quiet_edit: bool,
+    open_after_accept: bool,
+    /// Where the statement being written starts, in a script too long to split every time.
+    statement_start: Option<usize>,
+    /// The state of the suggestions' data when it was last looked at.
+    seen_revision: u64,
+    _subscriptions: [Subscription; 6],
 }
 
 impl EditorPanel {
@@ -121,9 +134,25 @@ impl EditorPanel {
                 .language("sql")
                 .line_number(true)
         });
-        let observe_state = cx.observe(&state, |panel, _, cx| panel.sync_error_underline(cx));
+        let observe_state = cx.observe(&state, |panel, _, cx| {
+            panel.sync_error_underline(cx);
+            panel.refresh_late_suggestions(cx);
+        });
+        let observe_typing = cx.subscribe_in(&editor, window, |panel, _, event, window, cx| {
+            panel.on_edits(event, window, cx);
+        });
         let observe_edits = cx.subscribe(&editor, |panel, _, event, cx| {
             panel.on_editor_event(event, cx);
+        });
+        let observe_cursor = cx.observe(&editor, |panel, _, cx| panel.follow_cursor(cx));
+        let observe_blur = cx.on_blur(&editor.read(cx).focus_handle(cx), window, |panel, _, cx| {
+            panel.close_suggestions(cx)
+        });
+        let panel = cx.weak_entity();
+        let observe_shortcuts = cx.intercept_keystrokes(move |event, window, cx| {
+            panel
+                .update(cx, |panel, cx| panel.close_on_shortcut(event, window, cx))
+                .ok();
         });
         Self {
             tab,
@@ -132,7 +161,21 @@ impl EditorPanel {
             editor,
             shown_error: None,
             may_have_cursors: false,
-            _subscriptions: [observe_state, observe_edits],
+            popup: None,
+            side_is_chosen: false,
+            dismissed_word: None,
+            quiet_edit: false,
+            open_after_accept: false,
+            statement_start: None,
+            seen_revision: 0,
+            _subscriptions: [
+                observe_typing,
+                observe_state,
+                observe_edits,
+                observe_cursor,
+                observe_blur,
+                observe_shortcuts,
+            ],
         }
     }
 
@@ -363,6 +406,7 @@ impl BasePanel for EditorPanel {
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !active {
+            self.close_suggestions(cx);
             return;
         }
         self.make_active(cx);
@@ -424,17 +468,20 @@ impl Panel for EditorPanel {
 }
 
 impl Render for EditorPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let popup = self.render_suggestions(window, cx);
+        let editor = Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx);
         v_flex()
             .size_full()
             .bg(cx.theme().background)
             .child(self.render_toolbar(cx))
             .child(
-                Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx)
+                self.capture_suggestion_keys(editor, cx)
                     .flex_1()
                     .min_h_0()
                     .child(Editor::new(&self.editor).size_full()),
             )
+            .children(popup)
     }
 }
 

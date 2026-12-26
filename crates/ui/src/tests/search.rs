@@ -233,7 +233,11 @@ fn every_connected_connection_is_searched_the_active_one_first(cx: &mut TestAppC
 fn names_are_loaded_once_and_again_after_the_schema_changes(cx: &mut TestAppContext) {
     let (workspace, core, cx) = launch_with(FakeCore::new(), cx);
     connect(&workspace, POSTGRES, cx);
-    assert_eq!(core.loads(), 0, "connecting loads no names");
+    assert_eq!(
+        core.loads(),
+        1,
+        "the editor tab of the connection loads them"
+    );
     open(&workspace, "ctrl-k", cx);
     type_text("audit", cx);
     press("escape escape", cx);
@@ -283,7 +287,11 @@ fn a_failed_load_says_so_leaves_commands_and_is_retried(cx: &mut TestAppContext)
         shown.starts_with("Names of `Local Postgres` could not be loaded"),
         "{shown}"
     );
-    assert_eq!(core.loads(), 1, "not retried in a loop");
+    assert_eq!(
+        core.loads(),
+        2,
+        "once by the editor, once on opening: no loop"
+    );
     type_text("new tab", cx);
     assert_eq!(
         titles(&search_box, cx).first().map(String::as_str),
@@ -292,7 +300,7 @@ fn a_failed_load_says_so_leaves_commands_and_is_retried(cx: &mut TestAppContext)
 
     press("escape escape", cx);
     open(&workspace, "ctrl-k", cx);
-    assert_eq!(core.loads(), 2);
+    assert_eq!(core.loads(), 3);
 }
 
 #[gpui::test]
@@ -332,8 +340,8 @@ fn disconnecting_removes_the_rows_and_a_late_answer_is_ignored(cx: &mut TestAppC
 #[gpui::test]
 fn late_rows_do_not_move_the_highlight_the_user_placed(cx: &mut TestAppContext) {
     let (workspace, core, cx) = launch_with(FakeCore::new(), cx);
-    connect(&workspace, POSTGRES, cx);
     core.hold_names();
+    connect(&workspace, POSTGRES, cx);
     let search_box = open(&workspace, "ctrl-k", cx);
     type_text("new", cx);
     press("down", cx);
@@ -374,8 +382,8 @@ fn run_names_in_front_of_the_commands(core: &Core, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn without_a_move_the_first_row_stays_highlighted(cx: &mut TestAppContext) {
     let (workspace, core, cx) = launch_with(FakeCore::new(), cx);
-    connect(&workspace, POSTGRES, cx);
     core.hold_names();
+    connect(&workspace, POSTGRES, cx);
     let search_box = open(&workspace, "ctrl-k", cx);
     type_text("new", cx);
 

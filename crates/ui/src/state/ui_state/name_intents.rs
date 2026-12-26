@@ -47,6 +47,10 @@ impl UiState {
         request: RequestId,
         index: Arc<NameIndex>,
     ) -> bool {
-        self.names.install(connection, request, index)
+        let installed = self.names.install(connection, request, index);
+        if installed {
+            self.suggestion_data_changed();
+        }
+        installed
     }
 }

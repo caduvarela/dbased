@@ -19,6 +19,7 @@ mod search;
 mod settings;
 mod smooth_scroll;
 mod sqlite;
+mod suggestions;
 mod theme_choice;
 mod title_bar;
 mod transaction;
@@ -27,7 +28,7 @@ mod workspace;
 use std::time::Duration;
 
 use dbased_commands::{
-    BrowseId, COMMAND_CAPACITY, ConnectionId, ConnectionState, EVENT_CAPACITY, bridge,
+    BrowseId, COMMAND_CAPACITY, ConnectionId, ConnectionState, EVENT_CAPACITY, UiLink, bridge,
     fake::FakeCore,
 };
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -43,11 +44,19 @@ use crate::{
 
 /// Opens a window on a fresh `FakeCore` and lets the first events through.
 fn launch(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-    cx.update(init);
     let (ui_link, core_link) = bridge(COMMAND_CAPACITY, EVENT_CAPACITY);
     cx.executor()
         .spawn(FakeCore::new().serve(core_link))
         .detach();
+    launch_over(ui_link, cx)
+}
+
+/// Opens a window on whatever answers the other end of `ui_link`.
+fn launch_over(
+    ui_link: UiLink,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    cx.update(init);
     let (root, cx) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| Workspace::new(ui_link, window, cx));
         Root::new(workspace, window, cx)

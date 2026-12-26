@@ -250,7 +250,8 @@ impl Workspace {
             | ActionId::MoveLineUp
             | ActionId::MoveLineDown
             | ActionId::CopyLineUp
-            | ActionId::CopyLineDown => editing && active.is_some(),
+            | ActionId::CopyLineDown
+            | ActionId::SuggestNames => editing && active.is_some(),
             ActionId::RunCurrent | ActionId::RunAll => {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }

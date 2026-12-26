@@ -38,10 +38,10 @@ pub struct NameIndex {
     objects: Vec<IndexedObject>,
     /// Every object name lowercased, one after another, so that a search reads memory in order.
     lowered: String,
+    /// The tables and views, ordered by lowercased name, for looking one up.
+    relations_by_name: Vec<u32>,
     pub truncated: bool,
     pub routines_error: Option<ErrorInfo>,
-    // @TODO: read by the editor's suggestions (docs/PROJECT.md 15.3).
-    #[allow(dead_code)]
     pub search_path: Vec<String>,
 }
 
@@ -76,7 +76,45 @@ impl NameIndex {
                 name: schema.schema,
             });
         }
+        index.sort_relations_by_name();
         index
+    }
+
+    fn sort_relations_by_name(&mut self) {
+        let count = u32::try_from(self.objects.len()).unwrap_or(u32::MAX);
+        let mut sorted: Vec<u32> = (0..count)
+            .filter(|at| !is_routine(self.objects[*at as usize].kind))
+            .collect();
+        sorted.sort_unstable_by_key(|at| self.lowered_name(*at));
+        self.relations_by_name = sorted;
+    }
+
+    fn lowered_name(&self, at: u32) -> &str {
+        &self.lowered[self.objects[at as usize].lowered.clone()]
+    }
+
+    fn name_at(&self, at: usize) -> IndexedName<'_> {
+        let object = &self.objects[at];
+        IndexedName {
+            schema: object.schema as usize,
+            kind: object.kind,
+            name: &object.name,
+            lowered: &self.lowered[object.lowered.clone()],
+        }
+    }
+
+    /// The tables and views of every schema whose lowercased name is `lowered`.
+    pub fn relations_named<'a>(
+        &'a self,
+        lowered: &'a str,
+    ) -> impl Iterator<Item = IndexedName<'a>> {
+        let first = self
+            .relations_by_name
+            .partition_point(|at| self.lowered_name(*at) < lowered);
+        self.relations_by_name[first..]
+            .iter()
+            .take_while(move |at| self.lowered_name(**at) == lowered)
+            .map(|at| self.name_at(*at as usize))
     }
 
     pub fn schemas(&self) -> &[IndexedSchema] {
@@ -84,12 +122,7 @@ impl NameIndex {
     }
 
     pub fn names(&self) -> impl ExactSizeIterator<Item = IndexedName<'_>> {
-        self.objects.iter().map(|object| IndexedName {
-            schema: object.schema as usize,
-            kind: object.kind,
-            name: &object.name,
-            lowered: &self.lowered[object.lowered.clone()],
-        })
+        (0..self.objects.len()).map(|at| self.name_at(at))
     }
 
     /// The kind of a name spelled exactly like this; `routine` picks between the namespace of

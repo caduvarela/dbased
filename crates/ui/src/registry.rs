@@ -16,7 +16,7 @@ use crate::actions::{
     FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette, OpenSearch,
     OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
     RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement, SetCellDefault,
-    SetCellNull, ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
+    SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
     UseSystemTheme, WORKSPACE_CONTEXT,
 };
 
@@ -41,6 +41,7 @@ pub enum ActionId {
     Copy,
     Paste,
     SelectAll,
+    SuggestNames,
     ExportCsv,
     AutosizeColumns,
     NewConnection,
@@ -96,6 +97,9 @@ const MOVE_LINE_DOWN: &str = "ctrl-cmd-down";
 const MOVE_LINE_UP: &str = "ctrl-up";
 #[cfg(not(target_os = "macos"))]
 const MOVE_LINE_DOWN: &str = "ctrl-down";
+
+/// The second binding of "Suggest names": input methods often take Ctrl+Space.
+pub const SUGGEST_NAMES_ALTERNATE: &str = secondary!("i");
 
 /// The search box's second way to act on a row (docs/PROJECT.md 14.5).
 pub const INSERT_NAME_KEYS: &str = secondary!("enter");
@@ -342,6 +346,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::SelectAll,
         "action.select_all",
         bound(secondary!("a"), BOUND_BY_INPUTS),
+    ),
+    spec::<SuggestNames>(
+        ActionId::SuggestNames,
+        "action.suggest_names",
+        bound("ctrl-space", IN_EDITOR),
     ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,
