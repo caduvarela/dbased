@@ -3,16 +3,19 @@
 
 use std::time::Duration;
 
-use dbased_commands::{ConnectionId, TableName};
+use dbased_commands::{ConnectionId, RestoredSession, TableName};
 use gpui::{
     Action, AsyncWindowContext, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PlatformInput, Window, point, px,
 };
 
 use super::Workspace;
+
+mod restored;
 use crate::{
     actions::{
         ApplyChanges, CloseActiveTab, ExportCsv, NewConnection, OpenCommandPalette, OpenSettings,
+        Quit,
     },
     editor_panel::RunMode,
     settings::{Language, Setting},
@@ -75,6 +78,12 @@ pub enum Scenario {
     SuggestTables,
     SuggestColumns,
     SuggestMissing,
+    SessionRestored,
+    SessionNotLoaded,
+    SessionNotSaving,
+    SessionTooLarge,
+    SessionQuit,
+    SessionTurnOff,
 }
 
 impl Scenario {
@@ -115,6 +124,12 @@ impl Scenario {
         "suggest-tables",
         "suggest-columns",
         "suggest-missing",
+        "session-restored",
+        "session-not-loaded",
+        "session-not-saving",
+        "session-too-large",
+        "session-quit",
+        "session-turn-off",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -155,6 +170,12 @@ impl Scenario {
             "suggest-tables" => Self::SuggestTables,
             "suggest-columns" => Self::SuggestColumns,
             "suggest-missing" => Self::SuggestMissing,
+            "session-restored" => Self::SessionRestored,
+            "session-not-loaded" => Self::SessionNotLoaded,
+            "session-not-saving" => Self::SessionNotSaving,
+            "session-too-large" => Self::SessionTooLarge,
+            "session-quit" => Self::SessionQuit,
+            "session-turn-off" => Self::SessionTurnOff,
             _ => return None,
         };
         Some(scenario)
@@ -163,6 +184,18 @@ impl Scenario {
     /// Whether the scenario starts on a Core without saved connections.
     pub fn starts_empty(self) -> bool {
         self == Self::Empty
+    }
+
+    /// Restored before the first event, as a real start would be.
+    fn session(self) -> Option<RestoredSession> {
+        let session = match self {
+            Self::SessionRestored | Self::SessionTurnOff => restored::tabs(),
+            Self::SessionNotLoaded => restored::table(),
+            Self::SessionNotSaving => restored::not_saving(),
+            Self::SessionTooLarge | Self::SessionQuit | Self::Settings => restored::empty(),
+            _ => return None,
+        };
+        Some(session)
     }
 
     fn steps(self) -> Vec<Step> {
@@ -262,6 +295,19 @@ impl Scenario {
             Self::MenuConnection => menu(3),
             Self::MenuQuery => menu(4),
             Self::MenuHelp => menu(5),
+            Self::SessionRestored => vec![Connect],
+            Self::SessionNotLoaded | Self::SessionNotSaving => vec![],
+            Self::SessionTooLarge => vec![Connect, TooLargeText],
+            Self::SessionQuit => vec![
+                Connect,
+                TooLargeText,
+                Do(|window, cx| window.dispatch_action(Quit.boxed_clone(), cx)),
+            ],
+            Self::SessionTurnOff => vec![
+                Connect,
+                Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
+                TurnSavingOff,
+            ],
             Self::Settings => vec![
                 Connect,
                 Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
@@ -325,6 +371,8 @@ enum Step {
     Hover((f32, f32)),
     Key(&'static str),
     Type(&'static str),
+    TooLargeText,
+    TurnSavingOff,
 }
 
 impl Workspace {
@@ -339,6 +387,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.force_title_bar(cx);
+        if let Some(session) = scenario.session() {
+            self.restore_session(session, window, cx);
+        }
         let choice = if dark {
             ThemeChoice::Dark
         } else {
@@ -399,6 +450,13 @@ impl Workspace {
                     search_box.update(cx, |search_box, cx| search_box.type_text(text, window, cx));
                 }
             }
+            Step::TooLargeText => {
+                if let Some(editor) = self.active_editor(cx) {
+                    let script = "select 1;\n".repeat(600_000);
+                    editor.update(cx, |editor, cx| editor.set_text(&script, window, cx));
+                }
+            }
+            Step::TurnSavingOff => self.ask_to_set_session_saving(false, window, cx),
             Step::Do(_)
             | Step::Click(_)
             | Step::RightClick(_)
