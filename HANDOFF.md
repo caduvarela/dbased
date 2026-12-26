@@ -18,13 +18,14 @@ UX follow-ups from the screenshot review:
 
 ## Work in progress (2026-12-25, late)
 
-Worktrees under `../`, one agent each: `session-ui` (E9 and E10 done; now merging `feat/app-wiring` and the finished `feat/environments-ui`, E1 to E8, into the complete 0.1 tree) and `performance` (`perf/release-budget`: benchmark, then fixes).
+Worktrees under `../`, one agent each: `final-review` (read-only code review before 0.1) and `performance` (`perf/release-budget`: benchmark, then fixes).
 The owner is away (2026-12-26) and asked to continue without them on what is already decided. Decisions waiting for them: icon variant, minimum Linux versions, opening the 0.1 pull request. The table details design for 0.2 is merged (Part 19).
 The app icon, Windows installer, `.deb`, portable archives and draft-release workflow are merged (7.3); CI run 51887919696 passed every job. Open: the window stays black on Ubuntu 22.04 and Debian 12 with their stock software Vulkan (real GPUs there unknown), and the draft-release step has never run.
 The menu follow-ups and our own title bar are merged at 0679216 (914 workspace and 477 integration tests passed). Real MATE and Windows behaviour of the bar still needs a person; with X11 compositing off it may show a dark 20 px margin.
 Search (Part 14) and autocomplete (Part 15) are merged at 93cad91 (998 workspace and 477 integration tests passed). Open: rerun the ignored timing tests (`search_stays`, `suggestions_stay`) on a quiet machine.
 The fixes from the core review are merged at 06055ef (1,010 workspace and 510 integration tests passed). `vendor/sqlx-postgres` is a patched copy: redo it when sqlx is upgraded (`DBASED-PATCH.md`). Known limits: SQLite browses are not stopped on close; an export cannot see that a MySQL tab uses a temporary table.
-Then, in order: merge `session-ui` and verify, also on Windows (`ci/installers`); final measurements on a quiet machine; final code and visual review; the 0.1 pull request (ask the user first).
+All 0.1 features are merged at 46395de: environments, write confirmation, folders and the saved session (1,152 workspace and 566 integration tests passed on Linux).
+Then, in order: Windows run on `ci/installers`; fixes from the final review; merge `perf/release-budget`; final measurements on a quiet machine; final code and visual review; the 0.1 pull request (ask the user first).
 
 ## Next steps
 #36 is merged (2026-12-25). The next pull request is version 0.1, for Linux and Windows (product owner, 2026-12-25). It holds steps 0 to 3, the menu/settings/languages branch and the installers; step 4 (table details and DDL) goes to 0.2.
