@@ -157,6 +157,10 @@ reasoning kept, rather than deleted.
   typed SQL survive a crash, in plain files), all **(new 2026-12)**. The Core becomes
   the only writer of `config.toml` (5.2). Three product calls are listed as OPEN-23
   to OPEN-25.
+- **2026-12 — Core side of Parts 16 to 18 (E1 to E4 of 18.8).** OPEN-23 to OPEN-25
+  follow their recommendations. A connection id is never reused (11.1), an empty
+  `config.toml` is damage (5.2), and `session::open` takes the restore setting
+  (18.7). Smaller refinements are marked where they apply.
 
 ---
 
@@ -2302,7 +2306,15 @@ write at once.
 - **Two running instances** take turns: an exclusive lock on `config.lock` beside the
   file (`File::try_lock`, retried for 2 s, then `Storage`) covers the three steps. The
   other instance shows the change at its next start.
-- **An invalid file is never overwritten,** by any command.
+- **An invalid file is never overwritten,** by any command. *(2026-12)* A file of zero
+  bytes counts as invalid: DBased never writes one, so it is a lost write, and reading
+  it as "no connections" would hide that.
+- *(2026-12)* The temporary file is synced before the rename, and on Unix the directory
+  after it. A replaced file keeps its permissions, and a symbolic link to the file is
+  followed, not replaced.
+- **A connection id is never used again** *(2026-12)*: `[ids] last_connection` records
+  the highest ever given, so a secret left in the keychain cannot pass to a new
+  connection. Existing ids do not change.
 - The earlier `<config dir>/dbased/theme` file is moved into `[appearance]` by the Core
   at startup and removed once that is saved. `ui` reads that file *before*
   `config.toml` and uses it when the key is absent, so it never falls between the two.
@@ -3344,7 +3356,7 @@ Ids. Who allocates an id is fixed so neither side waits for the other:
 
 | Id | Allocated by | Shape | Lifetime |
 |---|---|---|---|
-| `ConnectionId` | Core (next = max + 1 in the config file) | `u64` | persistent |
+| `ConnectionId` | Core (above every id ever given, 5.2) | `u64` | persistent |
 | `TabId` | UI (process-wide counter) | `u64` | process |
 | `RequestId` | UI (process-wide counter) | `u64` | process |
 | `ResultId` | derived | `{ request: RequestId, statement: u32 }` | until released |
@@ -6121,8 +6133,11 @@ returns `None` there and draws badge and title in `title()`.
 - `dbased_sql::needs_write_confirmation(statement, dialect)` holds the first three
   rows. Transaction control is a whitelist of whole statements: only those words with
   their standard modifiers (`WORK`, `TRANSACTION`, isolation levels, `READ ONLY`,
+  `READ WRITE`, `DEFERRABLE`, MySQL's `WITH CONSISTENT SNAPSHOT` and `RELEASE`, SQLite's
+  `IMMEDIATE`, `DEFERRED` and `EXCLUSIVE`,
   `AND CHAIN`, `TO`, a savepoint name). `COMMIT PREPARED` and anything else asks. It
   is safe to skip because every write inside the transaction already asked.
+- A MariaDB `/*M! ... */` comment asks too: the server runs its body.
 - `SET`, `USE`, `CALL`, `EXPLAIN ANALYZE` of a write, and statements the scanner does
   not understand all ask: doubt counts as a write.
 - A run that waited for a password is not asked about twice: the answer travels with
@@ -6486,7 +6501,8 @@ case in which text would be lost. The last version under the limit is kept.
 - The automatic first tab opens only when there is nothing to restore.
 - Cursor and scroll are limited to the text. The selection is set first, then the
   scroll offset, which the editor applies at its next layout.
-- **A connection is matched by id and name.** Ids can be used again after a deletion,
+- **A connection is matched by id and name.** DBased does not reuse ids (5.2), but a
+  file edited by hand or copied from another machine can,
   and a tab must never return bound to another server. Without a match the tab keeps its
   text and shows "unknown connection", until the user picks one.
 - **The window** returns if at least 100 x 100 of it is on a connected display,
@@ -6603,11 +6619,19 @@ SetSessionSaving { request: RequestId, enabled: bool },
 
 - `SavedTabId` is not `TabId`: picking another connection gives a tab a new `TabId`
   (9.1), and its file must stay the same.
+- *(2026-12, implemented)* `SavedNode` is a connection and a `MetadataNode`: a path of
+  names cannot tell a schema's functions folder from a table. A `SavedPanel` of size
+  zero means the default size, and a panel is open by default. `SessionNotice` is
+  `ListUnreadable`, `LeftUntouched`, `TextUnreadable`, `TextMissing`, `Recovered` or
+  `NotSaving`.
 - No serde in `commands`: `core` maps these to its own file types, which are versioned.
 - `SaveSession` while saving is off is `Configuration`. A layout that names a text
   never sent is `Internal`: a bug, which the contract test looks for.
-- `dbased_core::session::open(directory) -> (SessionStore, RestoredSession)` never
-  fails: every problem is a notice. `app` gives the store to `CoreDependencies`.
+- `dbased_core::session::open(directory, restore) -> (SessionStore, RestoredSession)`
+  never fails: every problem is a notice. `restore` is `[session] restore`, read with
+  `ConnectionStore::restores_session`. `app` gives the store to `CoreDependencies`,
+  where it is optional: until restoring exists (E10) `app` gives none and every save
+  fails, so no earlier session can be overwritten by a UI that has not read it.
 - **FakeCore** keeps the last session in memory, `saved_session()` returns it for a
   second UI in the same test, and `FakeCore::with_failing_session()` refuses saves.
 
