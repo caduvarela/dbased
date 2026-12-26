@@ -108,7 +108,7 @@ async fn columns_keep_their_order_or_the_gap_says_they_do_not() {
         let expected = column_names(reads_source.as_ref(), name).await;
         let found = column_names(reads_copy.as_ref(), name).await;
         if reordered {
-            let gap = |gap: &DdlGap| matches!(gap, DdlGap::Other { description } if description.contains("order"));
+            let gap = |gap: &DdlGap| *gap == DdlGap::ColumnOrder;
             assert!(original.gaps.iter().any(gap), "{name}: {:?}", original.gaps);
             assert_ne!(found, expected, "{name}: the gap would be false");
             continue;

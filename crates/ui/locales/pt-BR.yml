@@ -576,7 +576,7 @@ detail:
   included: "Incluídas"
   size: "Tamanho"
   state: "Estado"
-  behind: "Sustenta"
+  behind: "Chave"
   kind: "Tipo"
   target: "Referência ou condição"
   on_update: "Ao atualizar"
@@ -662,6 +662,7 @@ detail:
   gap_security_label: "rótulos de segurança"
   gap_detach_pending: "está sendo desanexada de %{name}"
   gap_extension: "pertence à extensão %{name}"
+  gap_column_order: "a ordem das colunas: uma tabela pai mudou depois que esta foi criada"
   gap_other: "%{description}"
   separate_partitions:
     one: "%{count} partição tem DDL próprio, que não está aqui"

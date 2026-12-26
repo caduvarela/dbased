@@ -14,6 +14,11 @@ pub enum DetailShot {
     DdlIncomplete,
     Routine,
     Unavailable,
+    /// The rows, or the incomplete DDL, in a tab this wide.
+    Narrow {
+        width: u16,
+        ddl: bool,
+    },
 }
 
 pub(super) fn parse(name: &str) -> Option<DetailShot> {
@@ -26,11 +31,28 @@ pub(super) fn parse(name: &str) -> Option<DetailShot> {
         "details-ddl-incomplete" => DetailShot::DdlIncomplete,
         "details-routine" => DetailShot::Routine,
         "details-unavailable" => DetailShot::Unavailable,
+        "details-narrow-420" => narrow(420, false),
+        "details-narrow-520" => narrow(520, false),
+        "details-narrow-700" => narrow(700, false),
+        "details-narrow-ddl-420" => narrow(420, true),
+        "details-narrow-ddl-520" => narrow(520, true),
+        "details-narrow-ddl-700" => narrow(700, true),
         _ => return None,
     })
 }
 
+fn narrow(width: u16, ddl: bool) -> DetailShot {
+    DetailShot::Narrow { width, ddl }
+}
+
 impl DetailShot {
+    pub(super) fn tab_width(self) -> Option<f32> {
+        match self {
+            Self::Narrow { width, .. } => Some(f32::from(width)),
+            _ => None,
+        }
+    }
+
     /// The table and view it shows; none for the routine.
     pub(super) fn target(self) -> Option<(TableName, DetailView)> {
         let (schema, name, view) = match self {
@@ -41,6 +63,8 @@ impl DetailShot {
             Self::Ddl => ("public", "users", DetailView::Ddl),
             Self::DdlIncomplete => ("sales", "invoices", DetailView::Ddl),
             Self::Unavailable => ("public", "active_users", DetailView::Keys),
+            Self::Narrow { ddl: false, .. } => ("public", "users", DetailView::Data),
+            Self::Narrow { ddl: true, .. } => ("sales", "invoices", DetailView::Ddl),
             Self::Routine => return None,
         };
         let table = TableName {

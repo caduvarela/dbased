@@ -13,7 +13,6 @@ use gpui::{
 };
 use gpui_component::{
     h_flex,
-    input::Copy,
     table::{TableEvent, TableState},
 };
 
@@ -289,6 +288,28 @@ impl DetailsPane {
         }
     }
 
+    /// The sentences on screen in place of a list.
+    #[cfg(test)]
+    pub fn shown_lines(&self, cx: &App) -> Vec<String> {
+        let section = self.view(cx).section();
+        let built = section.and_then(|section| self.built[section as usize].as_ref());
+        match built.map(|built| &built.shown) {
+            Some(Shown::Message(lines)) => lines.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn ddl_is_highlighted(&self) -> Option<bool> {
+        self.built
+            .iter()
+            .flatten()
+            .find_map(|built| match &built.shown {
+                Shown::Ddl(view) => Some(view.highlighted),
+                _ => None,
+            })
+    }
+
     #[cfg(test)]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         let editor = self.ddl_editor(cx);
@@ -330,16 +351,6 @@ impl DetailsPane {
     fn follow_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((row, _, table)) = self.selected(window, cx) {
             self.follow(&table, row, cx);
-        }
-    }
-
-    fn copy_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((row, column, table)) = self.selected(window, cx) else {
-            return;
-        };
-        let text = table.read(cx).delegate().text(row, column);
-        if let Some(text) = text.map(str::to_string) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
@@ -447,6 +458,16 @@ impl DetailsPane {
 
 type ListTable = Entity<TableState<ListDelegate>>;
 
+fn copy_selected_cell(table: &ListTable, cx: &mut App) {
+    let table = table.read(cx);
+    let Some((row, column)) = table.selected_cell() else {
+        return;
+    };
+    if let Some(text) = table.delegate().text(row, column).map(str::to_string) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+}
+
 fn give_keyboard(table: &ListTable, window: &mut Window, cx: &mut App) {
     // @NOTE: without a selected cell the arrows select whole rows, which cannot be copied.
     table.update(cx, |table, cx| {
@@ -475,7 +496,6 @@ impl Render for DetailsPane {
             .size_full()
             .items_start()
             .key_context(DETAIL_LIST_CONTEXT)
-            .on_action(cx.listener(|pane, _: &Copy, window, cx| pane.copy_cell(window, cx)))
             .on_action(cx.listener(|pane, _: &CopyDefinition, _, cx| pane.copy_definition(cx)))
             .on_action(cx.listener(|pane, _: &FollowReference, window, cx| {
                 pane.follow_selected(window, cx);

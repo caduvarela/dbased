@@ -668,6 +668,11 @@ impl Workspace {
 #[cfg(any(test, feature = "scenarios"))]
 impl Workspace {
     #[cfg(test)]
+    pub fn explorer_width(&self) -> f32 {
+        self.session.explorer_width
+    }
+
+    #[cfg(test)]
     pub fn folder_dialog(&self) -> Option<Entity<FolderNameDialog>> {
         self.folder_dialog.upgrade()
     }

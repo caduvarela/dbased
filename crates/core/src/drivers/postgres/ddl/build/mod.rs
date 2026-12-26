@@ -57,6 +57,8 @@ fn warning(object: &str, gaps: &[DdlGap]) -> String {
     warning
 }
 
+const COLUMN_ORDER_GAP: &str = "the column order: a parent changed after this table was created";
+
 fn describe(gap: &DdlGap) -> String {
     match gap {
         DdlGap::NewerServer { major } => {
@@ -74,6 +76,7 @@ fn describe(gap: &DdlGap) -> String {
         DdlGap::DetachPending { parent } => format!("a pending detach from {parent}"),
         DdlGap::Extension { name } => format!("membership of the extension {name}"),
         DdlGap::TriggersHidden => "triggers this user cannot see".to_owned(),
+        DdlGap::ColumnOrder => COLUMN_ORDER_GAP.to_owned(),
         DdlGap::Other { description } => description.clone(),
     }
 }

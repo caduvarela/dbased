@@ -6,7 +6,7 @@ use std::time::Duration;
 use dbased_commands::{ConnectionId, TableName};
 use gpui::{
     Action, AsyncWindowContext, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, Window, point, px,
+    MouseUpEvent, PlatformInput, Window, point, px, size,
 };
 
 use super::{
@@ -188,6 +188,12 @@ impl Scenario {
         "details-ddl-incomplete",
         "details-routine",
         "details-unavailable",
+        "details-narrow-420",
+        "details-narrow-520",
+        "details-narrow-700",
+        "details-narrow-ddl-420",
+        "details-narrow-ddl-520",
+        "details-narrow-ddl-700",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -621,10 +627,16 @@ impl Workspace {
             Step::Connect => self.connect(POSTGRES, cx),
             Step::ExpandPublic => self.expand_first_row(window, cx),
             Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
-            Step::OpenDetails(shot) => match shot.target() {
-                Some((table, view)) => self.open_table_on(POSTGRES, table, view, window, cx),
-                None => self.open_routine(POSTGRES, scenario_details::routine(), window, cx),
-            },
+            Step::OpenDetails(shot) => {
+                if let Some(width) = shot.tab_width() {
+                    let width = width + self.session.explorer_width;
+                    window.resize(size(px(width), px(900.0)));
+                }
+                match shot.target() {
+                    Some((table, view)) => self.open_table_on(POSTGRES, table, view, window, cx),
+                    None => self.open_routine(POSTGRES, scenario_details::routine(), window, cx),
+                }
+            }
             Step::OpenExport(sql) => {
                 let origin = ResultOrigin {
                     connection: POSTGRES,

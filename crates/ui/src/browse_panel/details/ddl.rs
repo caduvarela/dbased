@@ -20,7 +20,7 @@ const HIGHLIGHTED_BYTES: usize = 5 * 1024 * 1024;
 
 pub(super) struct DdlView {
     pub editor: Entity<EditorState>,
-    highlighted: bool,
+    pub highlighted: bool,
     /// One line per thing the text does not have.
     gaps: Vec<String>,
     /// Where the text comes from, and what is kept elsewhere.
@@ -129,6 +129,7 @@ fn gap_text(gap: &DdlGap) -> String {
         DdlGap::DetachPending { parent } => tr!("detail.gap_detach_pending", name = parent),
         DdlGap::Extension { name } => tr!("detail.gap_extension", name = name),
         DdlGap::TriggersHidden => word("detail.triggers_hidden"),
+        DdlGap::ColumnOrder => word("detail.gap_column_order"),
         DdlGap::Other { description } => tr!("detail.gap_other", description = description),
     }
 }
@@ -161,3 +162,6 @@ impl DetailsPane {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
