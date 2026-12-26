@@ -80,6 +80,7 @@ pub struct Workspace {
     explorer_shown: bool,
     menu: Option<menu_bar::OpenMenu>,
     title_bar: title_bar::TitleBar,
+    bars: chrome::Bars,
     placeholder: Entity<ResultsPlaceholder>,
     placeholder_shown: bool,
     editors: Vec<Entity<EditorPanel>>,
@@ -172,6 +173,7 @@ impl Workspace {
             explorer_shown: true,
             menu: None,
             title_bar: Default::default(),
+            bars: chrome::Bars::new(cx),
             placeholder,
             placeholder_shown: true,
             editors: Vec::new(),
@@ -765,7 +767,7 @@ impl Focusable for Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "perf")]
         {
             self.draws += 1;
@@ -782,10 +784,8 @@ impl Render for Workspace {
         } else {
             WORKSPACE_CONTEXT.to_string()
         };
-        let top = self.render_top(window, cx);
         let body = self.render_body(cx);
         let export_strip = self.render_export_strip(cx);
-        let status_bar = self.render_status_bar(cx);
         let root = v_flex()
             .id("workspace")
             .size_full()
@@ -809,9 +809,9 @@ impl Render for Workspace {
         let root = Self::register_menu_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);
         Self::register_palette_actions(root, cx)
-            .children(top)
+            .child(self.bars.top())
             .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)
-            .child(status_bar)
+            .child(self.bars.status())
     }
 }

@@ -1,6 +1,7 @@
 //! Interaction tests (docs/PROJECT.md 7.1, layer 2): the real UI over `FakeCore`, driven
 //! with simulated keystrokes, no display and no GPU. The helpers they share live here.
 
+mod bars;
 mod browse;
 mod browse_edit;
 mod confirm_write;

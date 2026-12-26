@@ -185,6 +185,15 @@ impl Workspace {
             },
         )
         .detach();
+        // @NOTE: only the panel knows its text is too long to save, which the status bar says.
+        let mut oversized = false;
+        cx.observe(&panel, move |_, panel, cx| {
+            let now = panel.read(cx).is_oversized();
+            if std::mem::replace(&mut oversized, now) != now {
+                cx.notify();
+            }
+        })
+        .detach();
         self.editors.push(panel.clone());
         self.dock.update(cx, |dock, cx| {
             dock.add_panel_view(

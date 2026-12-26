@@ -1,12 +1,13 @@
-//! What surrounds the panels: the status bar and the dialogs.
+//! What surrounds the panels: the title and status bars as cached views, and the dialogs.
 
 use dbased_commands::{ConnectionId, FolderId};
 use gpui::{
-    Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Anchor, AnyElement, AnyView, AppContext as _, Context, Empty, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _, Sizable as _, TITLE_BAR_HEIGHT,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -24,6 +25,98 @@ use crate::{
     theme::ThemeChoice,
     toolbar, unencrypted_alert,
 };
+
+const STATUS_BAR_HEIGHT: Pixels = px(24.0);
+
+type DrawBar = fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> AnyElement;
+
+/// One bar of the workspace as a view of its own. The workspace is drawn on every frame of a
+/// scrolling grid or editor; a cached bar is replayed then, and built again only when the
+/// workspace notifies or the whole window is refreshed (theme, language, focus, resize).
+///
+/// @NOTE: so whatever a bar shows must notify the workspace when it changes.
+pub(super) struct Bar {
+    workspace: WeakEntity<Workspace>,
+    draw: DrawBar,
+    #[cfg(test)]
+    draws: u64,
+    _observe_workspace: Subscription,
+}
+
+impl Bar {
+    fn new(draw: DrawBar, cx: &mut Context<Workspace>) -> Entity<Self> {
+        let workspace = cx.entity();
+        cx.new(|cx| Self {
+            workspace: workspace.downgrade(),
+            draw,
+            #[cfg(test)]
+            draws: 0,
+            _observe_workspace: cx.observe(&workspace, |_, _, cx| cx.notify()),
+        })
+    }
+}
+
+impl Render for Bar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.draws += 1;
+        }
+        let draw = self.draw;
+        let content = self
+            .workspace
+            .update(cx, |workspace, cx| draw(workspace, window, cx));
+        div().size_full().children(content.ok())
+    }
+}
+
+/// The row above the panels and the one below them.
+pub(super) struct Bars {
+    top: Entity<Bar>,
+    status: Entity<Bar>,
+}
+
+impl Bars {
+    pub(super) fn new(cx: &mut Context<Workspace>) -> Self {
+        let top = Bar::new(
+            |workspace, window, cx| {
+                let top = workspace.render_top(window, cx);
+                top.unwrap_or_else(|| Empty.into_any_element())
+            },
+            cx,
+        );
+        let status = Bar::new(|workspace, _, cx| workspace.render_status_bar(cx), cx);
+        Self { top, status }
+    }
+
+    pub(super) fn top(&self) -> impl IntoElement + use<> {
+        cached(self.top.clone(), TITLE_BAR_HEIGHT)
+    }
+
+    pub(super) fn status(&self) -> impl IntoElement + use<> {
+        cached(self.status.clone(), STATUS_BAR_HEIGHT)
+    }
+}
+
+/// A cached view is laid out without its content, so its size is given here.
+fn cached(bar: Entity<Bar>, height: Pixels) -> impl IntoElement {
+    let style = StyleRefinement::default()
+        .w_full()
+        .h(height)
+        .flex_shrink_0();
+    AnyView::from(bar).cached(style)
+}
+
+#[cfg(test)]
+impl Workspace {
+    /// How many times the title bar and the status bar were built.
+    pub fn bar_draws(&self, cx: &gpui::App) -> (u64, u64) {
+        (
+            self.bars.top.read(cx).draws,
+            self.bars.status.read(cx).draws,
+        )
+    }
+}
 
 impl Workspace {
     /// Opens the dialog the Core's events asked for. One password prompt at a time.
@@ -181,7 +274,7 @@ impl Workspace {
         let danger = cx.theme().danger;
         let muted = cx.theme().muted_foreground;
         h_flex()
-            .h(px(24.0))
+            .h(STATUS_BAR_HEIGHT)
             .px_3()
             .gap_3()
             .flex_shrink_0()
@@ -198,13 +291,19 @@ impl Workspace {
                         environment::status_badge(&environment, cx)
                             .debug_selector(|| "status-environment".to_string())
                     }))
-                    .child(div().text_color(muted).child(SharedString::from(tab_text))),
+                    .child(
+                        div()
+                            .debug_selector(|| "status-text".to_string())
+                            .text_color(muted)
+                            .child(SharedString::from(tab_text)),
+                    ),
             )
             .children(notice.map(|message| {
                 let message = SharedString::from(message);
                 let full_message = message.clone();
                 h_flex()
                     .id("notice")
+                    .debug_selector(|| "notice".to_string())
                     .min_w_0()
                     .gap_2()
                     .text_color(danger)

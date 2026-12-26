@@ -74,6 +74,8 @@ impl Workspace {
                     SendFailure::Closed => SaveFailure::CoreUnavailable,
                 };
                 self.session.tracker.failed(request, reason, now);
+                // @NOTE: the status bar says why nothing is saved.
+                cx.notify();
                 self.confirm_quitting_unsaved(window, cx);
                 return false;
             }
