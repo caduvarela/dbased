@@ -232,7 +232,7 @@ form:
   tls_preferred: "Preferred"
   tls_off: "Off"
   tls_required_explanation: "Encrypted, but an impostor server would be accepted."
-  tls_preferred_explanation: "Same, and unencrypted if the server has no TLS."
+  tls_preferred_explanation: "Encrypted when possible; if the server has no TLS, even the password is exposed."
   tls_off_explanation: "Nothing is encrypted: the password may be readable."
   browse: "Browse…"
   read_only: "Read-only"

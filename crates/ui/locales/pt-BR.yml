@@ -232,7 +232,7 @@ form:
   tls_preferred: "Preferencial"
   tls_off: "Desligado"
   tls_required_explanation: "Criptografado, mas aceitaria um servidor impostor."
-  tls_preferred_explanation: "O mesmo, e sem criptografia se não houver TLS."
+  tls_preferred_explanation: "Criptografa se der; se o servidor não tiver TLS, até a senha fica exposta."
   tls_off_explanation: "Nada é criptografado: a senha pode ficar legível."
   browse: "Procurar…"
   read_only: "Somente leitura"
