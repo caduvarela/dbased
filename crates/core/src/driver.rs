@@ -8,7 +8,8 @@ use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
-use crate::{CoreError, DatabaseErrorInfo, UserSql};
+use crate::portion::PortionGate;
+use crate::{CoreError, DatabaseErrorInfo, Portion, Resume, UserSql};
 
 /// Backend identifier captured when a session opens (`pg_backend_pid()` /
 /// `CONNECTION_ID()`), used by cancellation (docs/PROJECT.md 2.1, 3.2).
@@ -108,6 +109,8 @@ pub enum CancelReason {
     MemoryCap,
     /// The receiving end of the sink went away.
     ConsumerGone,
+    /// The portion asked for is loaded and there are more rows (26.1).
+    PortionEnd,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +156,8 @@ pub enum StatementStatus {
     Cancelled,
     /// A row or memory cap stopped the statement (2.3).
     Truncated,
+    /// The statement was stopped after a portion; there are more rows (26.1).
+    MoreRows,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,6 +227,9 @@ pub enum RowSinkMessage {
     /// tell sends none.
     Origins(Vec<Option<ColumnSource>>),
     Row(Vec<Value>),
+    /// A portion is loaded, there are more rows, and the statement waits for a `Resume`. Only
+    /// from a sink whose portion keeps the statement open.
+    Paused,
     /// Always last; also returned by `Session::execute`.
     Outcome(StatementOutcome),
 }
@@ -230,12 +238,47 @@ pub enum RowSinkMessage {
 #[derive(Debug, Clone)]
 pub struct RowSink {
     sender: mpsc::Sender<RowSinkMessage>,
+    pub(crate) portion: Option<PortionGate>,
 }
 
 impl RowSink {
     pub fn channel(capacity: usize) -> (Self, mpsc::Receiver<RowSinkMessage>) {
         let (sender, receiver) = mpsc::channel(capacity.max(1));
-        (Self { sender }, receiver)
+        let sink = Self {
+            sender,
+            portion: None,
+        };
+        (sink, receiver)
+    }
+
+    /// A channel whose statement stops after `portion.rows` rows, if it is clearly read-only.
+    /// The sender answers `RowSinkMessage::Paused`.
+    pub fn portioned(
+        capacity: usize,
+        portion: Portion,
+    ) -> (
+        Self,
+        mpsc::Receiver<RowSinkMessage>,
+        mpsc::UnboundedSender<Resume>,
+    ) {
+        let (mut sink, receiver) = Self::channel(capacity);
+        let (gate, resume) = PortionGate::new(portion);
+        sink.portion = Some(gate);
+        (sink, receiver, resume)
+    }
+
+    /// Whether a statement may wait at its portion.
+    pub(crate) fn keeps_open(&self) -> bool {
+        self.portion
+            .as_ref()
+            .is_some_and(|gate| gate.portion.keep_open)
+    }
+
+    /// For a session on which waiting would do harm.
+    pub(crate) fn close_at_portion(&mut self) {
+        if let Some(gate) = &mut self.portion {
+            gate.portion.keep_open = false;
+        }
     }
 
     /// Fails only when the receiver is gone.

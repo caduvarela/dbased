@@ -306,7 +306,7 @@ fn export_status(outcome: StatementOutcome) -> Result<ExportStatus, CoreError> {
             Some(info) => CoreError::Database(info),
             None => CoreError::Protocol("the statement failed without an error".into()),
         }),
-        StatementStatus::Truncated => Err(CoreError::Internal(
+        StatementStatus::Truncated | StatementStatus::MoreRows => Err(CoreError::Internal(
             "an export session applied a result cap".into(),
         )),
     }

@@ -246,6 +246,10 @@ result:
   running:
     one: "%{count} row..."
     other: "%{count} rows..."
+  more_rows:
+    one: "%{count}+ row"
+    other: "%{count}+ rows"
+  more_notice: "There are more rows: only the first ones were loaded."
   truncated_notice: "Truncated at the row or memory limit (Settings > Limits): only the first rows were loaded."
   cancelled_after:
     one: "Cancelled after %{count} row"
@@ -783,6 +787,8 @@ limits:
     copy_mb: "Largest copy"
     max_rows: "Most rows kept in a result"
     max_result_mb: "Most memory for one result"
+    rows_per_query: "Rows a query loads at a time"
+    pause_seconds: "Time a partly loaded query stays open"
     history_days: "Keep history for"
     history_entries: "Most history entries"
     history_mb: "Most history text"

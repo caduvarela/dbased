@@ -246,6 +246,10 @@ result:
   running:
     one: "%{count} linha..."
     other: "%{count} linhas..."
+  more_rows:
+    one: "%{count}+ linha"
+    other: "%{count}+ linhas"
+  more_notice: "Há mais linhas: só as primeiras foram carregadas."
   truncated_notice: "Cortado no limite de linhas ou de memória (Configurações > Limites): só as primeiras linhas foram carregadas."
   cancelled_after:
     one: "Cancelado após %{count} linha"
@@ -783,6 +787,8 @@ limits:
     copy_mb: "Maior cópia"
     max_rows: "Máximo de linhas num resultado"
     max_result_mb: "Máximo de memória de um resultado"
+    rows_per_query: "Linhas que uma consulta carrega por vez"
+    pause_seconds: "Tempo que uma consulta parcial fica aberta"
     history_days: "Guardar o histórico por"
     history_entries: "Máximo de entradas no histórico"
     history_mb: "Máximo de texto no histórico"

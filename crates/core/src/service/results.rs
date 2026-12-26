@@ -96,6 +96,31 @@ impl ResultStore {
         Ok(rows)
     }
 
+    /// Swaps in the rows of a new run of the same result and returns its buffer. `None` once
+    /// released.
+    pub(super) fn replace(
+        &self,
+        result: ResultId,
+        rows: &ResultRows,
+        source: ResultSource,
+    ) -> Result<Option<ResultRows>, CoreError> {
+        let mut state = self.state.lock().map_err(|_| poisoned())?;
+        let Some(stored) = state.results.get_mut(&result) else {
+            return Ok(None);
+        };
+        std::mem::take(&mut stored.copies).cancel();
+        stored.source = Some(Arc::new(source));
+        let new_rows = std::mem::take(&mut *rows.write().map_err(|_| poisoned())?);
+        *stored.rows.write().map_err(|_| poisoned())? = new_rows;
+        Ok(Some(stored.rows.clone()))
+    }
+
+    pub(super) fn row_count(&self, result: ResultId) -> Option<u64> {
+        let rows = self.lock().results.get(&result)?.rows.clone();
+        let rows = rows.read().unwrap_or_else(PoisonError::into_inner);
+        Some(u64::try_from(rows.len()).unwrap_or(u64::MAX))
+    }
+
     /// Says what a result is, so that it can be copied. A no-op once released.
     pub(super) fn describe(&self, result: ResultId, source: ResultSource) {
         if let Some(stored) = self.lock().results.get_mut(&result) {
@@ -156,16 +181,21 @@ impl ResultStore {
         Ok(Some(rows[first..last].to_vec()))
     }
 
-    pub(super) fn release(&self, result: ResultId) {
+    /// Returns the tab whose result it was.
+    pub(super) fn release(&self, result: ResultId) -> Option<TabId> {
         let mut state = self.lock();
         if let Some(stored) = state.results.remove(&result) {
             stored.copies.cancel();
-            return;
+            return match stored.owner {
+                Owner::Tab { tab, .. } => Some(tab),
+                Owner::Browse => None,
+            };
         }
         if state.released_early.len() == RELEASED_MEMORY {
             state.released_early.pop_front();
         }
         state.released_early.push_back(result);
+        None
     }
 
     /// Only the actor generation that created the results may release them, so a closing

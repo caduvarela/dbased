@@ -13,6 +13,7 @@ pub mod details_server;
 pub mod mysql;
 pub mod mysql_details;
 pub mod names;
+pub mod portions;
 pub mod rig;
 pub mod sqlite;
 
@@ -251,6 +252,7 @@ pub async fn run_with(
                 RowSinkMessage::Row(row) => rows.push(row),
                 RowSinkMessage::Outcome(found) => outcome = Some(found),
                 RowSinkMessage::Origins(_) => {}
+                RowSinkMessage::Paused => panic!("no portion was asked for"),
             }
         }
         (columns, rows, outcome)

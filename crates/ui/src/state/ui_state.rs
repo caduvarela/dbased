@@ -32,7 +32,8 @@ use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
     DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, Limits, MetadataItem, MetadataNode,
-    RequestId, ResultId, ResultOutcome, SavedNode, SessionState, StatementSpan, TabId,
+    RequestId, ResultId, ResultOutcome, ResultStatus, SavedNode, SessionState, StatementSpan,
+    TabId,
 };
 use dbased_sql::Dialect;
 
@@ -491,6 +492,8 @@ impl UiState {
                 rows_buffered,
             } => self.result_progress(result, rows_buffered),
             Event::ResultFinished { result, outcome } => self.result_finished(result, outcome),
+            Event::PauseEnded { result } => self.pause_ended(result),
+            Event::RowsReplaced { result, columns } => self.rows_replaced(result, columns),
             Event::ExecutionFinished { request, status } => {
                 self.execution_finished(request, status);
             }
@@ -628,6 +631,24 @@ impl UiState {
         }
         if let Some(model) = self.results.get_mut(&result) {
             model.outcome = Some(outcome);
+        }
+    }
+
+    fn pause_ended(&mut self, result: ResultId) {
+        let outcome = self
+            .results
+            .get_mut(&result)
+            .and_then(|model| model.outcome.as_mut());
+        if let Some(outcome) = outcome {
+            outcome.status = ResultStatus::MoreRows;
+        }
+    }
+
+    // @TODO: the grid drops its cached windows here once the UI can load more (26.3, P3).
+    fn rows_replaced(&mut self, result: ResultId, columns: Vec<ColumnMeta>) {
+        if let Some(model) = self.results.get_mut(&result) {
+            model.columns = columns;
+            model.outcome = None;
         }
     }
 

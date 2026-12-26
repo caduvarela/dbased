@@ -21,10 +21,11 @@ use super::errors::{
 use super::search_path;
 use super::source::column_origins;
 use super::sql::looks_row_returning;
+use super::timeouts;
 use super::transaction::{TransactionState, is_commit, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
-    CancelContext, CancelState, Lifecycle, SessionSettings, close_connection,
+    CancelContext, CancelState, Lifecycle, Portions, SessionSettings, close_connection,
     finish_without_running, may_still_be_running, send_best_effort, send_or_cancel,
 };
 use crate::user_sql::assert_user_sql;
@@ -148,6 +149,37 @@ impl PostgresSession {
         health.within_transaction(self.transaction.protects_user_work())
     }
 
+    /// Keeps a statement from waiting at its portion on a session with a timeout.
+    async fn close_if_limited(&mut self, sql: &str, sink: &mut RowSink) -> Result<(), CoreError> {
+        // @NOTE: an aborted transaction refuses the question, and the statement too.
+        let wanted = sink.keeps_open()
+            && is_clearly_read_only(sql, Dialect::Postgres)
+            && self.transaction != TransactionState::Aborted;
+        if !wanted {
+            return Ok(());
+        }
+        if timeouts::may_set_one(sql) {
+            sink.close_at_portion();
+            return Ok(());
+        }
+        let Some(connection) = self.connection.as_mut() else {
+            return Ok(());
+        };
+        let limit = self.settings.health_check_timeout;
+        let reason = match timeout(limit, timeouts::is_limited(connection)).await {
+            Ok(Ok(false)) => return Ok(()),
+            // @NOTE: not knowing is treated as having one.
+            Ok(Ok(true) | Err(sqlx::Error::Database(_))) => {
+                sink.close_at_portion();
+                return Ok(());
+            }
+            Ok(Err(_)) => CloseReason::ConnectionError,
+            Err(_) => CloseReason::HealthCheckFailed,
+        };
+        self.release_connection(reason).await;
+        Err(CoreError::SessionClosed(reason))
+    }
+
     async fn probe(&mut self) -> SessionHealth {
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
@@ -177,7 +209,7 @@ impl Session for PostgresSession {
     async fn execute(
         &mut self,
         sql: UserSql,
-        sink: RowSink,
+        mut sink: RowSink,
         token: CancellationToken,
     ) -> Result<StatementOutcome, CoreError> {
         self.ensure_open().await?;
@@ -192,6 +224,7 @@ impl Session for PostgresSession {
             return Ok(finish_without_running(&sink, outcome).await);
         }
         self.lifecycle = Lifecycle::Busy;
+        self.close_if_limited(sql.as_str(), &mut sink).await?;
         let Some(connection) = self.connection.as_mut() else {
             self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
             return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
@@ -397,6 +430,7 @@ impl RunReport {
             // @NOTE: nothing was cancelled, so the error is the statement's own failure.
             (Some(_), Some(_)) if !self.cancel_sent => StatementStatus::Failed,
             (Some(CancelReason::RowCap | CancelReason::MemoryCap), _) => StatementStatus::Truncated,
+            (Some(CancelReason::PortionEnd), _) => StatementStatus::MoreRows,
             (Some(CancelReason::User | CancelReason::ConsumerGone), _) => {
                 StatementStatus::Cancelled
             }
@@ -406,7 +440,7 @@ impl RunReport {
         };
         let partial = matches!(
             status,
-            StatementStatus::Cancelled | StatementStatus::Truncated
+            StatementStatus::Cancelled | StatementStatus::Truncated | StatementStatus::MoreRows
         );
         let rows_affected = if self.rows_received == 0 && !self.headers_known {
             self.first_result_rows_affected
@@ -436,6 +470,9 @@ async fn run_statement(
 ) -> RunReport {
     let mut report = RunReport::default();
     let mut cancel = CancelState::new();
+    let mut portions = Portions::new(sink, context.cancellation.clearly_read_only);
+    // @NOTE: a resumed statement is cancelled by the token of the request that resumed it.
+    let mut token = token.clone();
     let mut columns_sent = false;
     let mut pending_columns: Option<Vec<ColumnMeta>> = None;
     let mut bytes_buffered = 0usize;
@@ -452,7 +489,7 @@ async fn run_statement(
         if let Some(described) = described.filter(|columns| !columns.is_empty()) {
             let columns = column_metadata(context, &described).await;
             let message = RowSinkMessage::Columns(columns.clone());
-            if send_or_cancel(sink, message, token, &mut cancel, &context.cancellation).await {
+            if send_or_cancel(sink, message, &token, &mut cancel, &context.cancellation).await {
                 columns_sent = true;
                 report.headers_known = true;
                 let origins = column_origins(&described);
@@ -520,8 +557,14 @@ async fn run_statement(
                             None => column_metadata(context, row.columns()).await,
                         };
                         let message = RowSinkMessage::Columns(columns.clone());
-                        if !send_or_cancel(sink, message, token, &mut cancel, &context.cancellation)
-                            .await
+                        if !send_or_cancel(
+                            sink,
+                            message,
+                            &token,
+                            &mut cancel,
+                            &context.cancellation,
+                        )
+                        .await
                         {
                             pending_columns = Some(columns);
                             continue;
@@ -552,8 +595,16 @@ async fn run_statement(
                             .await;
                         continue;
                     }
+                    let delivered = report.rows_received;
+                    let cancellation = &context.cancellation;
+                    if !portions
+                        .admit(delivered, &mut token, &mut cancel, cancellation)
+                        .await
+                    {
+                        continue;
+                    }
                     let message = RowSinkMessage::Row(values);
-                    if send_or_cancel(sink, message, token, &mut cancel, &context.cancellation)
+                    if send_or_cancel(sink, message, &token, &mut cancel, &context.cancellation)
                         .await
                     {
                         report.rows_received += 1;

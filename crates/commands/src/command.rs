@@ -57,6 +57,16 @@ pub enum Command {
         tab: TabId,
         request: RequestId,
     },
+    /// Reads more of a result that is `Paused` or `MoreRows`: `rows` of them, or
+    /// `rows_per_query`. A statement still open is read on; otherwise it runs again and the
+    /// rows are replaced (`RowsReplaced`). Progress and `ResultFinished` follow, and the
+    /// terminal event is `RequestCompleted` or `RequestFailed`. `Cancel` takes `request`.
+    LoadMore {
+        request: RequestId,
+        tab: TabId,
+        result: ResultId,
+        rows: Option<u64>,
+    },
     FetchRows {
         result: ResultId,
         start: u64,
