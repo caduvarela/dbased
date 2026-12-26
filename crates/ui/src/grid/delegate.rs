@@ -27,6 +27,9 @@ pub struct GridDelegate {
     editor: Option<(usize, usize, Entity<TextareaState>)>,
     /// An edit is in progress, from the fetch of its row until its field closes.
     editing: bool,
+    /// How many times a cell was asked what it shows.
+    #[cfg(test)]
+    asked: std::cell::Cell<usize>,
 }
 
 /// How a whole row stands against the staged changes.
@@ -51,6 +54,15 @@ pub struct CellView {
     pub change: Option<RowChange>,
     /// A loaded cell with a staged value.
     pub edited: bool,
+}
+
+impl CellView {
+    /// The text as shown; empty while the row is on its way.
+    pub fn text(&self) -> String {
+        self.value
+            .as_ref()
+            .map_or_else(String::new, |value| value.text.to_string())
+    }
 }
 
 pub struct ShownValue {
@@ -79,6 +91,8 @@ impl GridDelegate {
             key_columns: Vec::new(),
             editor: None,
             editing: false,
+            #[cfg(test)]
+            asked: Default::default(),
         }
     }
 
@@ -203,6 +217,12 @@ impl GridDelegate {
         self.state.read(cx).browse(browse)?.key_label()
     }
 
+    /// The row and column that hold the text field.
+    #[cfg(not(feature = "table-grid"))]
+    pub fn editing_cell(&self) -> Option<(usize, usize)> {
+        self.editor.as_ref().map(|(row, column, _)| (*row, *column))
+    }
+
     /// The text field, if this is the cell being edited.
     pub fn editor_at(
         &self,
@@ -214,6 +234,8 @@ impl GridDelegate {
     }
 
     pub fn cell_view(&self, row_index: usize, column_index: usize, cx: &App) -> CellView {
+        #[cfg(test)]
+        self.asked.set(self.asked.get() + 1);
         let row = self.row_ref(row_index, cx);
         let change = self.row_change(row, cx);
         let staged = self
@@ -241,11 +263,15 @@ impl GridDelegate {
         }
     }
 
-    /// The text of a cell as shown; empty while its row is on its way.
+    #[cfg(test)]
+    pub fn take_asked(&self) -> usize {
+        self.asked.take()
+    }
+
+    /// The text of a cell as shown.
+    #[cfg(any(test, feature = "table-grid"))]
     pub fn cell_text(&self, row_index: usize, column_index: usize, cx: &App) -> String {
-        self.cell_view(row_index, column_index, cx)
-            .value
-            .map_or_else(String::new, |value| value.text.to_string())
+        self.cell_view(row_index, column_index, cx).text()
     }
 
     /// The width that shows the header and the cached cells of a column.
