@@ -168,10 +168,6 @@ impl UiState {
             .count()
     }
 
-    pub fn transaction_count(&self) -> usize {
-        self.tabs.iter().filter(|tab| tab.in_transaction()).count()
-    }
-
     pub fn can_cancel(&self, tab: TabId) -> bool {
         self.tabs
             .get(tab)

@@ -21,6 +21,7 @@ use crate::{
     discard_alert,
     grid::GridDelegate,
     registry::ActionId,
+    smooth_scroll::{Scrolled, SmoothScroll},
     state::UiState,
     toolbar,
 };
@@ -47,6 +48,7 @@ pub struct BrowsePanel {
     seen_reloads: u64,
     preview_open: bool,
     focus_handle: FocusHandle,
+    smooth_scroll: SmoothScroll,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
 }
@@ -72,6 +74,7 @@ impl BrowsePanel {
             seen_reloads: 0,
             preview_open: false,
             focus_handle: cx.focus_handle(),
+            smooth_scroll: SmoothScroll::new(cx),
             _observe_state: observe_state,
             _observe_table: None,
         };
@@ -557,10 +560,14 @@ impl Render for BrowsePanel {
                     panel.on_grid_key(event, window, cx);
                 }))
                 .child(
-                    DataTable::new(table)
-                        .stripe(true)
-                        .bordered(false)
-                        .focus_ring(false),
+                    self.smooth_scroll.wrap(
+                        Scrolled::table(table, cx),
+                        table.entity_id(),
+                        DataTable::new(table)
+                            .stripe(true)
+                            .bordered(false)
+                            .focus_ring(false),
+                    ),
                 )
                 .into_any_element(),
             None => {

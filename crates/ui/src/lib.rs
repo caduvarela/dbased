@@ -14,6 +14,7 @@ mod icons;
 mod password_dialog;
 mod registry;
 mod results_panel;
+mod smooth_scroll;
 mod state;
 mod theme;
 mod toolbar;

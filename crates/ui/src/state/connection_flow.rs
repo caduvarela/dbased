@@ -1,5 +1,6 @@
 use std::{collections::HashMap, path::PathBuf};
 
+use super::WorkAtRisk;
 use dbased_commands::{ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId};
 
 /// The dialog's "Test connection" result, straight from the request's terminal event.
@@ -68,7 +69,7 @@ pub struct DeleteConfirmation {
     pub connection: ConnectionId,
     pub name: String,
     pub open_tabs: usize,
-    pub open_transactions: usize,
+    pub at_risk: WorkAtRisk,
 }
 
 impl DeleteConfirmation {
@@ -79,19 +80,11 @@ impl DeleteConfirmation {
             1 => format!("{base} Its 1 open tab will be closed."),
             count => format!("{base} Its {count} open tabs will be closed."),
         };
-        if self.open_transactions == 0 {
+        if self.at_risk.is_empty() {
             return tabs;
         }
-        format!("{tabs} {}", rollback_consequence(self.open_transactions))
+        format!("{tabs} {}", self.at_risk.consequence())
     }
-}
-
-/// What every confirmation that releases sessions says about their transactions.
-pub fn rollback_consequence(transactions: usize) -> String {
-    if transactions == 1 {
-        return "The open transaction will be rolled back.".to_string();
-    }
-    format!("{transactions} open transactions will be rolled back.")
 }
 
 /// What a request in flight was for, so its terminal event can be routed.
