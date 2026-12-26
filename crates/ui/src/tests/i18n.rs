@@ -5,11 +5,12 @@ use std::{
     path::Path,
 };
 
+use dbased_commands::{ErrorInfo, ErrorKind};
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::{dialog_open, launch, settle};
 use crate::{
-    i18n::{ENGLISH, PORTUGUESE},
+    i18n::{ENGLISH, PORTUGUESE, error_message},
     settings::{Language, Setting, SettingsStore},
 };
 
@@ -292,4 +293,56 @@ fn the_longer_portuguese_labels_fit_the_settings_dialog(cx: &mut TestAppContext)
     for right in &right_edges {
         assert!((right - right_edges[0]).abs() < 1.0, "{right_edges:?}");
     }
+}
+
+#[gpui::test]
+fn the_palette_finds_a_command_by_either_name(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    switch_to(&workspace, Language::Portuguese, cx);
+    cx.simulate_keystrokes("ctrl-shift-p");
+    settle(cx);
+    let palette = workspace
+        .read_with(cx, |workspace, _| workspace.command_palette())
+        .expect("a palette");
+
+    for query in ["new tab", "nova aba"] {
+        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_input(query);
+        settle(cx);
+
+        let first = palette.read_with(cx, |palette, _| palette.visible_titles().first().copied());
+        assert_eq!(first, Some("Nova aba"), "{query}");
+    }
+}
+
+#[test]
+fn counts_choose_their_form_and_separators() {
+    crate::i18n::set_locale(PORTUGUESE);
+
+    assert_eq!(tr_count!("result.rows", 1_u64), "1 linha");
+    assert_eq!(tr_count!("result.rows", 12_000_u64), "12.000 linhas");
+
+    crate::i18n::set_locale(ENGLISH);
+    assert_eq!(tr_count!("result.rows", 12_000_u64), "12,000 rows");
+}
+
+#[test]
+fn an_error_of_the_core_is_translated_and_a_server_message_is_not() {
+    let error = |kind, message: &str| ErrorInfo {
+        kind,
+        message: message.to_string(),
+        database: None,
+    };
+    crate::i18n::set_locale(PORTUGUESE);
+
+    let refused = error(ErrorKind::Connection, "could not connect: refused");
+    let server = error(ErrorKind::Database, "syntax error (SQLSTATE 42601)");
+
+    assert_eq!(
+        error_message(&refused),
+        "não foi possível conectar: refused"
+    );
+    assert_eq!(error_message(&server), "syntax error (SQLSTATE 42601)");
+    crate::i18n::set_locale(ENGLISH);
+    assert_eq!(error_message(&refused), "could not connect: refused");
 }
