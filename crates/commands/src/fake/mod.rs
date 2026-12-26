@@ -53,6 +53,8 @@ struct TabState {
     connection: ConnectionId,
     session_open: bool,
     in_transaction: bool,
+    /// Postgres only: a failed statement left the transaction able to do nothing but end.
+    aborted: bool,
     running: Option<Running>,
     schema_changes: SchemaChangeTracker,
     // @NOTE: a script still running when it changed the schema; reported when it ends.
@@ -413,6 +415,7 @@ impl FakeCore {
             }
             state.session_open = false;
             state.in_transaction = false;
+            state.aborted = false;
             state.search_path.session_ended();
             released.push(Event::SessionStateChanged {
                 tab: *tab,
@@ -441,6 +444,7 @@ impl FakeCore {
                 connection,
                 session_open: false,
                 in_transaction: false,
+                aborted: false,
                 running: None,
                 schema_changes: SchemaChangeTracker::default(),
                 invalidates: false,
@@ -559,7 +563,9 @@ impl FakeCore {
             });
         }
         let was_in_transaction = state_in_transaction(&self.tabs, tab);
-        let mut run = run_statements(request, tab, kind, &statements, was_in_transaction);
+        let was_aborted = self.tabs.get(&tab).is_some_and(|state| state.aborted);
+        let transaction = (was_in_transaction, was_aborted);
+        let mut run = run_statements(request, tab, kind, &statements, transaction);
         let invalidated = self.observe_schema(connection_id, tab, kind, &statements, run.attempted);
         if invalidated && run.running.is_none() {
             insert_invalidation(&mut run.events, connection_id);
@@ -580,6 +586,7 @@ impl FakeCore {
             state.path_changed = path_changed && run.running.is_some();
             state.running = run.running;
             state.in_transaction = run.in_transaction;
+            state.aborted = run.aborted;
         }
         events
     }
@@ -696,8 +703,14 @@ fn transaction_after(open: bool, statement: &str, kind: DatabaseKind) -> bool {
     }
 }
 
+fn is_commit(statement: &str, kind: DatabaseKind) -> bool {
+    let keyword = first_keyword(statement, dialect_of(kind));
+    matches!(keyword.as_str(), "commit" | "end")
+}
+
 struct Run {
     in_transaction: bool,
+    aborted: bool,
     events: Vec<Event>,
     /// How many statements were started, the failing or sleeping one included.
     attempted: usize,
@@ -711,7 +724,7 @@ fn run_statements(
     tab: TabId,
     kind: DatabaseKind,
     statements: &[ScriptStatement],
-    in_transaction: bool,
+    (in_transaction, aborted): (bool, bool),
 ) -> Run {
     let spans = statements
         .iter()
@@ -732,6 +745,7 @@ fn run_statements(
         running: None,
         attempted: 0,
         in_transaction,
+        aborted,
     };
     for (index, statement) in statements.iter().enumerate() {
         run.attempted = index + 1;
@@ -780,11 +794,13 @@ fn run_statements(
                         partial: false,
                         error: None,
                         cancel_error: None,
-                        transaction_rolled_back: false,
+                        transaction_rolled_back: run.aborted && is_commit(&statement.text, kind),
                     },
                 });
                 let open = transaction_after(run.in_transaction, &statement.text, kind);
-                if open != run.in_transaction {
+                // @NOTE: succeeding at all means the statement recovered or ended the block.
+                let recovered = std::mem::take(&mut run.aborted);
+                if open != run.in_transaction || recovered {
                     run.in_transaction = open;
                     let state = if open {
                         SessionState::InTransaction
@@ -814,6 +830,11 @@ fn run_statements(
                         transaction_rolled_back: false,
                     },
                 });
+                if run.in_transaction && kind == DatabaseKind::Postgres && !run.aborted {
+                    run.aborted = true;
+                    let state = SessionState::TransactionAborted;
+                    run.events.push(Event::SessionStateChanged { tab, state });
+                }
                 run.events.push(Event::ExecutionFinished {
                     request,
                     status: ExecutionStatus::StoppedOnError { statement: index },
