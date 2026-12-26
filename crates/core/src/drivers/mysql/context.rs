@@ -1,6 +1,6 @@
 //! What a tab's session holds that an export has to take over (docs/PROJECT.md 3.3).
 
-use sqlx::{AssertSqlSafe, MySqlConnection, Row as _};
+use sqlx::{MySql, MySqlConnection, QueryBuilder, Row as _};
 
 use super::quote_identifier;
 use crate::SessionContext;
@@ -31,10 +31,12 @@ pub(super) async fn adopt(
 ) -> Result<(), sqlx::Error> {
     for (name, value) in &context.settings {
         let statement = match name.as_str() {
-            // @NOTE: `USE` takes no placeholder; the name is quoted as an identifier.
+            // @NOTE: the server does not prepare `USE`, so the text goes out as it is, with
+            // the name quoted as an identifier.
             DATABASE => {
-                let using = format!("USE {}", quote_identifier(value));
-                sqlx::raw_sql(AssertSqlSafe(using))
+                let mut using = QueryBuilder::<MySql>::new("USE ");
+                using.push(quote_identifier(value));
+                sqlx::raw_sql(using.into_sql())
                     .execute(&mut *connection)
                     .await?;
                 continue;
