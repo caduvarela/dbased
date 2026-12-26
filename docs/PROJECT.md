@@ -5916,12 +5916,16 @@ list; the hard parts (context, ranking, data) are ours in either case.
 The worst case adds up measured parts: splitting (2.9 ms), context (0.13 ms) and the matcher
 on 50,000 names (2.2 to 4.8 ms, 14.4). If it is missed: when a word only grew, search only the previous matches.
 
+*Measured* (release, 16 threads, load average about 13), p50 / p99: typical 0.42 / 0.47 ms; worst
+6.5 / 9.6 ms as many statements and 7.6 / 11.5 ms as one; columns 0.68 / 1.2 ms. At a load average
+of 20 or more the p99 goals are missed.
+
 *Enforced by two tests.*
 
 - **By structure, in every run:** a `#[gpui::test]` types a character and asserts the popup's rows
   *before* `run_until_parked`, with no Core serving the channel. Any wait, task or debounce fails it.
 - **By time:** an ignored test like 14.8's, run in release on a quiet machine, asserts the table above
-  over 1,000 edits through the pure entry point `suggest(script, cursor, &Names) -> Suggestions`.
+  over 1,000 edits through the pure entry point `suggest(cursor, &mut statement_start, &Sources) -> Suggestions`.
 
 The scripts are not copied more than once per edit: `EditorState::value()` builds a new string, so the
 handler takes it once and passes it down.
