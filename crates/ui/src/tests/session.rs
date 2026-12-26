@@ -549,6 +549,34 @@ fn a_new_tab_over_the_limit_is_sent_empty_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn turning_saving_off_asks_and_then_quitting_with_text_asks(cx: &mut TestAppContext) {
+    let (workspace, core, cx) = start(FakeCore::new(), fresh(), cx);
+    cx.simulate_input("select 8");
+    wait(Duration::from_secs(1), cx);
+
+    cx.simulate_keystrokes("ctrl-,");
+    settle(cx);
+    click("settings-restore-session", cx);
+    assert_eq!(
+        core.sent(|command| matches!(command, Command::SetSessionSaving { .. })),
+        0
+    );
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+
+    assert!(!workspace.read_with(cx, |workspace, _| workspace.session_saving()));
+    assert!(core.next_start().texts.is_empty());
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    let saves = core.saves().len();
+    wait(Duration::from_secs(10), cx);
+    assert_eq!(core.saves().len(), saves);
+    cx.simulate_keystrokes("ctrl-q");
+    settle(cx);
+    assert!(dialog_open(cx));
+}
+
+#[gpui::test]
 fn what_did_not_come_back_is_said(cx: &mut TestAppContext) {
     let mut session = session_of(vec![(editor_tab(1, None), "")], 0);
     session.notices = vec![

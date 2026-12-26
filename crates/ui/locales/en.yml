@@ -81,6 +81,8 @@ common:
 settings:
   not_a_table: "`%{section}` is not a table"
   title: "Settings"
+  session: "Session"
+  restore_session: "Keep open tabs and their text between sessions"
   appearance: "Appearance"
   theme: "Theme"
   theme_light: "Light"
@@ -459,6 +461,9 @@ session:
   too_large: "“%{title}” is over 5 MB: its text is not being saved"
   quit_unsaved: "The last changes to your SQL text could not be saved (%{reason}). Quitting now loses them."
   quit_anyway: "Quit and lose the text"
+  turn_off_title: "Stop keeping tabs between sessions?"
+  turn_off_explanation: "The saved tabs and their text will be deleted. Open tabs stay open until you quit."
+  turn_off_ok: "Delete and stop saving"
   list_unreadable: "The list of saved tabs could not be read; each text came back in a tab of its own. The list is kept in %{path}."
   left_untouched: "A saved session was left as it is, in %{path}: a newer DBased wrote it, or it could not be read."
   text_unreadable: "The text of “%{title}” could not be read and is kept in %{path}."

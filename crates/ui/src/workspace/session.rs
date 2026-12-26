@@ -24,6 +24,7 @@ mod closed;
 mod quit;
 mod restore;
 mod status;
+mod switch;
 
 pub(super) struct Session {
     pub tracker: SessionTracker,
@@ -31,6 +32,8 @@ pub(super) struct Session {
     started: bool,
     timer: Option<(Instant, Task<()>)>,
     sending: Option<Task<()>>,
+    /// The `SetSessionSaving` not yet answered, and what it asked for.
+    switching: Option<(RequestId, bool)>,
     quitting: Option<quit::Quitting>,
     closed_folders: Vec<FolderId>,
     pub explorer_size: Entity<ResizableState>,
@@ -45,6 +48,7 @@ impl Session {
             started: false,
             timer: None,
             sending: None,
+            switching: None,
             quitting: None,
             closed_folders: Vec::new(),
             explorer_size: cx.new(|_| ResizableState::default()),
@@ -251,6 +255,16 @@ impl Workspace {
             Event::RequestFailed { request, error } => (*request, Some(error)),
             _ => return false,
         };
+        if let Some((switching, enabled)) = self.session.switching
+            && switching == request
+        {
+            self.session.switching = None;
+            if let Some(error) = error {
+                self.saving_switch_failed(enabled, crate::i18n::error_message(error), cx);
+            }
+            self.schedule_save(window, cx);
+            return true;
+        }
         if !self.session.tracker.answers(request) {
             return false;
         }

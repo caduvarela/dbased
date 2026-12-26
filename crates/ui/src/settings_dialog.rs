@@ -8,7 +8,9 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonGroup},
-    h_flex, v_flex,
+    h_flex,
+    switch::Switch,
+    v_flex,
 };
 use gpui_kit_assets::IconName;
 
@@ -108,6 +110,28 @@ impl SettingsDialog {
     }
 }
 
+impl SettingsDialog {
+    /// Kept by the Core, which also deletes the files when it is turned off.
+    fn restore_session_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let saving = self.workspace.read(cx).session_saving();
+        let switch = Switch::new("settings-restore-session")
+            .checked(saving)
+            .on_click(cx.listener(|dialog, enabled: &bool, window, cx| {
+                let enabled = *enabled;
+                dialog.workspace.update(cx, |workspace, cx| {
+                    workspace.ask_to_set_session_saving(enabled, window, cx);
+                });
+            }));
+        v_flex()
+            .gap_1()
+            .child(section(crate::i18n::text("settings.session"), cx))
+            .child(row(
+                crate::i18n::text("settings.restore_session"),
+                toolbar::tagged("settings-restore-session", switch),
+            ))
+    }
+}
+
 fn section(title: &'static str, cx: &App) -> Div {
     div()
         .pt_2()
@@ -156,6 +180,7 @@ impl Render for SettingsDialog {
             cx,
         );
         let editor_font = self.font_size_stepper(settings.editor_font_size, cx);
+        let restore_session = self.restore_session_row(cx);
         v_flex()
             .gap_3()
             .text_sm()
@@ -167,5 +192,6 @@ impl Render for SettingsDialog {
                 crate::i18n::text("settings.editor_font_size"),
                 editor_font,
             ))
+            .child(restore_session)
     }
 }

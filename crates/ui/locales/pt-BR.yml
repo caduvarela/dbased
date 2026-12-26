@@ -81,6 +81,8 @@ common:
 settings:
   not_a_table: "`%{section}` não é uma tabela"
   title: "Configurações"
+  session: "Sessão"
+  restore_session: "Manter as abas abertas e seu texto entre sessões"
   appearance: "Aparência"
   theme: "Tema"
   theme_light: "Claro"
@@ -459,6 +461,9 @@ session:
   too_large: "“%{title}” passa de 5 MB: o texto dela não está sendo salvo"
   quit_unsaved: "As últimas alterações no seu texto SQL não puderam ser salvas (%{reason}). Sair agora faz você perdê-las."
   quit_anyway: "Sair e perder o texto"
+  turn_off_title: "Parar de manter as abas entre sessões?"
+  turn_off_explanation: "As abas salvas e seu texto serão excluídos. As abas abertas continuam abertas até você sair."
+  turn_off_ok: "Excluir e parar de salvar"
   list_unreadable: "Não foi possível ler a lista de abas salvas; cada texto voltou em uma aba própria. A lista foi guardada em %{path}."
   left_untouched: "Uma sessão salva foi deixada como estava, em %{path}: um DBased mais novo a gravou, ou não foi possível lê-la."
   text_unreadable: "Não foi possível ler o texto de “%{title}”; ele foi guardado em %{path}."
