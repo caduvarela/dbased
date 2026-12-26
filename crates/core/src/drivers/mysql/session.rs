@@ -178,7 +178,10 @@ impl Session for MysqlSession {
             },
             settings: &self.settings,
         };
+        let was_in_transaction = self.transaction.protects_user_work();
         let mut report = run_statement(&context, connection, &sql, &sink, &token).await;
+        report.rolled_back =
+            was_in_transaction && report.server_error_number == Some(DEADLOCK_ERROR);
 
         if let Some(error) = report.fatal.take() {
             self.release_connection(CloseReason::ConnectionError).await;
@@ -274,6 +277,9 @@ impl Session for MysqlSession {
     }
 }
 
+/// The server breaks a deadlock by rolling one of the whole transactions back.
+const DEADLOCK_ERROR: u16 = 1213;
+
 /// `SELECT 1`, retried once because a kill that arrived late may be absorbed by it.
 async fn probe_connection(connection: &mut MySqlConnection, limit: Duration) -> SessionHealth {
     for attempt in 0..2 {
@@ -309,6 +315,7 @@ struct RunReport {
     server_error_number: Option<u16>,
     extra_statements: bool,
     drain_timed_out: bool,
+    rolled_back: bool,
     describe_timed_out: bool,
     /// A failure of the session itself (not a server error); the session must close.
     fatal: Option<CoreError>,
@@ -351,7 +358,7 @@ impl RunReport {
             server_error: self.server_error,
             cancel_error: self.cancel_error,
             extra_statements_discarded: self.extra_statements,
-            transaction_rolled_back: false,
+            transaction_rolled_back: self.rolled_back,
             session,
         }
     }
