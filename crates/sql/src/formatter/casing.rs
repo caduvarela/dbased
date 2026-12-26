@@ -130,7 +130,7 @@ impl<'a, 'b> Context<'a, 'b> {
         if called && atom.is_any(&["left", "right", "if", "replace", "set"]) {
             return false;
         }
-        self.is_keyword_here(&atom, previous, next)
+        self.is_keyword_here(position, &atom, previous, next)
     }
 
     /// `GENERATED ALWAYS AS IDENTITY` names nothing.
@@ -150,7 +150,13 @@ impl<'a, 'b> Context<'a, 'b> {
                     .is_some_and(|atom| atom.is_any(&["select", "with", "values"]))
     }
 
-    fn is_keyword_here(&self, atom: &Atom, previous: Option<&Atom>, next: Option<&Atom>) -> bool {
+    fn is_keyword_here(
+        &self,
+        position: usize,
+        atom: &Atom,
+        previous: Option<&Atom>,
+        next: Option<&Atom>,
+    ) -> bool {
         let after = |words: &[&str]| previous.is_some_and(|previous| previous.is_any(words));
         let before = |words: &[&str]| next.is_some_and(|next| next.is_any(words));
         if previous.is_none_or(|previous| previous.text == ";" || previous.text == "(")
@@ -180,6 +186,10 @@ impl<'a, 'b> Context<'a, 'b> {
             return true;
         }
         if is_ddl && next.is_some_and(|next| next.text == "=") && atom.is_any(&TABLE_OPTIONS) {
+            return true;
+        }
+        let indexes = is_ddl && starts_item && atom.is_any(&["index", "key"]);
+        if indexes && self.at(position + 2).is_some_and(|after| after.text == "(") {
             return true;
         }
         if let Some(keyword) = is_query_word(atom, previous, next) {

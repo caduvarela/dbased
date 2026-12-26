@@ -196,9 +196,11 @@ fn set_length(words: &Words, position: usize) -> Option<usize> {
 }
 
 fn values_length(previous: Option<&Atom>) -> Option<usize> {
-    let function = previous
-        .is_some_and(|previous| previous.kind == TokenKind::Operator || previous.text == ",");
-    (!function).then_some(1)
+    let inside = previous.is_some_and(|previous| {
+        // @NOTE: `DEFAULT VALUES` is one thing, and `VALUES(a)` may be a function.
+        previous.kind == TokenKind::Operator || previous.text == "," || previous.is("default")
+    });
+    (!inside).then_some(1)
 }
 
 fn verb_length(previous: Option<&Atom>) -> Option<usize> {

@@ -317,3 +317,18 @@ fn offsets_stay_with_their_tokens() {
         after.len() - 6
     );
 }
+
+#[test]
+fn lesser_shapes_are_whole_too() {
+    postgres(
+        "insert into t default values on conflict do nothing",
+        "INSERT INTO t DEFAULT VALUES\nON CONFLICT\nDO NOTHING",
+    );
+    mysql(
+        "create table t (a int, key k (a))",
+        "CREATE TABLE t (\n    a int,\n    KEY k (a)\n)",
+    );
+    let text = "with x as (select 1) merge into t using x on a when matched then delete";
+    let refused = format_sql(text, Dialect::Postgres);
+    assert_eq!(refused, Err(FormatError::NotUnderstood));
+}
