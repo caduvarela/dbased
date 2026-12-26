@@ -538,6 +538,8 @@ impl UiState {
                 status,
                 rows_written,
                 bytes_written,
+                // @TODO: the dialog that offers other formats says what they left out.
+                notes: _,
             } => self
                 .exports
                 .finished(request, status, rows_written, bytes_written),

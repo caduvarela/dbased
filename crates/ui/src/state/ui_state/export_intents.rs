@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use dbased_commands::{Command, CsvOptions, RequestId, ResultId, SessionState};
+use dbased_commands::{Command, CsvOptions, ExportFormat, RequestId, ResultId, SessionState};
 use dbased_sql::is_clearly_read_only;
 
 use super::UiState;
@@ -47,13 +47,13 @@ impl UiState {
     ) -> (RequestId, Command) {
         let request = self.ids.request();
         self.exports.start(request, path.clone());
-        let command = Command::ExportCsv {
+        let command = Command::Export {
             request,
             connection: origin.connection,
             tab: origin.tab,
             sql: origin.sql,
             path,
-            options,
+            format: ExportFormat::Csv(options),
             confirmed,
         };
         (request, command)

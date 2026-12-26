@@ -13,7 +13,8 @@ use super::contract::{
 use super::*;
 use crate::{
     COMMAND_CAPACITY, ConnectionSettings, CsvOptions, DatabaseKind, EVENT_CAPACITY, Endpoint,
-    ErrorKind, ExportStatus, FileEndpoint, ServerEndpoint, ServerKind, TlsMode, bridge,
+    ErrorKind, ExportFormat, ExportStatus, FileEndpoint, ServerEndpoint, ServerKind, TlsMode,
+    bridge,
 };
 
 const TAB: TabId = TabId(1);
@@ -700,13 +701,13 @@ fn serve_answers_over_the_bridge_and_stops_when_the_ui_leaves() {
 }
 
 fn export(core: &mut FakeCore, request: u64, sql: &str) -> Vec<Event> {
-    core.handle(Command::ExportCsv {
+    core.handle(Command::Export {
         request: RequestId(request),
         connection: POSTGRES,
         tab: None,
         sql: sql.to_string(),
         path: "never-written.csv".into(),
-        options: CsvOptions::default(),
+        format: ExportFormat::Csv(CsvOptions::default()),
         confirmed: false,
     })
 }
@@ -970,4 +971,44 @@ fn a_third_word_sets_the_width_of_a_select() {
     assert_eq!(columns.len(), 40);
     assert_eq!(columns[13].name, "id_1");
     assert_eq!(rows::select_row(2, 40).len(), 40);
+}
+
+fn export_as(core: &mut FakeCore, request: u64, format: ExportFormat) -> Vec<Event> {
+    core.handle(Command::Export {
+        request: RequestId(request),
+        connection: POSTGRES,
+        tab: None,
+        sql: "select 3".to_string(),
+        path: "never-written".into(),
+        format,
+        confirmed: false,
+    })
+}
+
+#[test]
+fn a_format_that_cannot_be_written_is_refused() {
+    let mut core = FakeCore::new();
+    connect(&mut core);
+    let too_wide = ExportFormat::Excel {
+        header: true,
+        columns: Some(crate::EXCEL_MAX_COLUMNS + 1),
+    };
+    let refused = export_as(&mut core, 2, too_wide);
+    assert_eq!(shapes(&refused), ["RequestFailed(Unsupported)"]);
+    for table in ["", "  ", "public.", ".users"] {
+        let format = ExportFormat::SqlInsert {
+            table: table.to_string(),
+        };
+        let refused = export_as(&mut core, 3, format);
+        assert_eq!(
+            shapes(&refused),
+            ["RequestFailed(Configuration)"],
+            "{table}"
+        );
+    }
+    let insert = ExportFormat::SqlInsert {
+        table: "public.users".to_string(),
+    };
+    let finished = export_as(&mut core, 4, insert);
+    check_one_terminal(&finished, RequestId(4)).unwrap();
 }

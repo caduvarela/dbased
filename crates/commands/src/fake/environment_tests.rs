@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use super::{FakeCore, contract::is_terminal};
 use crate::{
     BrowseId, ChangeSet, Command, ConnectionId, CsvOptions, Environment, EnvironmentColor,
-    ErrorKind, Event, ExecuteTarget, KeyMode, PasswordSource, PasswordUpdate, RequestId, TabId,
-    TableName,
+    ErrorKind, Event, ExecuteTarget, ExportFormat, KeyMode, PasswordSource, PasswordUpdate,
+    RequestId, TabId, TableName,
 };
 
 const PRODUCTION: ConnectionId = ConnectionId(1);
@@ -78,13 +78,13 @@ fn a_connection_that_does_not_ask_takes_any_statement() {
 #[test]
 fn an_export_of_a_possible_write_needs_the_confirmation() {
     let mut core = opened(PRODUCTION);
-    let export = |confirmed| Command::ExportCsv {
+    let export = |confirmed| Command::Export {
         request: REQUEST,
         connection: PRODUCTION,
         tab: None,
         sql: "delete from t returning *".to_owned(),
         path: PathBuf::from("out.csv"),
-        options: CsvOptions::default(),
+        format: ExportFormat::Csv(CsvOptions::default()),
         confirmed,
     };
 

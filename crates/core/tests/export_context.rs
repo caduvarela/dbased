@@ -6,7 +6,8 @@
 mod support;
 
 use dbased_commands::{
-    Command, ConnectionId, CsvOptions, ErrorKind, Event, ExecuteTarget, ServerKind, TabId,
+    Command, ConnectionId, CsvOptions, ErrorKind, Event, ExecuteTarget, ExportFormat, ServerKind,
+    TabId,
 };
 use sqlx::Connection as _;
 use support::browse::failure;
@@ -62,13 +63,13 @@ impl Tab {
         let target = path.clone();
         let events = self
             .rig
-            .ask(|request| Command::ExportCsv {
+            .ask(|request| Command::Export {
                 request,
                 connection,
                 tab: Some(TAB),
                 sql: sql.to_owned(),
                 path: target,
-                options: CsvOptions::default(),
+                format: ExportFormat::Csv(CsvOptions::default()),
                 confirmed: false,
             })
             .await;

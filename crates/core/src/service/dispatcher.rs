@@ -11,8 +11,8 @@ use std::sync::Arc;
 use async_channel::{Receiver, Sender};
 use dbased_commands::BrowseId;
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
-    Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, FolderId, FolderSummary,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, Endpoint,
+    ErrorInfo, Event, ExecuteTarget, ExportFormat, FileEndpoint, FolderId, FolderSummary,
     HistoryProblem, PasswordSource, RequestId, ResultId, TabId,
 };
 use dbased_sql::split_statements;
@@ -41,13 +41,13 @@ use crate::history::HistoryStore;
 use crate::session::SessionStore;
 use crate::{CoreError, Driver};
 
-/// What an `ExportCsv` asks for.
+/// What an `Export` asks for.
 struct ExportOrder {
     connection: ConnectionId,
     tab: Option<TabId>,
     sql: String,
     path: PathBuf,
-    options: CsvOptions,
+    format: ExportFormat,
     confirmed: bool,
 }
 
@@ -372,13 +372,13 @@ impl Dispatcher {
                 self.execute(request, tab, script, target, confirmed).await;
             }
             Command::Cancel { tab, request } => self.cancel(tab, request).await,
-            Command::ExportCsv {
+            Command::Export {
                 request,
                 connection,
                 tab,
                 sql,
                 path,
-                options,
+                format,
                 confirmed,
             } => {
                 let export = ExportOrder {
@@ -386,10 +386,10 @@ impl Dispatcher {
                     tab,
                     sql,
                     path,
-                    options,
+                    format,
                     confirmed,
                 };
-                self.export_csv(request, export).await;
+                self.export(request, export).await;
             }
             Command::CancelExport { request } => {
                 if let Some(entry) = self.exports.get(&request) {
@@ -966,13 +966,13 @@ impl Dispatcher {
         self.spawn_task(TaskRole::Request(request), task);
     }
 
-    async fn export_csv(&mut self, request: RequestId, export: ExportOrder) {
+    async fn export(&mut self, request: RequestId, export: ExportOrder) {
         let ExportOrder {
             connection,
             tab,
             sql,
             path,
-            options,
+            format,
             confirmed,
         } = export;
         if self.exports.contains_key(&request) {
@@ -997,7 +997,8 @@ impl Dispatcher {
                 return;
             }
         };
-        let dialect = dialect_of(entry.settings.kind());
+        let kind = entry.settings.kind();
+        let dialect = dialect_of(kind);
         let context = match tab.map(|tab| self.ask_context(tab, connection)).transpose() {
             Ok(context) => context,
             Err(error) => {
@@ -1019,7 +1020,8 @@ impl Dispatcher {
             request,
             sql,
             path,
-            options,
+            format,
+            kind,
             dialect,
             context,
             token,

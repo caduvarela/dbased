@@ -253,15 +253,15 @@ impl FakeCore {
                 changes,
                 confirmed,
             } => self.apply_changes(request, browse, &changes, confirmed),
-            Command::ExportCsv {
+            Command::Export {
                 request,
                 connection,
                 tab: _,
                 sql,
-                options,
+                format,
                 confirmed,
                 ..
-            } => self.export_csv(request, connection, &sql, options, confirmed),
+            } => self.export(request, connection, &sql, &format, confirmed),
             Command::CancelExport { request } => self.cancel_export(request),
             Command::LoadChildren {
                 request,

@@ -734,7 +734,7 @@ fn an_export_runs_the_origin_again_and_finishes() {
         harness
             .state
             .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
-    assert!(matches!(&command, Command::ExportCsv { sql, .. } if sql == "select 3"));
+    assert!(matches!(&command, Command::Export { sql, .. } if sql == "select 3"));
     harness.run(vec![command]);
     let job = &harness.state.exports.jobs()[0];
     assert_eq!(job.phase, ExportPhase::Completed);

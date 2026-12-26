@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, CsvOptions, Endpoint, Event, ExecuteTarget,
-    ExportStatus, PasswordSource, PasswordUpdate, ServerEndpoint, ServerKind, TabId,
+    ExportFormat, ExportStatus, PasswordSource, PasswordUpdate, ServerEndpoint, ServerKind, TabId,
 };
 use dbased_core::drivers::postgres::PostgresDriver;
 use dbased_core::{DriverFactory as _, RowSink, UserSql};
@@ -187,13 +187,13 @@ async fn an_export_over_tls_finishes() {
 
     let events = timeout(
         PATIENCE,
-        service.rig.ask(|request| Command::ExportCsv {
+        service.rig.ask(|request| Command::Export {
             request,
             connection,
             tab: None,
             sql: "SELECT generate_series(1, 3) AS n".into(),
             path: target,
-            options: CsvOptions::default(),
+            format: ExportFormat::Csv(CsvOptions::default()),
             confirmed: false,
         }),
     )
