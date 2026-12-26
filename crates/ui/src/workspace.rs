@@ -64,6 +64,8 @@ mod scenario;
 mod scenario_details;
 #[cfg(feature = "scenarios")]
 mod scenario_dialogs;
+#[cfg(feature = "scenarios")]
+mod scenario_export;
 #[cfg(any(test, feature = "scenarios"))]
 // @NOTE: tests use only some of the sessions.
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
