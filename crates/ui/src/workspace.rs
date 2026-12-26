@@ -1,7 +1,8 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use dbased_commands::{
-    BrowseId, Command, ConnectionId, Event, ResultId, TabId, TableName, UiLink, Value,
+    BrowseId, Command, ConnectionId, Event, ObjectNames, RequestId, ResultId, TabId, TableName,
+    UiLink, Value,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
@@ -29,7 +30,7 @@ use crate::{
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
     settings::{Settings, SettingsStore},
-    state::{UiState, rollback_consequence},
+    state::{NameIndex, UiState, rollback_consequence},
 };
 
 mod chrome;
@@ -202,6 +203,15 @@ impl Workspace {
                 self.route_rows(result, start, rows, window, cx);
                 continue;
             }
+            if let Event::ObjectNamesLoaded {
+                request,
+                connection,
+                names,
+            } = event
+            {
+                self.build_name_index(request, connection, names, cx);
+                continue;
+            }
             let produced = self.state.update(cx, |state, cx| {
                 cx.notify();
                 state.apply(event)
@@ -211,6 +221,32 @@ impl Workspace {
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
         cx.notify();
+    }
+
+    /// Indexes the names on the background executor, then swaps the index in.
+    fn build_name_index(
+        &mut self,
+        request: RequestId,
+        connection: ConnectionId,
+        names: ObjectNames,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.read(cx).names.answers(connection, request) {
+            return;
+        }
+        let build = cx.background_spawn(async move { Arc::new(NameIndex::build(names)) });
+        cx.spawn(async move |this, cx| {
+            let index = build.await;
+            this.update(cx, |workspace, cx| {
+                workspace.state.update(cx, |state, cx| {
+                    if state.install_name_index(connection, request, index) {
+                        cx.notify();
+                    }
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn route_rows(

@@ -2,11 +2,14 @@ mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
 mod export_intents;
+mod name_intents;
 
 #[cfg(test)]
 mod browse_edit_tests;
 #[cfg(test)]
 mod browse_tests;
+#[cfg(test)]
+mod name_tests;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +30,7 @@ use super::{
     explorer::{ExplorerModel, LoadFailure, NodeKey},
     export::{ExportsModel, ResultOrigin},
     ids::IdAllocator,
+    name_indexes::NameIndexes,
     results::ResultModel,
     tabs::{Activity, LastRun, TabModel, TabStatus, TabsModel},
 };
@@ -50,6 +54,7 @@ pub struct UiState {
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
     pub browses: BrowsesModel,
+    pub names: NameIndexes,
     results: HashMap<ResultId, ResultModel>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
@@ -340,6 +345,7 @@ impl UiState {
         if state != Some(ConnectionState::Connected) {
             return Vec::new();
         }
+        self.names.mark_stale(connection);
         self.explorer.invalidate(connection, &mut self.ids)
     }
 
@@ -410,7 +416,7 @@ impl UiState {
             } => self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
-            // @TODO: the search box will keep these (docs/PROJECT.md 14.3).
+            // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
             // @TODO: the editor's suggestions will keep these (docs/PROJECT.md 15.9).
             Event::ColumnsLoaded { .. } | Event::SearchPathChanged { .. } => {}
@@ -443,6 +449,7 @@ impl UiState {
         self.connections.set_state(id, state);
         if state == ConnectionState::Disconnected {
             self.explorer.forget_connection(id);
+            self.names.forget(id);
         }
     }
 
@@ -496,6 +503,7 @@ impl UiState {
     fn connections_changed(&mut self, connections: Vec<ConnectionSummary>) -> Vec<Command> {
         self.connections.replace(connections);
         self.explorer.retain_connections(&self.connections);
+        self.names.retain(&self.connections);
         if self.first_tab_opened {
             return Vec::new();
         }
@@ -516,6 +524,10 @@ impl UiState {
             return;
         }
         if self.browse_request_failed(request, &error) {
+            return;
+        }
+        // @NOTE: the search box says so itself; no notice.
+        if self.names.fail(request, &error) {
             return;
         }
         // @NOTE: an expansion that could not connect leaves its node closed, as the Core's
