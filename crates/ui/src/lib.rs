@@ -24,6 +24,7 @@ mod results_panel;
 mod settings;
 mod settings_dialog;
 mod smooth_scroll;
+mod startup;
 mod state;
 mod theme;
 mod toolbar;
@@ -32,6 +33,8 @@ mod workspace;
 
 #[cfg(test)]
 mod tests;
+
+pub use startup::StartupNotice;
 
 use dbased_commands::UiLink;
 use gpui::{AppContext as _, TitlebarOptions, WindowOptions};
@@ -50,15 +53,17 @@ fn init(cx: &mut gpui::App) {
 }
 
 /// Opens the main window on `link` and runs until it closes.
-pub fn run(link: UiLink) {
+pub fn run(link: UiLink, notices: Vec<StartupNotice>) {
     run_with(
         link,
         |_| {},
-        |workspace, window, cx| {
-            let Some(store) = settings::SettingsStore::in_config_dir() else {
-                return;
-            };
-            workspace.update(cx, |workspace, cx| workspace.use_store(store, window, cx));
+        move |workspace, window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                if let Some(store) = settings::SettingsStore::in_config_dir() {
+                    workspace.use_store(store, window, cx);
+                }
+                workspace.show_startup_notices(&notices, window, cx);
+            });
         },
     );
 }

@@ -390,3 +390,7 @@ core:
   unavailable: "O núcleo do DBased não está disponível."
   stopped: "O núcleo do DBased parou."
   stopped_reason: "o núcleo do DBased parou"
+
+startup:
+  keychain_unavailable: "O chaveiro do sistema não está disponível (%{reason}); as senhas serão pedidas uma vez por sessão."
+  no_config_directory: "Não há pasta de configuração (%{reason}); as conexões são salvas em um arquivo temporário."

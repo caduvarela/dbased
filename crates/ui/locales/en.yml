@@ -390,3 +390,7 @@ core:
   unavailable: "The Core is not available."
   stopped: "The Core stopped."
   stopped_reason: "the Core stopped"
+
+startup:
+  keychain_unavailable: "The system keychain is unavailable (%{reason}); passwords will be asked once per session."
+  no_config_directory: "There is no configuration directory (%{reason}); connections are saved to a temporary file."
