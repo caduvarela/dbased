@@ -54,6 +54,29 @@ pub(super) async fn write(
     Ok(removed)
 }
 
+/// How many entries `remove_over` would delete. Each limit cuts the oldest, so together they
+/// keep the newest entries that fit all three.
+pub(super) async fn count_over(
+    connection: &mut SqliteConnection,
+    limits: Retention,
+) -> Result<u64, CoreError> {
+    let age_ms = i64::try_from(limits.age.as_millis()).unwrap_or(i64::MAX);
+    let sql_bytes = i64::try_from(limits.sql_bytes).unwrap_or(i64::MAX);
+    let count: i64 = sqlx::query_scalar(
+        "select count(*) from (select ran_at,
+         row_number() over (order by ran_at desc, id desc) as place,
+         sum(size) over (order by ran_at desc, id desc rows unbounded preceding) as total
+         from runs) where ran_at < ? or place > ? or total > ?",
+    )
+    .bind(now_ms().saturating_sub(age_ms))
+    .bind(i64::from(limits.entries))
+    .bind(sql_bytes)
+    .fetch_one(connection)
+    .await
+    .map_err(history_error)?;
+    Ok(count.unsigned_abs())
+}
+
 /// The limits alone, for when they were just lowered.
 pub(super) async fn trim(
     connection: &mut SqliteConnection,

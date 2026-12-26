@@ -146,6 +146,14 @@ impl HistoryStore {
         self.retention = retention;
     }
 
+    /// How many entries `retention` would remove.
+    pub(crate) async fn count_over(&mut self, retention: Retention) -> Result<u64, CoreError> {
+        if !self.has_file()? {
+            return Ok(0);
+        }
+        on_history!(self, connection => queries::count_over(connection, retention))
+    }
+
     /// Removes now what is over the limits, without waiting for a write.
     pub(crate) async fn trim(&mut self) -> Result<(), CoreError> {
         if !self.has_file()? {

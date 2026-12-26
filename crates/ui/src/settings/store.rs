@@ -47,8 +47,6 @@ pub struct Loaded {
     /// `[limits]`: written by the Core, needed here before the first frame.
     pub limits: Limits,
     /// The keys of `[limits]` that are not used as the file writes them.
-    // @TODO: the settings page reads it; drop the allowance then.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub corrections: Vec<Correction>,
     pub problem: Option<SettingsError>,
 }

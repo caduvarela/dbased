@@ -9,6 +9,11 @@ impl FakeCore {
         self.limits
     }
 
+    pub(super) fn count_history_over(&self, request: RequestId, limits: Limits) -> Vec<Event> {
+        let entries = self.history_over(&limits);
+        vec![Event::HistoryOverLimits { request, entries }]
+    }
+
     pub(super) fn set_limits(
         &mut self,
         request: RequestId,
@@ -20,6 +25,7 @@ impl FakeCore {
                 self.copy_limit_bytes = self.limits.copy_bytes();
             }
         }
+        self.trim_history();
         if self.settings.refuses {
             let message = "cannot write config";
             return vec![failed(request, ErrorKind::Storage, message)];

@@ -7,8 +7,8 @@ use std::time::Duration;
 use super::test_support::{Harness, ScriptedConnector, failed_kind, settings};
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ErrorKind, Event, ExecuteTarget, ExecutionStatus,
-    HistoryEntry, HistoryOutcome, HistoryPage, HistoryQuery, HistoryRows, LimitKey, PasswordSource,
-    PasswordUpdate, RequestId, ServerKind, TabId,
+    HistoryEntry, HistoryOutcome, HistoryPage, HistoryQuery, HistoryRows, LimitKey, Limits,
+    PasswordSource, PasswordUpdate, RequestId, ServerKind, TabId,
 };
 
 pub(super) const TAB: TabId = TabId(1);
@@ -349,4 +349,26 @@ async fn the_longest_text_kept_follows_the_limit() {
     set_limit(&mut fixture, LimitKey::HistoryEntryKb, 4).await;
     fixture.run(&long).await;
     assert_eq!(fixture.entries().await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_entries_a_lower_limit_would_delete_are_counted_without_deleting() {
+    let root = tempfile::tempdir().unwrap();
+    let mut fixture = Fixture::new(root.path()).await;
+    for number in 1..=103 {
+        fixture.run(&format!("rows {number}")).await;
+    }
+    let lower = Limits::default().with(LimitKey::HistoryEntries, 100);
+
+    for (limits, expected) in [(Limits::default(), 0), (lower, 3)] {
+        let request = fixture.id();
+        let command = Command::CountHistoryOverLimits { request, limits };
+        let events = fixture.harness.request(command, request).await;
+
+        match events.last() {
+            Some(Event::HistoryOverLimits { entries, .. }) => assert_eq!(*entries, expected),
+            other => panic!("expected a count, got {other:?}"),
+        }
+    }
+    assert!(fixture.page().await.next.is_some(), "nothing was deleted");
 }

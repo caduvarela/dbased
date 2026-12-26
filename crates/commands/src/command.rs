@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use crate::{
     BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CsvOptions,
     DetailObject, DetailSection, ExecuteTarget, FolderId, HistoryId, HistoryQuery, LimitKey,
-    MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText, SessionLayout,
-    SettingValue, SettingsTable, TabId, TableName,
+    Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText,
+    SessionLayout, SettingValue, SettingsTable, TabId, TableName,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -177,6 +177,12 @@ pub enum Command {
         id: ConnectionId,
         folder: Option<FolderId>,
         before: Option<ConnectionId>,
+    },
+    /// How many history entries `limits` would delete. The terminal event is
+    /// `HistoryOverLimits` or `RequestFailed`.
+    CountHistoryOverLimits {
+        request: RequestId,
+        limits: Limits,
     },
     /// Ends with `RequestCompleted` or `RequestFailed`.
     SetLimits {

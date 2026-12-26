@@ -522,6 +522,8 @@ impl UiState {
             Event::RowsCopied { .. } => {}
             // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
+            // @NOTE: the view layer asks before it deletes anything.
+            Event::HistoryOverLimits { .. } => {}
             Event::ColumnsLoaded {
                 request,
                 connection,

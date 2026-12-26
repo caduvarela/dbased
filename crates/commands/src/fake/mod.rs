@@ -302,6 +302,9 @@ impl FakeCore {
                 folder,
                 before,
             } => self.move_connection(request, id, folder, before),
+            Command::CountHistoryOverLimits { request, limits } => {
+                self.count_history_over(request, limits)
+            }
             Command::SetLimits { request, changes } => self.set_limits(request, &changes),
             Command::SaveSetting {
                 request,

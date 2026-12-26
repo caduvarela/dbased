@@ -3,13 +3,19 @@
 
 use std::sync::Arc;
 
-use dbased_commands::{LimitGroup, LimitKey, RequestId};
+use dbased_commands::{LimitGroup, LimitKey, Limits, RequestId};
 
 use super::{Dispatcher, blocking, terminal_event};
 use crate::history::Retention;
 use crate::service::history_task::HistoryJob;
 
 impl Dispatcher {
+    pub(super) async fn count_history_over(&self, request: RequestId, limits: Limits) {
+        let retention = Retention::from(&limits);
+        let job = HistoryJob::Count { request, retention };
+        self.send_to_history(request, job).await;
+    }
+
     /// The values apply even when the file refuses them, as the UI has applied them too.
     pub(super) async fn set_limits(&mut self, request: RequestId, changes: Vec<(LimitKey, u64)>) {
         let before = self.limits;

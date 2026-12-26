@@ -468,6 +468,9 @@ impl Dispatcher {
                 .await;
             }
             Command::SetLimits { request, changes } => self.set_limits(request, changes).await,
+            Command::CountHistoryOverLimits { request, limits } => {
+                self.count_history_over(request, limits).await;
+            }
             Command::SaveSetting {
                 request,
                 table,

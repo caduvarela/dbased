@@ -39,6 +39,10 @@ pub(super) enum HistoryJob {
         request: RequestId,
         enabled: bool,
     },
+    Count {
+        request: RequestId,
+        retention: Retention,
+    },
     /// New limits. `saved` is how writing them went; the request ends once the entries over
     /// them are gone.
     Retain {
@@ -297,6 +301,12 @@ impl HistoryTask {
             },
             HistoryJob::Delete { request, id } => answer(request, self.store.delete(id).await),
             HistoryJob::Clear { request } => answer(request, self.store.clear().await),
+            HistoryJob::Count { request, retention } => {
+                match self.store.count_over(retention).await {
+                    Ok(entries) => Event::HistoryOverLimits { request, entries },
+                    Err(error) => failed(request, &error),
+                }
+            }
             HistoryJob::Retain {
                 request,
                 retention,
