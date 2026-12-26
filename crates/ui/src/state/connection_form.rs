@@ -20,20 +20,25 @@ pub fn default_port(kind: DatabaseKind) -> Option<u16> {
 
 pub fn tls_label(tls: TlsMode) -> &'static str {
     match tls {
-        TlsMode::Disable => "Disable",
-        TlsMode::Prefer => "Prefer",
-        TlsMode::Require => "Require",
+        TlsMode::Disable => crate::i18n::text("form.tls_off"),
+        TlsMode::Prefer => crate::i18n::text("form.tls_preferred"),
+        TlsMode::Require => crate::i18n::text("form.tls_required"),
     }
 }
 
-/// Shown next to the TLS choice when the connection may travel unencrypted
-/// (docs/PROJECT.md 5.3: an unencrypted connection is never an accident).
-pub fn tls_warning(tls: TlsMode) -> Option<&'static str> {
+/// What the chosen mode does, shown under the choice.
+pub fn tls_explanation(tls: TlsMode) -> &'static str {
     match tls {
-        TlsMode::Require => None,
-        TlsMode::Prefer => Some(crate::i18n::text("form.tls_prefer")),
-        TlsMode::Disable => Some(crate::i18n::text("form.tls_disable")),
+        TlsMode::Disable => crate::i18n::text("form.tls_off_explanation"),
+        TlsMode::Prefer => crate::i18n::text("form.tls_preferred_explanation"),
+        TlsMode::Require => crate::i18n::text("form.tls_required_explanation"),
     }
+}
+
+/// Whether the connection may travel unencrypted, which is then shown as a warning
+/// (docs/PROJECT.md 5.3: an unencrypted connection is never an accident).
+pub fn may_be_unencrypted(tls: TlsMode) -> bool {
+    tls != TlsMode::Require
 }
 
 /// The connection dialog's fields as the user typed them. The password is a

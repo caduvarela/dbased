@@ -209,6 +209,15 @@ impl UiState {
         Some((tab, vec![Command::OpenTab { tab, connection }]))
     }
 
+    /// The connection of the tab on screen, query or table.
+    pub fn active_connection(&self) -> Option<ConnectionId> {
+        let browse = self.browses.active().and_then(|id| self.browses.get(id));
+        match browse {
+            Some(browse) => Some(browse.connection),
+            None => self.tabs.active().map(|tab| tab.connection),
+        }
+    }
+
     /// The connection a new tab should use: the active tab's, else the first one.
     pub fn default_connection(&self) -> Option<ConnectionId> {
         self.tabs

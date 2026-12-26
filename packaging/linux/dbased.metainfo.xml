@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.caduvarela.dbased</id>
+  <name>DBased</name>
+  <summary>SQL client for PostgreSQL, MySQL and SQLite</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer_name>DBased maintainers</developer_name>
+  <url type="homepage">https://github.com/caduvarela/dbased</url>
+  <url type="bugtracker">https://github.com/caduvarela/dbased/issues</url>
+  <description>
+    <p>
+      A native SQL client with a schema explorer, an editor with tabs, a virtualized result grid,
+      row editing with a preview, and CSV export.
+    </p>
+  </description>
+  <launchable type="desktop-id">dbased.desktop</launchable>
+  <provides>
+    <binary>dbased</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

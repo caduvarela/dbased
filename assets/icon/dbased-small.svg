@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Drawn on a 4-unit grid so that every edge lands on a pixel at 16 px. -->
+  <rect width="64" height="64" rx="12" fill="#E6B450"/>
+  <g fill="#10141C">
+    <rect x="12" y="8" width="40" height="12" rx="5"/>
+    <rect x="12" y="24" width="40" height="12" rx="4"/>
+    <rect x="12" y="40" width="40" height="16" rx="6"/>
+  </g>
+</svg>

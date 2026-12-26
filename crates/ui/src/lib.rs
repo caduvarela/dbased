@@ -6,6 +6,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 mod i18n;
 mod actions;
 mod browse_panel;
+mod cell_copy;
 mod client;
 mod command_palette;
 mod connection_dialog;
@@ -23,6 +24,7 @@ mod results_panel;
 mod settings;
 mod settings_dialog;
 mod smooth_scroll;
+mod startup;
 mod state;
 mod theme;
 mod toolbar;
@@ -31,6 +33,8 @@ mod workspace;
 
 #[cfg(test)]
 mod tests;
+
+pub use startup::StartupNotice;
 
 use dbased_commands::UiLink;
 use gpui::{AppContext as _, TitlebarOptions, WindowOptions};
@@ -49,15 +53,17 @@ fn init(cx: &mut gpui::App) {
 }
 
 /// Opens the main window on `link` and runs until it closes.
-pub fn run(link: UiLink) {
+pub fn run(link: UiLink, notices: Vec<StartupNotice>) {
     run_with(
         link,
         |_| {},
-        |workspace, window, cx| {
-            let Some(store) = settings::SettingsStore::in_config_dir() else {
-                return;
-            };
-            workspace.update(cx, |workspace, cx| workspace.use_store(store, window, cx));
+        move |workspace, window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                if let Some(store) = settings::SettingsStore::in_config_dir() {
+                    workspace.use_store(store, window, cx);
+                }
+                workspace.show_startup_notices(&notices, window, cx);
+            });
         },
     );
 }
@@ -82,6 +88,13 @@ pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool, portuguese: bo
     );
 }
 
+#[cfg(target_os = "linux")]
+fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    let bytes = include_bytes!("../../../assets/icon/png/dbased-128.png");
+    let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+    Some(std::sync::Arc::new(decoded.into_rgba8()))
+}
+
 fn run_with(
     link: UiLink,
     customize: impl FnOnce(&mut WindowOptions) + 'static,
@@ -100,10 +113,23 @@ fn run_with(
             let mut options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("DBased".into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(gpui::px(9.0), gpui::px(9.0))),
                 }),
+                // @NOTE: Linux desktops match the window to dbased.desktop by this name.
+                app_id: Some("dbased".into()),
+                // @NOTE: we draw the title bar. Where the display cannot do that, it keeps
+                // its own and the workspace shows a menu row instead.
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                app_owns_titlebar_drag: true,
                 ..Default::default()
             };
+            // @NOTE: X11 takes the icon from the window; Wayland takes it from the desktop file
+            // and Windows from the exe resources.
+            #[cfg(target_os = "linux")]
+            {
+                options.icon = window_icon();
+            }
             // @NOTE: GPUI's default size ignores the title bar on Windows, which leaves part of
             // the window off a 1080p or smaller screen.
             #[cfg(target_os = "windows")]
