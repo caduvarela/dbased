@@ -4,8 +4,8 @@ A native desktop SQL client for PostgreSQL, MySQL and SQLite, written in Rust wi
 [GPUI](https://www.gpui.rs). The goal is a client that is fast, clean and predictable enough
 to use every day.
 
-> Work in progress: there are no releases yet. It is developed and tested on Linux (X11).
-> Windows is only checked by automated builds; macOS and Wayland are untested.
+> Early preview: expect rough edges, and try it on a test database first. It is developed on
+> Linux (X11) and checked on Windows by automated builds; macOS and Wayland are untested.
 
 ## What it does today
 
@@ -25,7 +25,7 @@ to use every day.
 
 ## Install
 
-There is no release yet. Once there is, the files are on the
+The files of each release are on the
 [releases page](https://github.com/caduvarela/dbased/releases), with their checksums in
 `SHA256SUMS`. All builds are for 64-bit x86.
 
