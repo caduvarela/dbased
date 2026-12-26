@@ -765,6 +765,8 @@ limits:
     copy_mb: "Largest copy"
     max_rows: "Most rows kept in a result"
     max_result_mb: "Most memory for one result"
+    rows_per_query: "Rows a query loads at a time"
+    pause_seconds: "Time a partly loaded query stays open"
     history_days: "Keep history for"
     history_entries: "Most history entries"
     history_mb: "Most history text"

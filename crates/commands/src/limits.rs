@@ -18,6 +18,8 @@ pub enum LimitKey {
     CopyMb,
     MaxRows,
     MaxResultMb,
+    RowsPerQuery,
+    PauseSeconds,
     HistoryDays,
     HistoryEntries,
     HistoryMb,
@@ -89,6 +91,8 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (CopyMb, "copy_mb", Results, Megabytes, 10, 1, 100),
     (MaxRows, "max_rows", Results, Rows, 200_000, 1_000, 5_000_000),
     (MaxResultMb, "max_result_mb", Results, Megabytes, 512, 16, 8_192),
+    (RowsPerQuery, "rows_per_query", Results, Rows, 1_000, 50, 100_000),
+    (PauseSeconds, "pause_seconds", Results, Seconds, 120, 5, 3_600),
     (HistoryDays, "history_days", History, Days, 365, 1, 3_650),
     (HistoryEntries, "history_entries", History, Entries, 10_000, 100, 1_000_000),
     (HistoryMb, "history_mb", History, Megabytes, 50, 1, 2_000),
@@ -214,6 +218,11 @@ impl Limits {
 
     pub fn max_result_bytes(&self) -> usize {
         usize::try_from(self.get(LimitKey::MaxResultMb) * MEGABYTE).unwrap_or(usize::MAX)
+    }
+
+    /// How long a paused statement stays open (docs/PROJECT.md 26.1).
+    pub fn pause_time(&self) -> Duration {
+        Duration::from_secs(self.get(LimitKey::PauseSeconds))
     }
 
     pub fn saved_tab_bytes(&self) -> usize {

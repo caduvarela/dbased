@@ -765,6 +765,8 @@ limits:
     copy_mb: "Maior cópia"
     max_rows: "Máximo de linhas num resultado"
     max_result_mb: "Máximo de memória de um resultado"
+    rows_per_query: "Linhas que uma consulta carrega por vez"
+    pause_seconds: "Tempo que uma consulta parcial fica aberta"
     history_days: "Guardar o histórico por"
     history_entries: "Máximo de entradas no histórico"
     history_mb: "Máximo de texto no histórico"
