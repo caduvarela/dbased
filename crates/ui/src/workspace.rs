@@ -5,9 +5,9 @@ use dbased_commands::{
     UiLink, Value,
 };
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
-    px,
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _,
+    Subscription, WeakEntity, Window, div, px,
 };
 #[cfg(test)]
 use gpui_component::table::TableState;
@@ -643,7 +643,12 @@ impl Workspace {
                     .size_full()
                     .border_r_1()
                     .border_color(cx.theme().border)
-                    .child(self.explorer.clone()),
+                    // @NOTE: cached, so that a grid or an editor redrawing does not build the
+                    // explorer again; it is drawn anew when it or its tree notifies.
+                    .child(
+                        AnyView::from(self.explorer.clone())
+                            .cached(StyleRefinement::default().size_full()),
+                    ),
             );
         h_resizable("workspace-body")
             .child(explorer)
