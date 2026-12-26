@@ -18,8 +18,9 @@ UX follow-ups from the screenshot review:
 
 ## Work in progress (2026-12-25, late)
 
-Worktrees under `../`, one agent each: `search-box` (Part 14 U1-U3), `completion-popup` (Part 15 A5-A7, merges `feat/search-box`), `menu-followups` (UX follow-ups, then a Zed-style title bar with a folded menu), `environments-core` (Part 18.8 E1-E4), `installers` (icon, installers, release workflow; may push `ci/installers`), `table-details` (design for 0.2), `core-review` (read-only defect review before 0.1).
-Then, in order: merge each and verify; E5 to E10 (UI of environments, folders, saved session); fixes from the review; performance on a quiet machine; final code and visual review; the 0.1 pull request (ask the user first).
+Worktrees under `../`, one agent each: `search-box` (Part 14 U1-U3), `completion-popup` (Part 15 A5-A7, merges `feat/search-box`), `menu-followups` (UX follow-ups, then a Zed-style title bar with a folded menu), `environments-core` (Part 18.8 E1-E4), `installers` (icon, installers, release workflow; may push `ci/installers`), `core-fixes` (branch `fix/core-review`: defects found by the review before 0.1). The table details design for 0.2 is merged (Part 19).
+**0.1 must not ship before `fix/core-review` is merged**: closing Postgres sessions over TLS hangs, sessions ignore the server's time zone and date order, export can read another schema, a failed COMMIT looks successful, TLS changes keep the old plaintext connection, connecting has no timeout.
+Then, in order: merge each and verify; E5 to E10 (UI of environments, folders, saved session); performance on a quiet machine; final code and visual review; the 0.1 pull request (ask the user first).
 
 ## Next steps
 #36 is merged (2026-12-25). The next pull request is version 0.1, for Linux and Windows (product owner, 2026-12-25). It holds steps 0 to 3, the menu/settings/languages branch and the installers; step 4 (table details and DDL) goes to 0.2.
