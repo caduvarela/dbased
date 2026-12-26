@@ -319,6 +319,9 @@ pub enum DdlGap {
         name: String,
     },
     TriggersHidden,
+    /// A parent changed after the table was created, so the order of its columns cannot be
+    /// rebuilt.
+    ColumnOrder,
     /// Named by the server.
     Other {
         description: String,

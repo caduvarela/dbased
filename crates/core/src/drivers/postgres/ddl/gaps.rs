@@ -72,8 +72,6 @@ const COLUMN_ORDER_SQL: &str = "\
     SELECT EXISTS (SELECT 1 FROM placed WHERE rebuilt <> current) \
         AND NOT (SELECT relispartition FROM pg_class WHERE oid = $1)";
 
-const COLUMN_ORDER_GAP: &str = "the column order: a parent changed after this table was created";
-
 const DETACH_SQL: &str = "\
     SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname) \
     FROM pg_inherits i \
@@ -130,8 +128,7 @@ pub(super) async fn relation(
             .map(|name| DdlGap::InvalidIndex { name }),
     );
     if exists(connection, COLUMN_ORDER_SQL, oid).await? {
-        let description = COLUMN_ORDER_GAP.to_owned();
-        gaps.push(DdlGap::Other { description });
+        gaps.push(DdlGap::ColumnOrder);
     }
     if exists(connection, CHECKS_OFF_SQL, oid).await? {
         gaps.push(DdlGap::ForeignKeyChecksOff);
