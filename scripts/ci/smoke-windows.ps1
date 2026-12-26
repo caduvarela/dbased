@@ -24,6 +24,8 @@ public static class Window {
 
 $process = Start-Process -FilePath (Resolve-Path $Exe) -PassThru `
     -RedirectStandardError "$Output/stderr.txt" -RedirectStandardOutput "$Output/stdout.txt"
+# @NOTE: without touching the handle now, PowerShell can lose the exit code.
+$null = $process.Handle
 try {
     Start-Sleep -Seconds 20
     $process.Refresh()
@@ -56,7 +58,11 @@ try {
         ForEach-Object { Write-Host "Video adapter: $($_.Name)" }
     if (-not $process.CloseMainWindow()) { throw 'could not ask the window to close' }
     if (-not $process.WaitForExit(20000)) { throw 'the app did not exit after closing its window' }
-    Write-Host "Closed cleanly with exit code $($process.ExitCode)"
+    if ($process.ExitCode -ne 0) {
+        Get-Content "$Output/stderr.txt"
+        throw "the app exited with code $($process.ExitCode) after closing its window"
+    }
+    Write-Host 'Closed cleanly'
 }
 finally {
     if (-not $process.HasExited) { $process.Kill() }
