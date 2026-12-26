@@ -17,9 +17,11 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use super::copy::{Origin, ResultSource};
 use super::error_info::{database_error, error_info};
 use super::history_task::{Recorder, RunContext, RunTrace};
 use super::results::{ResultRows, ResultStore, append_rows};
+use crate::browse::EditDialect;
 use crate::{
     CloseReason, CoreError, Driver, RowSink, RowSinkMessage, Session, SessionContext,
     SessionHealth, StatementOutcome, StatementStatus, UserSql,
@@ -164,6 +166,7 @@ pub(super) fn new_tab(
         search_path_change: None,
         history,
         current_database: None,
+        edit_dialect: None,
         trace: RunTrace::default(),
     };
     let handle = TabHandle {
@@ -202,6 +205,8 @@ struct TabActor {
     history: Option<Recorder>,
     /// Where a MySQL `USE` moved the session.
     current_database: Option<String>,
+    /// The SQL forms of the driver that ran last, for copying its results.
+    edit_dialect: Option<&'static dyn EditDialect>,
     /// What the running execution leaves for the history.
     trace: RunTrace,
 }
@@ -339,6 +344,7 @@ impl TabActor {
 
     async fn execute(&mut self, job: PendingExecute, driver: Arc<dyn Driver>) {
         let request = job.request;
+        self.edit_dialect = driver.edit_dialect();
         let terminal = match self.prepare(&job, driver.as_ref()).await {
             Ok(()) => {
                 self.trace = RunTrace::start(self.current_database.as_deref());
@@ -453,6 +459,10 @@ impl TabActor {
             self.results.clone(),
             self.owner(),
             result,
+            ResultKind {
+                kind: kind_of(job.dialect),
+                dialect: self.edit_dialect,
+            },
         );
         self.trace.sent = true;
         // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
@@ -680,12 +690,28 @@ pub(super) fn plan_statements(
     Ok(planned)
 }
 
+/// The database a result comes from.
+#[derive(Clone, Copy)]
+struct ResultKind {
+    kind: DatabaseKind,
+    dialect: Option<&'static dyn EditDialect>,
+}
+
+fn kind_of(dialect: Dialect) -> DatabaseKind {
+    match dialect {
+        Dialect::Postgres => DatabaseKind::Postgres,
+        Dialect::MySql => DatabaseKind::MySql,
+        Dialect::Sqlite => DatabaseKind::Sqlite,
+    }
+}
+
 /// Drains the row sink into the result buffer and reports progress.
 struct Collector {
     events: Sender<Event>,
     results: ResultStore,
     owner: (TabId, u64),
     result: ResultId,
+    kind: ResultKind,
     rows: Option<ResultRows>,
     started: bool,
     has_columns: bool,
@@ -700,12 +726,14 @@ impl Collector {
         results: ResultStore,
         owner: (TabId, u64),
         result: ResultId,
+        kind: ResultKind,
     ) -> Self {
         Self {
             events,
             results,
             owner,
             result,
+            kind,
             rows: None,
             started: false,
             has_columns: false,
@@ -759,6 +787,7 @@ impl Collector {
             Ok(rows) => self.rows = rows,
             Err(error) => self.failure = Some(error),
         }
+        self.results.describe(self.result, self.source(&columns));
         self.events
             .send(Event::ResultStarted {
                 result: self.result,
@@ -766,6 +795,15 @@ impl Collector {
             })
             .await
             .ok();
+    }
+
+    fn source(&self, columns: &[ColumnMeta]) -> ResultSource {
+        ResultSource {
+            columns: columns.to_vec(),
+            kind: self.kind.kind,
+            dialect: self.kind.dialect,
+            origin: Origin::Query,
+        }
     }
 
     async fn report_failure(&self) {

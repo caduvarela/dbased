@@ -183,6 +183,11 @@ fn quote_identifier(identifier: &str) -> String {
 }
 
 #[cfg(test)]
+pub(crate) fn test_dialect() -> &'static dyn crate::browse::EditDialect {
+    &dialect::DIALECT
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

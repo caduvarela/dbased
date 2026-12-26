@@ -1,0 +1,82 @@
+//! Copies of a grid selection in the dispatcher (docs/PROJECT.md 22.6). One runs at a time:
+//! only one text can end up on the clipboard.
+
+use dbased_commands::{
+    COPY_LIMIT_BYTES_DEFAULT, CopyFormat, CopySelection, Event, RequestId, ResultId,
+};
+use tokio_util::sync::CancellationToken;
+
+use super::{Completion, Dispatcher, TaskRole, blocking};
+use crate::CoreError;
+use crate::service::copy::{CopyJob, ROWS_PER_READ, run_copy};
+use crate::service::error_info::error_info;
+
+pub(super) struct RunningCopy {
+    request: RequestId,
+    token: CancellationToken,
+}
+
+impl Dispatcher {
+    /// The most text one copy may hold, read for every copy.
+    // @TODO: `copy_mb` of `[limits]` in the config file replaces the default.
+    fn copy_limit_bytes(&self) -> u64 {
+        COPY_LIMIT_BYTES_DEFAULT
+    }
+
+    pub(super) async fn copy_rows(
+        &mut self,
+        request: RequestId,
+        result: ResultId,
+        selection: CopySelection,
+        format: CopyFormat,
+    ) {
+        self.stop_copy();
+        let held = match self.results.copy_source(result) {
+            Ok(Some(held)) => held,
+            Ok(None) => return self.fail(request, &CoreError::UnknownResult).await,
+            Err(error) => return self.fail(request, &error).await,
+        };
+        let job = CopyJob {
+            rows: held.rows,
+            source: held.source,
+            selection,
+            format,
+            limit: self.copy_limit_bytes(),
+            rows_per_read: ROWS_PER_READ,
+            token: held.token.clone(),
+        };
+        self.copying = Some(RunningCopy {
+            request,
+            token: held.token,
+        });
+        let events = self.events.clone();
+        self.spawn_task(TaskRole::Request(request), async move {
+            let terminal = match blocking(move || run_copy(&job)).await {
+                Ok(outcome) => Event::RowsCopied { request, outcome },
+                Err(error) => Event::RequestFailed {
+                    request,
+                    error: error_info(&error),
+                },
+            };
+            events.send(terminal).await.ok();
+            Completion::Done
+        });
+    }
+
+    /// A no-op for a copy that is not the running one.
+    pub(super) fn cancel_copy(&mut self, request: RequestId) {
+        if self
+            .copying
+            .as_ref()
+            .is_some_and(|copy| copy.request == request)
+        {
+            self.stop_copy();
+        }
+    }
+
+    pub(super) fn stop_copy(&mut self) {
+        if let Some(copy) = self.copying.take() {
+            copy.token.cancel();
+        }
+    }
+}

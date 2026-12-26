@@ -3,6 +3,8 @@
 //! streamed, pageable results.
 
 mod connector;
+pub(crate) mod copy;
+mod csv;
 mod dispatcher;
 mod error_info;
 mod export;

@@ -1,5 +1,6 @@
 mod browse;
 mod connections;
+mod copy;
 mod layout;
 mod metadata;
 
@@ -23,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use self::browse::{BrowseCompletion, BrowseEntry, PendingOpen};
 use self::connections::check_file;
+use self::copy::RunningCopy;
 use self::metadata::PendingChildren;
 use super::error_info::error_info;
 use super::export::{ExportJob, PendingContext, run_export};
@@ -175,6 +177,8 @@ pub(super) struct Dispatcher {
     tabs: HashMap<TabId, TabHandle>,
     exports: HashMap<RequestId, ExportEntry>,
     results: ResultStore,
+    /// The copy that a newer one or `CancelCopy` stops.
+    copying: Option<RunningCopy>,
     browses: HashMap<BrowseId, BrowseEntry>,
     opening: HashMap<BrowseId, PendingOpen>,
     /// Stops the query a browse is reading with.
@@ -207,6 +211,7 @@ impl Dispatcher {
             tabs: HashMap::new(),
             exports: HashMap::new(),
             results: ResultStore::default(),
+            copying: None,
             browses: HashMap::new(),
             opening: HashMap::new(),
             browse_stops: HashMap::new(),
@@ -397,10 +402,13 @@ impl Dispatcher {
                 count,
             } => self.fetch_rows(result, start, count).await,
             Command::ReleaseResult { result } => self.results.release(result),
-            Command::CopyRows { request, .. } => {
-                self.fail(request, &CoreError::NotImplemented("copy")).await;
-            }
-            Command::CancelCopy { .. } => {}
+            Command::CopyRows {
+                request,
+                result,
+                selection,
+                format,
+            } => self.copy_rows(request, result, selection, format).await,
+            Command::CancelCopy { request } => self.cancel_copy(request),
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database(request, path);
             }
@@ -1254,6 +1262,7 @@ impl Dispatcher {
         self.session = None;
         // @NOTE: the runs cancelled below are still written: each tab keeps its own sender.
         self.history = None;
+        self.stop_copy();
         for stop in self.browse_stops.values() {
             stop.cancel();
         }

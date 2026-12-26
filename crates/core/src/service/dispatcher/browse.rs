@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use dbased_commands::{
-    ApplyOutcome, BrowseEnd, BrowseId, ChangeSet, ConnectionId, Event, LoadedRows, RequestId,
-    ResultId, TableName, Value,
+    ApplyOutcome, BrowseEnd, BrowseId, ChangeSet, ConnectionId, DatabaseKind, Event, LoadedRows,
+    RequestId, ResultId, TableName, Value,
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -16,6 +16,7 @@ use crate::browse::{
     ApplyReport, BROWSE_PORTION, BrowseRow, EditDialect, EditPlan, LoadedRow, PageCursor,
     TableShape, plan_changes, render_preview, validate_changes,
 };
+use crate::service::copy::{Origin, ResultSource};
 use crate::service::error_info::error_info;
 use crate::service::results::ResultRows;
 use crate::{CoreError, Driver, SessionLimits, TableRef};
@@ -45,6 +46,7 @@ pub(super) struct BrowseEntry {
 pub(super) struct PendingOpen {
     generation: u64,
     connection: ConnectionId,
+    kind: DatabaseKind,
 }
 
 /// Rows read from a table, with where to read on.
@@ -280,6 +282,10 @@ impl Dispatcher {
                 return;
             }
         };
+        let Some(entry) = self.connections.get(&connection) else {
+            return self.fail(request, &CoreError::UnknownConnection).await;
+        };
+        let kind = entry.settings.kind();
         self.next_generation += 1;
         let generation = self.next_generation;
         self.drop_browse(browse);
@@ -288,6 +294,7 @@ impl Dispatcher {
             PendingOpen {
                 generation,
                 connection,
+                kind,
             },
         );
         let table = TableRef {
@@ -637,10 +644,19 @@ impl Dispatcher {
             statement: 0,
         };
         let rows = self.results.create_browse(result)?;
+        let shape = Arc::new(shape);
+        let columns = shape.info(result).columns;
+        let source = ResultSource {
+            columns: columns.into_iter().map(|column| column.meta).collect(),
+            kind: pending.kind,
+            dialect: Some(dialect),
+            origin: Origin::Table(Arc::clone(&shape)),
+        };
+        self.results.describe(result, source);
         let mut entry = BrowseEntry {
             connection: pending.connection,
             generation,
-            shape: Arc::new(shape),
+            shape,
             dialect,
             limits,
             result,
@@ -702,17 +718,22 @@ impl Dispatcher {
         generation: u64,
         applied: Result<Applied, CoreError>,
     ) {
-        let entry = self.live_browse(browse, generation);
         let applied = match applied {
             Ok(applied) => applied,
             Err(error) => {
-                if let Some(entry) = entry {
+                if let Some(entry) = self.live_browse(browse, generation) {
                     entry.busy = false;
                 }
                 self.fail(request, &error).await;
                 return;
             }
         };
+        // @NOTE: before the reload empties the buffer.
+        let reloaded = matches!(applied.reload, Some(Ok(_)));
+        if reloaded && let Some(entry) = self.browses.get(&browse) {
+            self.results.cancel_copies(entry.result);
+        }
+        let entry = self.live_browse(browse, generation);
         let outcome = match (applied.report, applied.reload) {
             (ApplyReport::Unknown { message }, _) => {
                 if let Some(entry) = entry {
