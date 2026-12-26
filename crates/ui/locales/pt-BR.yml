@@ -116,9 +116,18 @@ settings:
   editor_font_size: "Tamanho da fonte do editor"
   language: "Idioma"
   language_system: "Sistema"
+  editor: "Editor"
+  tab_size: "Tamanho do Tab"
+  adapt_indentation: "Adaptar ao conteúdo"
   invalid_file: "o config.toml não é válido: %{reason}"
   not_loaded: "As configurações não foram carregadas: %{problem}"
   not_saved: "A configuração não foi salva: %{error}"
+
+indentation:
+  spaces: "Espaços: %{count}"
+  tabs: "Tabulações: %{count}"
+  automatic: "Automático"
+  tooltip: "Indentação desta aba"
 
 about:
   text: "DBased %{version}. Um cliente SQL para desktop rápido e previsível."

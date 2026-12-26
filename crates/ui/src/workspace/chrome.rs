@@ -171,6 +171,7 @@ impl Workspace {
     }
 
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let indentation = self.render_indentation(cx);
         let state = self.state.read(cx);
         let tab_text = state.status_text();
         let environment = state
@@ -239,6 +240,7 @@ impl Workspace {
             .children(self.render_recovered(cx))
             .children(self.render_session_status(cx))
             .child(div().flex_1())
+            .children(indentation)
             .child(self.render_theme_button(cx))
             .into_any_element()
     }

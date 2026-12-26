@@ -3,7 +3,10 @@
 
 use std::ops::Range;
 
-use dbased_sql::{Dialect, FormatError, OffsetMap, format_selection, format_sql, is_same_sql};
+use dbased_sql::{
+    Dialect, FormatError, Indentation, OffsetMap, format_selection_with, format_sql_with,
+    is_same_sql,
+};
 use gpui::{Context, EntityInputHandler as _, Pixels, SharedString, Window, px};
 use gpui_component::input::EditorState;
 
@@ -25,12 +28,13 @@ fn change(
     script: &str,
     selection: Range<usize>,
     dialect: Option<Dialect>,
+    indentation: Indentation,
 ) -> Result<Option<Change>, FormatError> {
     // @NOTE: a tab without a connection has no dialect; Postgres is the closest to the standard,
     // but the result must be the same SQL in the others too: a `#` starts a comment in MySQL,
     // and joining the next line to it would silently drop SQL.
     let Some(dialect) = dialect else {
-        let change = change_in(script, selection, Dialect::Postgres)?;
+        let change = change_in(script, selection, Dialect::Postgres, indentation)?;
         if let Some(change) = &change {
             let mut whole = script.to_owned();
             whole.replace_range(change.range.clone(), &change.text);
@@ -43,16 +47,17 @@ fn change(
         }
         return Ok(change);
     };
-    change_in(script, selection, dialect)
+    change_in(script, selection, dialect, indentation)
 }
 
 fn change_in(
     script: &str,
     selection: Range<usize>,
     dialect: Dialect,
+    indentation: Indentation,
 ) -> Result<Option<Change>, FormatError> {
     if !selection.is_empty() {
-        let replacement = format_selection(script, selection, dialect)?;
+        let replacement = format_selection_with(script, selection, dialect, indentation)?;
         return Ok(replacement
             .filter(|found| script[found.range.clone()] != found.text)
             .map(|found| Change {
@@ -61,7 +66,7 @@ fn change_in(
                 offsets: None,
             }));
     }
-    let text = format_sql(script, dialect)?;
+    let text = format_sql_with(script, dialect, indentation)?;
     if text == script {
         return Ok(None);
     }
@@ -81,15 +86,16 @@ impl EditorPanel {
         let script = editor.value();
         let selection = editor.selected_range();
         let dialect = self.state.read(cx).tab_dialect(self.tab);
+        let indentation = self.indentation_view(cx).unit;
         if script.len() < BACKGROUND_FROM {
-            let outcome = change(&script, selection, dialect);
+            let outcome = change(&script, selection, dialect, indentation);
             self.finish_formatting(outcome, window, cx);
             return;
         }
         let source: SharedString = script.clone();
         let work = cx
             .background_executor()
-            .spawn(async move { change(&source, selection, dialect) });
+            .spawn(async move { change(&source, selection, dialect, indentation) });
         cx.spawn_in(window, async move |panel, cx| {
             let outcome = work.await;
             panel
@@ -210,16 +216,23 @@ mod tests {
     #[test]
     fn without_a_dialect_a_mysql_comment_never_swallows_the_next_line() {
         let script = "select a # the key\n, b from t";
-        let refused = change(script, 0..0, None);
+        let refused = change(script, 0..0, None, Indentation::default());
         assert!(matches!(refused, Err(FormatError::TokensChanged)));
 
-        let formatted = change(script, 0..0, Some(Dialect::MySql)).unwrap().unwrap();
+        let formatted = change(script, 0..0, Some(Dialect::MySql), Indentation::default())
+            .unwrap()
+            .unwrap();
         assert!(is_same_sql(script, &formatted.text, Dialect::MySql));
     }
 
     #[test]
     fn without_a_dialect_common_sql_formats() {
-        let formatted = change("select a from t -- x\nwhere b = 'c'", 0..0, None);
+        let formatted = change(
+            "select a from t -- x\nwhere b = 'c'",
+            0..0,
+            None,
+            Indentation::default(),
+        );
         let text = formatted.unwrap().unwrap().text;
         assert_eq!(text, "SELECT a\nFROM t -- x\nWHERE b = 'c'");
     }

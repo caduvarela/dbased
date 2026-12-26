@@ -15,7 +15,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use crate::{
-    settings::{EDITOR_FONT_SIZES, InterfaceSize, Language, Setting},
+    settings::{EDITOR_FONT_SIZES, InterfaceSize, Language, Setting, Settings},
     theme::ThemeChoice,
     toolbar,
     workspace::Workspace,
@@ -132,6 +132,36 @@ impl SettingsDialog {
     }
 }
 
+impl SettingsDialog {
+    fn indentation_rows(
+        &self,
+        settings: Settings,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let sizes = [(2, "2"), (3, "3"), (4, "4"), (8, "8")];
+        let tab_size = self.choices(
+            "settings-tab-size",
+            &sizes,
+            settings.tab_size,
+            Setting::TabSize,
+            cx,
+        );
+        let adapt = Switch::new("settings-adapt-indentation")
+            .checked(settings.adapt_indentation)
+            .on_click(cx.listener(|dialog, adapt: &bool, window, cx| {
+                dialog.change(Setting::AdaptIndentation(*adapt), window, cx);
+            }));
+        v_flex()
+            .gap_3()
+            .child(section(crate::i18n::text("settings.editor"), cx))
+            .child(row(crate::i18n::text("settings.tab_size"), tab_size))
+            .child(row(
+                crate::i18n::text("settings.adapt_indentation"),
+                toolbar::tagged("settings-adapt-indentation", adapt),
+            ))
+    }
+}
+
 fn section(title: &'static str, cx: &App) -> Div {
     div()
         .pt_2()
@@ -181,6 +211,7 @@ impl Render for SettingsDialog {
         );
         let editor_font = self.font_size_stepper(settings.editor_font_size, cx);
         let restore_session = self.restore_session_row(cx);
+        let indentation = self.indentation_rows(settings, cx);
         v_flex()
             .gap_3()
             .text_sm()
@@ -192,6 +223,7 @@ impl Render for SettingsDialog {
                 crate::i18n::text("settings.editor_font_size"),
                 editor_font,
             ))
+            .child(indentation)
             .child(restore_session)
     }
 }

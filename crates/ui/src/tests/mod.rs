@@ -17,6 +17,7 @@ mod folders;
 mod format;
 mod hints;
 mod i18n;
+mod indentation;
 mod menu;
 mod metadata;
 mod palette;

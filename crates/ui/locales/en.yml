@@ -116,9 +116,18 @@ settings:
   editor_font_size: "Editor font size"
   language: "Language"
   language_system: "System"
+  editor: "Editor"
+  tab_size: "Tab size"
+  adapt_indentation: "Adapt to the content"
   invalid_file: "config.toml is not valid: %{reason}"
   not_loaded: "Settings were not loaded: %{problem}"
   not_saved: "The setting was not saved: %{error}"
+
+indentation:
+  spaces: "Spaces: %{count}"
+  tabs: "Tabs: %{count}"
+  automatic: "Automatic"
+  tooltip: "Indentation of this tab"
 
 about:
   text: "DBased %{version}. A fast, predictable desktop SQL client."
