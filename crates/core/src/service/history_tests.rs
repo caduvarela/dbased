@@ -306,6 +306,16 @@ async fn a_rename_takes_the_entries_along() {
     assert_eq!(fixture.entries().await[0].connection.name, "shop-prod");
 }
 
+async fn run_numbered(fixture: &mut Fixture, count: usize) {
+    for number in 1..=count {
+        fixture.run(&format!("rows {number}")).await;
+        // @NOTE: runs that find the queue full are dropped by design, so let it empty.
+        if number % 20 == 0 {
+            fixture.page().await;
+        }
+    }
+}
+
 async fn set_limit(fixture: &mut Fixture, key: LimitKey, value: u64) {
     let request = fixture.id();
     let command = Command::SetLimits {
@@ -323,9 +333,7 @@ async fn set_limit(fixture: &mut Fixture, key: LimitKey, value: u64) {
 async fn a_lower_history_limit_deletes_the_older_entries_at_once() {
     let root = tempfile::tempdir().unwrap();
     let mut fixture = Fixture::new(root.path()).await;
-    for number in 1..=102 {
-        fixture.run(&format!("rows {number}")).await;
-    }
+    run_numbered(&mut fixture, 102).await;
 
     set_limit(&mut fixture, LimitKey::HistoryEntries, 100).await;
 
@@ -355,9 +363,7 @@ async fn the_longest_text_kept_follows_the_limit() {
 async fn the_entries_a_lower_limit_would_delete_are_counted_without_deleting() {
     let root = tempfile::tempdir().unwrap();
     let mut fixture = Fixture::new(root.path()).await;
-    for number in 1..=103 {
-        fixture.run(&format!("rows {number}")).await;
-    }
+    run_numbered(&mut fixture, 103).await;
     let lower = Limits::default().with(LimitKey::HistoryEntries, 100);
 
     for (limits, expected) in [(Limits::default(), 0), (lower, 3)] {
