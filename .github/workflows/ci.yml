@@ -92,6 +92,9 @@ jobs:
             target
           key: linux-integration-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: linux-integration-${{ steps.toolchain.outputs.version }}-
+      # @NOTE: one SQLite test runs `cargo tree --offline` over the workspace, so the crates this
+      # job does not build must be downloaded too.
+      - run: cargo fetch --locked
       - run: cargo test -p dbased-core --features integration --locked --no-fail-fast
       - name: Save the cargo cache
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
