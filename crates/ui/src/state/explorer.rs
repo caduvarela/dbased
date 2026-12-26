@@ -69,7 +69,7 @@ impl NodeKey {
         }
     }
 
-    fn from_node(connection: ConnectionId, node: &MetadataNode) -> Self {
+    pub fn from_node(connection: ConnectionId, node: &MetadataNode) -> Self {
         match node {
             MetadataNode::Connection => NodeKey::Connection(connection),
             MetadataNode::Schema { schema } => NodeKey::Schema {
@@ -233,11 +233,57 @@ pub struct ExplorerModel {
     // @NOTE: requests whose answer is no longer wanted, so their failure raises no notice.
     superseded: HashSet<RequestId>,
     reveal: Option<RevealTarget>,
+    /// What was open last time, opened again once its connection is.
+    remembered: HashSet<NodeKey>,
 }
 
 impl ExplorerModel {
     pub fn is_expanded(&self, key: &NodeKey) -> bool {
         self.expanded.contains(key)
+    }
+
+    /// Keeps a node of the last session without connecting anything (docs/PROJECT.md 18.4).
+    pub fn remember(&mut self, key: NodeKey) {
+        self.remembered.insert(key);
+    }
+
+    /// What the session saves: the open nodes and those still waiting for their connection.
+    pub fn nodes_to_save(&self) -> Vec<NodeKey> {
+        let mut keys: Vec<NodeKey> = self.expanded.union(&self.remembered).cloned().collect();
+        keys.sort_by_cached_key(NodeKey::tree_id);
+        keys
+    }
+
+    /// Opens what was remembered of a connection that is now open, and loads what shows.
+    pub fn open_remembered(
+        &mut self,
+        connection: ConnectionId,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        let of_connection: Vec<NodeKey> = self
+            .remembered
+            .iter()
+            .filter(|key| key.connection() == connection)
+            .cloned()
+            .collect();
+        if of_connection.is_empty() {
+            return Vec::new();
+        }
+        for key in of_connection {
+            self.remembered.remove(&key);
+            self.expanded.insert(key);
+        }
+        self.reloads_under(&NodeKey::Connection(connection), ids)
+    }
+
+    /// Loads the open nodes under one whose children just arrived.
+    pub fn load_expanded_under(
+        &mut self,
+        connection: ConnectionId,
+        node: &MetadataNode,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        self.reloads_under(&NodeKey::from_node(connection, node), ids)
     }
 
     /// Expands or collapses a node; expanding loads (or reloads) what is on screen under it.
@@ -574,6 +620,8 @@ impl ExplorerModel {
             self.reveal = None;
         }
         self.expanded
+            .retain(|key| connections.get(key.connection()).is_some());
+        self.remembered
             .retain(|key| connections.get(key.connection()).is_some());
         self.loads
             .retain(|key, _| connections.get(key.connection()).is_some());

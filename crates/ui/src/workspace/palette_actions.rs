@@ -111,8 +111,8 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &Quit, window, cx| {
                 workspace.quit(window, cx);
             }))
-            .on_action(cx.listener(|workspace, _: &ToggleExplorer, _, cx| {
-                workspace.toggle_explorer(cx);
+            .on_action(cx.listener(|workspace, _: &ToggleExplorer, window, cx| {
+                workspace.toggle_explorer(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
                 workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));

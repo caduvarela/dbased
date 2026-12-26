@@ -303,6 +303,9 @@ confirm:
   delete_tabs:
     one: "Its %{count} open tab will be closed."
     other: "Its %{count} open tabs will be closed."
+  unsaved_texts:
+    one: "The SQL text of %{count} tab is not saved and will be lost."
+    other: "The SQL text of %{count} tabs is not saved and will be lost."
   rollback:
     one: "The open transaction will be rolled back."
     other: "%{count} open transactions will be rolled back."
@@ -315,6 +318,9 @@ confirm:
 
 browse:
   all_columns: "Edit using all columns as key…"
+  not_loaded: "Not loaded"
+  load: "Load"
+  load_tooltip: "Connect if needed and load the rows"
   all_columns_tooltip: "Match rows by every column; edits that match several rows are rolled back"
   all_columns_title: "Edit using all columns as key?"
   all_columns_explanation: "This table has no primary key or unique index, so a row is found by all of its columns. An edit that matches several rows changes all of them and is rolled back. This applies to this tab only."
@@ -444,3 +450,16 @@ suggest:
   kind_schema: "Schema"
   kind_column: "Column"
   kind_alias: "Alias"
+
+session:
+  unknown_connection: "Unknown connection"
+  tab_not_saved: "%{title} (not saved)"
+  not_saving: "SQL text is not being saved: %{reason}"
+  too_large: "“%{title}” is over 5 MB: its text is not being saved"
+  quit_unsaved: "The last changes to your SQL text could not be saved (%{reason}). Quitting now loses them."
+  quit_anyway: "Quit and lose the text"
+  list_unreadable: "The list of saved tabs could not be read; each text came back in a tab of its own. The list is kept in %{path}."
+  left_untouched: "A saved session was left as it is, in %{path}: a newer DBased wrote it, or it could not be read."
+  text_unreadable: "The text of “%{title}” could not be read and is kept in %{path}."
+  text_missing: "The text of “%{title}” is missing."
+  recovered: "“%{title}” was recovered from a text no list named."

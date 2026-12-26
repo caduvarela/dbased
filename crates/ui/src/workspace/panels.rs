@@ -4,7 +4,7 @@ use dbased_commands::{BrowseId, ConnectionId, ResultId, TabId};
 use gpui::{App, AppContext as _, Context, Entity, Window, px};
 use gpui_component::dock::{DockPlacement, PanelId, panel_handle};
 
-use super::{RESULTS_HEIGHT, Workspace};
+use super::Workspace;
 use crate::{
     browse_panel::BrowsePanel,
     editor_panel::{EditorPanel, EditorPanelEvent},
@@ -139,6 +139,7 @@ impl Workspace {
             .cloned()
             .collect();
         for panel in stale {
+            self.keep_closed(&panel, cx);
             self.editors.retain(|known| known != &panel);
             self.dock
                 .update(cx, |dock, cx| dock.remove_panel(panel, window, cx));
@@ -166,6 +167,10 @@ impl Workspace {
                     let tab = panel.read(cx).tab();
                     workspace.close_tab_asking(tab, window, cx);
                 }
+                EditorPanelEvent::Edited => {
+                    workspace.session_text_edited(panel, window, cx);
+                }
+                EditorPanelEvent::Moved => workspace.observe_session(window, cx),
             },
         );
         self.subscriptions.push(subscription);
@@ -241,7 +246,7 @@ impl Workspace {
                 dock.add_panel_view(
                     panel_handle(panel),
                     DockPlacement::Bottom,
-                    Some(px(RESULTS_HEIGHT)),
+                    Some(px(self.session.results_height())),
                     window,
                     cx,
                 );
@@ -268,7 +273,7 @@ impl Workspace {
                 dock.add_panel_view(
                     panel_handle(placeholder),
                     DockPlacement::Bottom,
-                    Some(px(RESULTS_HEIGHT)),
+                    Some(px(self.session.results_height())),
                     window,
                     cx,
                 );

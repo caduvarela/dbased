@@ -1,0 +1,562 @@
+//! The saved session (docs/PROJECT.md 18): saving, restoring and reopening over a FakeCore
+//! that keeps what was saved.
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
+
+use dbased_commands::{
+    COMMAND_CAPACITY, Command, ConnectionId, EVENT_CAPACITY, Event, RestoredSession,
+    SavedConnection, SavedEditor, SavedTab, SavedTabId, SavedText, SessionLayout, SessionNotice,
+    TableName, bridge, fake::FakeCore,
+};
+use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui_component::Root;
+
+use super::{active_editor, browse_ids, click, dialog_open, panel, settle, tab_count};
+use crate::{init, workspace::Workspace};
+
+/// A FakeCore whose commands are recorded and whose answers can be held back.
+#[derive(Clone)]
+struct Recorded {
+    core: Rc<RefCell<FakeCore>>,
+    commands: Rc<RefCell<Vec<Command>>>,
+    holding: Rc<Cell<bool>>,
+    held: Rc<RefCell<Vec<Event>>>,
+    events: async_channel::Sender<Event>,
+}
+
+impl Recorded {
+    fn saves(&self) -> Vec<(SessionLayout, Vec<SavedText>)> {
+        self.commands
+            .borrow()
+            .iter()
+            .filter_map(|command| match command {
+                Command::SaveSession { layout, texts, .. } => {
+                    Some((layout.as_ref().clone(), texts.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn sent(&self, wanted: fn(&Command) -> bool) -> usize {
+        self.commands
+            .borrow()
+            .iter()
+            .filter(|command| wanted(command))
+            .count()
+    }
+
+    fn release(&self) {
+        self.holding.set(false);
+        for event in self.held.borrow_mut().drain(..) {
+            self.events.try_send(event).expect("room for the answer");
+        }
+    }
+
+    /// What the next start would be handed.
+    fn next_start(&self) -> RestoredSession {
+        self.core.borrow().saved_session()
+    }
+
+    fn saved_text_of(&self, id: SavedTabId) -> Option<String> {
+        let session = self.next_start();
+        let text = session.texts.iter().find(|text| text.tab == id)?;
+        Some(text.text.to_string())
+    }
+}
+
+/// Opens a window restored from `restored`, as `dbased_ui::run` does, before any event.
+fn start(
+    core: FakeCore,
+    restored: RestoredSession,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, Recorded, &mut VisualTestContext) {
+    let (ui_link, core_link) = bridge(COMMAND_CAPACITY, EVENT_CAPACITY);
+    let recorded = Recorded {
+        core: Rc::new(RefCell::new(core)),
+        commands: Rc::default(),
+        holding: Rc::default(),
+        held: Rc::default(),
+        events: core_link.events.clone(),
+    };
+    let serving = recorded.clone();
+    cx.foreground_executor()
+        .spawn(async move {
+            let initial = serving.core.borrow().initial_events();
+            for event in initial {
+                core_link.events.send(event).await.ok();
+            }
+            while let Ok(command) = core_link.commands.recv().await {
+                serving.commands.borrow_mut().push(command.clone());
+                let is_save = matches!(command, Command::SaveSession { .. });
+                let events = serving.core.borrow_mut().handle(command);
+                if is_save && serving.holding.get() {
+                    serving.held.borrow_mut().extend(events);
+                    continue;
+                }
+                for event in events {
+                    core_link.events.send(event).await.ok();
+                }
+            }
+        })
+        .detach();
+    cx.update(init);
+    let (root, cx) = cx.add_window_view(|window, cx| {
+        let workspace = cx.new(|cx| {
+            let mut workspace = Workspace::new(ui_link, window, cx);
+            workspace.restore_session(restored, window, cx);
+            workspace
+        });
+        Root::new(workspace, window, cx)
+    });
+    cx.run_until_parked();
+    let workspace = root.read_with(cx, |root, _| root.view().clone());
+    let workspace = workspace
+        .downcast::<Workspace>()
+        .unwrap_or_else(|_| panic!("the root view is the workspace"));
+    (workspace, recorded, cx)
+}
+
+fn fresh() -> RestoredSession {
+    RestoredSession {
+        saving: true,
+        ..RestoredSession::default()
+    }
+}
+
+fn wait(duration: Duration, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(duration);
+    cx.run_until_parked();
+}
+
+fn editor_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    let editor = active_editor(workspace, cx);
+    editor.read_with(cx, |editor, cx| {
+        editor.editor().read(cx).value().to_string()
+    })
+}
+
+fn windows_open(cx: &mut VisualTestContext) -> usize {
+    cx.cx.update(|cx| cx.windows().len())
+}
+
+fn postgres() -> SavedConnection {
+    SavedConnection {
+        id: ConnectionId(1),
+        name: FakeCore::new()
+            .initial_events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::ConnectionsChanged { connections, .. } => connections
+                    .into_iter()
+                    .find(|connection| connection.id == ConnectionId(1))
+                    .map(|connection| connection.settings.name),
+                _ => None,
+            })
+            .expect("the first connection"),
+    }
+}
+
+fn editor_tab(id: u64, connection: Option<SavedConnection>) -> SavedEditor {
+    SavedEditor {
+        id: SavedTabId(id),
+        connection,
+        number: id,
+        anchor: 0,
+        cursor: 0,
+        scroll: (0.0, 0.0),
+    }
+}
+
+fn session_of(tabs: Vec<(SavedEditor, &str)>, active: usize) -> RestoredSession {
+    let texts = tabs
+        .iter()
+        .map(|(editor, text)| SavedText {
+            tab: editor.id,
+            text: (*text).into(),
+        })
+        .collect();
+    RestoredSession {
+        layout: SessionLayout {
+            tabs: tabs
+                .into_iter()
+                .map(|(editor, _)| SavedTab::Editor(editor))
+                .collect(),
+            active: Some(active),
+            ..SessionLayout::default()
+        },
+        texts,
+        saving: true,
+        notices: Vec::new(),
+    }
+}
+
+/// A core that already holds `session`, as the files would.
+fn core_holding(session: &RestoredSession) -> FakeCore {
+    let mut core = FakeCore::new();
+    core.handle(Command::SaveSession {
+        request: dbased_commands::RequestId(999),
+        layout: Box::new(session.layout.clone()),
+        texts: session.texts.clone(),
+    });
+    core
+}
+
+#[gpui::test]
+fn typing_is_saved_once_after_half_a_second(cx: &mut TestAppContext) {
+    let (_, core, cx) = start(FakeCore::new(), fresh(), cx);
+    wait(Duration::from_secs(1), cx);
+    let before = core.saves().len();
+
+    cx.simulate_input("select 1");
+    wait(Duration::from_millis(400), cx);
+    assert_eq!(core.saves().len(), before);
+    wait(Duration::from_millis(200), cx);
+
+    let saves = core.saves();
+    assert_eq!(saves.len(), before + 1);
+    let (_, texts) = saves.last().expect("a save");
+    assert_eq!(texts.len(), 1);
+    assert_eq!(&*texts[0].text, "select 1");
+}
+
+#[gpui::test]
+fn typing_without_a_pause_is_saved_and_one_save_waits_for_the_last(cx: &mut TestAppContext) {
+    let (_, core, cx) = start(FakeCore::new(), fresh(), cx);
+    wait(Duration::from_secs(1), cx);
+    let before = core.saves().len();
+
+    for _ in 0..25 {
+        cx.simulate_input("a");
+        wait(Duration::from_millis(200), cx);
+    }
+    assert!(core.saves().len() >= before + 2);
+
+    wait(Duration::from_secs(1), cx);
+    core.holding.set(true);
+    let in_flight = core.saves().len() + 1;
+    for _ in 0..25 {
+        cx.simulate_input("b");
+        wait(Duration::from_millis(200), cx);
+    }
+    assert_eq!(core.saves().len(), in_flight);
+
+    core.release();
+    wait(Duration::from_secs(1), cx);
+    assert_eq!(core.saves().len(), in_flight + 1);
+}
+
+#[gpui::test]
+fn three_tabs_return_with_the_second_active_and_only_it_filled(cx: &mut TestAppContext) {
+    let lines = "select 1;\n".repeat(200);
+    let mut second = editor_tab(2, Some(postgres()));
+    second.anchor = 1500;
+    second.cursor = 1506;
+    second.scroll = (0.0, -2000.0);
+    let session = session_of(
+        vec![
+            (editor_tab(1, Some(postgres())), "one"),
+            (second, &lines),
+            (editor_tab(3, None), "three"),
+        ],
+        1,
+    );
+
+    let (workspace, core, cx) = start(core_holding(&session), session, cx);
+    settle(cx);
+
+    assert_eq!(tab_count(&workspace, cx), 3);
+    let editor = active_editor(&workspace, cx);
+    editor.read_with(cx, |editor, cx| {
+        let state = editor.editor().read(cx);
+        assert_eq!(state.value().to_string(), lines);
+        assert_eq!(state.selected_range(), 1500..1506);
+        assert_eq!(state.cursor(), 1506);
+        assert_eq!(state.scroll_offset().y.as_f32(), -2000.0);
+    });
+    let filled = workspace.read_with(cx, |workspace, cx| workspace.filled_editors(cx));
+    assert_eq!(filled, 1);
+    let connecting = core.sent(|command| {
+        matches!(
+            command,
+            Command::Connect { .. } | Command::Execute { .. } | Command::OpenBrowse { .. }
+        )
+    });
+    assert_eq!(connecting, 0);
+    // @NOTE: the tab without a connection is not opened in the Core.
+    assert_eq!(
+        core.sent(|command| matches!(command, Command::OpenTab { .. })),
+        2
+    );
+    wait(Duration::from_secs(10), cx);
+    let held = core.next_start();
+    assert_eq!(held.texts.len(), 3);
+}
+
+#[gpui::test]
+fn what_was_typed_right_before_quitting_is_saved(cx: &mut TestAppContext) {
+    let (_, core, cx) = start(FakeCore::new(), fresh(), cx);
+    wait(Duration::from_secs(1), cx);
+
+    cx.simulate_input("select 'last words'");
+    cx.simulate_keystrokes("ctrl-q");
+    cx.cx.run_until_parked();
+
+    assert_eq!(windows_open(cx), 0);
+    let saves = core.saves();
+    let (layout, _) = saves.last().expect("a last save");
+    let id = layout.editors().next().expect("a tab").id;
+    assert_eq!(
+        core.saved_text_of(id).as_deref(),
+        Some("select 'last words'")
+    );
+}
+
+#[gpui::test]
+fn losing_the_focus_saves_at_once(cx: &mut TestAppContext) {
+    let (_, core, cx) = start(FakeCore::new(), fresh(), cx);
+    wait(Duration::from_secs(1), cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let before = core.saves().len();
+
+    cx.simulate_input("select 2");
+    cx.deactivate_window();
+    cx.run_until_parked();
+
+    assert_eq!(core.saves().len(), before + 1);
+}
+
+#[gpui::test]
+fn a_tab_whose_connection_changed_name_keeps_its_text(cx: &mut TestAppContext) {
+    let gone = SavedConnection {
+        id: ConnectionId(1),
+        name: "another server".to_string(),
+    };
+    let session = session_of(
+        vec![(editor_tab(1, Some(gone.clone())), "delete from x")],
+        0,
+    );
+
+    let (workspace, core, cx) = start(core_holding(&session), session, cx);
+    settle(cx);
+
+    assert_eq!(editor_text(&workspace, cx), "delete from x");
+    assert_eq!(
+        core.sent(|command| matches!(command, Command::OpenTab { .. })),
+        0
+    );
+    workspace.read_with(cx, |workspace, cx| {
+        let state = workspace.state().read(cx);
+        let tab = state.tabs.active().expect("a tab");
+        assert_eq!(state.tab_connection_name(tab), "Unknown connection");
+        assert!(!state.can_run(tab.id));
+    });
+    cx.simulate_input("y");
+    wait(Duration::from_secs(1), cx);
+    let saves = core.saves();
+    let (layout, _) = saves.last().expect("a save");
+    let kept = layout.editors().next().expect("a tab");
+    assert_eq!(kept.connection, Some(gone));
+}
+
+#[gpui::test]
+fn picking_another_connection_keeps_the_saved_tab(cx: &mut TestAppContext) {
+    let (workspace, core, cx) = start(FakeCore::new(), fresh(), cx);
+    cx.simulate_input("select 3");
+    wait(Duration::from_secs(1), cx);
+    let first = core.saves().last().expect("a save").0.clone();
+
+    let editor = active_editor(&workspace, cx);
+    editor.update(cx, |_, cx| {
+        cx.emit(crate::editor_panel::EditorPanelEvent::ConnectionPicked(
+            ConnectionId(2),
+        ));
+    });
+    wait(Duration::from_secs(1), cx);
+
+    let second = core.saves().last().expect("a save").0.clone();
+    let id = |layout: &SessionLayout| layout.editors().next().map(|editor| editor.id);
+    assert_eq!(id(&first), id(&second));
+    let connection = second
+        .editors()
+        .next()
+        .and_then(|editor| editor.connection.as_ref())
+        .map(|connection| connection.id);
+    assert_eq!(connection, Some(ConnectionId(2)));
+}
+
+fn browse_session() -> RestoredSession {
+    let layout = SessionLayout {
+        tabs: vec![SavedTab::Browse {
+            connection: postgres(),
+            table: TableName {
+                schema: "public".to_string(),
+                name: "users".to_string(),
+            },
+        }],
+        active: Some(0),
+        ..SessionLayout::default()
+    };
+    RestoredSession {
+        layout,
+        saving: true,
+        ..RestoredSession::default()
+    }
+}
+
+#[gpui::test]
+fn a_browse_tab_returns_not_loaded_and_load_connects(cx: &mut TestAppContext) {
+    let (workspace, core, cx) = start(FakeCore::new(), browse_session(), cx);
+    settle(cx);
+    let browse = browse_ids(&workspace, cx)[0];
+    assert_eq!(tab_count(&workspace, cx), 0);
+    assert_eq!(
+        core.sent(|command| matches!(command, Command::Connect { .. })),
+        0
+    );
+    assert!(cx.debug_bounds("browse-load").is_some());
+
+    click("browse-load", cx);
+
+    assert_eq!(
+        core.sent(|command| matches!(command, Command::Connect { .. })),
+        1
+    );
+    assert!(panel(&workspace, browse, cx).read_with(cx, |panel, _| panel.has_grid()));
+}
+
+#[gpui::test]
+fn enter_loads_a_restored_browse_tab(cx: &mut TestAppContext) {
+    let (_, core, cx) = start(FakeCore::new(), browse_session(), cx);
+    settle(cx);
+
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+
+    assert_eq!(
+        core.sent(|command| matches!(command, Command::OpenBrowse { .. })),
+        1
+    );
+}
+
+#[gpui::test]
+fn a_failed_save_shows_in_the_status_bar_until_one_works(cx: &mut TestAppContext) {
+    let (workspace, core, cx) = start(FakeCore::with_failing_session(), fresh(), cx);
+    cx.simulate_input("select 6");
+    wait(Duration::from_secs(1), cx);
+
+    let warning = workspace.update(cx, |workspace, cx| workspace.session_warning(cx));
+    let warning = warning.expect("a warning");
+    assert!(
+        warning.starts_with("SQL text is not being saved:"),
+        "{warning}"
+    );
+    assert!(cx.debug_bounds("session-status").is_some());
+    let attempts = core.saves().len();
+    wait(Duration::from_secs(31), cx);
+    assert_eq!(core.saves().len(), attempts + 1);
+
+    core.core.replace(FakeCore::new());
+    wait(Duration::from_secs(31), cx);
+    assert_eq!(
+        workspace.update(cx, |workspace, cx| workspace.session_warning(cx)),
+        None
+    );
+}
+
+#[gpui::test]
+fn quitting_while_saving_fails_asks_first(cx: &mut TestAppContext) {
+    let (_, _, cx) = start(FakeCore::with_failing_session(), fresh(), cx);
+    cx.simulate_input("select 7");
+
+    cx.simulate_keystrokes("ctrl-q");
+    settle(cx);
+
+    assert!(dialog_open(cx));
+    assert_eq!(windows_open(cx), 1);
+}
+
+#[gpui::test]
+fn a_text_over_the_limit_warns_and_quitting_asks(cx: &mut TestAppContext) {
+    let session = session_of(vec![(editor_tab(1, None), "small")], 0);
+    let (workspace, core, cx) = start(core_holding(&session), session, cx);
+    let huge = "x".repeat(6 * 1024 * 1024);
+
+    let editor = active_editor(&workspace, cx);
+    editor.update_in(cx, |editor, window, cx| editor.set_text(&huge, window, cx));
+    wait(Duration::from_secs(11), cx);
+
+    let warning = workspace.update(cx, |workspace, cx| workspace.session_warning(cx));
+    assert!(warning.expect("a warning").contains("over 5 MB"));
+    assert_eq!(core.saved_text_of(SavedTabId(1)).as_deref(), Some("small"));
+    cx.simulate_keystrokes("ctrl-q");
+    settle(cx);
+    assert!(dialog_open(cx));
+}
+
+#[gpui::test]
+fn a_new_tab_over_the_limit_is_sent_empty_once(cx: &mut TestAppContext) {
+    let (workspace, core, cx) = start(FakeCore::new(), fresh(), cx);
+    let huge = "x".repeat(6 * 1024 * 1024);
+    let editor = active_editor(&workspace, cx);
+
+    editor.update_in(cx, |editor, window, cx| editor.set_text(&huge, window, cx));
+    wait(Duration::from_secs(11), cx);
+
+    let layout = core.next_start().layout;
+    let id = layout.editors().next().expect("a tab").id;
+    assert_eq!(core.saved_text_of(id).as_deref(), Some(""));
+}
+
+#[gpui::test]
+fn what_did_not_come_back_is_said(cx: &mut TestAppContext) {
+    let mut session = session_of(vec![(editor_tab(1, None), "")], 0);
+    session.notices = vec![
+        SessionNotice::TextMissing { tab: SavedTabId(1) },
+        SessionNotice::NotSaving {
+            reason: "no permission".to_string(),
+        },
+    ];
+
+    let (workspace, _, cx) = start(FakeCore::new(), session, cx);
+
+    let notice = workspace.read_with(cx, |workspace, cx| {
+        workspace.state().read(cx).notice.clone()
+    });
+    assert_eq!(notice.as_deref(), Some("The text of “Query 1” is missing."));
+    let warning = workspace.update(cx, |workspace, cx| workspace.session_warning(cx));
+    assert_eq!(
+        warning.as_deref(),
+        Some("SQL text is not being saved: no permission")
+    );
+}
+
+#[gpui::test]
+fn expanded_nodes_open_again_only_once_the_user_connects(cx: &mut TestAppContext) {
+    let (workspace, core, cx) = start(FakeCore::new(), fresh(), cx);
+    super::open_public(&workspace, cx);
+    settle(cx);
+    let open = super::labels(&workspace, cx);
+    wait(Duration::from_secs(10), cx);
+    let session = core.next_start();
+    assert!(!session.layout.expanded.is_empty());
+
+    let (restarted, core, cx) = start(core_holding(&session), session, cx);
+    settle(cx);
+    assert_eq!(
+        core.sent(|command| matches!(command, Command::Connect { .. })),
+        0
+    );
+    assert!(!super::labels(&restarted, cx).contains(&"users".to_string()));
+
+    restarted.update(cx, |workspace, cx| workspace.connect(ConnectionId(1), cx));
+    settle(cx);
+
+    assert_eq!(super::labels(&restarted, cx), open);
+}

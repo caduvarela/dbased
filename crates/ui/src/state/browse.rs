@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, ChangeCounts, ChangeRejection,
-    ColumnReadOnly, ConnectionId, KeyMode, LoadedRows, RequestId, ResultId, RowIdentity, TableName,
+    ColumnReadOnly, ConnectionId, KeyMode, LoadedRows, RequestId, ResultId, RowIdentity,
+    SavedConnection, TableName,
 };
 
 use super::staging::{RowRef, StagedChanges};
@@ -62,6 +63,8 @@ pub struct BrowseModel {
     pub applied: Option<String>,
     /// Counts the reloads, so the grid knows when its cached rows are stale.
     pub reloads: u64,
+    /// Set on a restored tab until its rows are asked for (docs/PROJECT.md 18.4).
+    pub not_loaded: Option<SavedConnection>,
 }
 
 impl BrowseModel {
@@ -86,7 +89,21 @@ impl BrowseModel {
             sent: Vec::new(),
             applied: None,
             reloads: 0,
+            not_loaded: None,
         }
+    }
+
+    /// A tab of an earlier run: nothing is asked for until the user says so.
+    pub fn restored(
+        id: BrowseId,
+        connection: ConnectionId,
+        saved: SavedConnection,
+        table: TableName,
+    ) -> Self {
+        let mut browse = Self::new(id, connection, table, RequestId(0));
+        browse.request = None;
+        browse.not_loaded = Some(saved);
+        browse
     }
 
     /// `schema.table`, as the tab shows it.
@@ -110,6 +127,7 @@ impl BrowseModel {
     pub fn restart(&mut self, request: RequestId) {
         self.request = Some(BrowseRequest::Opening(request));
         self.failure = None;
+        self.not_loaded = None;
     }
 
     pub fn opened(&mut self, info: BrowseInfo, rows: LoadedRows) {
@@ -341,6 +359,9 @@ impl BrowseModel {
         }
         if let Some(applied) = &self.applied {
             return applied.clone();
+        }
+        if self.not_loaded.is_some() {
+            return tr!("browse.not_loaded");
         }
         let Some(loaded) = self.loaded else {
             return tr!("browse.opening");

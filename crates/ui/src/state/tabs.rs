@@ -1,6 +1,6 @@
 use dbased_commands::{
     ConnectionId, ConnectionState, ErrorInfo, ErrorKind, ExecutionStatus, RequestId, ResultId,
-    SessionResetReason, SessionState, StatementSpan, TabId,
+    SavedConnection, SavedTabId, SessionResetReason, SessionState, StatementSpan, TabId,
 };
 
 use super::connections::state_label;
@@ -147,6 +147,17 @@ impl TabStatus {
     }
 }
 
+/// The connection of a restored tab that has none yet; no saved connection has this id.
+pub const NO_CONNECTION: ConnectionId = ConnectionId(0);
+
+/// A restored tab the Core was not told about: its connection is unknown, gone, or the list
+/// of connections has not arrived (docs/PROJECT.md 18.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unbound {
+    /// What the tab was on, kept so that it is saved again.
+    pub saved: Option<SavedConnection>,
+}
+
 /// One editor tab, bound to one connection with its own session (docs/PROJECT.md 9.1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabModel {
@@ -154,7 +165,10 @@ pub struct TabModel {
     pub connection: ConnectionId,
     pub title: String,
     /// What the title counts, so that it can be written again in another language.
-    number: u64,
+    pub number: u64,
+    /// Names the tab's text in the saved session; unlike `id` it never changes.
+    pub saved: SavedTabId,
+    pub unbound: Option<Unbound>,
     pub session: SessionState,
     pub activity: Activity,
     pub statements: Vec<StatementSpan>,
@@ -170,6 +184,8 @@ impl TabModel {
             connection,
             title,
             number: 0,
+            saved: SavedTabId(0),
+            unbound: None,
             session: SessionState::NotOpen,
             activity: Activity::Idle,
             statements: Vec::new(),
@@ -204,13 +220,51 @@ impl TabsModel {
         }
     }
 
-    pub fn open(&mut self, id: TabId, connection: ConnectionId) {
+    pub fn open(&mut self, id: TabId, connection: ConnectionId, saved: SavedTabId) {
         self.titled += 1;
-        let title = tr!("tab.title", number = self.titled);
+        self.push(id, connection, self.titled, saved);
+    }
+
+    /// A tab of an earlier run, under the number it had unless another tab has it.
+    pub fn restore(&mut self, id: TabId, number: u64, saved: SavedTabId, unbound: Unbound) {
+        let taken = number == 0 || self.tabs.iter().any(|tab| tab.number == number);
+        let number = if taken { self.titled + 1 } else { number };
+        self.titled = self.titled.max(number);
+        self.push(id, NO_CONNECTION, number, saved);
+        if let Some(tab) = self.get_mut(id) {
+            tab.unbound = Some(unbound);
+        }
+    }
+
+    fn push(&mut self, id: TabId, connection: ConnectionId, number: u64, saved: SavedTabId) {
+        let title = tr!("tab.title", number = number);
         let mut tab = TabModel::new(id, connection, title);
-        tab.number = self.titled;
+        tab.number = number;
+        tab.saved = saved;
         self.tabs.push(tab);
         self.active = Some(id);
+    }
+
+    /// Gives every unbound tab whose connection is in the list its connection, and returns
+    /// which.
+    pub fn bind(
+        &mut self,
+        is_listed: impl Fn(&SavedConnection) -> bool,
+    ) -> Vec<(TabId, ConnectionId)> {
+        let mut bound = Vec::new();
+        for tab in &mut self.tabs {
+            let listed = tab
+                .unbound
+                .as_ref()
+                .and_then(|unbound| unbound.saved.as_ref())
+                .filter(|saved| is_listed(saved));
+            if let Some(saved) = listed {
+                tab.connection = saved.id;
+                tab.unbound = None;
+                bound.push((tab.id, tab.connection));
+            }
+        }
+        bound
     }
 
     pub fn close(&mut self, id: TabId) -> Option<TabModel> {
@@ -251,6 +305,7 @@ impl TabsModel {
         let previous = tab.clone();
         tab.id = fresh;
         tab.connection = connection;
+        tab.unbound = None;
         tab.session = SessionState::NotOpen;
         tab.statements.clear();
         tab.results.clear();
@@ -300,8 +355,8 @@ mod tests {
     #[test]
     fn opening_activates_and_titles_count_up() {
         let mut tabs = TabsModel::default();
-        tabs.open(TabId(1), ConnectionId(1));
-        tabs.open(TabId(2), ConnectionId(1));
+        tabs.open(TabId(1), ConnectionId(1), SavedTabId(1));
+        tabs.open(TabId(2), ConnectionId(1), SavedTabId(2));
         assert_eq!(tabs.active_id(), Some(TabId(2)));
         assert_eq!(
             tabs.get(TabId(1)).map(|tab| tab.title.as_str()),
@@ -316,9 +371,9 @@ mod tests {
     #[test]
     fn closing_the_active_tab_activates_a_neighbour() {
         let mut tabs = TabsModel::default();
-        tabs.open(TabId(1), ConnectionId(1));
-        tabs.open(TabId(2), ConnectionId(1));
-        tabs.open(TabId(3), ConnectionId(1));
+        tabs.open(TabId(1), ConnectionId(1), SavedTabId(1));
+        tabs.open(TabId(2), ConnectionId(1), SavedTabId(2));
+        tabs.open(TabId(3), ConnectionId(1), SavedTabId(3));
         tabs.set_active(TabId(2));
         tabs.close(TabId(2));
         assert_eq!(tabs.active_id(), Some(TabId(3)));

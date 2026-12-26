@@ -268,6 +268,7 @@ impl UiState {
                 commands.extend(self.explorer.continue_reveal(&mut self.ids));
                 commands
             }
+            Outcome::LoadBrowse(browse) => self.load_restored_browse(browse),
             Outcome::Notice(message) => {
                 self.show_notice(message);
                 Vec::new()

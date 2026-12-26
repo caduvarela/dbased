@@ -44,11 +44,10 @@ impl UiState {
         if let Some(existing) = self.browses.find(connection, &table) {
             self.remember_recent(recent);
             self.browses.set_active(existing);
-            let failed = self
-                .browses
-                .get(existing)
-                .is_some_and(|browse| browse.failure.is_some() && browse.info.is_none());
-            if !failed {
+            let has_no_rows = self.browses.get(existing).is_some_and(|browse| {
+                browse.not_loaded.is_some() || (browse.failure.is_some() && browse.info.is_none())
+            });
+            if !has_no_rows {
                 return Some((existing, Vec::new()));
             }
             return Some((existing, self.reopen(existing)));
@@ -80,7 +79,7 @@ impl UiState {
         self.reopen(id)
     }
 
-    fn reopen(&mut self, id: BrowseId) -> Vec<Command> {
+    pub(super) fn reopen(&mut self, id: BrowseId) -> Vec<Command> {
         let request = self.ids.request();
         let Some(browse) = self.browses.get_mut(id) else {
             return Vec::new();

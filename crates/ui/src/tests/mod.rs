@@ -16,6 +16,7 @@ mod menu;
 mod metadata;
 mod palette;
 mod search;
+mod session;
 mod settings;
 mod smooth_scroll;
 mod sqlite;

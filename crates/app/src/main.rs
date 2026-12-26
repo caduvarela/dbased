@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dbased_commands::{COMMAND_CAPACITY, CoreLink, EVENT_CAPACITY, bridge};
+use dbased_commands::{COMMAND_CAPACITY, CoreLink, EVENT_CAPACITY, RestoredSession, bridge};
 use dbased_ui::StartupNotice;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
@@ -38,17 +38,21 @@ fn main() -> ExitCode {
     let empty = scenario.is_some_and(|(scenario, ..)| scenario.starts_empty());
     #[cfg(not(feature = "fake-core"))]
     let empty = false;
-    let (core_task, notices) = start_core(&runtime, core_link, empty);
+    let Started {
+        core_task,
+        notices,
+        restored,
+    } = start_core(&runtime, core_link, empty);
 
     #[cfg(feature = "fake-core")]
     match scenario {
         Some((scenario, dark, portuguese)) => {
             dbased_ui::run_scenario(ui_link, scenario, dark, portuguese);
         }
-        None => dbased_ui::run(ui_link, notices),
+        None => dbased_ui::run(ui_link, notices, restored),
     }
     #[cfg(not(feature = "fake-core"))]
-    dbased_ui::run(ui_link, notices);
+    dbased_ui::run(ui_link, notices, restored);
 
     // @NOTE: the UI link is gone, so the Core sees the closed channel and shuts down on its own.
     // @NOTE: the timer must be created inside the runtime, hence the async block.
@@ -60,12 +64,15 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+struct Started {
+    core_task: JoinHandle<()>,
+    notices: Vec<StartupNotice>,
+    /// The last session, read before the window opens (docs/PROJECT.md 18.4).
+    restored: RestoredSession,
+}
+
 #[cfg(feature = "fake-core")]
-fn start_core(
-    runtime: &Runtime,
-    core_link: CoreLink,
-    empty: bool,
-) -> (JoinHandle<()>, Vec<StartupNotice>) {
+fn start_core(runtime: &Runtime, core_link: CoreLink, empty: bool) -> Started {
     use dbased_commands::fake::FakeCore;
 
     let core = if empty {
@@ -73,7 +80,12 @@ fn start_core(
     } else {
         FakeCore::new()
     };
-    (runtime.spawn(core.serve(core_link)), Vec::new())
+    let restored = core.saved_session();
+    Started {
+        core_task: runtime.spawn(core.serve(core_link)),
+        notices: Vec::new(),
+        restored,
+    }
 }
 
 /// `--scenario <name> [--theme dark|light] [--language en|pt-BR]`: a deterministic screenshot state (dev/README.md).
@@ -110,14 +122,11 @@ fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool, bool)>, Str
 }
 
 #[cfg(not(feature = "fake-core"))]
-fn start_core(
-    runtime: &Runtime,
-    core_link: CoreLink,
-    _empty: bool,
-) -> (JoinHandle<()>, Vec<StartupNotice>) {
+fn start_core(runtime: &Runtime, core_link: CoreLink, _empty: bool) -> Started {
+    use dbased_commands::SessionNotice;
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,
-        KeychainSecretStore, SecretStore,
+        KeychainSecretStore, SecretStore, session,
     };
 
     let _runtime_guard = runtime.enter();
@@ -145,11 +154,32 @@ fn start_core(
         }
     };
 
+    let restore = connection_store.restores_session();
+    let (session_store, restored) = match session::default_directory() {
+        Ok(directory) => {
+            let (store, restored) = session::open(directory, restore);
+            (Some(store), restored)
+        }
+        Err(error) => {
+            let reason = error.to_string();
+            let restored = RestoredSession {
+                saving: restore,
+                notices: vec![SessionNotice::NotSaving { reason }],
+                ..RestoredSession::default()
+            };
+            (None, restored)
+        }
+    };
+
     let core = Core::new(CoreDependencies {
         connection_store,
         secret_store,
         connector: Arc::new(DefaultConnector),
-        session_store: None,
+        session_store,
     });
-    (runtime.spawn(core.run(core_link)), notices)
+    Started {
+        core_task: runtime.spawn(core.run(core_link)),
+        notices,
+        restored,
+    }
 }

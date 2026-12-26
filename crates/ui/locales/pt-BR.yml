@@ -303,6 +303,9 @@ confirm:
   delete_tabs:
     one: "%{count} aba aberta será fechada."
     other: "%{count} abas abertas serão fechadas."
+  unsaved_texts:
+    one: "O texto SQL de %{count} aba não está salvo e será perdido."
+    other: "O texto SQL de %{count} abas não está salvo e será perdido."
   rollback:
     one: "A transação aberta será desfeita (rollback)."
     other: "%{count} transações abertas serão desfeitas (rollback)."
@@ -315,6 +318,9 @@ confirm:
 
 browse:
   all_columns: "Editar usando todas as colunas como chave…"
+  not_loaded: "Não carregada"
+  load: "Carregar"
+  load_tooltip: "Conectar, se preciso, e carregar as linhas"
   all_columns_tooltip: "Localiza a linha por todas as colunas; edições que atingem várias linhas são desfeitas (rollback)"
   all_columns_title: "Editar usando todas as colunas como chave?"
   all_columns_explanation: "Esta tabela não tem chave primária nem índice único, então a linha é localizada por todas as colunas. Uma edição que atinge várias linhas alteraria todas elas, por isso é desfeita (rollback). Vale só para esta aba."
@@ -444,3 +450,16 @@ suggest:
   kind_schema: "Esquema"
   kind_column: "Coluna"
   kind_alias: "Apelido"
+
+session:
+  unknown_connection: "Conexão desconhecida"
+  tab_not_saved: "%{title} (não salva)"
+  not_saving: "O texto SQL não está sendo salvo: %{reason}"
+  too_large: "“%{title}” passa de 5 MB: o texto dela não está sendo salvo"
+  quit_unsaved: "As últimas alterações no seu texto SQL não puderam ser salvas (%{reason}). Sair agora faz você perdê-las."
+  quit_anyway: "Sair e perder o texto"
+  list_unreadable: "Não foi possível ler a lista de abas salvas; cada texto voltou em uma aba própria. A lista foi guardada em %{path}."
+  left_untouched: "Uma sessão salva foi deixada como estava, em %{path}: um DBased mais novo a gravou, ou não foi possível lê-la."
+  text_unreadable: "Não foi possível ler o texto de “%{title}”; ele foi guardado em %{path}."
+  text_missing: "O texto de “%{title}” não foi encontrado."
+  recovered: "“%{title}” foi recuperada de um texto que nenhuma lista citava."

@@ -17,6 +17,7 @@ mod name_index;
 mod name_indexes;
 mod results;
 mod search;
+mod session;
 mod staging;
 pub mod suggest;
 mod tabs;
@@ -40,6 +41,7 @@ pub use search::{
     COMMAND_PREFIX, CommandSource, RecentObject, RowKind, SearchResults, SearchRow, SearchSources,
     SectionTitle, Target, search,
 };
+pub use session::{ClosedTab, SessionTracker, TEXT_LIMIT, TextToSend};
 pub use staging::{RowRef, original_row};
 pub use tabs::TabStatus;
 pub use ui_state::{SearchStatus, SendFailure, UiState};

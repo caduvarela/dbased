@@ -1,7 +1,9 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use super::WorkAtRisk;
-use dbased_commands::{ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId};
+use dbased_commands::{
+    BrowseId, ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId,
+};
 
 /// The dialog's "Test connection" result, straight from the request's terminal event.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -53,6 +55,8 @@ pub enum Resume {
     Execute(PendingExecute),
     /// The user expanded the connection in the explorer.
     Expand,
+    /// The user asked for the rows of a restored browse tab.
+    LoadBrowse(BrowseId),
 }
 
 /// The password prompt (docs/PROJECT.md 5.1): shown when a Connect or an Execute fails
@@ -112,6 +116,7 @@ pub enum Outcome {
     Replay(PendingExecute),
     /// Load the children of the connection the user expanded.
     Expand(ConnectionId),
+    LoadBrowse(BrowseId),
     Notice(String),
     /// A connect failed only because the server has no TLS: notify, and offer the retry.
     UnencryptedOffer {
@@ -232,6 +237,10 @@ impl ConnectionFlow {
                 connection,
                 resume: Some(Resume::Expand),
             }) => Outcome::Expand(connection),
+            Some(Pending::Connect {
+                resume: Some(Resume::LoadBrowse(browse)),
+                ..
+            }) => Outcome::LoadBrowse(browse),
             _ => Outcome::None,
         }
     }

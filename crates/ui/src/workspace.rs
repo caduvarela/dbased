@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::table::TableState;
 use gpui_component::{
     ActiveTheme as _,
-    dock::{DockArea, DockPlacement, DockSkin, PanelStyle, panel_handle},
+    dock::{DockArea, DockEvent, DockPlacement, DockSkin, PanelStyle, panel_handle},
     h_resizable, resizable_panel, v_flex,
 };
 
@@ -45,6 +45,7 @@ mod palette_actions;
 mod panels;
 mod preferences;
 mod search_targets;
+mod session;
 pub use menu_bar::install_native_menus;
 #[cfg(feature = "scenarios")]
 mod scenario;
@@ -81,6 +82,7 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     settings: Settings,
     settings_store: Option<SettingsStore>,
+    session: session::Session,
     subscriptions: Vec<Subscription>,
 }
 
@@ -103,8 +105,21 @@ impl Workspace {
                 cx,
             );
         });
+        let session = session::Session::new(EXPLORER_WIDTH, cx);
+        let follow_session = session::subscriptions(&session, window, cx);
+        // @NOTE: tabs dragged to another place are saved in their new order.
+        let observe_dock = cx.subscribe_in(
+            &dock,
+            window,
+            |workspace, _, event: &DockEvent, window, cx| {
+                if matches!(event, DockEvent::LayoutChanged) {
+                    workspace.observe_session(window, cx);
+                }
+            },
+        );
         let observe_state = cx.observe_in(&state, window, |workspace, _, window, cx| {
             workspace.sync_panels(window, cx);
+            workspace.observe_session(window, cx);
             workspace.sync_dialogs(window, cx);
             workspace.load_names_of_active_editor(cx);
             workspace.finish_reveal(window, cx);
@@ -137,7 +152,7 @@ impl Workspace {
                 })
                 .unwrap_or(true)
         });
-        let workspace = Self {
+        let mut workspace = Self {
             state,
             sink,
             dock,
@@ -158,14 +173,17 @@ impl Workspace {
             focus_handle,
             settings: Settings::default(),
             settings_store: None,
+            session,
             subscriptions: vec![
                 observe_state,
                 observe_explorer,
+                observe_dock,
                 keep_focus,
                 follow_system,
                 follow_buttons,
             ],
         };
+        workspace.subscriptions.extend(follow_session);
         workspace.pump_events(events, window, cx);
         workspace
     }
@@ -215,6 +233,9 @@ impl Workspace {
     ) {
         let mut commands = Vec::new();
         for event in events {
+            if self.session_answered(&event, window, cx) {
+                continue;
+            }
             if let Event::RowsWindow {
                 result,
                 start,
@@ -485,21 +506,32 @@ impl Workspace {
     /// Whether the window may close at once. When that would lose work it asks first and
     /// closes the window itself on a "yes".
     fn close_window_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.asking_to_quit {
+        if self.asking_to_quit || self.is_saving_to_quit() {
             return false;
         }
         self.commit_open_edits(None, window, cx);
-        let at_risk = self.state.read(cx).work_at_risk(None);
+        let mut at_risk = self.state.read(cx).work_at_risk(None);
+        at_risk.unsaved_texts = self.texts_lost_by_quitting(cx);
         if at_risk.is_empty() {
-            return true;
+            return self.save_before_closing(window, cx);
         }
         self.asking_to_quit = true;
         let workspace = cx.weak_entity();
+        let closing = cx.weak_entity();
         discard_alert::confirm_then(
             crate::i18n::text("confirm.quit_title"),
             at_risk.consequence(),
             at_risk.quit_label(),
-            |window, _| window.remove_window(),
+            move |window, cx| {
+                let may_close = closing
+                    .update(cx, |workspace, cx| {
+                        workspace.save_before_closing(window, cx)
+                    })
+                    .unwrap_or(true);
+                if may_close {
+                    window.remove_window();
+                }
+            },
             move |cx| {
                 workspace
                     .update(cx, |workspace, _| workspace.asking_to_quit = false)
@@ -618,6 +650,13 @@ impl Workspace {
     pub fn placeholder_shown(&self) -> bool {
         self.placeholder_shown
     }
+
+    pub fn filled_editors(&self, cx: &App) -> usize {
+        self.editors
+            .iter()
+            .filter(|editor| editor.read(cx).is_filled())
+            .count()
+    }
 }
 
 impl Workspace {
@@ -625,7 +664,7 @@ impl Workspace {
     /// with its own overflow menu above the explorer's header.
     fn render_body(&self, cx: &App) -> impl IntoElement + use<> {
         let explorer = resizable_panel()
-            .size(px(EXPLORER_WIDTH))
+            .size(px(self.session.explorer_width))
             .size_range(px(EXPLORER_MIN_WIDTH)..px(EXPLORER_MAX_WIDTH))
             .fixed()
             .visible(self.explorer_shown)
@@ -637,12 +676,14 @@ impl Workspace {
                     .child(self.explorer.clone()),
             );
         h_resizable("workspace-body")
+            .with_state(&self.session.explorer_size)
             .child(explorer)
             .child(resizable_panel().child(self.dock.clone()))
     }
 
-    pub fn toggle_explorer(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.explorer_shown = !self.explorer_shown;
+        self.observe_session(window, cx);
         cx.notify();
     }
 

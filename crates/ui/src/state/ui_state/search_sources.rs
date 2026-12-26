@@ -47,13 +47,13 @@ impl UiState {
             id: TabKind::Editor(tab.id),
             title: tab.title.clone(),
             connection: tab.connection,
-            connection_name: self.connections.name(tab.connection),
+            connection_name: self.tab_connection_name(tab),
         });
         let browses = self.browses.iter().map(|browse| TabSource {
             id: TabKind::Browse(browse.id, browse.table.clone()),
             title: browse.title(),
             connection: browse.connection,
-            connection_name: self.connections.name(browse.connection),
+            connection_name: self.browse_connection_name(browse),
         });
         editors.chain(browses).collect()
     }
