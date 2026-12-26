@@ -1727,7 +1727,10 @@ Known quirks: Postgres simple mode reports enum, composite and xml type names
 as `?`, so the Core resolves unknown type OIDs through a cached `pg_type`
 lookup on the pool; MySQL `SET` columns report `CHAR`. Session settings
 (`DateStyle`, `bytea_output`, `lc_monetary`) shape Postgres text; DBased shows
-what the server rendered and does not normalize it. The binary protocol
+what the server rendered and does not normalize it. The server's `TimeZone` and
+`DateStyle` apply to every connection, except that the pool (which reads
+browsed values) writes dates in ISO. sqlx would override both at startup, so
+`vendor/sqlx-postgres` is a copy patched not to (its `DBASED-PATCH.md`). The binary protocol
 (parameterized statements only) needs per-type decoders for numeric,
 interval, range, array and composite, strips the jsonb version byte, and must
 render MySQL zero-dates faithfully rather than as NULL.
@@ -1914,7 +1917,11 @@ read by a progress handler (12.4). Items 2 to 5 apply to it unchanged.
    browse) capture their own backend id at job start. A cancel is only ever
    issued while the Core still holds the target connection open, because
    MySQL reuses connection ids after close: a late `KILL` could hit a stranger.
-   A failed cancel is reported, not swallowed.
+   A failed cancel is reported, not swallowed. A session released after its
+   connection failed cancels nothing, since a restarted server may have given
+   the id to another client. Closing never waits on the server: only an idle
+   connection the caller closes says goodbye, bounded to 2 s, and any other is
+   dropped (sqlx's TLS flush would otherwise wait for data that never comes).
 2. **Drain, then decide.** After the cancel the Core keeps reading the stream
    (discarding rows) until the terminal result, bounded by a drain timeout. The
    job's `CancellationToken` stops buffering, not reading. The same path
@@ -2051,6 +2058,14 @@ emits UTF-8 and offers an optional BOM for spreadsheet compatibility. JSON and
 NDJSON are cheap follow-ups through `serde_json`; Parquet is a later milestone.
 Export and large copy-to-clipboard are always Core jobs, never driven through
 the grid widget (its `dump` helpers call the delegate for every row, see 6.3).
+
+*(Revised 2026-12.)* The export's session first takes what the tab's session
+reads through: on Postgres `search_path`, `DateStyle`, `TimeZone` and the role;
+on MySQL the current database, `sql_mode` and `time_zone`; on SQLite the
+attached databases (`ExportCsv` carries the `tab`). What cannot be carried is
+never exported silently: an aborted transaction, or a statement naming a
+temporary table (Postgres and SQLite; MySQL cannot list them), is refused, and
+the UI warns that an open transaction's uncommitted changes are not included.
 
 *(Revised 2026-12.)* An export runs the statement again, so the UI **asks for
 confirmation** before exporting a statement that is not clearly read-only, or
@@ -2339,8 +2354,10 @@ Dock's own serialized tree is no longer stored (18.1).
 **Decision.** TLS uses rustls with the operating system trust store (the sqlx
 rustls-with-native-roots feature, and `rustls-platform-verifier` where a
 non-sqlx path needs it). Connection settings expose the standard modes
-(`disable`, `prefer`, `require`, `verify-ca`, `verify-full`), a custom CA file,
-and client certificates. **The default for a new connection is `require`.**
+`disable`, `prefer` and `require`. Certificate verification modes, a custom CA
+file and client certificates are **not implemented**: the traffic is encrypted
+but the server is not authenticated. **The default for a new connection is
+`require`.**
 sqlx's own default on Postgres is `prefer`, which silently falls back to
 plaintext, so DBased always sets the mode explicitly and never inherits the
 library default. Choosing `prefer` or `disable` is an explicit user choice shown
@@ -2351,7 +2368,7 @@ chosen one does, including that none of them yet checks the server's identity. *
 builds; `require` works on both databases and fails clearly against a server
 without TLS. Verification against native roots or a real CA bundle is
 **not yet tested** (the spike only had a self-signed certificate); this must
-be verified before the verify modes ship.
+be verified before verify modes are added.
 
 **A server without TLS (2026-12).** The default stays `require`; `prefer` and `disable`
 stay explicit opt-ins, never an automatic fallback. When a connect or test fails only
@@ -2378,7 +2395,8 @@ certificate generated inside the container on first start into the `postgres_tls
 volume (nothing committed; the entrypoint wrapper fixes the key's owner and mode 0600,
 which Postgres insists on). MySQL 8.4 generates its own certificates. Both accept
 `require` from the app; see `dev/README.md`. Integration tests keep their own
-no-TLS containers (a stock Postgres and MySQL started with `--tls-version=`).
+containers, with and without TLS (a stock Postgres, a Postgres with a
+certificate generated on start, and MySQL with its own or `--tls-version=`).
 
 SSH tunneling is a **post-MVP** feature. When built it uses `russh` (pure Rust,
 tokio-native, pre-1.0 so pinned) to open a local forwarded port that sqlx
@@ -2903,9 +2921,9 @@ if the user says no.
   macOS `cmd-q`) must go through the same guard.
 - A session the Core resets itself (drain timeout, lost connection) loses its
   transaction and only shows "Session reset".
-- MySQL: `autocommit=0` is seen once a statement's text has mentioned
-  `autocommit` and a table was then accessed. When the server default, an
-  `init_connect` script or a stored procedure turns it off without that word,
+- MySQL: `autocommit=0` is read when the session opens (the server default or
+  `init_connect`), and seen later once a statement's text mentions
+  `autocommit`. When a stored procedure turns it off without that word,
   later plain statements are not reported until a transaction statement or a
   `CALL` makes the driver probe again.
 
@@ -3710,9 +3728,11 @@ releases the rest when it replaces them. Caps are per result (2.3); a total
 budget across results is not in this slice (see Open decisions).
 
 **Connections.** `Connect` with `PasswordSource::Saved` reads the keychain on
-`spawn_blocking` (5.1); no saved password, or a locked or unavailable store,
+`spawn_blocking` (5.1), and only for a connection whose `password_saved` is
+true: a leftover entry is never sent. No saved password, or a locked or unavailable store,
 ends the request with `PasswordRequired` so the UI can prompt and resend with
-`Typed`. `Execute` on a tab whose connection is disconnected **connects
+`Typed`; a store that could not be read is also reported as an `Error` event of
+kind `SecretStore`, so the prompt has its reason. `Execute` on a tab whose connection is disconnected **connects
 first** with the saved password: the execute waits in `waiting_executes`, the
 UI sees `ConnectionStateChanged { Connecting }`, and a connect failure ends
 the execute with that error (the state change is visible, so this is not
@@ -3793,7 +3813,10 @@ tests:
   dispatcher marks the connection disconnected and emits
   `ConnectionStateChanged { Disconnected }` immediately; `RequestCompleted`
   follows once every session and the pool are closed. A `Disconnect` while a
-  connect is still running fails with `Internal`.
+  connect is still running abandons it: the attempt and everything waiting for
+  it fail with `Connection`, then the `Disconnect` completes. Opening a
+  connection or a session gives up after 15 s with `Timeout`, and `Cancel`
+  ends the wait for a tab's session.
 - **MySQL `Selection` loses a `DELIMITER` above the selection.** The
   selected slice is split alone, so a `DELIMITER` directive earlier in the
   script does not apply to it; select the directive too, or run the whole
@@ -4184,8 +4207,9 @@ Uses:
    `COMMIT`, `END`, `ROLLBACK` or `RELEASE`, the outcome carries
    `transaction_rolled_back: true` (driver `StatementOutcome` and contract
    `ResultOutcome`), and the result tab says that SQLite rolled back the
-   open transaction. The Postgres driver always reports false (it aborts
-   instead, 25P02); MySQL may set it later for deadlock rollbacks.
+   open transaction. Postgres reports `TransactionAborted` after an error
+   inside a transaction and sets the flag when a `COMMIT` or `END` of it only
+   rolls back; MySQL sets it on a deadlock (1213).
 
 SQLite has no aborted-transaction state, so `TransactionAborted` never
 appears for it.
@@ -4526,13 +4550,17 @@ event per request (11.1), the dispatcher that never awaits database I/O
   `BrowseMore` and `ApplyChanges` fail with the `Connection` error of
   `LoadChildren` ("the connection is not open") and the UI offers Connect.
   `Disconnect` waits for a running apply to finish (bounded by the lock
-  timeout of 13.6) before closing the pool; it never interrupts one.
+  timeout of 13.6) before closing the pool; it never interrupts one. A page
+  still being read is another matter: `CloseBrowse`, `Disconnect` and
+  `DeleteConnection` cancel its query on Postgres and MySQL (on SQLite it
+  reads to the end).
   `DeleteConnection` closes the connection's browses (`BrowseClosed`).
 - **A save that changes where the connection leads** (kind, host, port,
-  user, database, file path or read-only flag; not the name or the TLS
-  mode) closes the open connection exactly like `Disconnect`, so no tab,
+  user, database, file path or read-only flag; not the name) closes the open
+  connection exactly like `Disconnect`, so no tab,
   explorer node or export keeps running on the old target, and marks its
-  browses stale (`BrowseStale`). A stale browse keeps its rows readable;
+  browses stale (`BrowseStale`). A change of TLS mode closes it too, so
+  nothing goes on in plaintext, and leaves the browses as they are. A stale browse keeps its rows readable;
   `BrowseMore`, `PreviewChanges` and `ApplyChanges` fail with
   `StaleBrowse` until it is opened again. A connect attempt that was
   running with the replaced settings fails instead of being installed.

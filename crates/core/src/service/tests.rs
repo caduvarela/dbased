@@ -4,8 +4,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionId, ConnectionState, ErrorKind, Event, ExecuteTarget, MetadataItem,
-    MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, RequestId, TabId, bridge,
+    Command, ConnectionId, ConnectionState, Endpoint, ErrorKind, Event, ExecuteTarget,
+    ExecutionStatus, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate,
+    RequestId, TabId, TlsMode, bridge,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -861,4 +862,245 @@ async fn a_close_task_that_panics_still_completes_the_disconnect() {
         events.last(),
         Some(Event::RequestCompleted { .. })
     ));
+}
+
+async fn save_with_tls(harness: &Harness, request: u64, id: ConnectionId, tls: TlsMode) {
+    let mut changed = settings("db");
+    if let Endpoint::Server(server) = &mut changed.endpoint {
+        server.tls = tls;
+    }
+    harness
+        .send(Command::SaveConnection {
+            request: RequestId(request),
+            id: Some(id),
+            settings: changed,
+            password: PasswordUpdate::Keep,
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn changing_the_tls_mode_closes_the_open_connection() {
+    let harness = Harness::new().await;
+    let id = harness.save(1, None, "db").await;
+    harness.connect(2, id, PasswordSource::None).await;
+
+    save_with_tls(&harness, 3, id, TlsMode::Require).await;
+    let events = harness.until_terminal(RequestId(3)).await;
+
+    assert!(
+        events.contains(&Event::ConnectionStateChanged {
+            id,
+            state: ConnectionState::Disconnected,
+        }),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_tls_change_while_connecting_refuses_the_attempt() {
+    let connector = ScriptedConnector {
+        connect_delay: Duration::from_millis(500),
+        ..ScriptedConnector::default()
+    };
+    let harness = Harness::with_connector(connector).await;
+    let id = harness.save(1, None, "db").await;
+    harness
+        .send(Command::Connect {
+            request: RequestId(2),
+            id,
+            password: PasswordSource::None,
+        })
+        .await;
+
+    save_with_tls(&harness, 3, id, TlsMode::Require).await;
+    let events = harness.until_terminal(RequestId(2)).await;
+
+    assert_eq!(
+        events.last().map(failed_kind),
+        Some(ErrorKind::Connection),
+        "{events:?}"
+    );
+    assert_eq!(harness.connector.closes.load(Ordering::SeqCst), 1);
+}
+
+/// Far longer than the harness waits for an event, so only abandoning it ends it.
+const NEVER: Duration = Duration::from_secs(3_600);
+
+#[tokio::test]
+async fn disconnect_abandons_a_pending_connect() {
+    let connector = ScriptedConnector {
+        connect_delay: NEVER,
+        ..ScriptedConnector::default()
+    };
+    let harness = Harness::with_connector(connector).await;
+    let id = harness.save(1, None, "db").await;
+    harness
+        .send(Command::Connect {
+            request: RequestId(2),
+            id,
+            password: PasswordSource::None,
+        })
+        .await;
+
+    harness
+        .send(Command::Disconnect {
+            request: RequestId(3),
+            id,
+        })
+        .await;
+    let attempt = harness.until_terminal(RequestId(2)).await;
+    let disconnect = harness.until_terminal(RequestId(3)).await;
+
+    assert_eq!(
+        attempt.last().map(failed_kind),
+        Some(ErrorKind::Connection),
+        "{attempt:?}"
+    );
+    assert_eq!(
+        disconnect.last(),
+        Some(&Event::RequestCompleted {
+            request: RequestId(3)
+        })
+    );
+}
+
+#[tokio::test]
+async fn cancelling_an_execute_abandons_the_session_it_is_opening() {
+    let connector = ScriptedConnector {
+        session_delay: NEVER,
+        ..ScriptedConnector::default()
+    };
+    let harness = Harness::with_connector(connector).await;
+    let id = harness.save(1, None, "db").await;
+    harness.connect(2, id, PasswordSource::None).await;
+    let tab = TabId(1);
+    harness
+        .send(Command::OpenTab {
+            tab,
+            connection: id,
+        })
+        .await;
+    harness
+        .send(Command::Execute {
+            request: RequestId(3),
+            tab,
+            script: "select 1".into(),
+            target: ExecuteTarget::All,
+        })
+        .await;
+    while harness.connector.sessions.opens.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    harness
+        .send(Command::Cancel {
+            tab,
+            request: RequestId(3),
+        })
+        .await;
+    let events = harness.until_terminal(RequestId(3)).await;
+
+    assert!(
+        matches!(
+            events.last(),
+            Some(Event::ExecutionFinished {
+                status: ExecutionStatus::Cancelled { .. },
+                ..
+            })
+        ),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_leftover_keychain_entry_is_never_sent() {
+    let harness = Harness::new().await;
+    let id = harness.save(1, None, "db").await;
+    let leftover = SecretString::from("leftover");
+    harness.secrets.set(id, &leftover).unwrap();
+
+    let connected = harness.connect(2, id, PasswordSource::Saved).await;
+    let tested = harness
+        .request(
+            Command::TestConnection {
+                request: RequestId(3),
+                id: Some(id),
+                settings: settings("db"),
+                password: PasswordSource::Saved,
+            },
+            RequestId(3),
+        )
+        .await;
+
+    assert_eq!(failed_kind(&connected), ErrorKind::PasswordRequired);
+    assert_eq!(
+        tested.last().map(failed_kind),
+        Some(ErrorKind::PasswordRequired)
+    );
+    assert_eq!(harness.connector.connects.load(Ordering::SeqCst), 0);
+}
+
+struct LockedSecretStore;
+
+impl SecretStore for LockedSecretStore {
+    fn get(&self, _id: ConnectionId) -> Result<Option<SecretString>, CoreError> {
+        Err(CoreError::SecretStore("the keychain is locked".into()))
+    }
+
+    fn set(&self, _id: ConnectionId, _password: &SecretString) -> Result<(), CoreError> {
+        Ok(())
+    }
+
+    fn delete(&self, _id: ConnectionId) -> Result<(), CoreError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_locked_keychain_asks_for_the_password_and_says_why() {
+    let directory = tempfile::tempdir().unwrap();
+    let harness = Harness::start_over(
+        directory.path().join("config.toml"),
+        Arc::new(InMemorySecretStore::default()),
+        Arc::new(LockedSecretStore),
+        Arc::new(ScriptedConnector::default()),
+        1024,
+    )
+    .await;
+    let id = harness.save(1, None, "db").await;
+    harness
+        .request(
+            Command::SaveConnection {
+                request: RequestId(2),
+                id: Some(id),
+                settings: settings("db"),
+                password: PasswordUpdate::Save(SecretString::from("secret")),
+            },
+            RequestId(2),
+        )
+        .await;
+
+    let events = harness
+        .request(
+            Command::Connect {
+                request: RequestId(3),
+                id,
+                password: PasswordSource::Saved,
+            },
+            RequestId(3),
+        )
+        .await;
+
+    assert_eq!(
+        events.last().map(failed_kind),
+        Some(ErrorKind::PasswordRequired)
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::Error { error } if error.kind == ErrorKind::SecretStore
+        )),
+        "{events:?}"
+    );
 }

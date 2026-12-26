@@ -1028,7 +1028,7 @@ async fn the_session_reports_an_open_transaction_until_it_ends() {
         ("INSERT INTO t VALUES (2)", InTransaction),
         ("COMMIT", Healthy),
         ("START TRANSACTION", InTransaction),
-        ("SELECT * FROM nowhere", InTransaction),
+        ("SELECT * FROM nowhere", TransactionAborted),
         ("SELECT 1", TransactionAborted),
         ("ROLLBACK", Healthy),
         ("BEGIN", InTransaction),

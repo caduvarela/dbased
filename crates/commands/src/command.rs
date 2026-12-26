@@ -89,6 +89,8 @@ pub enum Command {
     ExportCsv {
         request: RequestId,
         connection: ConnectionId,
+        /// The tab the statement was run from, whose schema and settings the export takes.
+        tab: Option<TabId>,
         sql: String,
         path: PathBuf,
         options: CsvOptions,

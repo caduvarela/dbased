@@ -275,6 +275,7 @@ export:
   no_file_chooser: "O seletor de arquivos não está disponível (%{reason}). Digite o caminho."
   not_read_only: "Este comando não é claramente somente leitura. Executá-lo de novo pode alterar dados."
   replaces: "O arquivo já existe e será substituído."
+  open_transaction: "Esta aba tem uma transação aberta. A exportação roda em uma nova sessão e não vê as alterações ainda não confirmadas."
   running:
     one: "Exportando para %{path}: %{count} linha, %{bytes}"
     other: "Exportando para %{path}: %{count} linhas, %{bytes}"

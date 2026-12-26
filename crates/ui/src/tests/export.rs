@@ -48,6 +48,7 @@ fn open_for(
     let panel = first_result(workspace, cx);
     let origin = ResultOrigin {
         connection: ConnectionId(1),
+        tab: None,
         sql: sql.to_string(),
     };
     let (state, sink) = panel.read_with(cx, |panel, _| panel.export_context());

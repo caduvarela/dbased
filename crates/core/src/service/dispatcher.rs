@@ -22,7 +22,7 @@ use self::browse::{BrowseCompletion, BrowseEntry, PendingOpen};
 use self::connections::check_file;
 use self::metadata::PendingChildren;
 use super::error_info::error_info;
-use super::export::{ExportJob, run_export};
+use super::export::{ExportJob, PendingContext, run_export};
 use super::results::ResultStore;
 use super::tab::{
     PendingExecute, RunningSlot, TabHandle, TabMessage, dialect_of, new_tab, plan_statements,
@@ -45,6 +45,10 @@ struct ConnectionEntry {
     // @NOTE: metadata asked for while an attempt was running, so expanding a disconnected
     // connection works; it loads once connected or fails with the attempt's error.
     waiting_children: Vec<PendingChildren>,
+    /// Abandons the running connect.
+    attempt: CancellationToken,
+    // @NOTE: a `Disconnect` that abandoned the attempt completes once the attempt has ended.
+    abandoning: Vec<RequestId>,
 }
 
 impl ConnectionEntry {
@@ -57,6 +61,8 @@ impl ConnectionEntry {
             waiting_executes: Vec::new(),
             joined_connects: Vec::new(),
             waiting_children: Vec::new(),
+            attempt: CancellationToken::new(),
+            abandoning: Vec::new(),
         }
     }
 
@@ -138,6 +144,8 @@ pub(super) struct Dispatcher {
     results: ResultStore,
     browses: HashMap<BrowseId, BrowseEntry>,
     opening: HashMap<BrowseId, PendingOpen>,
+    /// Stops the query a browse is reading with.
+    browse_stops: HashMap<BrowseId, CancellationToken>,
     // @NOTE: set when the config file could not be read, so a save never overwrites it blindly.
     storage_blocked: Option<String>,
     tasks: JoinSet<Completion>,
@@ -159,6 +167,7 @@ impl Dispatcher {
             results: ResultStore::default(),
             browses: HashMap::new(),
             opening: HashMap::new(),
+            browse_stops: HashMap::new(),
             storage_blocked: None,
             tasks: JoinSet::new(),
             roles: HashMap::new(),
@@ -250,11 +259,12 @@ impl Dispatcher {
             Command::ExportCsv {
                 request,
                 connection,
+                tab,
                 sql,
                 path,
                 options,
             } => {
-                self.export_csv(request, connection, sql, path, options)
+                self.export_csv(request, connection, tab, sql, path, options)
                     .await;
             }
             Command::CancelExport { request } => {
@@ -594,9 +604,11 @@ impl Dispatcher {
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
         let events = self.events.clone();
+        let saved = id.and_then(|id| self.saved_password_of(id));
         let task = async move {
             let outcome = async {
-                let driver = open_driver(secrets, connector, id, &settings, password).await?;
+                let opening = open_driver(secrets, connector, &events, saved, &settings, password);
+                let driver = opening.await?;
                 driver.close().await;
                 Ok::<(), CoreError>(())
             }
@@ -605,6 +617,12 @@ impl Dispatcher {
             Completion::Done
         };
         self.spawn_task(TaskRole::Request(request), task);
+    }
+
+    /// The id to read the keychain with, when the connection says a password is stored there.
+    fn saved_password_of(&self, id: ConnectionId) -> Option<ConnectionId> {
+        let entry = self.connections.get(&id)?;
+        entry.password_saved.then_some(id)
     }
 
     async fn connect(&mut self, request: RequestId, id: ConnectionId, password: PasswordSource) {
@@ -636,7 +654,10 @@ impl Dispatcher {
             return;
         };
         entry.state = ConnectionState::Connecting;
+        entry.attempt = CancellationToken::new();
+        let attempt = entry.attempt.clone();
         let settings = entry.settings.clone();
+        let saved = entry.password_saved.then_some(id);
         self.emit(Event::ConnectionStateChanged {
             id,
             state: ConnectionState::Connecting,
@@ -645,8 +666,13 @@ impl Dispatcher {
 
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
+        let events = self.events.clone();
         let task = async move {
-            let result = open_driver(secrets, connector, Some(id), &settings, password).await;
+            let opening = open_driver(secrets, connector, &events, saved, &settings, password);
+            let result = tokio::select! {
+                () = attempt.cancelled() => Err(abandoned_attempt()),
+                result = opening => result,
+            };
             Completion::Connected {
                 request,
                 id,
@@ -663,8 +689,8 @@ impl Dispatcher {
             return;
         };
         if entry.state == ConnectionState::Connecting {
-            let error = CoreError::Internal("a connection attempt is still running".into());
-            self.fail(request, &error).await;
+            entry.attempt.cancel();
+            entry.abandoning.push(request);
             return;
         }
         if entry.driver.is_none() {
@@ -683,6 +709,7 @@ impl Dispatcher {
             return;
         };
         entry.state = ConnectionState::Disconnected;
+        self.stop_browses_of(id);
         let mut released = self.release_sessions(id);
         released.extend(self.apply_waiters_of(id));
         self.emit(Event::ConnectionStateChanged {
@@ -714,6 +741,7 @@ impl Dispatcher {
         &mut self,
         request: RequestId,
         connection: ConnectionId,
+        tab: Option<TabId>,
         sql: String,
         path: PathBuf,
         options: CsvOptions,
@@ -734,6 +762,14 @@ impl Dispatcher {
                 return;
             }
         };
+        let dialect = dialect_of(entry.settings.kind());
+        let context = match tab.map(|tab| self.ask_context(tab, connection)).transpose() {
+            Ok(context) => context,
+            Err(error) => {
+                self.fail(request, &error).await;
+                return;
+            }
+        };
         let token = CancellationToken::new();
         let (done, finished) = oneshot::channel();
         self.exports.insert(
@@ -749,7 +785,8 @@ impl Dispatcher {
             sql,
             path,
             options,
-            dialect: dialect_of(entry.settings.kind()),
+            dialect,
+            context,
             token,
             events: self.events.clone(),
         };
@@ -760,6 +797,25 @@ impl Dispatcher {
             done.send(()).ok();
             Completion::ExportEnded { request }
         });
+    }
+
+    /// Asks the tab's actor what its session holds; the export waits for the answer.
+    fn ask_context(
+        &self,
+        tab: TabId,
+        connection: ConnectionId,
+    ) -> Result<PendingContext, CoreError> {
+        let handle = self
+            .tabs
+            .get(&tab)
+            .filter(|handle| handle.connection == connection)
+            .ok_or(CoreError::UnknownTab)?;
+        let (done, answer) = oneshot::channel();
+        handle
+            .messages
+            .send(TabMessage::ReadContext { done })
+            .map_err(|_| CoreError::Internal("the tab stopped".into()))?;
+        Ok(answer)
     }
 
     async fn complete(&mut self, joined: Result<(TaskId, Completion), JoinError>) {
@@ -800,16 +856,20 @@ impl Dispatcher {
         used: &ConnectionSettings,
         result: Result<Arc<dyn Driver>, CoreError>,
     ) -> Result<Arc<dyn Driver>, CoreError> {
-        let replaced = self
-            .connections
-            .get(&id)
-            .is_some_and(|entry| !entry.settings.same_target(used));
+        let entry = self.connections.get(&id);
+        let replaced = entry.is_some_and(|entry| !entry.settings.same_connection(used));
+        // @NOTE: the attempt may have succeeded just before it was abandoned.
+        let abandoned = entry.is_some_and(|entry| entry.attempt.is_cancelled());
         match result {
             Ok(driver) if replaced => {
                 driver.close().await;
                 Err(CoreError::Connection(
                     "the connection settings changed while connecting".to_owned(),
                 ))
+            }
+            Ok(driver) if abandoned => {
+                driver.close().await;
+                Err(abandoned_attempt())
             }
             other => other,
         }
@@ -907,6 +967,7 @@ impl Dispatcher {
         };
         let waiting = std::mem::take(&mut entry.waiting_executes);
         let children = std::mem::take(&mut entry.waiting_children);
+        let abandoning = std::mem::take(&mut entry.abandoning);
         let requests: Vec<RequestId> = request
             .into_iter()
             .chain(std::mem::take(&mut entry.joined_connects))
@@ -954,11 +1015,17 @@ impl Dispatcher {
                 self.fail_waiting(waiting, &error_info(&error)).await;
             }
         }
+        for request in abandoning {
+            self.emit(Event::RequestCompleted { request }).await;
+        }
     }
 
     /// Closes every tab session first, then every pool (11.2).
     async fn shut_down(&mut self) {
         self.shutting_down = true;
+        for stop in self.browse_stops.values() {
+            stop.cancel();
+        }
         for entry in self.exports.values() {
             entry.token.cancel();
         }
@@ -999,11 +1066,16 @@ fn take_waiting_request(
     Some(entry.waiting_executes.remove(position))
 }
 
+fn abandoned_attempt() -> CoreError {
+    CoreError::Connection("the connection attempt was cancelled".to_owned())
+}
+
 /// Validates the endpoint, fetches the password it needs, if any, and connects.
 async fn open_driver(
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,
-    id: Option<ConnectionId>,
+    events: &Sender<Event>,
+    saved: Option<ConnectionId>,
     settings: &ConnectionSettings,
     source: PasswordSource,
 ) -> Result<Arc<dyn Driver>, CoreError> {
@@ -1011,7 +1083,7 @@ async fn open_driver(
         check_file(file)?;
     }
     let password = if settings.needs_password() {
-        resolve_password(secrets, id, source).await?
+        resolve_password(secrets, events, saved, source).await?
     } else {
         None
     };
@@ -1040,16 +1112,26 @@ async fn blocking<T: Send + 'static>(
 
 async fn resolve_password(
     secrets: Arc<dyn SecretStore>,
-    id: Option<ConnectionId>,
+    events: &Sender<Event>,
+    // @NOTE: only a connection that says so has one; a leftover entry under its id may belong
+    // to another server.
+    saved: Option<ConnectionId>,
     source: PasswordSource,
 ) -> Result<Option<SecretString>, CoreError> {
     match source {
         PasswordSource::Typed(password) => Ok(Some(password)),
         PasswordSource::None => Ok(None),
         PasswordSource::Saved => {
-            let id = id.ok_or(CoreError::PasswordRequired)?;
-            let saved = blocking(move || secrets.get(id)).await?;
-            saved.map(Some).ok_or(CoreError::PasswordRequired)
+            let id = saved.ok_or(CoreError::PasswordRequired)?;
+            let read = blocking(move || secrets.get(id)).await;
+            // @NOTE: a locked or missing keychain must not stop the user from typing the
+            // password; the notice says why they are asked.
+            if let Err(error) = &read {
+                let error = error_info(error);
+                events.send(Event::Error { error }).await.ok();
+            }
+            let password = read.ok().flatten();
+            password.map(Some).ok_or(CoreError::PasswordRequired)
         }
     }
 }

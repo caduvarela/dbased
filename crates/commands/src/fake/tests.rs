@@ -687,6 +687,7 @@ fn export(core: &mut FakeCore, request: u64, sql: &str) -> Vec<Event> {
     core.handle(Command::ExportCsv {
         request: RequestId(request),
         connection: POSTGRES,
+        tab: None,
         sql: sql.to_string(),
         path: "never-written.csv".into(),
         options: CsvOptions::default(),

@@ -3,6 +3,7 @@
 mod browse;
 mod canceller;
 mod config;
+mod context;
 mod dialect;
 mod errors;
 mod metadata;
@@ -18,11 +19,12 @@ use async_trait::async_trait;
 use dbased_commands::ObjectNames;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
 use sqlx::{Connection, MySqlConnection};
+use tokio_util::sync::CancellationToken;
 
 use self::canceller::MysqlCanceller;
 use self::errors::map_sqlx_error;
 use self::session::MysqlSession;
-use super::session_support::SessionSettings;
+use super::session_support::{SessionSettings, close_connection, within};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
@@ -36,6 +38,7 @@ pub struct MysqlDriver {
     options: MySqlConnectOptions,
     pool: MySqlPool,
     canceller: Arc<MysqlCanceller>,
+    connect_timeout: Duration,
     settings: SessionSettings,
 }
 
@@ -44,14 +47,18 @@ impl DriverFactory for MysqlDriver {
     type Config = MysqlConfig;
 
     async fn connect(config: MysqlConfig) -> Result<Box<dyn Driver>, CoreError> {
+        within(config.connect_timeout, Self::connect_now(config)).await
+    }
+}
+
+impl MysqlDriver {
+    async fn connect_now(config: MysqlConfig) -> Result<Box<dyn Driver>, CoreError> {
         let options = config.connect_options();
         // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
-        MySqlConnection::connect_with(&options)
+        let probe = MySqlConnection::connect_with(&options)
             .await
-            .map_err(map_sqlx_error)?
-            .close()
-            .await
-            .ok();
+            .map_err(map_sqlx_error)?;
+        close_connection(probe).await;
         let pool = MySqlPoolOptions::new()
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))
@@ -75,6 +82,7 @@ impl DriverFactory for MysqlDriver {
             options,
             pool,
             canceller,
+            connect_timeout: config.connect_timeout,
             settings: SessionSettings {
                 limits: config.limits,
                 drain_timeout: config.drain_timeout,
@@ -98,10 +106,11 @@ impl MysqlDriver {
             .execute(&mut connection)
             .await
             .map_err(map_sqlx_error)?;
-        let connection_id = sqlx::query_scalar::<_, u64>("SELECT CONNECTION_ID()")
-            .fetch_one(&mut connection)
-            .await
-            .map_err(map_sqlx_error)?;
+        let (connection_id, autocommit) =
+            sqlx::query_as::<_, (u64, i64)>("SELECT CONNECTION_ID(), @@autocommit")
+                .fetch_one(&mut connection)
+                .await
+                .map_err(map_sqlx_error)?;
         let session_id = SessionId(connection_id);
         // @TODO: idle timeout and automatic reconnect for sessions (docs/PROJECT.md 2.2).
         Ok(Box::new(MysqlSession::new(
@@ -109,6 +118,7 @@ impl MysqlDriver {
             connection,
             CancelHandle::new(session_id, self.canceller.clone()),
             settings,
+            autocommit != 0,
         )))
     }
 }
@@ -116,11 +126,15 @@ impl MysqlDriver {
 #[async_trait]
 impl Driver for MysqlDriver {
     async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
-        self.open_with(self.settings.clone()).await
+        within(self.connect_timeout, self.open_with(self.settings.clone())).await
     }
 
     async fn open_export_session(&self) -> Result<Box<dyn Session>, CoreError> {
-        self.open_with(self.settings.unlimited()).await
+        within(
+            self.connect_timeout,
+            self.open_with(self.settings.unlimited()),
+        )
+        .await
     }
 
     async fn list_schemas(&self) -> Result<Vec<Schema>, CoreError> {
@@ -164,7 +178,20 @@ impl Driver for MysqlDriver {
         cursor: &PageCursor,
         limit: u64,
     ) -> Result<BrowsePage, CoreError> {
-        browse::fetch_page(&self.pool, shape, cursor, limit).await
+        let stop = CancellationToken::new();
+        self.fetch_browse_page_until(shape, cursor, limit, &stop)
+            .await
+    }
+
+    async fn fetch_browse_page_until(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        limit: u64,
+        stop: &CancellationToken,
+    ) -> Result<BrowsePage, CoreError> {
+        let canceller = self.canceller.as_ref();
+        browse::fetch_page(&self.pool, canceller, shape, cursor, limit, stop).await
     }
 
     async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {

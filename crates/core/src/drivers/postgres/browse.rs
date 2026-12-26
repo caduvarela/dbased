@@ -2,7 +2,7 @@
 
 use dbased_commands::{BrowseReadOnly, ChangeCounts, ChangeRejection, ColumnReadOnly, Value};
 use sqlx::postgres::{PgPool, PgRow};
-use sqlx::{Connection as _, Postgres, Row as _};
+use sqlx::{Postgres, Row as _};
 
 use super::dialect::DIALECT;
 use super::errors::{database_error_info, map_sqlx_error};
@@ -12,7 +12,11 @@ use crate::browse::{
     ShapeColumn, TableKind, TableShape, choose_identity, finish_page, page_template,
 };
 use crate::drivers::binding::query_builder;
+use crate::drivers::session_support::{browse_stopped, run_stoppable};
 use crate::service::database_error;
+use tokio_util::sync::CancellationToken;
+
+use crate::{Canceller, SessionId};
 use crate::{CoreError, DatabaseErrorInfo, TableRef};
 
 const LOCK_NOT_AVAILABLE: &str = "55P03";
@@ -250,17 +254,28 @@ async fn identity_candidates(
 
 pub(super) async fn fetch_page(
     pool: &PgPool,
+    canceller: &dyn Canceller,
     shape: &TableShape,
     cursor: &PageCursor,
     limit: u64,
+    stop: &CancellationToken,
 ) -> Result<BrowsePage, CoreError> {
-    let template = page_template(&DIALECT, shape, cursor, limit);
-    let mut builder = query_builder::<Postgres>(&template);
-    let rows = builder
-        .build()
-        .fetch_all(pool)
+    let mut connection = pool.acquire().await.map_err(map_sqlx_error)?;
+    let backend = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
+        .fetch_one(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;
+    let session = SessionId(
+        u64::try_from(backend).map_err(|_| CoreError::Protocol("negative backend pid".into()))?,
+    );
+    let template = page_template(&DIALECT, shape, cursor, limit);
+    let mut builder = query_builder::<Postgres>(&template);
+    let fetching = builder.build().fetch_all(&mut *connection);
+    let Some(fetched) = run_stoppable(fetching, stop, canceller, session).await else {
+        drop(connection.detach());
+        return Err(browse_stopped());
+    };
+    let rows = fetched.map_err(map_sqlx_error)?;
     let hidden = DIALECT.hidden_select_items(shape);
     let mut decoded = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -344,7 +359,7 @@ pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyR
                 });
             }
             Err(error) => {
-                connection.detach().close_hard().await.ok();
+                drop(connection.detach());
                 return Err(map_sqlx_error(error));
             }
         };
@@ -369,7 +384,7 @@ pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyR
             })
         }
         Err(error) => {
-            connection.detach().close_hard().await.ok();
+            drop(connection.detach());
             Ok(ApplyReport::Unknown {
                 message: map_sqlx_error(error).to_string(),
             })
@@ -402,6 +417,6 @@ async fn rollback(mut connection: sqlx::pool::PoolConnection<Postgres>) {
         .await
         .is_err()
     {
-        connection.detach().close_hard().await.ok();
+        drop(connection.detach());
     }
 }

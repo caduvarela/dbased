@@ -35,6 +35,7 @@ windows-native-keyring-store.workspace = true
 # @NOTE: the contract test runs the FakeCore against the real Core (docs/PROJECT.md 11.4).
 dbased-commands = { workspace = true, features = ["fake"] }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "net"] }
 testcontainers.workspace = true
 
 [features]

@@ -18,7 +18,7 @@ use std::time::Duration;
 use async_channel::Sender;
 use dbased_commands::{ColumnMeta, CsvOptions, Event, ExportStatus, RequestId, Value};
 use dbased_sql::{Dialect, is_clearly_read_only, split_statements};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -26,7 +26,8 @@ use tokio_util::sync::CancellationToken;
 use self::encoder::CsvEncoder;
 use super::error_info::error_info;
 use crate::{
-    CoreError, Driver, RowSink, RowSinkMessage, StatementOutcome, StatementStatus, UserSql,
+    CoreError, Driver, RowSink, RowSinkMessage, SessionContext, StatementOutcome, StatementStatus,
+    UserSql,
 };
 
 const SINK_CAPACITY: usize = 1_024;
@@ -35,6 +36,9 @@ const CHUNK_BYTES: usize = 64 * 1024;
 const CHUNKS_IN_FLIGHT: usize = 4;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
+/// The answer of the tab the export was started from.
+pub(super) type PendingContext = oneshot::Receiver<Result<SessionContext, CoreError>>;
+
 /// One accepted `ExportCsv` request.
 pub(super) struct ExportJob {
     pub(super) request: RequestId,
@@ -42,15 +46,18 @@ pub(super) struct ExportJob {
     pub(super) path: PathBuf,
     pub(super) options: CsvOptions,
     pub(super) dialect: Dialect,
+    /// `None` when the export was not started from a tab.
+    pub(super) context: Option<PendingContext>,
     /// Cancelled by `CancelExport`, a disconnect or shutdown.
     pub(super) token: CancellationToken,
     pub(super) events: Sender<Event>,
 }
 
 /// Runs the export and returns its single terminal event: `ExportFinished` or `RequestFailed`.
-pub(super) async fn run_export(driver: Arc<dyn Driver>, job: ExportJob) -> Event {
+pub(super) async fn run_export(driver: Arc<dyn Driver>, mut job: ExportJob) -> Event {
     let request = job.request;
-    match export(driver.as_ref(), &job).await {
+    let pending = job.context.take();
+    match export(driver.as_ref(), &job, pending).await {
         Ok(finished) => Event::ExportFinished {
             request,
             status: finished.status,
@@ -70,8 +77,17 @@ struct Finished {
     bytes_written: u64,
 }
 
-async fn export(driver: &dyn Driver, job: &ExportJob) -> Result<Finished, CoreError> {
+async fn export(
+    driver: &dyn Driver,
+    job: &ExportJob,
+    pending: Option<PendingContext>,
+) -> Result<Finished, CoreError> {
     let statement = single_statement(&job.sql, job.dialect)?;
+    let context = tokio::select! {
+        context = tab_context(pending) => context?,
+        () = job.token.cancelled() => return Ok(Finished::cancelled_before_start()),
+    };
+    check_temporary_objects(&context, statement.as_str())?;
     let encoder = CsvEncoder::new(&job.options)?;
     let temporary = temporary_path(&job.path, job.request)?;
 
@@ -84,7 +100,7 @@ async fn export(driver: &dyn Driver, job: &ExportJob) -> Result<Finished, CoreEr
     let writer = FileWriter::start(file);
     let _unwind_guard = RemoveOnPanic(temporary.clone());
 
-    let result = stream_to_file(driver, job, statement, encoder, writer).await;
+    let result = stream_to_file(driver, job, &context, statement, encoder, writer).await;
     let finished = match result {
         Ok(finished) => finished,
         Err(error) => {
@@ -106,6 +122,59 @@ async fn export(driver: &dyn Driver, job: &ExportJob) -> Result<Finished, CoreEr
         return Err(error);
     }
     Ok(finished)
+}
+
+impl Finished {
+    fn cancelled_before_start() -> Self {
+        Self {
+            status: ExportStatus::Cancelled,
+            rows_written: 0,
+            bytes_written: 0,
+        }
+    }
+}
+
+async fn tab_context(pending: Option<PendingContext>) -> Result<SessionContext, CoreError> {
+    let Some(pending) = pending else {
+        return Ok(SessionContext::default());
+    };
+    pending.await.map_err(|_| CoreError::UnknownTab)?
+}
+
+/// A temporary table is invisible to the export's session, where its name may even belong to a
+/// permanent one, so a statement that names it is refused.
+// @NOTE: by name only, so a string that happens to spell it is refused too.
+fn check_temporary_objects(context: &SessionContext, sql: &str) -> Result<(), CoreError> {
+    let sql = sql.to_lowercase();
+    let is_name_character = |character: char| character.is_alphanumeric() || character == '_';
+    let named = context.temporary_objects.iter().any(|object| {
+        let object = object.to_lowercase();
+        sql.match_indices(&object).any(|(start, _)| {
+            let before = sql.get(..start).and_then(|text| text.chars().next_back());
+            let after = sql
+                .get(start + object.len()..)
+                .and_then(|text| text.chars().next());
+            // @NOTE: a schema in front names another table, unless it is a temporary schema.
+            let elsewhere = sql
+                .get(..start)
+                .and_then(|text| text.strip_suffix('.'))
+                .is_some_and(|qualifier| {
+                    !qualifier
+                        .trim_end_matches(char::is_numeric)
+                        .trim_end_matches('_')
+                        .ends_with("temp")
+                });
+            !elsewhere
+                && !before.is_some_and(is_name_character)
+                && !after.is_some_and(is_name_character)
+        })
+    });
+    if named {
+        return Err(CoreError::Unsupported(
+            "the statement reads a temporary table, which the export's own session cannot see",
+        ));
+    }
+    Ok(())
 }
 
 /// Removes the partial file when the export unwinds; the other paths remove or rename it
@@ -151,6 +220,7 @@ fn temporary_path(target: &Path, request: RequestId) -> Result<PathBuf, CoreErro
 async fn stream_to_file(
     driver: &dyn Driver,
     job: &ExportJob,
+    context: &SessionContext,
     statement: UserSql,
     encoder: CsvEncoder,
     writer: FileWriter,
@@ -162,6 +232,11 @@ async fn stream_to_file(
             return Err(error);
         }
     };
+    if let Err(error) = session.adopt_context(context).await {
+        session.close().await;
+        writer.abandon().await;
+        return Err(error);
+    }
     // @NOTE: a write failure cancels the statement through this child; the user's token stays
     // the only thing that means "cancelled by the user".
     let stop = job.token.child_token();

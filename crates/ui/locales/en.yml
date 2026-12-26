@@ -275,6 +275,7 @@ export:
   no_file_chooser: "The file chooser is not available (%{reason}). Type the path instead."
   not_read_only: "This statement is not clearly read-only. Running it again may change data."
   replaces: "The file already exists and will be replaced."
+  open_transaction: "This tab has an open transaction. The export runs on a new session and does not see its uncommitted changes."
   running:
     one: "Exporting to %{path}: %{count} row, %{bytes}"
     other: "Exporting to %{path}: %{count} rows, %{bytes}"

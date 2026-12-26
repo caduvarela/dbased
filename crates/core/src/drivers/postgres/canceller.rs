@@ -39,7 +39,7 @@ impl PostgresCanceller {
             Ok(cancelled) => Ok(cancelled),
             Err(pool_error) => {
                 // @NOTE: a pool connection that ended abnormally is never returned to the pool.
-                connection.detach().close_hard().await.ok();
+                drop(connection.detach());
                 // A broken pooled connection must not decide the outcome: retry on a fresh one.
                 self.cancel_through_one_off_connection(backend_pid)
                     .await
