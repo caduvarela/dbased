@@ -2,6 +2,7 @@ mod browse;
 mod connections;
 mod copy;
 mod layout;
+mod limits;
 mod metadata;
 
 use std::collections::{BTreeMap, HashMap};
@@ -13,7 +14,7 @@ use dbased_commands::BrowseId;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
     Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, FolderId, FolderSummary,
-    HistoryProblem, PasswordSource, RequestId, ResultId, TabId,
+    HistoryProblem, Limits, PasswordSource, RequestId, ResultId, TabId,
 };
 use dbased_sql::split_statements;
 use secrecy::SecretString;
@@ -162,6 +163,8 @@ pub(super) struct Dispatcher {
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,
     events: Sender<Event>,
+    /// The numbers in force (docs/PROJECT.md Part 24), passed on to whatever starts next.
+    limits: Limits,
     /// Taken at shutdown, which ends the session task once its jobs are done.
     session: Option<UnboundedSender<SessionJob>>,
     session_start: Option<(UnboundedReceiver<SessionJob>, Option<SessionStore>)>,
@@ -200,6 +203,7 @@ impl Dispatcher {
             secrets: dependencies.secret_store,
             connector: dependencies.connector,
             events,
+            limits: dependencies.limits,
             session: Some(session),
             session_start: Some((jobs, dependencies.session_store)),
             history: Some(history),
@@ -461,6 +465,7 @@ impl Dispatcher {
                 })
                 .await;
             }
+            Command::SetLimits { request, changes } => self.set_limits(request, changes).await,
             Command::SaveSetting {
                 request,
                 table,

@@ -28,6 +28,7 @@ impl Workspace {
         self.settings = loaded.settings;
         self.state.update(cx, |state, _| {
             state.history.set_keeping(loaded.keep_history);
+            state.limits = loaded.limits;
         });
         self.apply_settings(window.appearance(), cx);
         if let Some(problem) = loaded.problem {

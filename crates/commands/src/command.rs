@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use crate::{
     BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CsvOptions,
-    DetailObject, DetailSection, ExecuteTarget, FolderId, HistoryId, HistoryQuery, MetadataNode,
-    PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText, SessionLayout, SettingValue,
-    SettingsTable, TabId, TableName,
+    DetailObject, DetailSection, ExecuteTarget, FolderId, HistoryId, HistoryQuery, LimitKey,
+    MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText, SessionLayout,
+    SettingValue, SettingsTable, TabId, TableName,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -177,6 +177,13 @@ pub enum Command {
         id: ConnectionId,
         folder: Option<FolderId>,
         before: Option<ConnectionId>,
+    },
+    /// Ends with `RequestCompleted` or `RequestFailed`.
+    SetLimits {
+        request: RequestId,
+        /// The values that changed. They apply from the next action on and are written to
+        /// `[limits]` (docs/PROJECT.md Part 24); a default removes its key.
+        changes: Vec<(LimitKey, u64)>,
     },
     /// Writes one key of the config file. The terminal event is `RequestCompleted` or
     /// `RequestFailed`.

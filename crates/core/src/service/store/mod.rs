@@ -13,7 +13,8 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 use dbased_commands::{
-    ConnectionId, ConnectionSettings, FolderId, FolderSummary, SettingValue, SettingsTable,
+    ConnectionId, ConnectionSettings, FileValue, FolderId, FolderSummary, LIMITS_TABLE, LimitKey,
+    Limits, SettingValue, SettingsTable,
 };
 use etcetera::BaseStrategy;
 use toml_edit::{DocumentMut, Value};
@@ -146,6 +147,41 @@ impl ConnectionStore {
             SettingValue::Boolean(flag) => flag.into(),
         };
         self.edit(|document| edit::put_in_table(document, table.name(), key, value))
+    }
+
+    /// `[limits]`, the defaults where the file says nothing valid or cannot be read.
+    pub fn limits(&self) -> Limits {
+        let document = self
+            .read()
+            .ok()
+            .and_then(|text| text.parse::<DocumentMut>().ok());
+        let table = document
+            .as_ref()
+            .and_then(|document| document.get(LIMITS_TABLE)?.as_table_like());
+        let (limits, _) = Limits::read(|name| match table.and_then(|table| table.get(name)) {
+            None => FileValue::Missing,
+            Some(item) => item
+                .as_integer()
+                .map_or(FileValue::Other, FileValue::Integer),
+        });
+        limits
+    }
+
+    /// Writes the values that changed. A default is left out of the file.
+    pub fn save_limits(&self, changes: &[(LimitKey, u64)]) -> Result<(), CoreError> {
+        self.edit(|document| {
+            for (key, value) in changes {
+                let spec = key.spec();
+                if *value == spec.default {
+                    edit::remove_from_table(document, LIMITS_TABLE, spec.name);
+                    continue;
+                }
+                let number = i64::try_from(*value)
+                    .map_err(|_| CoreError::Storage(format!("{value} is too large")))?;
+                edit::put_in_table(document, LIMITS_TABLE, spec.name, number.into())?;
+            }
+            Ok(())
+        })
     }
 
     /// `[session] restore`, true unless the file says otherwise (docs/PROJECT.md 18.6).

@@ -13,6 +13,7 @@ mod event;
 mod folder;
 mod history;
 mod ids;
+mod limits;
 mod object_names;
 mod session;
 mod setting;
@@ -53,6 +54,10 @@ pub use history::{
     HistoryProblem, HistoryQuery, HistoryRows, LocalTime,
 };
 pub use ids::{ConnectionId, FolderId, RequestId, ResultId, SavedTabId, TabId};
+pub use limits::{
+    Correction, FileValue, LIMIT_SPECS, LIMITS_TABLE, LimitGroup, LimitKey, LimitSpec, LimitUnit,
+    Limits,
+};
 pub use object_names::{
     ColumnInfo, OBJECT_NAME_LIMIT, ObjectKind, ObjectName, ObjectNames, SchemaObjects, TableColumns,
 };

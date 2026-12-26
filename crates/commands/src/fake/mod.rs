@@ -13,6 +13,7 @@ mod export;
 mod folders;
 mod guard;
 mod history;
+mod limits;
 mod object_names;
 mod rows;
 mod script;
@@ -49,9 +50,9 @@ use dbased_sql::{SchemaChangeTracker, first_keyword};
 use crate::{
     COPY_LIMIT_BYTES_DEFAULT, Command, ConnectionId, ConnectionSettings, ConnectionState,
     ConnectionSummary, CoreLink, DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind,
-    Event, ExecuteTarget, ExecutionStatus, FileEndpoint, FolderId, FolderSummary, MetadataNode,
-    PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus,
-    SessionState, StatementSpan, TabId, TlsMode, Value,
+    Event, ExecuteTarget, ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits,
+    MetadataNode, PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome,
+    ResultStatus, SessionState, StatementSpan, TabId, TlsMode, Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
@@ -118,6 +119,7 @@ pub struct FakeCore {
     // @NOTE: a copy that stays running until something cancels it.
     pending_copy: Option<copy::PendingCopy>,
     copy_limit_bytes: u64,
+    limits: Limits,
 }
 
 impl Default for FakeCore {
@@ -148,6 +150,7 @@ impl FakeCore {
             history: history::HistoryState::default(),
             pending_copy: None,
             copy_limit_bytes: COPY_LIMIT_BYTES_DEFAULT,
+            limits: Limits::default(),
         }
     }
 
@@ -299,6 +302,7 @@ impl FakeCore {
                 folder,
                 before,
             } => self.move_connection(request, id, folder, before),
+            Command::SetLimits { request, changes } => self.set_limits(request, &changes),
             Command::SaveSetting {
                 request,
                 table,
