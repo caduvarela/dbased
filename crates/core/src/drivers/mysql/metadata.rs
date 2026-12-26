@@ -1,6 +1,7 @@
 use dbased_commands::{ObjectKind, ObjectName, ObjectNames};
 use sqlx::mysql::MySqlPool;
 
+use super::super::column_rows::{ColumnRow, group_by_table};
 use super::super::object_names::{NameCollector, NameRow};
 use super::errors::map_sqlx_error;
 use crate::{Column, CoreError, Routine, RoutineKind, Schema, TableRef, ViewRef};
@@ -45,7 +46,7 @@ pub(super) async fn list_tables(
 pub(super) async fn list_views(pool: &MySqlPool, schema: &str) -> Result<Vec<ViewRef>, CoreError> {
     let names = sqlx::query_scalar::<_, String>(
         "SELECT CAST(TABLE_NAME AS CHAR) FROM information_schema.TABLES \
-         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'VIEW' ORDER BY TABLE_NAME",
+         WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('VIEW', 'SYSTEM VIEW') ORDER BY TABLE_NAME",
     )
     .bind(schema)
     .fetch_all(pool)
@@ -82,6 +83,52 @@ pub(super) async fn list_columns(
             nullable: nullable == "YES",
         })
         .collect())
+}
+
+// @NOTE: the names answered are the ones asked, so a server that ignores case still answers
+// in the caller's spelling. The wanted names take the catalog's character set so that its
+// collation decides whether case matters; a wider one would ignore case and the index.
+pub(super) async fn columns_of(
+    pool: &MySqlPool,
+    tables: &[TableRef],
+) -> Result<Vec<(TableRef, Vec<Column>)>, CoreError> {
+    let pairs: Vec<[&str; 2]> = tables
+        .iter()
+        .map(|table| [table.schema.as_str(), table.name.as_str()])
+        .collect();
+    let wanted =
+        serde_json::to_string(&pairs).map_err(|error| CoreError::Protocol(error.to_string()))?;
+    let rows = sqlx::query_as::<_, (String, String, String, String, bool)>(
+        "SELECT CAST(wanted.s AS CHAR), CAST(wanted.t AS CHAR), CAST(c.COLUMN_NAME AS CHAR), \
+             CAST(c.COLUMN_TYPE AS CHAR), c.IS_NULLABLE = 'YES' \
+         FROM JSON_TABLE(?, '$[*]' COLUMNS (s VARCHAR(64) CHARACTER SET utf8mb3 PATH '$[0]', \
+             t VARCHAR(64) CHARACTER SET utf8mb3 PATH '$[1]')) wanted \
+         JOIN information_schema.COLUMNS c \
+             ON c.TABLE_SCHEMA = wanted.s AND c.TABLE_NAME = wanted.t \
+         ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION",
+    )
+    .bind(wanted)
+    .fetch_all(pool)
+    .await
+    .map_err(map_sqlx_error)?;
+    let rows: Vec<ColumnRow> = rows
+        .into_iter()
+        .map(|(schema, table, name, data_type, nullable)| {
+            let column = Column {
+                name,
+                data_type,
+                nullable,
+            };
+            (
+                TableRef {
+                    schema,
+                    name: table,
+                },
+                column,
+            )
+        })
+        .collect();
+    Ok(group_by_table(rows))
 }
 
 /// Name, type, return type, then the mode, name and type of one parameter. A routine without
@@ -161,7 +208,16 @@ pub(super) async fn object_names(pool: &MySqlPool, limit: usize) -> Result<Objec
     collector
         .add_routines(|query_limit| routine_names(pool, query_limit))
         .await;
-    Ok(collector.finish())
+    let mut names = collector.finish();
+    names.search_path = default_database(pool).await?.into_iter().collect();
+    Ok(names)
+}
+
+async fn default_database(pool: &MySqlPool) -> Result<Option<String>, CoreError> {
+    sqlx::query_scalar::<_, Option<String>>("SELECT CAST(DATABASE() AS CHAR)")
+        .fetch_one(pool)
+        .await
+        .map_err(map_sqlx_error)
 }
 
 async fn relation_names(pool: &MySqlPool, limit: i64) -> Result<Vec<NameRow>, CoreError> {

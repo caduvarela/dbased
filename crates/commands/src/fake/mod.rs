@@ -4,14 +4,18 @@
 mod browse;
 mod browse_tables;
 mod catalog;
+mod columns;
 pub mod contract;
 mod export;
 mod object_names;
 mod rows;
 mod script;
+mod search_path;
 
 #[cfg(test)]
 mod browse_tests;
+#[cfg(test)]
+mod columns_tests;
 #[cfg(test)]
 mod object_names_tests;
 #[cfg(test)]
@@ -37,6 +41,7 @@ pub use rows::MAX_ROWS;
 pub const NO_TLS_HOST: &str = "no-tls.test";
 use rows::{select_columns, select_row};
 use script::{Cue, ScriptStatement, dialect_of, parse_cue, resolve_statements};
+use search_path::TabSearchPath;
 
 struct Running {
     request: RequestId,
@@ -52,6 +57,9 @@ struct TabState {
     schema_changes: SchemaChangeTracker,
     // @NOTE: a script still running when it changed the schema; reported when it ends.
     invalidates: bool,
+    search_path: TabSearchPath,
+    // @NOTE: like `invalidates`, for a script still running.
+    path_changed: bool,
 }
 
 struct ResultState {
@@ -72,6 +80,7 @@ pub struct FakeCore {
     overlays: HashMap<ConnectionId, catalog::Overlay>,
     generated_tables: usize,
     failing_object_names: Option<ConnectionId>,
+    failing_columns: Option<ConnectionId>,
 }
 
 impl Default for FakeCore {
@@ -92,6 +101,7 @@ impl FakeCore {
             overlays: HashMap::new(),
             generated_tables: 0,
             failing_object_names: None,
+            failing_columns: None,
         }
     }
 
@@ -198,6 +208,11 @@ impl FakeCore {
                 request,
                 connection,
             } => self.load_object_names(request, connection),
+            Command::LoadColumns {
+                request,
+                connection,
+                tables,
+            } => self.load_columns(request, connection, tables),
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database_file(request, path)
             }
@@ -396,6 +411,7 @@ impl FakeCore {
             }
             state.session_open = false;
             state.in_transaction = false;
+            state.search_path.session_ended();
             released.push(Event::SessionStateChanged {
                 tab: *tab,
                 state: SessionState::NotOpen,
@@ -426,6 +442,8 @@ impl FakeCore {
                 running: None,
                 schema_changes: SchemaChangeTracker::default(),
                 invalidates: false,
+                search_path: TabSearchPath::default(),
+                path_changed: false,
             },
         );
         Vec::new()
@@ -460,6 +478,13 @@ impl FakeCore {
         }
         let connection = state.connection;
         let invalidates = std::mem::take(&mut state.invalidates);
+        let path = std::mem::take(&mut state.path_changed)
+            .then(|| self.connection_kind(connection))
+            .flatten();
+        let Some(state) = self.tabs.get_mut(&tab) else {
+            return Vec::new();
+        };
+        let path = path.map(|kind| state.search_path.changed(tab, kind));
         let mut events = state
             .running
             .take()
@@ -468,7 +493,17 @@ impl FakeCore {
         if invalidates {
             insert_invalidation(&mut events, connection);
         }
+        if let Some(path) = path {
+            insert_before_the_end(&mut events, path);
+        }
         events
+    }
+
+    fn connection_kind(&self, id: ConnectionId) -> Option<DatabaseKind> {
+        self.connections
+            .iter()
+            .find(|connection| connection.id == id)
+            .map(|connection| connection.settings.kind())
     }
 
     fn execute(
@@ -527,12 +562,20 @@ impl FakeCore {
         if invalidated && run.running.is_none() {
             insert_invalidation(&mut run.events, connection_id);
         }
+        let path_changed = self.observe_search_path(tab, kind, &statements, run.attempted);
+        if path_changed
+            && run.running.is_none()
+            && let Some(state) = self.tabs.get(&tab)
+        {
+            insert_before_the_end(&mut run.events, state.search_path.changed(tab, kind));
+        }
         events.extend(run.events);
         for (result, rows) in run.results {
             self.results.insert(result, ResultState { tab, rows });
         }
         if let Some(state) = self.tabs.get_mut(&tab) {
             state.invalidates = invalidated && run.running.is_some();
+            state.path_changed = path_changed && run.running.is_some();
             state.running = run.running;
             state.in_transaction = run.in_transaction;
         }
@@ -564,6 +607,25 @@ impl FakeCore {
             }
         }
         invalidated
+    }
+
+    fn observe_search_path(
+        &mut self,
+        tab: TabId,
+        kind: DatabaseKind,
+        statements: &[ScriptStatement],
+        attempted: usize,
+    ) -> bool {
+        let Some(state) = self.tabs.get_mut(&tab) else {
+            return false;
+        };
+        let mut changed = false;
+        for statement in statements.iter().take(attempted) {
+            if !matches!(parse_cue(&statement.text), Cue::Fail { .. } | Cue::Sleep) {
+                changed |= state.search_path.observe(kind, &statement.text);
+            }
+        }
+        changed
     }
 
     fn fetch_rows(&self, result: ResultId, start: u64, count: u32) -> Vec<Event> {
@@ -776,11 +838,15 @@ fn run_statements(
 
 /// `MetadataInvalidated` comes just before the execution's terminal event (11.1).
 fn insert_invalidation(events: &mut Vec<Event>, connection: ConnectionId) {
+    insert_before_the_end(events, Event::MetadataInvalidated { connection });
+}
+
+fn insert_before_the_end(events: &mut Vec<Event>, event: Event) {
     let at = events
         .iter()
         .rposition(|event| matches!(event, Event::ExecutionFinished { .. }))
         .unwrap_or(events.len());
-    events.insert(at, Event::MetadataInvalidated { connection });
+    events.insert(at, event);
 }
 
 fn started_without_columns(result: ResultId) -> Event {

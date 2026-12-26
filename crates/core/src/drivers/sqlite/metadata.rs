@@ -4,7 +4,7 @@ use dbased_commands::{ObjectKind, ObjectName, ObjectNames};
 use sqlx::sqlite::SqlitePool;
 
 use super::super::object_names::NameCollector;
-use super::errors::map_sqlx_error;
+use super::errors::{is_generic_error, map_sqlx_error};
 use super::shadow;
 use crate::{Column, CoreError, Schema, TableRef, ViewRef};
 
@@ -57,7 +57,9 @@ pub(super) async fn object_names(
         .map(|object| (MAIN_SCHEMA.to_owned(), object))
         .collect();
     collector.add(rows);
-    Ok(collector.finish())
+    let mut names = collector.finish();
+    names.search_path = vec![MAIN_SCHEMA.to_owned()];
+    Ok(names)
 }
 
 async fn sorted_names(
@@ -113,6 +115,24 @@ async fn main_relations(pool: &SqlitePool) -> Result<Vec<ObjectName>, CoreError>
             ObjectName { kind, name }
         })
         .collect())
+}
+
+/// One `list_columns` per table: in process, that costs less than a batched query.
+pub(super) async fn columns_of(
+    pool: &SqlitePool,
+    tables: &[TableRef],
+) -> Result<Vec<(TableRef, Vec<Column>)>, CoreError> {
+    let mut found = Vec::new();
+    for table in tables {
+        match list_columns(pool, table).await {
+            Ok(columns) if !columns.is_empty() => found.push((table.clone(), columns)),
+            Ok(_) => {}
+            // @NOTE: a broken view or an unknown schema must not fail the other tables.
+            Err(CoreError::Database(error)) if is_generic_error(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(found)
 }
 
 pub(super) async fn list_columns(

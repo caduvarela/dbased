@@ -418,6 +418,8 @@ impl UiState {
             Event::RowsWindow { .. } => {}
             // @TODO: the search box will keep these (docs/PROJECT.md 14.3).
             Event::ObjectNamesLoaded { .. } => {}
+            // @TODO: the editor's suggestions will keep these (docs/PROJECT.md 15.9).
+            Event::ColumnsLoaded { .. } | Event::SearchPathChanged { .. } => {}
             Event::ExportProgress {
                 request,
                 rows_written,

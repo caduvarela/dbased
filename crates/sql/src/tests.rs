@@ -17,11 +17,38 @@ pub(crate) fn kinds(source: &str, dialect: Dialect) -> Vec<TokenKind> {
         .collect()
 }
 
+/// Every script the splitter tests split also checks `statement_from`.
 pub(crate) fn split(source: &str, dialect: Dialect) -> Vec<&str> {
+    assert_statement_from_agrees(source, dialect);
     split_statements(source, dialect)
         .iter()
         .map(|s| s.text(source))
         .collect()
+}
+
+/// From the start or from any earlier statement, every cursor gets the statement that
+/// splitting the whole script gives it.
+pub(crate) fn assert_statement_from_agrees(source: &str, dialect: Dialect) {
+    let statements = split_statements(source, dialect);
+    // @NOTE: a `DELIMITER` above the start is not seen, as documented.
+    let starts: Vec<usize> = if source.to_ascii_lowercase().contains("delimiter") {
+        vec![0]
+    } else {
+        std::iter::once(0)
+            .chain(statements.iter().map(|statement| statement.span.start))
+            .collect()
+    };
+    for start in starts {
+        for cursor in start..=source.len() {
+            let expected = statement_at(&statements, cursor);
+            let found = statement_from(source, start, cursor, dialect);
+            assert_eq!(
+                found.as_ref(),
+                expected,
+                "start {start}, cursor {cursor}, {dialect:?}: {source:?}"
+            );
+        }
+    }
 }
 
 pub(crate) fn params(source: &str, dialect: Dialect) -> Vec<String> {
@@ -438,6 +465,7 @@ fn round_trip_on_samples_and_every_prefix() {
             for end in (0..=sample.len()).filter(|&i| sample.is_char_boundary(i)) {
                 let prefix = &sample[..end];
                 assert_round_trip(prefix, dialect);
+                assert_statement_from_agrees(prefix, dialect);
                 // Splitting and parameter scans must hold up on every half-typed prefix too.
                 for statement in split_statements(prefix, dialect) {
                     assert!(!statement.text(prefix).is_empty());
