@@ -24,6 +24,13 @@ pub(super) fn put_in_table(
     Ok(())
 }
 
+/// Removes `key` from the table named `section`, if both are there.
+pub(super) fn remove_from_table(document: &mut DocumentMut, section: &str, key: &str) {
+    if let Some(table) = document.get_mut(section).and_then(Item::as_table_like_mut) {
+        table.remove(key);
+    }
+}
+
 /// Sets a key, leaving it untouched when it already holds the value.
 pub(super) fn put(table: &mut dyn TableLike, key: &str, mut value: Value) {
     let Some(old) = table.get_mut(key).and_then(Item::as_value_mut) else {

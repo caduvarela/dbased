@@ -36,7 +36,7 @@ fn the_limit_holds_to_the_byte_in_every_format() {
 
 #[test]
 fn one_huge_value_is_refused_without_a_partial_text() {
-    let limit = dbased_commands::COPY_LIMIT_BYTES_DEFAULT;
+    let limit = dbased_commands::Limits::default().copy_bytes();
     let huge = usize::try_from(limit).unwrap();
     let cases = [
         Value::Text("x".repeat(huge + 1)),

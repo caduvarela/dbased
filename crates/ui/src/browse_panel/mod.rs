@@ -1,4 +1,4 @@
-use dbased_commands::{BrowseId, ConnectionId, Environment, ResultId, Value};
+use dbased_commands::{BrowseId, ConnectionId, Environment, LimitKey, ResultId, Value};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
@@ -221,7 +221,10 @@ impl BrowsePanel {
             return;
         };
         table.update(cx, |table, cx| {
-            table.update_delegate(cx, |delegate, _| delegate.apply_window(start, rows));
+            let characters = self.state.read(cx).limits.count(LimitKey::CellCharacters);
+            table.update_delegate(cx, |delegate, _| {
+                delegate.apply_window(start, rows, characters)
+            });
         });
     }
 

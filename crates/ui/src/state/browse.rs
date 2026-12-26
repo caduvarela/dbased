@@ -652,7 +652,7 @@ mod tests {
         model.rows_loaded(rows(5_000_000, BrowseEnd::CapReached));
         assert_eq!(
             model.status_line(),
-            "5,000,000 rows (limit reached: refine the query or export instead)"
+            "5,000,000 rows (limit reached, see Settings > Limits: refine the query or export instead)"
         );
     }
 

@@ -18,7 +18,7 @@ use tokio::time::Instant;
 use super::ConnectionStore;
 use super::error_info::error_info;
 use crate::CoreError;
-use crate::history::{HistoryStore, NewRun};
+use crate::history::{HistoryStore, NewRun, Retention};
 
 const JOB_CAPACITY: usize = 64;
 
@@ -38,6 +38,18 @@ pub(super) enum HistoryJob {
     SetKeeping {
         request: RequestId,
         enabled: bool,
+    },
+    Count {
+        request: RequestId,
+        retention: Retention,
+    },
+    /// New limits. `saved` is how writing them went; the request ends once the entries over
+    /// them are gone.
+    Retain {
+        request: RequestId,
+        retention: Retention,
+        trim: bool,
+        saved: Result<(), CoreError>,
     },
     Rename {
         renamed: SavedConnection,
@@ -289,6 +301,25 @@ impl HistoryTask {
             },
             HistoryJob::Delete { request, id } => answer(request, self.store.delete(id).await),
             HistoryJob::Clear { request } => answer(request, self.store.clear().await),
+            HistoryJob::Count { request, retention } => {
+                match self.store.count_over(retention).await {
+                    Ok(entries) => Event::HistoryOverLimits { request, entries },
+                    Err(error) => failed(request, &error),
+                }
+            }
+            HistoryJob::Retain {
+                request,
+                retention,
+                trim,
+                saved,
+            } => {
+                self.store.retain(retention);
+                let trimmed = match trim {
+                    true => self.store.trim().await,
+                    false => Ok(()),
+                };
+                answer(request, saved.and(trimmed))
+            }
             HistoryJob::SetKeeping { request, enabled } => {
                 answer(request, self.set_keeping(enabled).await)
             }

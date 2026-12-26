@@ -19,6 +19,7 @@ mod folder_dialog;
 mod grid;
 mod history_dialog;
 mod icons;
+mod limits_page;
 mod menus;
 mod modal;
 mod password_dialog;

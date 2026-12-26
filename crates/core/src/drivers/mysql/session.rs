@@ -25,7 +25,8 @@ use crate::drivers::session_support::{
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionContext, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
+    Session, SessionContext, SessionHealth, SessionId, SessionLimits, StatementOutcome,
+    StatementStatus, UserSql,
 };
 
 pub(super) struct MysqlSession {
@@ -139,6 +140,10 @@ impl MysqlSession {
 
 #[async_trait]
 impl Session for MysqlSession {
+    fn set_limits(&mut self, limits: SessionLimits) {
+        self.settings.limits = limits;
+    }
+
     fn session_id(&self) -> SessionId {
         self.id
     }

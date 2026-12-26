@@ -14,6 +14,7 @@ mod export;
 mod folder;
 mod history;
 mod ids;
+mod limits;
 mod object_names;
 mod session;
 mod setting;
@@ -29,9 +30,7 @@ pub use browse::{
     LoadedRows, RowChange, RowIdentity, TableName,
 };
 pub use command::Command;
-pub use copy::{
-    COPY_LIMIT_BYTES_DEFAULT, CopiedText, CopyFormat, CopyNote, CopyOutcome, CopySelection,
-};
+pub use copy::{CopiedText, CopyFormat, CopyNote, CopyOutcome, CopySelection};
 pub use details::{
     ColumnDetail, ColumnExtra, Ddl, DdlGap, DdlNote, DdlOrigin, DetailLimit, DetailObject,
     DetailSection, DetailUnavailable, Details, IndexColumn, IndexCondition, IndexDetail,
@@ -55,8 +54,12 @@ pub use history::{
     HistoryProblem, HistoryQuery, HistoryRows, LocalTime,
 };
 pub use ids::{ConnectionId, FolderId, RequestId, ResultId, SavedTabId, TabId};
+pub use limits::{
+    Correction, FileValue, LIMIT_SPECS, LIMITS_TABLE, LimitGroup, LimitKey, LimitSpec, LimitUnit,
+    Limits,
+};
 pub use object_names::{
-    ColumnInfo, OBJECT_NAME_LIMIT, ObjectKind, ObjectName, ObjectNames, SchemaObjects, TableColumns,
+    ColumnInfo, ObjectKind, ObjectName, ObjectNames, SchemaObjects, TableColumns,
 };
 pub use session::{
     CLOSED_TAB_LIMIT, RestoredSession, SavedConnection, SavedEditor, SavedNode, SavedPanel,

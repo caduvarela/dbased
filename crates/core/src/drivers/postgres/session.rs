@@ -30,7 +30,8 @@ use crate::drivers::session_support::{
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionContext, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
+    Session, SessionContext, SessionHealth, SessionId, SessionLimits, StatementOutcome,
+    StatementStatus, UserSql,
 };
 
 const TYPE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -161,6 +162,10 @@ impl PostgresSession {
 
 #[async_trait]
 impl Session for PostgresSession {
+    fn set_limits(&mut self, limits: SessionLimits) {
+        self.settings.limits = limits;
+    }
+
     fn session_id(&self) -> SessionId {
         self.id
     }

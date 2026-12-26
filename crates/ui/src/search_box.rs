@@ -369,9 +369,9 @@ fn status_text(status: &SearchStatus) -> String {
             connection = connection,
             message = message
         ),
-        SearchStatus::Truncated(connection) => tr!(
+        SearchStatus::Truncated(connection, limit) => tr!(
             "search.truncated",
-            count = format_count(dbased_commands::OBJECT_NAME_LIMIT as u64),
+            count = format_count(*limit),
             connection = connection
         ),
         SearchStatus::NotConnected(count) => tr_count!("search.not_connected", *count),

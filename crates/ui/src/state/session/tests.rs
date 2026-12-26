@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
-use dbased_commands::{RequestId, SavedEditor, SavedTab, SavedTabId, SessionLayout};
+use dbased_commands::{
+    LimitKey, Limits, RequestId, SavedEditor, SavedTab, SavedTabId, SessionLayout,
+};
 
 use super::SaveFailure;
 use super::*;
@@ -119,7 +121,7 @@ fn a_failed_save_sends_its_texts_again_and_retries_after_thirty_seconds() {
 #[test]
 fn an_oversized_text_is_sent_empty_once_and_then_not_at_all() {
     let mut tracker = SessionTracker::new(true);
-    let length = TEXT_LIMIT + 1;
+    let length = Limits::default().saved_tab_bytes() + 1;
     assert_eq!(tracker.text_to_send(FIRST, length), TextToSend::Empty);
 
     let plan = tracker.plan(layout(&[FIRST])).expect("a save");
@@ -127,7 +129,10 @@ fn an_oversized_text_is_sent_empty_once_and_then_not_at_all() {
     tracker.completed(RequestId(1));
 
     assert_eq!(tracker.text_to_send(FIRST, length), TextToSend::Nothing);
-    assert_eq!(tracker.text_to_send(FIRST, TEXT_LIMIT), TextToSend::Whole);
+    assert_eq!(
+        tracker.text_to_send(FIRST, Limits::default().saved_tab_bytes()),
+        TextToSend::Whole
+    );
 }
 
 #[test]
@@ -191,4 +196,40 @@ fn turned_off_nothing_is_planned_and_turned_on_everything_is_sent_again() {
     assert_eq!(tracker.due(), Some(now));
     let plan = tracker.plan(layout(&[FIRST])).expect("a save");
     assert_eq!(plan.texts, [FIRST]);
+}
+
+#[test]
+fn fewer_closed_tabs_forget_the_oldest_and_none_keeps_none() {
+    let mut tracker = SessionTracker::new(true);
+    for id in 1..=3 {
+        tracker.close(ClosedTab {
+            editor: editor(SavedTabId(id), 0),
+            text: "select 1".into(),
+        });
+    }
+
+    tracker.set_limits(Limits::default().with(LimitKey::ClosedTabs, 2));
+    let kept: Vec<_> = tracker.closed().iter().map(|tab| tab.editor.id).collect();
+    assert_eq!(kept, [SavedTabId(3), SavedTabId(2)]);
+
+    tracker.set_limits(Limits::default().with(LimitKey::ClosedTabs, 0));
+    assert!(tracker.closed().is_empty());
+}
+
+#[test]
+fn the_longest_saved_text_follows_the_limit() {
+    let mut tracker = SessionTracker::new(true);
+    let two_megabytes = 2 * 1024 * 1024;
+
+    tracker.set_limits(Limits::default().with(LimitKey::SavedTabMb, 1));
+    assert_eq!(
+        tracker.text_to_send(FIRST, two_megabytes),
+        TextToSend::Empty
+    );
+
+    tracker.set_limits(Limits::default().with(LimitKey::SavedTabMb, 2));
+    assert_eq!(
+        tracker.text_to_send(FIRST, two_megabytes),
+        TextToSend::Whole
+    );
 }

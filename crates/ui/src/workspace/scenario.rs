@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use dbased_commands::{ConnectionId, DatabaseKind, TableName};
+use dbased_commands::{ConnectionId, DatabaseKind, LimitKey, TableName};
 use gpui::{
     Action, AsyncWindowContext, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PlatformInput, Window, point, px, size,
@@ -34,6 +34,7 @@ const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 143.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
 const ENVIRONMENT_PICKER: (f32, f32) = (640.0, 500.0);
 const CONNECTION_ROW: (f32, f32) = (100.0, 88.0);
+const LIMITS_BUTTON: (f32, f32) = (940.0, 670.0);
 const TABLE_ROW: (f32, f32) = (110.0, 146.0);
 const FOLDER_ROW: (f32, f32) = (90.0, 88.0);
 const FOLDERED_ROW: (f32, f32) = (100.0, 118.0);
@@ -89,6 +90,7 @@ pub enum Scenario {
     MenuQuery,
     MenuHelp,
     Settings,
+    SettingsLimits,
     TreeColumns,
     IconTooltip,
     KeyTooltip,
@@ -177,6 +179,7 @@ impl Scenario {
         "menu-query",
         "menu-help",
         "settings",
+        "settings-limits",
         "tree-columns",
         "icon-tooltip",
         "key-tooltip",
@@ -266,6 +269,7 @@ impl Scenario {
             "menu-query" => Self::MenuQuery,
             "menu-help" => Self::MenuHelp,
             "settings" => Self::Settings,
+            "settings-limits" => Self::SettingsLimits,
             "tree-columns" => Self::TreeColumns,
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
@@ -329,7 +333,9 @@ impl Scenario {
             Self::SessionNotLoaded => restored::table(),
             Self::SessionProduction => restored::production(),
             Self::SessionNotSaving => return Some(restored::saving_nothing()),
-            Self::SessionTooLarge | Self::SessionQuit | Self::Settings => restored::empty(),
+            Self::SessionTooLarge | Self::SessionQuit | Self::Settings | Self::SettingsLimits => {
+                restored::empty()
+            }
             _ => return None,
         };
         Some(ScenarioSession {
@@ -523,6 +529,12 @@ impl Scenario {
                 Connect,
                 Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
             ],
+            Self::SettingsLimits => vec![
+                Connect,
+                ChangeLimits,
+                Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
+                Click(LIMITS_BUTTON),
+            ],
             Self::TreeColumns => tree_columns(),
             Self::IconTooltip => {
                 let mut steps = tree_columns();
@@ -647,6 +659,8 @@ pub(super) enum Step {
     /// The export dialog for a statement no fake result comes from.
     OpenExport(&'static str),
     Sql(&'static str),
+    /// Two limits off their defaults, one of them past what X11 pastes.
+    ChangeLimits,
     RunAll,
     Edit {
         row: usize,
@@ -761,6 +775,10 @@ impl Workspace {
                     });
                 }
             }
+            Step::ChangeLimits => self.change_limits(
+                vec![(LimitKey::RowsPerLoad, 500), (LimitKey::CopyMb, 20)],
+                cx,
+            ),
             Step::RunAll => self.run(RunMode::All, window, cx),
             Step::Edit { row, text } => self.edit_users_cell(*row, text, window, cx),
             Step::CommitEdit => {

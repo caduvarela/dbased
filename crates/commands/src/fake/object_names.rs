@@ -5,8 +5,8 @@ use std::collections::HashSet;
 
 use super::{FakeCore, catalog, failed, unknown_connection};
 use crate::{
-    ConnectionId, ConnectionState, DatabaseKind, ErrorKind, Event, MetadataItem, MetadataItemKind,
-    MetadataNode, OBJECT_NAME_LIMIT, ObjectKind, ObjectName, ObjectNames, RequestId, SchemaObjects,
+    ConnectionId, ConnectionState, DatabaseKind, ErrorKind, Event, LimitKey, MetadataItem,
+    MetadataItemKind, MetadataNode, ObjectKind, ObjectName, ObjectNames, RequestId, SchemaObjects,
 };
 
 const GENERATED_SCHEMA: &str = "generated";
@@ -108,7 +108,7 @@ impl FakeCore {
             search_path: vec![catalog::default_schema(kind).to_owned()],
             ..ObjectNames::default()
         };
-        let mut remaining = OBJECT_NAME_LIMIT;
+        let mut remaining = self.limits.count(LimitKey::IndexedObjects);
         for item in children(MetadataNode::Connection) {
             let schema = item.name;
             let relations = children(MetadataNode::Schema {

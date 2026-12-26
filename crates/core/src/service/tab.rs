@@ -24,7 +24,7 @@ use super::results::{ResultRows, ResultStore, append_rows};
 use crate::browse::EditDialect;
 use crate::{
     CloseReason, CoreError, Driver, RowSink, RowSinkMessage, Session, SessionContext,
-    SessionHealth, StatementOutcome, StatementStatus, UserSql,
+    SessionHealth, SessionLimits, StatementOutcome, StatementStatus, UserSql,
 };
 
 const SINK_CAPACITY: usize = 1_024;
@@ -95,6 +95,8 @@ pub(super) struct PendingExecute {
     pub(super) dialect: Dialect,
     pub(super) token: CancellationToken,
     pub(super) context: RunContext,
+    /// The result caps in force when the run was asked for.
+    pub(super) limits: SessionLimits,
 }
 
 impl PendingExecute {
@@ -406,6 +408,9 @@ impl TabActor {
             },
         )
         .await;
+        if let Some(session) = self.session.as_mut() {
+            session.set_limits(job.limits.within(driver.session_limits()));
+        }
         Ok(())
     }
 

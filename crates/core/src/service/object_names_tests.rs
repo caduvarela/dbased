@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionId, ErrorInfo, ErrorKind, Event, OBJECT_NAME_LIMIT, ObjectKind, ObjectName,
-    ObjectNames, PasswordSource, RequestId, SchemaObjects,
+    Command, ConnectionId, ErrorInfo, ErrorKind, Event, ObjectKind, ObjectName, ObjectNames,
+    PasswordSource, RequestId, SchemaObjects,
 };
 
 use super::test_support::{Harness, ScriptedConnector, ScriptedNames, failed_kind};
@@ -68,7 +68,10 @@ async fn the_answer_of_the_driver_is_one_event() {
             names,
         }
     );
-    assert_eq!(*limits_asked.lock().unwrap(), [OBJECT_NAME_LIMIT]);
+    assert_eq!(
+        *limits_asked.lock().unwrap(),
+        [dbased_commands::Limits::default().count(dbased_commands::LimitKey::IndexedObjects)]
+    );
     harness.shut_down().await;
 }
 

@@ -24,6 +24,7 @@ mod history;
 mod history_settings;
 mod i18n;
 mod indentation;
+mod limits;
 mod menu;
 mod metadata;
 mod palette;

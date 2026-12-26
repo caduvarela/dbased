@@ -158,6 +158,11 @@ pub enum Event {
     MetadataInvalidated {
         connection: ConnectionId,
     },
+    /// Terminal event of a `CountHistoryOverLimits` that did not fail.
+    HistoryOverLimits {
+        request: RequestId,
+        entries: u64,
+    },
     /// Terminal event of a `SearchHistory` that did not fail.
     HistoryLoaded {
         request: RequestId,

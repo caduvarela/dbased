@@ -47,6 +47,7 @@ mod export_strip;
 mod folder_actions;
 mod history;
 mod indent_status;
+mod limits;
 mod menu_bar;
 mod palette_actions;
 mod panels;
@@ -106,6 +107,10 @@ pub struct Workspace {
     asking_to_quit: bool,
     focus_handle: FocusHandle,
     settings: Settings,
+    /// What the config file holds that could not be used (docs/PROJECT.md Part 24).
+    limit_corrections: Vec<dbased_commands::Correction>,
+    /// Changes that lower a history limit, until the Core says what they would delete.
+    limits_awaiting_count: Vec<(RequestId, Vec<(dbased_commands::LimitKey, u64)>)>,
     /// A zoom not yet written; dropping it cancels the wait.
     pending_zoom_save: Option<Task<()>>,
     session: session::Session,
@@ -202,6 +207,8 @@ impl Workspace {
             asking_to_quit: false,
             focus_handle,
             settings: Settings::default(),
+            limit_corrections: Vec::new(),
+            limits_awaiting_count: Vec::new(),
             pending_zoom_save: None,
             session,
             #[cfg(feature = "perf")]
@@ -266,6 +273,10 @@ impl Workspace {
         let mut commands = Vec::new();
         for event in events {
             if self.session_answered(&event, window, cx) {
+                continue;
+            }
+            if let Event::HistoryOverLimits { request, entries } = event {
+                self.history_over_limits(request, entries, window, cx);
                 continue;
             }
             if let Event::RowsWindow {
@@ -692,6 +703,12 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    pub fn state(&self) -> &Entity<UiState> {
+        &self.state
+    }
+}
+
 #[cfg(any(test, feature = "scenarios"))]
 impl Workspace {
     #[cfg(test)]
@@ -713,10 +730,6 @@ impl Workspace {
 impl Workspace {
     pub fn export_context(&self) -> (Entity<UiState>, CommandSink) {
         (self.state.clone(), self.sink.clone())
-    }
-
-    pub fn state(&self) -> &Entity<UiState> {
-        &self.state
     }
 
     pub fn is_available_for_test(&self, id: crate::registry::ActionId, cx: &App) -> bool {

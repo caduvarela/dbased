@@ -1141,9 +1141,10 @@ impl DriverConnector for PanickingConnector {
         &self,
         settings: &ConnectionSettings,
         password: Option<SecretString>,
+        timeout: std::time::Duration,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         let Endpoint::File(file) = &settings.endpoint else {
-            return DefaultConnector.connect(settings, password).await;
+            return DefaultConnector.connect(settings, password, timeout).await;
         };
         let driver = SqliteDriver::connect(SqliteConfig::new(file.path.clone())).await?;
         Ok(Arc::new(PanickingDriver(driver)))

@@ -1,9 +1,7 @@
 //! Copies of a grid selection in the dispatcher (docs/PROJECT.md 22.6). One runs at a time:
 //! only one text can end up on the clipboard. The table of a result is asked for here too.
 
-use dbased_commands::{
-    COPY_LIMIT_BYTES_DEFAULT, CopyFormat, CopySelection, Event, RequestId, ResultId,
-};
+use dbased_commands::{CopyFormat, CopySelection, Event, RequestId, ResultId};
 use tokio_util::sync::CancellationToken;
 
 use super::{Completion, Dispatcher, TaskRole, blocking};
@@ -18,9 +16,8 @@ pub(super) struct RunningCopy {
 
 impl Dispatcher {
     /// The most text one copy may hold, read for every copy.
-    // @TODO: `copy_mb` of `[limits]` in the config file replaces the default.
     fn copy_limit_bytes(&self) -> u64 {
-        COPY_LIMIT_BYTES_DEFAULT
+        self.limits.copy_bytes()
     }
 
     pub(super) async fn copy_rows(

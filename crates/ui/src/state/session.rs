@@ -13,13 +13,11 @@ use std::{
 };
 
 use dbased_commands::{
-    CLOSED_TAB_LIMIT, RequestId, SavedEditor, SavedTab, SavedTabId, SessionLayout, StorageProblem,
+    LimitKey, Limits, RequestId, SavedEditor, SavedTab, SavedTabId, SessionLayout, StorageProblem,
 };
 
 pub use schedule::{Change, SaveSchedule};
 
-/// The editor's own limit (docs/PROJECT.md 6.1): a longer text is not saved.
-pub const TEXT_LIMIT: usize = 5 * 1024 * 1024;
 /// Above this a text is saved less often while it is being typed.
 pub const LARGE_TEXT: usize = 1024 * 1024;
 
@@ -75,6 +73,8 @@ pub struct SessionTracker {
     /// Why the last save failed, until one works.
     failure: Option<SaveFailure>,
     closed: Vec<ClosedTab>,
+    /// `closed_tabs` and `saved_tab_mb`.
+    limits: Limits,
 }
 
 impl SessionTracker {
@@ -185,7 +185,7 @@ impl SessionTracker {
 
     /// What to send as the text of `tab`, which is `length` bytes long.
     pub fn text_to_send(&self, tab: SavedTabId, length: usize) -> TextToSend {
-        if length <= TEXT_LIMIT {
+        if length <= self.limits.saved_tab_bytes() {
             TextToSend::Whole
         } else if self.held.contains(&tab) {
             TextToSend::Nothing
@@ -259,13 +259,19 @@ impl SessionTracker {
         }
     }
 
+    pub fn set_limits(&mut self, limits: Limits) {
+        self.limits = limits;
+        self.closed.truncate(limits.count(LimitKey::ClosedTabs));
+    }
+
     /// Keeps a closed tab that had text, newest first.
     pub fn close(&mut self, closed: ClosedTab) {
         if closed.text.is_empty() {
             return;
         }
         self.closed.insert(0, closed);
-        self.closed.truncate(CLOSED_TAB_LIMIT);
+        self.closed
+            .truncate(self.limits.count(LimitKey::ClosedTabs));
     }
 
     pub fn closed(&self) -> &[ClosedTab] {

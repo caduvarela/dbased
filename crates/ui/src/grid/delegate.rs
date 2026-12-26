@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use dbased_commands::{BrowseId, ColumnMeta, Command, EditValue, ResultId, Value};
+use dbased_commands::{BrowseId, ColumnMeta, Command, EditValue, LimitKey, ResultId, Value};
 use gpui::{App, Entity, SharedString, TextRun, Window};
 use gpui_component::{ActiveTheme as _, input::TextareaState};
 
@@ -177,8 +177,8 @@ impl GridDelegate {
         self.fetch(requests, cx);
     }
 
-    pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>) {
-        self.cache.apply_window(start, rows);
+    pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>, cell_characters: usize) {
+        self.cache.apply_window(start, rows, cell_characters);
     }
 
     pub fn columns_count(&self) -> usize {
@@ -213,6 +213,11 @@ impl GridDelegate {
         (*row == row_index && *column == column_index).then_some(input)
     }
 
+    fn cell_characters(&self, cx: &App) -> usize {
+        let limits = self.state.read(cx).limits;
+        limits.count(LimitKey::CellCharacters)
+    }
+
     pub fn cell_view(&self, row_index: usize, column_index: usize, cx: &App) -> CellView {
         let row = self.row_ref(row_index, cx);
         let change = self.row_change(row, cx);
@@ -220,7 +225,7 @@ impl GridDelegate {
             .browse
             .and_then(|id| self.state.read(cx).browse(id))
             .and_then(|model| model.staging.value(row, column_index as u32))
-            .map(display_edit_value);
+            .map(|value| display_edit_value(value, self.cell_characters(cx)));
         let edited = staged.is_some() && matches!(row, RowRef::Loaded(_));
         let value = match (staged, row) {
             (Some(shown), _) => Some((shown.text, shown.is_null)),

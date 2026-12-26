@@ -211,7 +211,9 @@ mod tests {
         assert_eq!(result.status_line(), "5,000,000 rows");
         assert_eq!(
             result.notice().as_deref(),
-            Some("Truncated at the row limit: only the first rows were loaded.")
+            Some(
+                "Truncated at the row or memory limit (Settings > Limits): only the first rows were loaded."
+            )
         );
         result.outcome = Some(outcome(ResultStatus::Cancelled, 40));
         assert_eq!(result.status_line(), "Cancelled after 40 rows");
