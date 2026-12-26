@@ -4,6 +4,11 @@ mod browse;
 mod canceller;
 mod config;
 mod context;
+mod details;
+mod details_columns;
+mod details_indexes;
+mod details_keys;
+mod details_triggers;
 mod dialect;
 mod errors;
 mod metadata;
@@ -18,7 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::ObjectNames;
+use dbased_commands::{DetailObject, DetailSection, Details, ObjectNames};
 use sqlx::PgConnection;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::{Connection, postgres::PgConnectOptions};
@@ -185,6 +190,14 @@ impl Driver for PostgresDriver {
 
     async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
         metadata::object_names(&self.pool, limit).await
+    }
+
+    async fn details(
+        &self,
+        object: &DetailObject,
+        section: DetailSection,
+    ) -> Result<Details, CoreError> {
+        details::details(&self.pool, object, section).await
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
