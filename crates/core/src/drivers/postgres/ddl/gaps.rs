@@ -55,6 +55,25 @@ const ROUTINE_LABEL_SQL: &str = "\
     SELECT EXISTS (SELECT 1 FROM pg_seclabel \
         WHERE classoid = 'pg_proc'::regclass AND objoid = $1)";
 
+// @NOTE: `CREATE TABLE ... INHERITS` puts the columns of the parents first, in their order, then
+// those of the child alone. A parent changed later leaves an order this cannot write.
+const COLUMN_ORDER_SQL: &str = "\
+    WITH placed AS ( \
+        SELECT a.attnum, row_number() OVER (ORDER BY COALESCE(p.place, 2147483647), \
+                COALESCE(p.number, a.attnum)) AS rebuilt, \
+            row_number() OVER (ORDER BY a.attnum) AS current \
+        FROM pg_attribute a \
+        LEFT JOIN LATERAL (SELECT i.inhseqno AS place, pa.attnum AS number \
+            FROM pg_inherits i \
+            JOIN pg_attribute pa ON pa.attrelid = i.inhparent AND pa.attname = a.attname \
+                AND NOT pa.attisdropped \
+            WHERE i.inhrelid = a.attrelid ORDER BY i.inhseqno LIMIT 1) p ON true \
+        WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped) \
+    SELECT EXISTS (SELECT 1 FROM placed WHERE rebuilt <> current) \
+        AND NOT (SELECT relispartition FROM pg_class WHERE oid = $1)";
+
+const COLUMN_ORDER_GAP: &str = "the column order: a parent changed after this table was created";
+
 const DETACH_SQL: &str = "\
     SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname) \
     FROM pg_inherits i \
@@ -110,6 +129,10 @@ pub(super) async fn relation(
             .into_iter()
             .map(|name| DdlGap::InvalidIndex { name }),
     );
+    if exists(connection, COLUMN_ORDER_SQL, oid).await? {
+        let description = COLUMN_ORDER_GAP.to_owned();
+        gaps.push(DdlGap::Other { description });
+    }
     if exists(connection, CHECKS_OFF_SQL, oid).await? {
         gaps.push(DdlGap::ForeignKeyChecksOff);
     }
