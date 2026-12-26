@@ -1,8 +1,12 @@
-//! A connected tab, for tests that run a query, copy from its result and run the copy back.
+//! A connected tab, for tests that run a query, copy from its result or export it, and run the
+//! text back.
+
+use std::path::Path;
 
 use dbased_commands::{
-    Command, ConnectionSettings, CopiedText, CopyFormat, CopyNote, CopyOutcome, CopySelection,
-    Event, ExecuteTarget, ExecutionStatus, PasswordSource, PasswordUpdate, ResultId, TabId, Value,
+    Command, ConnectionId, ConnectionSettings, CopiedText, CopyFormat, CopyNote, CopyOutcome,
+    CopySelection, Event, ExecuteTarget, ExecutionStatus, ExportFormat, PasswordSource,
+    PasswordUpdate, ResultId, TabId, Value,
 };
 
 use super::rig::Rig;
@@ -11,6 +15,7 @@ const TAB: TabId = TabId(1);
 
 pub struct CopyTab {
     rig: Rig,
+    connection: ConnectionId,
 }
 
 /// One query and the table its copied `INSERT` must name, with the columns it must list.
@@ -40,7 +45,67 @@ impl CopyTab {
             connection: id,
         })
         .await;
-        Self { rig }
+        Self {
+            rig,
+            connection: id,
+        }
+    }
+
+    /// Exports one statement from the tab and returns every event of the export.
+    pub async fn export(&mut self, sql: &str, path: &Path, format: ExportFormat) -> Vec<Event> {
+        let connection = self.connection;
+        let sql = sql.to_owned();
+        let path = path.to_owned();
+        self.rig
+            .ask(|request| Command::Export {
+                request,
+                connection,
+                tab: Some(TAB),
+                sql,
+                path,
+                format,
+                confirmed: false,
+            })
+            .await
+    }
+
+    /// Exports, cancels once rows are flowing and returns the events from then on.
+    pub async fn cancel_export(
+        &mut self,
+        sql: &str,
+        path: &Path,
+        format: ExportFormat,
+    ) -> Vec<Event> {
+        let request = self.rig.request_id();
+        self.rig
+            .send(Command::Export {
+                request,
+                connection: self.connection,
+                tab: Some(TAB),
+                sql: sql.to_owned(),
+                path: path.to_owned(),
+                format,
+                confirmed: false,
+            })
+            .await;
+        self.rig
+            .until(|event| matches!(event, Event::ExportProgress { .. }))
+            .await;
+        self.rig
+            .request(Command::CancelExport { request }, request)
+            .await
+    }
+
+    /// The name `LoadSourceTable` offers for a result.
+    pub async fn source_table(&mut self, result: ResultId) -> Option<String> {
+        let events = self
+            .rig
+            .ask(|request| Command::LoadSourceTable { request, result })
+            .await;
+        match events.last() {
+            Some(Event::SourceTableLoaded { table, .. }) => table.clone(),
+            other => panic!("no source table answer: {other:?}"),
+        }
     }
 
     /// Runs a script that must succeed and returns the result of its first statement.
