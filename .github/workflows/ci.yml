@@ -47,7 +47,7 @@ jobs:
           key: linux-checks-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: linux-checks-${{ steps.toolchain.outputs.version }}-
       - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --features dbased-core/integration --locked -- -D warnings
         if: ${{ !cancelled() }}
       - run: cargo test --workspace --all-targets --locked --no-fail-fast
         if: ${{ !cancelled() }}
@@ -172,7 +172,7 @@ jobs:
             target
           key: windows-checks-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: windows-checks-${{ steps.toolchain.outputs.version }}-
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --features dbased-core/integration --locked -- -D warnings
       - run: cargo test --workspace --all-targets --locked --no-fail-fast
         if: ${{ !cancelled() }}
       - name: Windows Credential Manager round trip

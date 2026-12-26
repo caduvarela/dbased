@@ -15,8 +15,7 @@ fn round_trips_through_the_platform_keychain() {
     let keychain = match KeychainSecretStore::new() {
         Ok(keychain) => keychain,
         Err(error) => {
-            assert!(cfg!(target_os = "linux"), "no credential store: {error}");
-            eprintln!("skipped: no Secret Service available ({error})");
+            skip_on_linux(&format!("no credential store: {error}"));
             return;
         }
     };
@@ -26,12 +25,19 @@ fn round_trips_through_the_platform_keychain() {
 
     // @NOTE: a locked keyring would prompt; treat any store failure as "not usable here".
     if let Err(error) = keychain.set(id, &password) {
-        assert!(cfg!(target_os = "linux"), "cannot save: {error}");
-        eprintln!("skipped: the Secret Service is not usable ({error})");
+        skip_on_linux(&format!("cannot save: {error}"));
         return;
     }
     let found = keychain.get(id).expect("get").expect("saved password");
     assert_eq!(found.expose_secret(), "integration-test-password");
     keychain.delete(id).expect("delete");
     assert!(keychain.get(id).expect("get after delete").is_none());
+}
+
+fn skip_on_linux(reason: &str) {
+    if cfg!(target_os = "linux") {
+        eprintln!("skipped: {reason}");
+    } else {
+        panic!("{reason}");
+    }
 }
