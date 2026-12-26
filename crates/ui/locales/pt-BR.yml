@@ -246,6 +246,10 @@ result:
   running:
     one: "%{count} linha..."
     other: "%{count} linhas..."
+  more_rows:
+    one: "%{count}+ linha"
+    other: "%{count}+ linhas"
+  more_notice: "Há mais linhas: só as primeiras foram carregadas."
   truncated_notice: "Cortado no limite de linhas ou de memória (Configurações > Limites): só as primeiras linhas foram carregadas."
   cancelled_after:
     one: "Cancelado após %{count} linha"

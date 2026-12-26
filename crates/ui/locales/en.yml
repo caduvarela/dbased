@@ -246,6 +246,10 @@ result:
   running:
     one: "%{count} row..."
     other: "%{count} rows..."
+  more_rows:
+    one: "%{count}+ row"
+    other: "%{count}+ rows"
+  more_notice: "There are more rows: only the first ones were loaded."
   truncated_notice: "Truncated at the row or memory limit (Settings > Limits): only the first rows were loaded."
   cancelled_after:
     one: "Cancelled after %{count} row"

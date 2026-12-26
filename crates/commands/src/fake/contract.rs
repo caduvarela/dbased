@@ -142,6 +142,8 @@ pub fn event_shape(event: &Event) -> String {
         }
         Event::ResultStarted { .. } => "ResultStarted".to_string(),
         Event::ResultProgress { .. } => "ResultProgress".to_string(),
+        Event::PauseEnded { .. } => "PauseEnded".to_string(),
+        Event::RowsReplaced { .. } => "RowsReplaced".to_string(),
         Event::ResultFinished { outcome, .. } => format!("ResultFinished({:?})", outcome.status),
         Event::ExecutionFinished { status, .. } => format!("ExecutionFinished({status:?})"),
         Event::RowsWindow { .. } => "RowsWindow".to_string(),

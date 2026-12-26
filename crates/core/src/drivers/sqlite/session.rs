@@ -21,7 +21,7 @@ use super::transaction::{
 };
 use super::values::{column_metadata, column_origins, convert_row, estimated_size};
 use crate::drivers::session_support::{
-    CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
+    CancelContext, CancelState, Lifecycle, Portions, SessionSettings, finish_without_running,
     send_best_effort, send_or_cancel,
 };
 use crate::user_sql::assert_user_sql;
@@ -349,6 +349,7 @@ impl RunReport {
             // @NOTE: nothing was cancelled, so the error is the statement's own failure.
             (Some(_), Some(_)) if !self.cancel_sent => StatementStatus::Failed,
             (Some(CancelReason::RowCap | CancelReason::MemoryCap), _) => StatementStatus::Truncated,
+            (Some(CancelReason::PortionEnd), _) => StatementStatus::MoreRows,
             (Some(CancelReason::User | CancelReason::ConsumerGone), _) => {
                 StatementStatus::Cancelled
             }
@@ -358,7 +359,7 @@ impl RunReport {
         };
         let partial = matches!(
             status,
-            StatementStatus::Cancelled | StatementStatus::Truncated
+            StatementStatus::Cancelled | StatementStatus::Truncated | StatementStatus::MoreRows
         );
         StatementOutcome {
             status,
@@ -475,6 +476,8 @@ async fn stream_rows(
     let mut stream = sqlx::raw_sql(assert_user_sql(sql)).fetch_many(connection);
     let mut results_seen = 0u32;
     let mut bytes_buffered = 0usize;
+    // @NOTE: an open read blocks writers of the file, so SQLite never keeps one open.
+    let mut portions = Portions::new(sink, context.cancellation.clearly_read_only).closing();
     while report.fatal.is_none() {
         let item = match cancel.drain_deadline {
             Some(deadline) => tokio::select! {
@@ -508,7 +511,8 @@ async fn stream_rows(
             Ok(Either::Right(_)) if results_seen > 0 => report.extra_statements = true,
             Ok(Either::Right(_)) if cancel.reason.is_some() => {}
             Ok(Either::Right(row)) => {
-                forward_row(context, &row, sink, &mut bytes_buffered, cancel, report).await;
+                let buffered = &mut bytes_buffered;
+                forward_row(context, &row, sink, buffered, &mut portions, cancel, report).await;
             }
         }
     }
@@ -520,6 +524,7 @@ async fn forward_row(
     row: &SqliteRow,
     sink: &RowSink,
     bytes_buffered: &mut usize,
+    portions: &mut Portions<'_>,
     cancel: &mut CancelState,
     report: &mut RunReport,
 ) {
@@ -542,6 +547,15 @@ async fn forward_row(
         cancel
             .request(&context.cancellation, CancelReason::MemoryCap)
             .await;
+        return;
+    }
+    // @NOTE: only a resumed pause replaces the token, and there is none here.
+    let mut token = context.token.clone();
+    let delivered = report.rows_received;
+    if !portions
+        .admit(delivered, &mut token, cancel, &context.cancellation)
+        .await
+    {
         return;
     }
     if send_or_cancel(

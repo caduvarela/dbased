@@ -18,8 +18,9 @@ use super::source::column_origins;
 use super::sql::{looks_row_returning, may_return_several_results};
 use super::transaction::{TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
+use super::write_timeout;
 use crate::drivers::session_support::{
-    CancelContext, CancelState, Lifecycle, SessionSettings, close_connection,
+    CancelContext, CancelState, Lifecycle, Portions, SessionSettings, close_connection,
     finish_without_running, may_still_be_running, send_best_effort, send_or_cancel,
 };
 use crate::user_sql::assert_user_sql;
@@ -36,6 +37,8 @@ pub(super) struct MysqlSession {
     cancel_handle: CancelHandle,
     transaction: TransactionTracker,
     settings: SessionSettings,
+    /// The `net_write_timeout` this session was raised to.
+    write_timeout: Duration,
 }
 
 impl MysqlSession {
@@ -53,7 +56,34 @@ impl MysqlSession {
             cancel_handle,
             transaction: TransactionTracker::new(autocommit),
             settings,
+            write_timeout: Duration::ZERO,
         }
+    }
+
+    /// Before a statement that may pause. It is the first thing a session runs, so it does not
+    /// clear what a statement of the user left to ask about (`ROW_COUNT()`, warnings).
+    async fn raise_write_timeout(&mut self, sink: &RowSink) -> Result<(), CoreError> {
+        let Some(gate) = sink.portion.as_ref() else {
+            return Ok(());
+        };
+        let Some(seconds) = write_timeout::needed(gate.portion.pause, self.write_timeout) else {
+            return Ok(());
+        };
+        let Some(connection) = self.connection.as_mut() else {
+            return Ok(());
+        };
+        let limit = self.settings.health_check_timeout;
+        let reason = match timeout(limit, write_timeout::raise(connection, seconds)).await {
+            // @NOTE: a server that refuses only drops a long pause sooner.
+            Ok(Ok(()) | Err(sqlx::Error::Database(_))) => {
+                self.write_timeout = seconds;
+                return Ok(());
+            }
+            Ok(Err(_)) => CloseReason::ConnectionError,
+            Err(_) => CloseReason::HealthCheckFailed,
+        };
+        self.release_connection(reason).await;
+        Err(CoreError::SessionClosed(reason))
     }
 
     /// Drops the physical connection once the session is no longer usable.
@@ -171,6 +201,7 @@ impl Session for MysqlSession {
             return Ok(finish_without_running(&sink, outcome).await);
         }
         self.lifecycle = Lifecycle::Busy;
+        self.raise_write_timeout(&sink).await?;
         let Some(connection) = self.connection.as_mut() else {
             self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
             return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
@@ -340,6 +371,7 @@ impl RunReport {
             // @NOTE: nothing was cancelled, so the error is the statement's own failure.
             (Some(_), Some(_)) if !self.cancel_sent => StatementStatus::Failed,
             (Some(CancelReason::RowCap | CancelReason::MemoryCap), _) => StatementStatus::Truncated,
+            (Some(CancelReason::PortionEnd), _) => StatementStatus::MoreRows,
             (Some(CancelReason::User | CancelReason::ConsumerGone), _) => {
                 StatementStatus::Cancelled
             }
@@ -349,7 +381,7 @@ impl RunReport {
         };
         let partial = matches!(
             status,
-            StatementStatus::Cancelled | StatementStatus::Truncated
+            StatementStatus::Cancelled | StatementStatus::Truncated | StatementStatus::MoreRows
         );
         let rows_affected = if self.rows_received == 0 && !self.headers_known {
             self.first_result_rows_affected
@@ -382,6 +414,9 @@ async fn run_statement(
     // statement can be prepared.
     let mut report = RunReport::default();
     let mut cancel = CancelState::new();
+    let mut portions = Portions::new(sink, context.cancellation.clearly_read_only);
+    // @NOTE: a resumed statement is cancelled by the token of the request that resumed it.
+    let mut token = token.clone();
     let mut columns_sent = false;
     let mut pending_columns: Option<Vec<ColumnMeta>> = None;
     let mut bytes_buffered = 0usize;
@@ -448,8 +483,14 @@ async fn run_statement(
                             None => column_metadata(&row),
                         };
                         let message = RowSinkMessage::Columns(columns.clone());
-                        if !send_or_cancel(sink, message, token, &mut cancel, &context.cancellation)
-                            .await
+                        if !send_or_cancel(
+                            sink,
+                            message,
+                            &token,
+                            &mut cancel,
+                            &context.cancellation,
+                        )
+                        .await
                         {
                             pending_columns = Some(columns);
                             continue;
@@ -480,8 +521,16 @@ async fn run_statement(
                             .await;
                         continue;
                     }
+                    let delivered = report.rows_received;
+                    let cancellation = &context.cancellation;
+                    if !portions
+                        .admit(delivered, &mut token, &mut cancel, cancellation)
+                        .await
+                    {
+                        continue;
+                    }
                     let message = RowSinkMessage::Row(values);
-                    if send_or_cancel(sink, message, token, &mut cancel, &context.cancellation)
+                    if send_or_cancel(sink, message, &token, &mut cancel, &context.cancellation)
                         .await
                     {
                         report.rows_received += 1;

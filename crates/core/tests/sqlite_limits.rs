@@ -61,6 +61,8 @@ impl Service {
              INSERT INTO numbers SELECT x FROM c"
         );
         service.run(&script).await;
+        // @NOTE: these tests look at whole results, not at the first portion of one.
+        service.set(LimitKey::RowsPerQuery, 100_000).await;
         service
     }
 

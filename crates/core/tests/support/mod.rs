@@ -251,6 +251,7 @@ pub async fn run_with(
                 RowSinkMessage::Row(row) => rows.push(row),
                 RowSinkMessage::Outcome(found) => outcome = Some(found),
                 RowSinkMessage::Origins(_) => {}
+                RowSinkMessage::Paused => panic!("no portion was asked for"),
             }
         }
         (columns, rows, outcome)

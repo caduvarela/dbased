@@ -1,30 +1,37 @@
 //! One actor per open tab. It owns the tab's session, opened lazily on the first run, and runs
 //! one execution at a time (docs/PROJECT.md 9.1, 11.2).
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_channel::Sender;
 use dbased_commands::{
-    ColumnMeta, ConnectionId, DatabaseError, DatabaseKind, Event, ExecuteTarget, ExecutionStatus,
-    HistoryRows, RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason,
-    SessionState, StatementSpan, TabId, Value,
+    ConnectionId, DatabaseError, DatabaseKind, Event, ExecuteTarget, ExecutionStatus, HistoryRows,
+    RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
+    StatementSpan, TabId,
 };
 use dbased_sql::{
-    Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker, statements_in,
+    Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker,
+    is_clearly_read_only, statements_in,
 };
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::copy::{Origin, QueryOrigin, ResultSource};
+mod collector;
+mod portions;
+mod statement;
+
+use self::collector::Collector;
+use self::portions::Paused;
+use self::statement::{Driven, OpenStatement};
 use super::error_info::{database_error, error_info};
 use super::history_task::{Recorder, RunContext, RunTrace};
-use super::results::{ResultRows, ResultStore, append_rows};
+use super::results::ResultStore;
 use crate::browse::EditDialect;
 use crate::{
-    CloseReason, CoreError, Driver, RowSink, RowSinkMessage, Session, SessionContext,
-    SessionHealth, SessionLimits, StatementOutcome, StatementStatus, UserSql,
+    CloseReason, CoreError, Driver, Portion, Session, SessionContext, SessionHealth, SessionLimits,
+    StatementOutcome, StatementStatus, UserSql,
 };
 
 const SINK_CAPACITY: usize = 1_024;
@@ -97,6 +104,18 @@ pub(super) struct PendingExecute {
     pub(super) context: RunContext,
     /// The result caps in force when the run was asked for.
     pub(super) limits: SessionLimits,
+    /// The portion of each statement; the last one of the script may stay open (26.1).
+    pub(super) portion: Portion,
+}
+
+/// An accepted `LoadMore`.
+pub(super) struct MoreJob {
+    pub(super) request: RequestId,
+    pub(super) result: ResultId,
+    pub(super) rows: u64,
+    pub(super) token: CancellationToken,
+    pub(super) limits: SessionLimits,
+    pub(super) pause: Duration,
 }
 
 impl PendingExecute {
@@ -124,6 +143,14 @@ pub(super) enum TabMessage {
         job: PendingExecute,
         driver: Arc<dyn Driver>,
     },
+    LoadMore {
+        job: MoreJob,
+        driver: Arc<dyn Driver>,
+    },
+    /// The UI let go of a result.
+    Released { result: ResultId },
+    /// Raised by the actor itself.
+    PauseExpired,
     /// Answers what the tab's session holds, once the running statement is over.
     ReadContext {
         done: oneshot::Sender<Result<SessionContext, CoreError>>,
@@ -171,6 +198,8 @@ pub(super) fn new_tab(
         edit_dialect: None,
         driver: None,
         trace: RunTrace::default(),
+        paused: None,
+        continuable: HashMap::new(),
     };
     let handle = TabHandle {
         connection,
@@ -214,14 +243,37 @@ struct TabActor {
     driver: Option<Weak<dyn Driver>>,
     /// What the running execution leaves for the history.
     trace: RunTrace,
+    /// The statement kept open, which owns the session meanwhile.
+    paused: Option<Paused>,
+    /// The results with more rows, and what runs them again.
+    continuable: HashMap<ResultId, ResultKind>,
 }
 
 impl TabActor {
     async fn run(mut self, mut mailbox: mpsc::UnboundedReceiver<TabMessage>) {
-        while let Some(message) = mailbox.recv().await {
+        let mut backlog = VecDeque::new();
+        loop {
+            let message = match backlog.pop_front() {
+                Some(message) => message,
+                None => match self.next_message(&mut mailbox).await {
+                    Some(message) => message,
+                    None => break,
+                },
+            };
             match message {
                 TabMessage::Execute { job, driver } => self.execute(job, driver).await,
+                TabMessage::LoadMore { job, driver } => self.continue_result(job, driver).await,
+                TabMessage::Released { result } => {
+                    self.continuable.remove(&result);
+                    if self.is_paused_on(result) {
+                        self.end_pause_listening(&mut mailbox, &mut backlog).await;
+                    }
+                }
+                TabMessage::PauseExpired => {
+                    self.end_pause_listening(&mut mailbox, &mut backlog).await;
+                }
                 TabMessage::ReadContext { done } => {
+                    self.end_pause(CancellationToken::new()).await;
                     done.send(self.read_context().await).ok();
                 }
                 TabMessage::ReleaseSession { done } => {
@@ -263,6 +315,10 @@ impl TabActor {
 
     /// Always calls `close()`: a dropped session would only be cancelled lazily (3.2.4).
     async fn release_session(&mut self) {
+        // @NOTE: the transaction goes with the session, so there is nothing to drain for.
+        let cancel_at_once = CancellationToken::new();
+        cancel_at_once.cancel();
+        self.end_pause(cancel_at_once).await;
         if let Some(session) = self.session.take() {
             session.close().await;
         }
@@ -281,8 +337,9 @@ impl TabActor {
 
     /// Sends the path a session is on once its statements may have moved it.
     async fn report_search_path(&mut self) {
-        // @NOTE: an aborted transaction refuses every query; the `ROLLBACK` reports it.
-        if self.state == SessionState::TransactionAborted {
+        // @NOTE: an aborted transaction refuses every query; the `ROLLBACK` reports it. A
+        // paused statement holds the session; the end of the pause reports it.
+        if self.state == SessionState::TransactionAborted || self.paused.is_some() {
             return;
         }
         let Some(change) = self.search_path_change.take() else {
@@ -349,6 +406,7 @@ impl TabActor {
 
     async fn execute(&mut self, job: PendingExecute, driver: Arc<dyn Driver>) {
         let request = job.request;
+        self.end_pause(job.token.clone()).await;
         self.edit_dialect = driver.edit_dialect();
         self.driver = Some(Arc::downgrade(&driver));
         let terminal = match self.prepare(&job, driver.as_ref()).await {
@@ -370,6 +428,20 @@ impl TabActor {
             },
         };
         // @NOTE: cleared before the terminal event so the UI can run again as soon as it sees it.
+        self.running.finish();
+        emit(&self.events, terminal).await;
+    }
+
+    async fn continue_result(&mut self, job: MoreJob, driver: Arc<dyn Driver>) {
+        let request = job.request;
+        let terminal = match self.load_more(&job, driver.as_ref()).await {
+            Ok(()) => Event::RequestCompleted { request },
+            Err(error) => Event::RequestFailed {
+                request,
+                error: error_info(&error),
+            },
+        };
+        self.report_search_path().await;
         self.running.finish();
         emit(&self.events, terminal).await;
     }
@@ -457,13 +529,19 @@ impl TabActor {
         let text = job.script.get(span.start..span.end).ok_or_else(|| {
             CoreError::Internal("a planned statement is outside the script".to_owned())
         })?;
-        let mut session = self
+        let dialect = job.dialect;
+        let may_pause =
+            !more_follow && dialect != Dialect::Sqlite && is_clearly_read_only(text, dialect);
+        if may_pause {
+            // @NOTE: read while the session is still free.
+            self.report_search_path().await;
+        }
+        let session = self
             .session
             .take()
             .ok_or_else(|| CoreError::Internal("the tab has no session".to_owned()))?;
 
-        let (sink, mut receiver) = RowSink::channel(SINK_CAPACITY);
-        let mut collector = Collector::new(
+        let collector = Collector::new(
             self.events.clone(),
             self.results.clone(),
             self.owner(),
@@ -476,26 +554,36 @@ impl TabActor {
             },
         );
         self.trace.sent = true;
-        // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
-        let (executed, ()) = tokio::join!(
-            session.execute(UserSql::new(text), sink, job.token.clone()),
-            collector.run(&mut receiver),
-        );
+        let portion = Portion {
+            keep_open: may_pause,
+            ..job.portion
+        };
+        let token = job.token.clone();
+        let open = OpenStatement::new(session, UserSql::new(text), portion, token, collector);
+        let (mut collector, session, executed) = match open.drive().await {
+            Driven::Paused(open) => {
+                self.observe(text, dialect, true);
+                self.pause(open, job.portion.pause).await;
+                return Ok(None);
+            }
+            Driven::Ended {
+                collector,
+                session,
+                executed,
+            } => (collector, session, executed),
+        };
 
         // @NOTE: whatever came of the statement, it was sent, so it may have taken effect.
         let succeeded = matches!(
             &executed,
             Ok(outcome) if matches!(
                 outcome.status,
-                StatementStatus::Completed | StatementStatus::Truncated
+                StatementStatus::Completed
+                    | StatementStatus::Truncated
+                    | StatementStatus::MoreRows
             )
         );
-        if self.schema_changes.observe(text, job.dialect, succeeded) {
-            self.schema_may_have_changed = true;
-        }
-        if let Some(change) = self.search_paths.observe(text, job.dialect, succeeded) {
-            self.search_path_change = Some(change);
-        }
+        self.observe(text, dialect, succeeded);
         match executed {
             Ok(outcome) => {
                 collector.ensure_started().await;
@@ -506,6 +594,15 @@ impl TabActor {
                 self.abort_statement(session, collector, &error).await;
                 Err(error)
             }
+        }
+    }
+
+    fn observe(&mut self, text: &str, dialect: Dialect, succeeded: bool) {
+        if self.schema_changes.observe(text, dialect, succeeded) {
+            self.schema_may_have_changed = true;
+        }
+        if let Some(change) = self.search_paths.observe(text, dialect, succeeded) {
+            self.search_path_change = Some(change);
         }
     }
 
@@ -530,6 +627,10 @@ impl TabActor {
         }
         collector.report_failure().await;
         self.trace_outcome(&outcome, collector.has_columns);
+        if outcome.status == StatementStatus::MoreRows {
+            self.continuable
+                .insert(collector.result, collector.kind.clone());
+        }
         emit(
             &self.events,
             Event::ResultFinished {
@@ -539,35 +640,14 @@ impl TabActor {
         )
         .await;
 
-        let mut closed = None;
-        match outcome.session {
-            SessionHealth::Healthy => {
-                self.session = Some(session);
-                self.set_state(SessionState::Open).await;
-            }
-            SessionHealth::InTransaction => {
-                self.session = Some(session);
-                self.set_state(SessionState::InTransaction).await;
-            }
-            SessionHealth::TransactionAborted => {
-                self.session = Some(session);
-                self.set_state(SessionState::TransactionAborted).await;
-            }
-            SessionHealth::Closed(reason) => {
-                session.close().await;
-                self.forget_session_facts();
-                self.set_state(SessionState::Reset {
-                    reason: reset_reason(reason),
-                })
-                .await;
-                closed = Some(reason);
-            }
-        }
+        let closed = self.keep_or_close(session, outcome.session).await;
 
         let stop = match outcome.status {
-            StatementStatus::Completed | StatementStatus::Truncated => closed
-                .filter(|_| more_follow)
-                .map(|reason| aborted(span.index, &CoreError::SessionClosed(reason))),
+            StatementStatus::Completed | StatementStatus::Truncated | StatementStatus::MoreRows => {
+                closed
+                    .filter(|_| more_follow)
+                    .map(|reason| aborted(span.index, &CoreError::SessionClosed(reason)))
+            }
             StatementStatus::Failed => Some(ExecutionStatus::StoppedOnError {
                 statement: span.index,
             }),
@@ -578,9 +658,38 @@ impl TabActor {
         Ok(stop)
     }
 
+    /// Takes the session back after a statement, or closes it when the statement ended it.
+    async fn keep_or_close(
+        &mut self,
+        session: Box<dyn Session>,
+        health: SessionHealth,
+    ) -> Option<CloseReason> {
+        let state = match health {
+            SessionHealth::Healthy => SessionState::Open,
+            SessionHealth::InTransaction => SessionState::InTransaction,
+            SessionHealth::TransactionAborted => SessionState::TransactionAborted,
+            SessionHealth::Closed(reason) => {
+                session.close().await;
+                self.forget_session_facts();
+                let reason_shown = reset_reason(reason);
+                self.set_state(SessionState::Reset {
+                    reason: reason_shown,
+                })
+                .await;
+                return Some(reason);
+            }
+        };
+        self.session = Some(session);
+        self.set_state(state).await;
+        None
+    }
+
     /// Rows as the result tab says them, and the message of a failure.
     fn trace_outcome(&mut self, outcome: &StatementOutcome, has_columns: bool) {
-        self.trace.rows = if has_columns {
+        // @NOTE: the history has no way to say "or more", so a portion records no count.
+        self.trace.rows = if outcome.status == StatementStatus::MoreRows {
+            None
+        } else if has_columns {
             Some(HistoryRows::Returned(outcome.rows_received))
         } else {
             outcome.rows_affected.map(HistoryRows::Affected)
@@ -659,6 +768,7 @@ fn result_outcome(outcome: &StatementOutcome) -> ResultOutcome {
         StatementStatus::Failed => ResultStatus::Failed,
         StatementStatus::Cancelled => ResultStatus::Cancelled,
         StatementStatus::Truncated => ResultStatus::Truncated,
+        StatementStatus::MoreRows => ResultStatus::MoreRows,
     };
     ResultOutcome {
         status,
@@ -702,6 +812,7 @@ pub(super) fn plan_statements(
 }
 
 /// The database a result comes from.
+#[derive(Clone)]
 struct ResultKind {
     statement: Arc<str>,
     driver: Option<Weak<dyn Driver>>,
@@ -714,167 +825,6 @@ fn kind_of(dialect: Dialect) -> DatabaseKind {
         Dialect::Postgres => DatabaseKind::Postgres,
         Dialect::MySql => DatabaseKind::MySql,
         Dialect::Sqlite => DatabaseKind::Sqlite,
-    }
-}
-
-/// Drains the row sink into the result buffer and reports progress.
-struct Collector {
-    events: Sender<Event>,
-    results: ResultStore,
-    owner: (TabId, u64),
-    result: ResultId,
-    kind: ResultKind,
-    rows: Option<ResultRows>,
-    started: bool,
-    has_columns: bool,
-    buffered: u64,
-    last_progress: Option<Instant>,
-    failure: Option<CoreError>,
-}
-
-impl Collector {
-    fn new(
-        events: Sender<Event>,
-        results: ResultStore,
-        owner: (TabId, u64),
-        result: ResultId,
-        kind: ResultKind,
-    ) -> Self {
-        Self {
-            events,
-            results,
-            owner,
-            result,
-            kind,
-            rows: None,
-            started: false,
-            has_columns: false,
-            buffered: 0,
-            last_progress: None,
-            failure: None,
-        }
-    }
-
-    /// Reads until the outcome or until the sink closes. It keeps reading even after a buffer
-    /// failure so the driver is never blocked on a full sink.
-    async fn run(&mut self, receiver: &mut mpsc::Receiver<RowSinkMessage>) {
-        let mut messages = Vec::with_capacity(BATCH_LIMIT);
-        loop {
-            messages.clear();
-            if receiver.recv_many(&mut messages, BATCH_LIMIT).await == 0 {
-                return;
-            }
-            let mut batch = Vec::new();
-            let mut finished = false;
-            for message in messages.drain(..) {
-                match message {
-                    RowSinkMessage::Columns(columns) => {
-                        self.append(&mut batch).await;
-                        self.start(columns).await;
-                    }
-                    RowSinkMessage::Origins(origins) => {
-                        self.results.set_sources(self.result, origins);
-                    }
-                    RowSinkMessage::Row(row) => batch.push(row),
-                    RowSinkMessage::Outcome(_) => {
-                        finished = true;
-                        break;
-                    }
-                }
-            }
-            self.append(&mut batch).await;
-            if finished {
-                return;
-            }
-        }
-    }
-
-    async fn start(&mut self, columns: Vec<ColumnMeta>) {
-        if self.started {
-            return;
-        }
-        self.started = true;
-        self.has_columns = !columns.is_empty();
-        // @NOTE: the buffer exists before the event, so a FetchRows after it always finds it.
-        let (tab, generation) = self.owner;
-        match self.results.create(tab, generation, self.result) {
-            // @NOTE: `None` means the UI already released this result; rows are then dropped.
-            Ok(rows) => self.rows = rows,
-            Err(error) => self.failure = Some(error),
-        }
-        self.results.describe(self.result, self.source(&columns));
-        self.events
-            .send(Event::ResultStarted {
-                result: self.result,
-                columns,
-            })
-            .await
-            .ok();
-    }
-
-    fn source(&self, columns: &[ColumnMeta]) -> ResultSource {
-        ResultSource {
-            columns: columns.to_vec(),
-            kind: self.kind.kind,
-            dialect: self.kind.dialect,
-            origin: Origin::Query(QueryOrigin {
-                statement: self.kind.statement.clone(),
-                sources: Vec::new(),
-                driver: self.kind.driver.clone(),
-            }),
-        }
-    }
-
-    async fn report_failure(&self) {
-        let Some(error) = &self.failure else { return };
-        let event = Event::Error {
-            error: error_info(error),
-        };
-        emit(&self.events, event).await;
-    }
-
-    /// A failed statement still gets a `ResultStarted`, with empty columns (11.1).
-    async fn ensure_started(&mut self) {
-        self.start(Vec::new()).await;
-    }
-
-    async fn append(&mut self, batch: &mut Vec<Vec<Value>>) {
-        if batch.is_empty() {
-            return;
-        }
-        self.ensure_started().await;
-        let Some(rows) = &self.rows else {
-            batch.clear();
-            return;
-        };
-        match append_rows(rows, batch) {
-            Ok(buffered) => self.buffered = buffered,
-            Err(error) => {
-                self.failure = Some(error);
-                batch.clear();
-                return;
-            }
-        }
-        self.report_progress();
-    }
-
-    /// First rows at once, then at most every 100 ms. Dropped when the event channel is full:
-    /// the next progress or `ResultFinished` carries the truth.
-    fn report_progress(&mut self) {
-        let now = Instant::now();
-        let due = self
-            .last_progress
-            .is_none_or(|last| now.duration_since(last) >= PROGRESS_INTERVAL);
-        if !due {
-            return;
-        }
-        self.last_progress = Some(now);
-        self.events
-            .try_send(Event::ResultProgress {
-                result: self.result,
-                rows_buffered: self.buffered,
-            })
-            .ok();
     }
 }
 

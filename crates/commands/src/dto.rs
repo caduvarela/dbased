@@ -297,6 +297,11 @@ pub enum ResultStatus {
     Failed,
     Cancelled,
     Truncated,
+    /// There are more rows, and the statement is open: `LoadMore` reads on from here
+    /// (docs/PROJECT.md 26.1).
+    Paused,
+    /// There are more rows, and `LoadMore` runs the statement again.
+    MoreRows,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

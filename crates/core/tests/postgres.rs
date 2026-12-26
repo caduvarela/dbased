@@ -911,6 +911,7 @@ async fn timed_run(
                     }
                     dbased_core::RowSinkMessage::Outcome(found) => outcome = Some(found),
                     dbased_core::RowSinkMessage::Origins(_) => {}
+                    dbased_core::RowSinkMessage::Paused => panic!("no portion was asked for"),
                 }
             }
             (columns_at, started.elapsed(), outcome)

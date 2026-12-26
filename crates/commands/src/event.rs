@@ -54,6 +54,16 @@ pub enum Event {
         result: ResultId,
         outcome: ResultOutcome,
     },
+    /// A `Paused` result is now `MoreRows`: its statement is no longer open.
+    PauseEnded {
+        result: ResultId,
+    },
+    /// The statement ran again: every row of the result was replaced at once, so rows fetched
+    /// before are stale.
+    RowsReplaced {
+        result: ResultId,
+        columns: Vec<ColumnMeta>,
+    },
     ExecutionFinished {
         request: RequestId,
         status: ExecutionStatus,

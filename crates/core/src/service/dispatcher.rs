@@ -4,6 +4,7 @@ mod copy;
 mod layout;
 mod limits;
 mod metadata;
+mod portions;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -410,7 +411,13 @@ impl Dispatcher {
                 start,
                 count,
             } => self.fetch_rows(result, start, count).await,
-            Command::ReleaseResult { result } => self.results.release(result),
+            Command::LoadMore {
+                request,
+                tab,
+                result,
+                rows,
+            } => self.load_more(request, tab, result, rows).await,
+            Command::ReleaseResult { result } => self.release_result(result),
             Command::CopyRows {
                 request,
                 result,
@@ -749,6 +756,7 @@ impl Dispatcher {
         handle.running.begin(request, token.clone())?;
         let pending = PendingExecute {
             limits: SessionLimits::from(&self.limits),
+            portion: portions::portion(&self.limits),
             request,
             tab,
             script,

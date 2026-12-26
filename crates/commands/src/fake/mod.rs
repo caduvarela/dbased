@@ -15,6 +15,7 @@ mod guard;
 mod history;
 mod limits;
 mod object_names;
+mod portions;
 mod rows;
 mod script;
 mod search_path;
@@ -37,6 +38,8 @@ mod folder_tests;
 mod history_tests;
 #[cfg(test)]
 mod object_names_tests;
+#[cfg(test)]
+mod portions_tests;
 #[cfg(test)]
 mod session_tests;
 #[cfg(test)]
@@ -90,6 +93,9 @@ struct TabState {
 struct ResultState {
     tab: TabId,
     rows: u64,
+    /// Rows of the whole result; more than `rows` while loading in portions.
+    total: u64,
+    paused: bool,
     columns: usize,
 }
 
@@ -121,6 +127,7 @@ pub struct FakeCore {
     pending_copy: Option<copy::PendingCopy>,
     copy_limit_bytes: u64,
     limits: Limits,
+    portions: bool,
 }
 
 impl Default for FakeCore {
@@ -153,6 +160,7 @@ impl FakeCore {
             pending_copy: None,
             copy_limit_bytes: Limits::default().copy_bytes(),
             limits: Limits::default(),
+            portions: false,
         }
     }
 
@@ -228,10 +236,13 @@ impl FakeCore {
                 start,
                 count,
             } => self.fetch_rows(result, start, count),
-            Command::ReleaseResult { result } => {
-                self.results.remove(&result);
-                Vec::new()
-            }
+            Command::ReleaseResult { result } => self.release_result(result),
+            Command::LoadMore {
+                request,
+                tab,
+                result,
+                rows,
+            } => self.load_more(request, tab, result, rows),
             Command::CopyRows {
                 request,
                 result,
@@ -530,6 +541,15 @@ impl FakeCore {
 
     fn release_sessions(&mut self, connection: ConnectionId) -> Vec<Event> {
         let mut released = Vec::new();
+        let tabs: Vec<TabId> = self
+            .tabs
+            .iter()
+            .filter(|(_, state)| state.connection == connection)
+            .map(|(tab, _)| *tab)
+            .collect();
+        for tab in tabs {
+            released.extend(self.end_pause(tab));
+        }
         for (tab, state) in &mut self.tabs {
             if state.connection != connection || !state.session_open {
                 continue;
@@ -577,6 +597,7 @@ impl FakeCore {
     }
 
     fn close_tab(&mut self, tab: TabId) -> Vec<Event> {
+        let pause_ended = self.end_pause(tab);
         let Some(state) = self.tabs.remove(&tab) else {
             return vec![Event::Error {
                 error: error_info(ErrorKind::UnknownTab, "unknown tab"),
@@ -593,7 +614,9 @@ impl FakeCore {
             insert_invalidation(&mut events, connection);
         }
         events.push(Event::TabClosed { tab });
-        events
+        let mut events_after_pause = pause_ended;
+        events_after_pause.extend(events);
+        events_after_pause
     }
 
     fn cancel(&mut self, tab: TabId, request: RequestId) -> Vec<Event> {
@@ -678,7 +701,7 @@ impl FakeCore {
         }
         let needs_connect = connection.state != ConnectionState::Connected;
 
-        let mut events = Vec::new();
+        let mut events = self.end_pause(tab);
         if needs_connect {
             events.extend(self.set_state(connection_id, ConnectionState::Connecting));
             events.extend(self.set_state(connection_id, ConnectionState::Connected));
@@ -697,7 +720,8 @@ impl FakeCore {
         let was_in_transaction = state_in_transaction(&self.tabs, tab);
         let was_aborted = self.tabs.get(&tab).is_some_and(|state| state.aborted);
         let transaction = (was_in_transaction, was_aborted);
-        let mut run = run_statements(request, tab, kind, &statements, transaction);
+        let portion = self.portion_of(kind);
+        let mut run = run_statements(request, tab, kind, &statements, transaction, portion);
         let invalidated = self.observe_schema(connection_id, tab, kind, &statements, run.attempted);
         if invalidated && run.running.is_none() {
             insert_invalidation(&mut run.events, connection_id);
@@ -714,9 +738,9 @@ impl FakeCore {
             None => self.record_finished(draft.take(), &run.events),
         }
         events.extend(run.events);
-        for (result, rows, columns) in run.results {
-            self.results
-                .insert(result, ResultState { tab, rows, columns });
+        for (result, mut state) in run.results {
+            state.tab = tab;
+            self.results.insert(result, state);
         }
         if let Some(state) = self.tabs.get_mut(&tab) {
             state.invalidates = invalidated && run.running.is_some();
@@ -853,7 +877,7 @@ struct Run {
     events: Vec<Event>,
     /// How many statements were started, the failing or sleeping one included.
     attempted: usize,
-    results: Vec<(ResultId, u64, usize)>,
+    results: Vec<(ResultId, ResultState)>,
     running: Option<Running>,
 }
 
@@ -864,6 +888,7 @@ fn run_statements(
     kind: DatabaseKind,
     statements: &[ScriptStatement],
     (in_transaction, aborted): (bool, bool),
+    portion: Option<portions::Portion>,
 ) -> Run {
     let spans = statements
         .iter()
@@ -895,13 +920,19 @@ fn run_statements(
         };
         match parse_cue(&statement.text) {
             Cue::Select { rows } => {
-                let (outcome_status, count) = if rows > MAX_ROWS {
-                    (ResultStatus::Truncated, MAX_ROWS)
-                } else {
-                    (ResultStatus::Completed, rows)
-                };
+                let is_last = index as usize + 1 == statements.len();
+                let wanted = portion.map_or(u64::MAX, |portion| portion.rows);
+                let keeps_open = is_last && portion.is_some_and(|portion| portion.keeps_open);
+                let (status, count) = portions::delivered(rows, wanted, keeps_open);
                 let width = column_count(&statement.text);
-                run.results.push((result, count, width));
+                let state = ResultState {
+                    tab,
+                    rows: count,
+                    total: rows.min(MAX_ROWS),
+                    paused: status == ResultStatus::Paused,
+                    columns: width,
+                };
+                run.results.push((result, state));
                 run.events.push(Event::ResultStarted {
                     result,
                     columns: select_columns(width),
@@ -910,18 +941,7 @@ fn run_statements(
                     result,
                     rows_buffered: count,
                 });
-                run.events.push(Event::ResultFinished {
-                    result,
-                    outcome: ResultOutcome {
-                        status: outcome_status,
-                        rows_received: count,
-                        rows_affected: None,
-                        partial: outcome_status == ResultStatus::Truncated,
-                        error: None,
-                        cancel_error: None,
-                        transaction_rolled_back: false,
-                    },
-                });
+                run.events.push(portions::finished(result, status, count));
             }
             Cue::Other => {
                 run.events.push(started_without_columns(result));

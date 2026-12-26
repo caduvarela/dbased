@@ -6,6 +6,7 @@ pub mod drivers;
 mod error;
 mod files;
 pub mod history;
+mod portion;
 mod service;
 pub mod session;
 mod user_sql;
@@ -17,6 +18,7 @@ pub use driver::{
     SourceTable, StatementOutcome, StatementStatus, TableRef, ViewRef,
 };
 pub use error::{CoreError, DatabaseErrorInfo};
+pub use portion::{Portion, Resume};
 pub use service::{
     ConnectionChange, ConnectionStore, Core, CoreDependencies, DefaultConnector, DriverConnector,
     InMemorySecretStore, KeychainSecretStore, SecretStore, Snapshot, StoredConnection, error_info,
