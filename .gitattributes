@@ -1,3 +1,5 @@
 # @NOTE: LF everywhere, so checkouts on Windows do not change embedded files, test fixtures or
 # shell scripts.
 * text=auto eol=lf
+# @NOTE: a patched copy of a library; GitHub folds it in reviews and leaves it out of the statistics.
+vendor/** linguist-vendored linguist-generated
