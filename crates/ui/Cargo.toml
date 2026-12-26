@@ -18,15 +18,16 @@ sys-locale.workspace = true
 unicode-segmentation.workspace = true
 gpui.workspace = true
 gpui-base.workspace = true
-# @NOTE: tree-sitter-sql gives the editor SQL highlighting.
-gpui-component = { workspace = true, features = ["tree-sitter-sql"] }
+# @NOTE: tree-sitter-sql gives the editor SQL highlighting; the value viewer colors XML with
+# the HTML grammar, as the library has none for XML.
+gpui-component = { workspace = true, features = ["tree-sitter-html", "tree-sitter-sql"] }
 gpui-kit-assets.workspace = true
 gpui-platform.workspace = true
+image = { workspace = true, features = ["bmp", "gif", "jpeg", "webp"] }
 
 # @NOTE: without a display backend feature GPUI silently starts headless and opens no window.
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-platform = { workspace = true, features = ["wayland", "x11"] }
-image.workspace = true
 rustix = { workspace = true, optional = true }
 
 # @NOTE: draws the grids with the library's table instead of painting them; kept until 0.2
