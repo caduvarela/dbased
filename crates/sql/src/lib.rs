@@ -1,5 +1,5 @@
 //! Pure SQL text handling for Postgres, MySQL and SQLite: a lossless tolerant scanner, statement
-//! splitting, parameter marker detection, identifier quoting, formatting, read-only and schema change recognition, and what a half-typed statement asks to complete. No I/O, no async, no UI.
+//! splitting, parameter marker detection, identifier quoting, formatting, read-only, transaction and schema change recognition, and what a half-typed statement asks to complete. No I/O, no async, no UI.
 
 mod blank_line;
 mod block;
@@ -19,6 +19,7 @@ mod search_path;
 mod source_table;
 mod split;
 mod token;
+mod transaction_effect;
 mod trigger;
 mod write_check;
 
@@ -44,6 +45,7 @@ pub use search_path::{SearchPathChange, SearchPathTracker};
 pub use source_table::names_table_once;
 pub use split::{Statement, split_statements, statement_at, statement_from};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
+pub use transaction_effect::{TransactionEffect, transaction_effect};
 pub use write_check::needs_write_confirmation;
 
 #[cfg(test)]
@@ -68,5 +70,7 @@ mod source_table_tests;
 mod sqlite_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transaction_effect_tests;
 #[cfg(test)]
 mod write_check_tests;

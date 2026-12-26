@@ -8942,6 +8942,16 @@ reads as "opens transactions by itself".
 SQLite, sent just before the statement and never shown as something the user ran in the history.
 A paused result (26.1) in a transaction is drained before Commit.
 
+**What each statement does** *(2026-12, T1)* is `transaction_effect` in `sql`; in doubt it says "may write".
+
+- Settings (`SET`, `USE`, `SHOW`, also `SET GLOBAL`) open nothing in Smart: there is no data to save, and
+  Roll back would undo the setting (Postgres) or could not (MySQL). `SET LOCAL` does open one.
+- SQLite runs `ATTACH` and `DETACH` inside a transaction, so they are not special.
+- "Does not fit" also covers forms the text cannot tell apart, such as every Postgres `REINDEX`: with one
+  open they are still sent, and the server's answer is shown.
+- After `CALL` and `EXECUTE` on MySQL the state is read again: they can commit unseen.
+- A typed `COMMIT`, or `SET autocommit = 1`, saves without a question: the user asked for it.
+
 **Not affected:** saving a table tab's edits is one transaction of its own (Part 13); exports, counts and
 the explorer use other connections, so they do not see what is not saved, as 3.3 already warns.
 
