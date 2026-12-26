@@ -6,7 +6,10 @@ use dbased_commands::{
     SavedConnection, TableName,
 };
 
-use super::staging::{RowRef, StagedChanges};
+use super::{
+    details::{DetailView, DetailViews, RoutineModel},
+    staging::{RowRef, StagedChanges},
+};
 
 /// The one request a browse may have in flight (docs/PROJECT.md 13.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +68,9 @@ pub struct BrowseModel {
     pub reloads: u64,
     /// Set on a restored tab until its rows are asked for (docs/PROJECT.md 18.4).
     pub not_loaded: Option<SavedConnection>,
+    /// Set on a tab opened on its structure until Data is first shown.
+    pub data_deferred: bool,
+    pub details: DetailViews,
 }
 
 impl BrowseModel {
@@ -90,6 +96,8 @@ impl BrowseModel {
             applied: None,
             reloads: 0,
             not_loaded: None,
+            data_deferred: false,
+            details: DetailViews::default(),
         }
     }
 
@@ -103,6 +111,20 @@ impl BrowseModel {
         let mut browse = Self::new(id, connection, table, RequestId(0));
         browse.request = None;
         browse.not_loaded = Some(saved);
+        browse
+    }
+
+    /// A tab opened on a view of its structure: the rows are not asked for yet.
+    pub fn structure(
+        id: BrowseId,
+        connection: ConnectionId,
+        table: TableName,
+        view: DetailView,
+    ) -> Self {
+        let mut browse = Self::new(id, connection, table, RequestId(0));
+        browse.request = None;
+        browse.data_deferred = true;
+        browse.details = DetailViews::showing(view);
         browse
     }
 
@@ -128,6 +150,7 @@ impl BrowseModel {
         self.request = Some(BrowseRequest::Opening(request));
         self.failure = None;
         self.not_loaded = None;
+        self.data_deferred = false;
     }
 
     pub fn opened(&mut self, info: BrowseInfo, rows: LoadedRows) {
@@ -360,7 +383,7 @@ impl BrowseModel {
         if let Some(applied) = &self.applied {
             return applied.clone();
         }
-        if self.not_loaded.is_some() {
+        if self.not_loaded.is_some() || self.data_deferred {
             return tr!("browse.not_loaded");
         }
         let Some(loaded) = self.loaded else {
@@ -413,7 +436,8 @@ fn rejection_message(reason: &ChangeRejection) -> String {
 #[derive(Debug, Default)]
 pub struct BrowsesModel {
     browses: Vec<BrowseModel>,
-    /// The browse tab on screen, `None` while an editor tab is.
+    routines: Vec<RoutineModel>,
+    /// The browse or routine tab on screen, `None` while an editor tab is.
     active: Option<BrowseId>,
     /// Requests of browses closed meanwhile: their answers are dropped without a notice.
     abandoned: HashSet<RequestId>,
@@ -464,10 +488,66 @@ impl BrowsesModel {
         if let Some(request) = closed.request {
             self.abandoned.insert(request.id());
         }
+        self.abandoned.extend(closed.details.requests());
         if self.active == Some(id) {
             self.active = None;
         }
         Some(closed)
+    }
+
+    pub fn insert_routine(&mut self, routine: RoutineModel) {
+        self.active = Some(routine.id);
+        self.routines.push(routine);
+    }
+
+    pub fn routine(&self, id: BrowseId) -> Option<&RoutineModel> {
+        self.routines.iter().find(|routine| routine.id == id)
+    }
+
+    pub fn routine_mut(&mut self, id: BrowseId) -> Option<&mut RoutineModel> {
+        self.routines.iter_mut().find(|routine| routine.id == id)
+    }
+
+    pub fn routines(&self) -> impl Iterator<Item = &RoutineModel> {
+        self.routines.iter()
+    }
+
+    pub fn close_routine(&mut self, id: BrowseId) -> bool {
+        let Some(position) = self.routines.iter().position(|routine| routine.id == id) else {
+            return false;
+        };
+        let closed = self.routines.remove(position);
+        self.abandoned.extend(closed.details.requests());
+        if self.active == Some(id) {
+            self.active = None;
+        }
+        true
+    }
+
+    /// An answer that no longer counts: a superseded or orphaned request.
+    pub fn abandon(&mut self, requests: impl IntoIterator<Item = RequestId>) {
+        self.abandoned.extend(requests);
+    }
+
+    /// The connection of the browse or routine tab on screen.
+    pub fn active_connection(&self) -> Option<ConnectionId> {
+        let active = self.active?;
+        let browse = self.get(active).map(|browse| browse.connection);
+        browse.or_else(|| self.routine(active).map(|routine| routine.connection))
+    }
+
+    /// Every tab that shows the structure of an object.
+    pub fn detail_tabs(&self) -> impl Iterator<Item = BrowseId> + '_ {
+        let tables = self.browses.iter().map(|browse| browse.id);
+        tables.chain(self.routines.iter().map(|routine| routine.id))
+    }
+
+    pub fn by_detail_request_mut(&mut self, request: RequestId) -> Option<&mut DetailViews> {
+        let tables = self.browses.iter_mut().map(|browse| &mut browse.details);
+        let routines = self.routines.iter_mut().map(|routine| &mut routine.details);
+        tables
+            .chain(routines)
+            .find(|views| views.requests().any(|known| known == request))
     }
 
     /// True once for a request whose browse was closed.
@@ -480,7 +560,7 @@ impl BrowsesModel {
     }
 
     pub fn set_active(&mut self, id: BrowseId) {
-        if self.get(id).is_some() {
+        if self.get(id).is_some() || self.routine(id).is_some() {
             self.active = Some(id);
         }
     }

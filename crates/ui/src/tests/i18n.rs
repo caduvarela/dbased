@@ -186,7 +186,7 @@ fn no_text_is_written_into_the_code() {
         "PopupMenuItem::new(",
     ];
     // Names that are the same in every language, and messages for the log.
-    const ALLOWED: [&str; 7] = [
+    const ALLOWED: [&str; 13] = [
         "DBased",
         "Ayu Light",
         "Ayu Dark",
@@ -194,6 +194,14 @@ fn no_text_is_written_into_the_code() {
         "failed to open window: {error}",
         "failed to load the Ayu themes: {error}",
         "×",
+        // SQL keywords of the structure views.
+        "NO ACTION",
+        "SET NULL",
+        "SET DEFAULT",
+        "INSTEAD OF",
+        "UPDATE OF {}",
+        // What MySQL puts in the detail of a lock timeout.
+        "MySQL error 1205",
     ];
     // The core's own prefixes, matched in order to translate them.
     let prefixes = |file: &str| file.ends_with("i18n.rs");

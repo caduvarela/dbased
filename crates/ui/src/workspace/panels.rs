@@ -115,6 +115,7 @@ impl Workspace {
         let state = self.state.clone();
         let sink = self.sink.clone();
         let panel = cx.new(|cx| BrowsePanel::new(browse, state, sink, window, cx));
+        self.follow_references(&panel, window, cx);
         self.browses.push(panel.clone());
         self.dock.update(cx, |dock, cx| {
             dock.add_panel_view(

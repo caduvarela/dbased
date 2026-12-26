@@ -30,7 +30,8 @@ use crate::{
     registry::{self, ActionId},
     smooth_scroll::{Scrolled, SmoothScroll},
     state::{
-        Direction, ExplorerItem, ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label,
+        Direction, ExplorerItem, ExplorerNode, NodeActivity, NodeKey, NodeKind, Routine, UiState,
+        kind_label,
     },
     toolbar,
 };
@@ -80,6 +81,8 @@ pub struct ExplorerPanel {
     keys: HashMap<SharedString, NodeKey>,
     /// The connection each row sits under, including the rows that cannot be expanded.
     owners: HashMap<SharedString, ConnectionId>,
+    /// The rows that are functions and procedures.
+    routines: HashMap<SharedString, Routine>,
     /// The rows that are folders of connections.
     folders: HashMap<SharedString, FolderId>,
     rows: RowTable,
@@ -116,6 +119,7 @@ impl ExplorerPanel {
             tree,
             keys: HashMap::new(),
             owners: HashMap::new(),
+            routines: HashMap::new(),
             folders: HashMap::new(),
             rows: Rc::new(RefCell::new(HashMap::new())),
             built_from: None,
@@ -234,6 +238,15 @@ impl ExplorerPanel {
             name: name.clone(),
         };
         Some((*connection, table))
+    }
+
+    /// The function or procedure the selected row stands for.
+    #[allow(dead_code)]
+    pub fn selected_routine(&self, cx: &App) -> Option<(ConnectionId, Routine)> {
+        let item = self.tree.read(cx).selected_item()?;
+        let routine = self.routines.get(&item.id)?;
+        let connection = self.owners.get(&item.id)?;
+        Some((*connection, routine.clone()))
     }
 
     /// Changes the state and sends what it asks for.
@@ -533,6 +546,7 @@ impl ExplorerPanel {
         };
         self.keys.clear();
         self.owners.clear();
+        self.routines.clear();
         self.folders.clear();
         self.rows.borrow_mut().clear();
         let items: Vec<TreeItem> = nodes
@@ -587,6 +601,9 @@ impl ExplorerPanel {
         let owner = node.key.as_ref().map(NodeKey::connection).or(parent);
         if let Some(owner) = owner {
             self.owners.insert(id.clone(), owner);
+        }
+        if let NodeKind::Function(routine) | NodeKind::Procedure(routine) = &node.kind {
+            self.routines.insert(id.clone(), routine.clone());
         }
         let mut info = row_info(node);
         let inside = match node.kind {
@@ -655,9 +672,11 @@ impl RowMenu {
                 let menu = self.connection_entries(menu);
                 self.ordering_entries(menu, state)
             }
-            NodeKey::Table { .. } => self
-                .entry(menu, ActionId::OpenTable, self.connected)
-                .separator(),
+            NodeKey::Table { .. } => {
+                let menu = self.entry(menu, ActionId::OpenTable, self.connected);
+                self.entry(menu, ActionId::ShowStructure, self.connected)
+                    .separator()
+            }
             _ => menu,
         };
         self.entry(menu, ActionId::RefreshMetadata, self.connected)
@@ -789,8 +808,8 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
         NodeKind::Table => Some(IconName::Table),
         NodeKind::View => Some(IconName::Eye),
         NodeKind::RoutineGroup => Some(IconName::Folder),
-        NodeKind::Function => Some(IconName::SquareFunction),
-        NodeKind::Procedure => Some(IconName::SquareTerminal),
+        NodeKind::Function(_) => Some(IconName::SquareFunction),
+        NodeKind::Procedure(_) => Some(IconName::SquareTerminal),
         NodeKind::Column { .. } => Some(IconName::Columns3),
         NodeKind::Placeholder => None,
     };

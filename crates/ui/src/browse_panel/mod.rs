@@ -24,13 +24,19 @@ use crate::{
     popup::Popup,
     registry::ActionId,
     smooth_scroll::{Scrolled, SmoothScroll},
-    state::UiState,
+    state::{DetailView, UiState},
     toolbar,
 };
 
 mod context_menu;
+mod details;
+mod details_list;
+mod details_text;
 mod editing;
 mod preview;
+mod views;
+
+pub use details::{DetailsEvent, DetailsPane};
 
 use editing::{CellEditor, PendingEdit};
 
@@ -55,6 +61,8 @@ pub struct BrowsePanel {
     context_menu: Option<Popup>,
     focus_handle: FocusHandle,
     smooth_scroll: SmoothScroll,
+    /// The structure views; Data is the grid above.
+    details: Entity<DetailsPane>,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
 }
@@ -70,6 +78,8 @@ impl BrowsePanel {
         let observe_state = cx.observe_in(&state, window, |panel, _, window, cx| {
             panel.sync_from_state(window, cx);
         });
+        let details =
+            cx.new(|cx| DetailsPane::new(browse, state.clone(), sink.clone(), window, cx));
         let mut panel = Self {
             browse,
             state,
@@ -83,6 +93,7 @@ impl BrowsePanel {
             context_menu: None,
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
+            details,
             _observe_state: observe_state,
             _observe_table: None,
         };
@@ -92,6 +103,10 @@ impl BrowsePanel {
 
     pub fn browse(&self) -> BrowseId {
         self.browse
+    }
+
+    pub fn details(&self) -> &Entity<DetailsPane> {
+        &self.details
     }
 
     /// The environment of the connection the table is read from.
@@ -146,6 +161,11 @@ impl BrowsePanel {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if self.view(cx) != DetailView::Data {
+            self.details
+                .update(cx, |details, cx| details.focus(window, cx));
+            return;
+        }
         let handle = match &self.table {
             Some((_, table)) => table.focus_handle(cx),
             None => self.focus_handle.clone(),
@@ -155,6 +175,9 @@ impl BrowsePanel {
 
     #[cfg(test)]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        if self.view(cx) != DetailView::Data {
+            return self.details.read(cx).is_focused(window, cx);
+        }
         match &self.table {
             Some((_, table)) => table.focus_handle(cx).is_focused(window),
             None => self.focus_handle.is_focused(window),
@@ -434,8 +457,13 @@ impl BrowsePanel {
     /// Reload and the editing actions as icons, and the count of staged changes
     /// (docs/PROJECT.md 13.9). The rarer actions are on the grid's right-click menu.
     fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let bar = self.render_view_words(toolbar::bar(cx), cx);
+        let bar = bar.child(toolbar::divider(cx));
+        if self.view(cx) != DetailView::Data {
+            let button = self.details.read(cx).reload_button(&self.details, cx);
+            return bar.child(div().flex_1()).child(button);
+        }
         let state = self.state.read(cx);
-        let bar = toolbar::bar(cx);
         let Some(model) = state.browse(self.browse) else {
             return bar;
         };
@@ -579,10 +607,12 @@ impl BasePanel for BrowsePanel {
             return;
         }
         let browse = self.browse;
-        self.state.update(cx, |state, cx| {
+        let commands = self.state.update(cx, |state, cx| {
             state.browses.set_active(browse);
             cx.notify();
+            state.load_shown_view(browse)
         });
+        client::dispatch(&self.sink, &self.state, commands, cx);
         self.focus(window, cx);
     }
 
@@ -624,8 +654,14 @@ impl Panel for BrowsePanel {
 impl Render for BrowsePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toolbar = self.render_toolbar(cx);
-        let strip = self.render_strip(cx);
-        let body = match &self.table {
+        let on_data = self.view(cx) == DetailView::Data;
+        let strip = if on_data {
+            self.render_strip(cx)
+        } else {
+            self.details.read(cx).render_strip(cx)
+        };
+        let table = self.table.as_ref().filter(|_| on_data);
+        let body = match table {
             Some((_, table)) => div()
                 .flex_1()
                 .min_h_0()
@@ -653,6 +689,11 @@ impl Render for BrowsePanel {
                     ),
                 )
                 .into_any_element(),
+            None if !on_data => div()
+                .flex_1()
+                .min_h_0()
+                .child(self.details.clone())
+                .into_any_element(),
             None => {
                 let message = self
                     .state
@@ -671,10 +712,10 @@ impl Render for BrowsePanel {
         };
         let mut root = v_flex().size_full().bg(cx.theme().background);
         // @NOTE: a grid tracks its own focus; without one the panel has to.
-        if self.table.is_none() {
+        if self.table.is_none() && on_data {
             root = root.track_focus(&self.focus_handle);
         }
-        if self.is_not_loaded(cx) {
+        if self.is_not_loaded(cx) && on_data {
             root = root.on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "enter" {
                     panel.load(cx);

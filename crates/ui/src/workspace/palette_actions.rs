@@ -84,7 +84,7 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|workspace, _: &AutosizeColumns, window, cx| {
-                if let Some(panel) = workspace.active_browse(cx) {
+                if let Some(panel) = workspace.browse_on_data(cx) {
                     panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
                 } else if let Some(panel) = workspace.shown_result(cx) {
                     panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
@@ -287,11 +287,23 @@ impl Workspace {
             }
             ActionId::FocusResults => !self.results.is_empty(),
             ActionId::AutosizeColumns => match self.active_browse(cx) {
-                Some(panel) => panel.read(cx).has_grid(),
+                Some(_) => self
+                    .browse_on_data(cx)
+                    .is_some_and(|panel| panel.read(cx).has_grid()),
                 None => self
                     .shown_result(cx)
                     .is_some_and(|panel| panel.read(cx).has_grid()),
             },
+            ActionId::ViewData
+            | ActionId::ViewColumns
+            | ActionId::ViewIndexes
+            | ActionId::ViewKeys
+            | ActionId::ViewTriggers
+            | ActionId::ViewDdl => self.active_browse(cx).is_some(),
+            ActionId::ShowStructure => self.is_available(ActionId::OpenTable, cx),
+            ActionId::CopyDefinition => self
+                .active_browse(cx)
+                .is_some_and(|panel| panel.read(cx).details().read(cx).has_definition(cx)),
             ActionId::EditCell
             | ActionId::SetCellNull
             | ActionId::SetCellDefault
@@ -299,7 +311,8 @@ impl Workspace {
             | ActionId::DeleteRow
             | ActionId::RevertRow => self.browse_can_edit(cx),
             ActionId::DiscardChanges | ActionId::PreviewChanges | ActionId::ApplyChanges => {
-                let Some(browse) = state.browses.active() else {
+                let on_data = self.browse_on_data(cx).map(|_| ());
+                let Some(browse) = on_data.and(state.browses.active()) else {
                     return false;
                 };
                 let staged = state.staged_change_count(browse) > 0;
@@ -318,12 +331,16 @@ impl Workspace {
         cx: &mut Context<Self>,
         act: impl FnOnce(&mut BrowsePanel, &mut Context<BrowsePanel>),
     ) {
-        if let Some(panel) = self.active_browse(cx) {
+        // @NOTE: the keys of row editing work only in Data.
+        if let Some(panel) = self.browse_on_data(cx) {
             panel.update(cx, act);
         }
     }
 
     fn browse_can_edit(&self, cx: &App) -> bool {
+        if self.browse_on_data(cx).is_none() {
+            return false;
+        }
         let state = self.state.read(cx);
         state
             .browses

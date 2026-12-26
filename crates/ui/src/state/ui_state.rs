@@ -1,6 +1,7 @@
 mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
+mod detail_intents;
 mod export_intents;
 mod folder_intents;
 mod name_intents;
@@ -158,6 +159,11 @@ impl UiState {
             let name = self.browse_connection_name(browse);
             return format!("{name} · {}", status.label());
         }
+        if let Some(connection) = self.browses.active_connection() {
+            let state = self.connections.state_of(Some(connection));
+            let status = TabStatus::derive(Activity::Idle, SessionState::NotOpen, state);
+            return format!("{} · {}", self.connections.name(connection), status.label());
+        }
         let shown = self.tabs.active().and_then(|tab| {
             let status = self.tab_status(tab.id)?;
             let name = self.tab_connection_name(tab);
@@ -247,11 +253,10 @@ impl UiState {
 
     /// The connection of the tab on screen, query or table.
     pub fn active_connection(&self) -> Option<ConnectionId> {
-        let browse = self.browses.active().and_then(|id| self.browses.get(id));
-        let connection = match browse {
-            Some(browse) => Some(browse.connection),
-            None => self.tabs.active().map(|tab| tab.connection),
-        };
+        let connection = self
+            .browses
+            .active_connection()
+            .or_else(|| self.tabs.active().map(|tab| tab.connection));
         connection.filter(|connection| *connection != NO_CONNECTION)
     }
 
@@ -409,7 +414,9 @@ impl UiState {
         }
         self.names.mark_stale(connection);
         self.mark_columns_stale(connection);
-        self.explorer.invalidate(connection, &mut self.ids)
+        let mut commands = self.explorer.invalidate(connection, &mut self.ids);
+        commands.extend(self.invalidate_details(connection));
+        commands
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
@@ -480,7 +487,7 @@ impl UiState {
                 browse,
                 rows,
             } => self.browse_rows(request, browse, rows),
-            Event::BrowseStale { browse } => self.browse_stale(browse),
+            Event::BrowseStale { browse } => return self.browse_stale(browse),
             Event::BrowseClosed { browse } => {
                 self.browses.close(browse);
             }
@@ -503,8 +510,7 @@ impl UiState {
                 connection,
                 tables,
             } => return self.columns_loaded(request, connection, tables),
-            // @NOTE: nothing asks for details until the structure views exist.
-            Event::DetailsLoaded { .. } => {}
+            Event::DetailsLoaded { request, details } => self.details_loaded(request, details),
             Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
             Event::ExportProgress {
                 request,
@@ -542,11 +548,14 @@ impl UiState {
             self.names.forget(id);
             self.forget_columns(id);
             self.suggestion_data_changed();
+            self.mark_details_stale(id);
         }
         if state != ConnectionState::Connected {
             return Vec::new();
         }
-        self.explorer.open_remembered(id, &mut self.ids)
+        let mut commands = self.explorer.open_remembered(id, &mut self.ids);
+        commands.extend(self.reload_active(id));
+        commands
     }
 
     fn children_loaded(
@@ -637,6 +646,9 @@ impl UiState {
             .exports
             .failed(request, &crate::i18n::error_message(&error))
         {
+            return;
+        }
+        if self.detail_request_failed(request, &error) {
             return;
         }
         if self.browse_request_failed(request, &error) {

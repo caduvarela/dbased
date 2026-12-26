@@ -1,0 +1,206 @@
+//! How a structure view draws: the lists, the sentences that stand for them, and the parts it
+//! puts in the toolbar of its tab.
+
+use dbased_commands::Details;
+use gpui::{
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{
+    ActiveTheme as _, FocusableExt as _, Sizable as _, Size,
+    button::{Button, ButtonVariants as _},
+    table::DataTable,
+    v_flex,
+};
+use gpui_kit_assets::IconName;
+
+use super::{DetailsPane, ListView, Shown};
+use crate::{browse_panel::details_text, smooth_scroll::Scrolled, toolbar};
+
+/// How much of the height the first of two lists may take.
+const FIRST_LIST_SHARE: f32 = 0.6;
+
+impl DetailsPane {
+    /// Reload, or Connect while the connection is closed.
+    pub fn reload_button(&self, pane: &Entity<Self>, cx: &App) -> AnyElement {
+        let state = self.state.read(cx);
+        let pane = pane.clone();
+        if !state.details_connected(self.id) {
+            let button = Button::new("detail-connect")
+                .icon(IconName::Plug)
+                .label(crate::i18n::text("common.connect"))
+                .small()
+                .outline()
+                .on_click(move |_, _, cx| pane.update(cx, |pane, cx| pane.connect(cx)));
+            return toolbar::tagged("detail-connect", button).into_any_element();
+        }
+        let button = Button::new("detail-reload")
+            .icon(IconName::RefreshCw)
+            .small()
+            .ghost()
+            .tooltip(crate::i18n::text("detail.reload_tooltip"))
+            .on_click(move |_, _, cx| pane.update(cx, |pane, cx| pane.reload(cx)));
+        toolbar::tagged("detail-reload", button).into_any_element()
+    }
+
+    /// The line under the toolbar: the summary on Columns, and how current the view is.
+    pub fn render_strip(&self, cx: &App) -> AnyElement {
+        let mut strip = toolbar::strip(cx).h(px(26.0)).px_3().gap_3();
+        let state = self.state.read(cx);
+        let Some((_, views)) = state.details(self.id) else {
+            return strip.into_any_element();
+        };
+        let Some(section) = views.current() else {
+            return strip.into_any_element();
+        };
+        let muted = cx.theme().muted_foreground;
+        if section.content.is_some() && section.request.is_some() {
+            strip = strip.child(
+                div()
+                    .debug_selector(|| "detail-refreshing".to_string())
+                    .text_color(muted)
+                    .child(crate::i18n::text("explorer.refreshing")),
+            );
+        }
+        if let (Some(_), Some(failure)) = (&section.content, &section.failure) {
+            let text = tr!("detail.outdated", message = failure);
+            strip = strip.child(
+                div()
+                    .debug_selector(|| "detail-outdated".to_string())
+                    .truncate()
+                    .text_color(cx.theme().warning)
+                    .child(SharedString::from(text)),
+            );
+        }
+        let content = section.content.as_deref();
+        if let Some(Details::Columns { summary, .. }) = content {
+            strip = strip.child(
+                div()
+                    .debug_selector(|| "detail-summary".to_string())
+                    .truncate()
+                    .text_color(muted)
+                    .child(SharedString::from(details_text::summary_line(summary))),
+            );
+        }
+        strip.into_any_element()
+    }
+
+    fn render_lines(&self, selector: &'static str, lines: Vec<String>, cx: &App) -> gpui::Div {
+        v_flex()
+            .debug_selector(move || selector.to_string())
+            .p_3()
+            .gap_1()
+            .text_sm()
+            .text_color(cx.theme().foreground)
+            .children(lines.into_iter().map(SharedString::from))
+    }
+
+    /// What stands for a view that has no content yet.
+    pub(super) fn render_waiting(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.state.read(cx);
+        let failure = state
+            .details(self.id)
+            .and_then(|(_, views)| views.current()?.failure.clone());
+        if let Some(failure) = failure {
+            return self
+                .render_lines("detail-failure", vec![failure], cx)
+                .into_any_element();
+        }
+        if state.details_connected(self.id) {
+            let loading = vec![crate::i18n::text("explorer.loading").to_string()];
+            return self
+                .render_lines("detail-loading", loading, cx)
+                .into_any_element();
+        }
+        let message = vec![crate::i18n::text("detail.not_connected").to_string()];
+        let connect = Button::new("detail-connect-body")
+            .label(crate::i18n::text("common.connect"))
+            .small()
+            .primary()
+            .on_click(cx.listener(|pane, _, _, cx| pane.connect(cx)));
+        self.render_lines("detail-not-connected", message, cx)
+            .items_start()
+            .child(toolbar::tagged("detail-connect-offer", connect))
+            .into_any_element()
+    }
+
+    fn render_list(&self, index: usize, list: &ListView, many: bool, cx: &App) -> gpui::Div {
+        let table = list.table.read(cx);
+        let rows = gpui_component::table::TableDelegate::rows_count(table.delegate(), cx);
+        let title = list.title.map(|title| {
+            div()
+                .px_3()
+                .pt_2()
+                .pb_1()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(crate::i18n::text(title))
+        });
+        let body = if rows == 0 {
+            div()
+                .debug_selector(move || format!("detail-empty-{index}"))
+                .px_3()
+                .py_1()
+                .text_sm()
+                .child(crate::i18n::text(list.empty))
+                .into_any_element()
+        } else {
+            let data = DataTable::new(&list.table)
+                .stripe(true)
+                .bordered(false)
+                .focus_ring(false);
+            div()
+                .debug_selector(move || format!("detail-list-{index}"))
+                .flex_1()
+                .min_h_0()
+                .child(list.smooth_scroll.wrap(
+                    Scrolled::table(&list.table, cx),
+                    list.table.entity_id(),
+                    data,
+                ))
+                .into_any_element()
+        };
+        let section = v_flex().min_h_0().children(title).child(body);
+        // @NOTE: the first of two lists takes only its rows, up to its share.
+        if many && index == 0 {
+            let row_height = Size::default().table_row_height();
+            let height = row_height * (rows as f32 + 1.0) + px(30.0);
+            let section = section
+                .flex_shrink_0()
+                .max_h(gpui::relative(FIRST_LIST_SHARE));
+            return section.when(rows > 0, |section| section.h(height));
+        }
+        section.flex_1()
+    }
+
+    pub(super) fn render_shown(&self, shown: &Shown, cx: &App) -> AnyElement {
+        match shown {
+            Shown::Message(lines) => self
+                .render_lines("detail-message", lines.clone(), cx)
+                .into_any_element(),
+            Shown::Lists { lists, footer } => {
+                let many = lists.len() > 1;
+                let footer_lines = footer.iter().map(|line| {
+                    div()
+                        .debug_selector(|| "detail-limit".to_string())
+                        .flex_shrink_0()
+                        .px_3()
+                        .py_1()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(*line)
+                });
+                v_flex()
+                    .size_full()
+                    .children(
+                        lists
+                            .iter()
+                            .enumerate()
+                            .map(|(index, list)| self.render_list(index, list, many, cx)),
+                    )
+                    .children(footer_lines)
+                    .into_any_element()
+            }
+        }
+    }
+}

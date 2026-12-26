@@ -1,6 +1,6 @@
 //! What the search box reads from the state (docs/PROJECT.md 14.2, 14.7).
 
-use dbased_commands::{ConnectionId, ConnectionState, ConnectionSummary};
+use dbased_commands::{ConnectionId, ConnectionState, ConnectionSummary, TableName};
 
 use super::UiState;
 use crate::state::{
@@ -57,7 +57,19 @@ impl UiState {
             connection: browse.connection,
             connection_name: self.browse_connection_name(browse),
         });
-        editors.chain(browses).collect()
+        let routines = self.browses.routines().map(|open| TabSource {
+            id: TabKind::Browse(
+                open.id,
+                TableName {
+                    schema: open.routine.schema.clone(),
+                    name: open.routine.name.clone(),
+                },
+            ),
+            title: open.routine.title(),
+            connection: open.connection,
+            connection_name: self.connections.name(open.connection),
+        });
+        editors.chain(browses).chain(routines).collect()
     }
 
     fn index_sources(&self) -> Vec<IndexSource> {
