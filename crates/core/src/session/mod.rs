@@ -16,7 +16,7 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
-use dbased_commands::{RestoredSession, SavedText, SessionLayout, SessionNotice};
+use dbased_commands::{RestoredSession, SavedText, SessionLayout, SessionNotice, StorageProblem};
 use etcetera::BaseStrategy;
 
 use self::directory::SessionDirectory;
@@ -30,13 +30,17 @@ pub struct SessionStore {
     root: PathBuf,
     saving: bool,
     directory: Option<SessionDirectory>,
+    /// Why there is no directory to save into.
+    problem: Option<StorageProblem>,
 }
 
 /// `<state dir>/dbased/session`: `$XDG_STATE_HOME` or `~/.local/state`, and `%LOCALAPPDATA%` on
 /// Windows.
 pub fn default_directory() -> Result<PathBuf, CoreError> {
-    let strategy = etcetera::choose_base_strategy()
-        .map_err(|error| CoreError::Storage(format!("no state directory: {error}")))?;
+    let strategy = etcetera::choose_base_strategy().map_err(|error| CoreError::SessionStorage {
+        problem: StorageProblem::NoDirectory,
+        context: format!("no state directory: {error}"),
+    })?;
     let state = strategy.state_dir().unwrap_or_else(|| strategy.cache_dir());
     Ok(state.join("dbased").join("session"))
 }
@@ -48,6 +52,7 @@ pub fn open(root: impl Into<PathBuf>, restore: bool) -> (SessionStore, RestoredS
         root: root.into(),
         saving: restore,
         directory: None,
+        problem: None,
     };
     let mut restored = RestoredSession {
         saving: restore,
@@ -61,9 +66,11 @@ pub fn open(root: impl Into<PathBuf>, restore: bool) -> (SessionStore, RestoredS
             takeover::restore(&store.root, &mut directory, found, &mut restored);
             store.directory = Some(directory);
         }
-        Err(error) => restored.notices.push(SessionNotice::NotSaving {
-            reason: error.to_string(),
-        }),
+        Err(error) => {
+            let problem = problem(&error);
+            store.problem = Some(problem);
+            restored.notices.push(SessionNotice::NotSaving { problem });
+        }
     }
     (store, restored)
 }
@@ -83,9 +90,7 @@ fn claim_own(
             Err(untouched) => notices.push(SessionNotice::LeftUntouched { path: untouched }),
         }
     }
-    Err(CoreError::Storage(
-        "no session directory is free".to_owned(),
-    ))
+    Err(no_free_directory())
 }
 
 impl SessionStore {
@@ -99,7 +104,10 @@ impl SessionStore {
         let directory = self
             .directory
             .as_mut()
-            .ok_or_else(|| CoreError::Storage("the session has no directory".to_owned()))?;
+            .ok_or_else(|| CoreError::SessionStorage {
+                problem: self.problem.unwrap_or(StorageProblem::NoDirectory),
+                context: "the session has no directory".to_owned(),
+            })?;
         directory.save(layout, texts)
     }
 
@@ -132,6 +140,21 @@ impl SessionStore {
     }
 }
 
+/// The typed reason of a failure to reach the session's files.
+pub(crate) fn problem(error: &CoreError) -> StorageProblem {
+    match error {
+        CoreError::SessionStorage { problem, .. } => *problem,
+        _ => StorageProblem::Other { code: None },
+    }
+}
+
+fn no_free_directory() -> CoreError {
+    CoreError::SessionStorage {
+        problem: StorageProblem::Other { code: None },
+        context: "no session directory is free".to_owned(),
+    }
+}
+
 // @NOTE: whatever an earlier run left is for the next start to take over, not to overwrite.
 fn claim_empty(root: &Path) -> Result<SessionDirectory, CoreError> {
     for number in 1..=MOST_DIRECTORIES {
@@ -142,7 +165,5 @@ fn claim_empty(root: &Path) -> Result<SessionDirectory, CoreError> {
             return Ok(directory);
         }
     }
-    Err(CoreError::Storage(
-        "no session directory is free".to_owned(),
-    ))
+    Err(no_free_directory())
 }

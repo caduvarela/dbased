@@ -276,7 +276,7 @@ fn a_directory_that_cannot_be_created_starts_empty_and_says_why() {
         Some(SessionNotice::NotSaving { .. })
     ));
     let saved = store.save(&layout(&[]), &[]);
-    assert!(matches!(saved, Err(CoreError::Storage(_))));
+    assert!(matches!(saved, Err(CoreError::SessionStorage { .. })));
 }
 
 #[test]

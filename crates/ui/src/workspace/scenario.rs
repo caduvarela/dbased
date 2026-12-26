@@ -387,9 +387,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.force_title_bar(cx);
-        if let Some(session) = scenario.session() {
-            self.restore_session(session, window, cx);
-        }
         let choice = if dark {
             ThemeChoice::Dark
         } else {
@@ -402,6 +399,10 @@ impl Workspace {
             Language::English
         };
         self.change_setting(Setting::Language(language), window, cx);
+        // @NOTE: after the language, so the notices are told in it, and before any event.
+        if let Some(session) = scenario.session() {
+            self.restore_session(session, window, cx);
+        }
         cx.spawn_in(window, async move |this, cx| {
             pause(cx, SETTLE_PAUSE).await;
             for step in scenario.steps() {

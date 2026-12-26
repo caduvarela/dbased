@@ -111,6 +111,20 @@ impl SessionLayout {
     }
 }
 
+/// Why the session cannot be read or written; the UI says it in the user's language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StorageProblem {
+    DiskFull,
+    PermissionDenied,
+    ReadOnly,
+    /// The system names no directory for saved state.
+    NoDirectory,
+    /// Anything else, with the system's error number when it gave one.
+    Other {
+        code: Option<i32>,
+    },
+}
+
 /// Something of the last session that did not come back as it was; the UI translates it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionNotice {
@@ -136,7 +150,7 @@ pub enum SessionNotice {
     },
     /// Nothing can be saved.
     NotSaving {
-        reason: String,
+        problem: StorageProblem,
     },
 }
 

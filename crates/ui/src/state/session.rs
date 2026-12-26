@@ -13,7 +13,7 @@ use std::{
 };
 
 use dbased_commands::{
-    CLOSED_TAB_LIMIT, RequestId, SavedEditor, SavedTab, SavedTabId, SessionLayout,
+    CLOSED_TAB_LIMIT, RequestId, SavedEditor, SavedTab, SavedTabId, SessionLayout, StorageProblem,
 };
 
 pub use schedule::{Change, SaveSchedule};
@@ -53,6 +53,15 @@ struct InFlight {
     plan: SavePlan,
 }
 
+/// Why the text is not reaching the disk, kept as data so it is told in the current language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveFailure {
+    Storage(StorageProblem),
+    CoreNotResponding,
+    CoreUnavailable,
+    Internal,
+}
+
 #[derive(Debug, Default)]
 pub struct SessionTracker {
     saving: bool,
@@ -64,7 +73,7 @@ pub struct SessionTracker {
     observed: SessionLayout,
     in_flight: Option<InFlight>,
     /// Why the last save failed, until one works.
-    failure: Option<String>,
+    failure: Option<SaveFailure>,
     closed: Vec<ClosedTab>,
 }
 
@@ -93,12 +102,12 @@ impl SessionTracker {
         self.saving
     }
 
-    pub fn failure(&self) -> Option<&str> {
-        self.failure.as_deref()
+    pub fn failure(&self) -> Option<SaveFailure> {
+        self.failure
     }
 
     /// The Core said at the start that nothing can be saved.
-    pub fn fail_from_the_start(&mut self, reason: String) {
+    pub fn fail_from_the_start(&mut self, reason: SaveFailure) {
         self.failure = Some(reason);
     }
 
@@ -203,7 +212,7 @@ impl SessionTracker {
         true
     }
 
-    pub fn failed(&mut self, request: RequestId, reason: String, now: Instant) -> bool {
+    pub fn failed(&mut self, request: RequestId, reason: SaveFailure, now: Instant) -> bool {
         let Some(in_flight) = self.take(request) else {
             return false;
         };

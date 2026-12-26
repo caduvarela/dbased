@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_channel::Sender;
-use dbased_commands::{Event, RequestId, SavedText, SessionLayout};
+use dbased_commands::{Event, RequestId, SavedText, SessionLayout, StorageProblem};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::ConnectionStore;
@@ -59,7 +59,10 @@ async fn run_job(
         let mut session = session
             .lock()
             .map_err(|_| CoreError::Internal("the session store is poisoned".to_owned()))?;
-        let without_store = || CoreError::Storage("the session has no storage".to_owned());
+        let without_store = || CoreError::SessionStorage {
+            problem: StorageProblem::NoDirectory,
+            context: "the session has no storage".to_owned(),
+        };
         match job {
             SessionJob::Save { layout, texts, .. } => session
                 .as_mut()

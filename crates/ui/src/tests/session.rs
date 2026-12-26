@@ -10,7 +10,7 @@ use std::{
 use dbased_commands::{
     COMMAND_CAPACITY, Command, ConnectionId, EVENT_CAPACITY, Event, RestoredSession,
     SavedConnection, SavedEditor, SavedTab, SavedTabId, SavedText, SessionLayout, SessionNotice,
-    TableName, bridge, fake::FakeCore,
+    StorageProblem, TableName, bridge, fake::FakeCore,
 };
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use gpui_component::Root;
@@ -589,11 +589,13 @@ fn turning_saving_off_asks_and_then_quitting_with_text_asks(cx: &mut TestAppCont
 
 #[gpui::test]
 fn what_did_not_come_back_is_said(cx: &mut TestAppContext) {
-    let mut session = session_of(vec![(editor_tab(1, None), "")], 0);
+    let tabs = vec![(editor_tab(1, None), ""), (editor_tab(2, None), "select 2")];
+    let mut session = session_of(tabs, 0);
     session.notices = vec![
         SessionNotice::TextMissing { tab: SavedTabId(1) },
+        SessionNotice::Recovered { tab: SavedTabId(2) },
         SessionNotice::NotSaving {
-            reason: "no permission".to_string(),
+            problem: StorageProblem::PermissionDenied,
         },
     ];
 
@@ -603,10 +605,18 @@ fn what_did_not_come_back_is_said(cx: &mut TestAppContext) {
         workspace.state().read(cx).notice.clone()
     });
     assert_eq!(notice.as_deref(), Some("The text of “Query 1” is missing."));
+    let recovered = workspace.update(cx, |workspace, cx| workspace.recovered_message(cx));
+    assert_eq!(
+        recovered.as_deref(),
+        Some("Query 2 was recovered: its text was still saved from an earlier session.")
+    );
+    assert!(cx.debug_bounds("session-recovered").is_some());
+    click("session-recovered", cx);
+    assert!(cx.debug_bounds("session-recovered").is_none());
     let warning = workspace.update(cx, |workspace, cx| workspace.session_warning(cx));
     assert_eq!(
         warning.as_deref(),
-        Some("SQL text is not being saved: no permission")
+        Some("SQL text is not being saved: no permission to write in the session folder")
     );
 }
 

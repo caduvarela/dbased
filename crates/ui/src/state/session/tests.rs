@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use dbased_commands::{RequestId, SavedEditor, SavedTab, SavedTabId, SessionLayout};
 
+use super::SaveFailure;
 use super::*;
 
 const FIRST: SavedTabId = SavedTabId(1);
@@ -107,9 +108,9 @@ fn a_failed_save_sends_its_texts_again_and_retries_after_thirty_seconds() {
     let plan = tracker.plan(layout(&[FIRST])).expect("a save");
     tracker.started(RequestId(1), plan);
 
-    assert!(tracker.failed(RequestId(1), "disk full".to_string(), now));
+    assert!(tracker.failed(RequestId(1), SaveFailure::Internal, now));
 
-    assert_eq!(tracker.failure(), Some("disk full"));
+    assert_eq!(tracker.failure(), Some(SaveFailure::Internal));
     assert_eq!(tracker.due(), Some(now + Duration::from_secs(30)));
     let again = tracker.plan(layout(&[FIRST])).expect("the same save");
     assert_eq!(again.texts, [FIRST]);

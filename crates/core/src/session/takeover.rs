@@ -39,7 +39,7 @@ pub(super) fn restore(
         && let Err(error) = own.save(&found.layout, &texts_to_write(&found))
     {
         restored.notices.push(SessionNotice::NotSaving {
-            reason: error.to_string(),
+            problem: super::problem(&error),
         });
     }
     for path in numbered_directories(root) {
@@ -97,7 +97,7 @@ fn take_over(
     let merged = merge(ours, theirs);
     if let Err(error) = own.save(&merged.layout, &merged.texts) {
         restored.notices.push(SessionNotice::NotSaving {
-            reason: error.to_string(),
+            problem: super::problem(&error),
         });
         return;
     }

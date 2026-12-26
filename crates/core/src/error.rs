@@ -77,6 +77,12 @@ pub enum CoreError {
     StaleBrowse,
     #[error("invalid change set: {0}")]
     InvalidChange(&'static str),
+    /// The saved session could not be read or written (18.3).
+    #[error("storage failure: {context}")]
+    SessionStorage {
+        problem: dbased_commands::StorageProblem,
+        context: String,
+    },
     #[error("storage failure: {0}")]
     Storage(String),
     #[error("secret store failure: {0}")]

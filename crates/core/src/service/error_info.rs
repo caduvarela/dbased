@@ -51,6 +51,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::StaleBrowse => ErrorKind::StaleBrowse,
         CoreError::InvalidChange(_) => ErrorKind::InvalidChange,
         CoreError::Storage(_) => ErrorKind::Storage,
+        CoreError::SessionStorage { problem, .. } => ErrorKind::SessionStorage(*problem),
         CoreError::SecretStore(_) => ErrorKind::SecretStore,
         CoreError::Internal(_) => ErrorKind::Internal,
     }

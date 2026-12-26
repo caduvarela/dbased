@@ -41,7 +41,7 @@ pub use search::{
     COMMAND_PREFIX, CommandSource, RecentObject, RowKind, SearchResults, SearchRow, SearchSources,
     SectionTitle, Target, search,
 };
-pub use session::{ClosedTab, SessionTracker, TEXT_LIMIT, TextToSend};
+pub use session::{ClosedTab, SaveFailure, SessionTracker, TEXT_LIMIT, TextToSend};
 pub use staging::{RowRef, original_row};
 pub use tabs::TabStatus;
 pub use ui_state::{SearchStatus, SendFailure, UiState};

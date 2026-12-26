@@ -468,4 +468,12 @@ session:
   left_untouched: "Uma sessão salva foi deixada como estava, em %{path}: um DBased mais novo a gravou, ou não foi possível lê-la."
   text_unreadable: "Não foi possível ler o texto de “%{title}”; ele foi guardado em %{path}."
   text_missing: "O texto de “%{title}” não foi encontrado."
-  recovered: "“%{title}” foi recuperada de um texto que nenhuma lista citava."
+  recovered: "%{title} foi recuperada: o texto dela ainda estava salvo de uma sessão anterior."
+  problem:
+    disk_full: "o disco está cheio"
+    permission_denied: "sem permissão para escrever na pasta da sessão"
+    read_only: "o disco está somente para leitura"
+    no_directory: "não há uma pasta onde salvar"
+    system: "o sistema não conseguiu gravar o arquivo (erro %{code})"
+    unknown: "não foi possível gravar o arquivo"
+    internal: "um erro interno"

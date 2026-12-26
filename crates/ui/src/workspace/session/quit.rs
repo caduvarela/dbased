@@ -5,8 +5,12 @@ use std::time::Duration;
 use dbased_commands::{Command, RequestId};
 use gpui::{Context, Task, Window};
 
-use super::saved_texts;
-use crate::{discard_alert, state::SendFailure, workspace::Workspace};
+use super::{saved_texts, status::failure_text};
+use crate::{
+    discard_alert,
+    state::{SaveFailure, SendFailure},
+    workspace::Workspace,
+};
 
 /// How long quitting waits for the last save.
 const LAST_SAVE_WAIT: Duration = Duration::from_secs(1);
@@ -66,8 +70,8 @@ impl Workspace {
             Err(failure) => {
                 let now = cx.background_executor().now();
                 let reason = match failure {
-                    SendFailure::Full => tr!("core.not_responding"),
-                    SendFailure::Closed => tr!("core.unavailable"),
+                    SendFailure::Full => SaveFailure::CoreNotResponding,
+                    SendFailure::Closed => SaveFailure::CoreUnavailable,
                 };
                 self.session.tracker.failed(request, reason, now);
                 self.confirm_quitting_unsaved(window, cx);
@@ -132,8 +136,7 @@ impl Workspace {
             .session
             .tracker
             .failure()
-            .unwrap_or_default()
-            .to_string();
+            .map_or_else(String::new, failure_text);
         // @NOTE: this may run inside another dialog's answer, which would close this one.
         cx.defer_in(window, move |workspace, window, cx| {
             if workspace.asking_to_quit {

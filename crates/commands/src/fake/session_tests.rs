@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::FakeCore;
 use crate::{
     Command, ErrorKind, Event, RequestId, SavedEditor, SavedTab, SavedTabId, SavedText,
-    SessionLayout,
+    SessionLayout, StorageProblem,
 };
 
 const REQUEST: RequestId = RequestId(9);
@@ -71,7 +71,10 @@ fn a_layout_naming_a_text_never_sent_is_a_bug() {
 #[test]
 fn saving_can_fail_and_can_be_turned_off() {
     let events = FakeCore::with_failing_session().handle(save(&[], &[]));
-    assert!(failed_with(&events, ErrorKind::Storage));
+    assert!(failed_with(
+        &events,
+        ErrorKind::SessionStorage(StorageProblem::DiskFull)
+    ));
 
     let mut core = FakeCore::new();
     core.handle(save(&[1], &[(1, "one")]));

@@ -2,7 +2,7 @@
 
 use dbased_commands::{
     ConnectionId, RestoredSession, SavedConnection, SavedEditor, SavedTab, SavedTabId, SavedText,
-    SessionLayout, SessionNotice,
+    SessionLayout, SessionNotice, StorageProblem,
 };
 
 use super::users_table;
@@ -71,7 +71,7 @@ pub(super) fn table() -> RestoredSession {
 pub(super) fn not_saving() -> RestoredSession {
     RestoredSession {
         notices: vec![SessionNotice::NotSaving {
-            reason: "Permission denied (os error 13)".to_string(),
+            problem: StorageProblem::PermissionDenied,
         }],
         ..empty()
     }

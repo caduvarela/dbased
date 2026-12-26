@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use dbased_commands::{
     Command, ErrorKind, Event, RequestId, SavedEditor, SavedTab, SavedTabId, SavedText,
-    SessionLayout, UiLink, bridge,
+    SessionLayout, StorageProblem, UiLink, bridge,
 };
 use tokio::task::JoinHandle;
 
@@ -74,7 +74,10 @@ async fn a_core_without_a_session_store_refuses_to_save() {
     ui.commands.send(save(1, "select 1")).await.unwrap();
     let answer = ui.events.recv().await.unwrap();
 
-    assert_eq!(failed_kind(&answer), ErrorKind::Storage);
+    assert_eq!(
+        failed_kind(&answer),
+        ErrorKind::SessionStorage(StorageProblem::NoDirectory)
+    );
     drop(ui.commands);
     core.await.unwrap();
 }

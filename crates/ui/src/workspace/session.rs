@@ -17,7 +17,7 @@ use super::{RESULTS_HEIGHT, Workspace};
 use crate::{
     client::CommandSink,
     editor_panel::{EditorPanel, TabText},
-    state::{ClosedTab, SendFailure, SessionTracker, TextToSend},
+    state::{ClosedTab, SaveFailure, SendFailure, SessionTracker, TextToSend},
 };
 
 mod closed;
@@ -35,6 +35,8 @@ pub(super) struct Session {
     /// The `SetSessionSaving` not yet answered, and what it asked for.
     switching: Option<(RequestId, bool)>,
     quitting: Option<quit::Quitting>,
+    /// Tabs brought back from a text no list named, until the user dismisses the note.
+    recovered: Vec<SavedTabId>,
     closed_folders: Vec<FolderId>,
     pub explorer_size: Entity<ResizableState>,
     pub explorer_width: f32,
@@ -50,6 +52,7 @@ impl Session {
             sending: None,
             switching: None,
             quitting: None,
+            recovered: Vec::new(),
             closed_folders: Vec::new(),
             explorer_size: cx.new(|_| ResizableState::default()),
             explorer_width,
@@ -205,8 +208,9 @@ impl Workspace {
             }
             Err(SendFailure::Closed) => {
                 let now = cx.background_executor().now();
-                let reason = tr!("core.unavailable");
-                self.session.tracker.failed(request, reason, now);
+                self.session
+                    .tracker
+                    .failed(request, SaveFailure::CoreUnavailable, now);
                 cx.notify();
             }
         }
@@ -275,8 +279,11 @@ impl Workspace {
             }
             Some(error) => {
                 let now = cx.background_executor().now();
-                let reason = crate::i18n::error_message(error);
-                self.session.tracker.failed(request, reason, now);
+                let failure = match error.kind {
+                    ErrorKind::SessionStorage(problem) => SaveFailure::Storage(problem),
+                    _ => SaveFailure::Internal,
+                };
+                self.session.tracker.failed(request, failure, now);
                 match error.kind {
                     ErrorKind::Configuration => self.session.tracker.set_saving(false, now),
                     ErrorKind::Internal => self.session.tracker.forget_what_is_held(),

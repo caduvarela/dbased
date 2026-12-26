@@ -468,4 +468,12 @@ session:
   left_untouched: "A saved session was left as it is, in %{path}: a newer DBased wrote it, or it could not be read."
   text_unreadable: "The text of “%{title}” could not be read and is kept in %{path}."
   text_missing: "The text of “%{title}” is missing."
-  recovered: "“%{title}” was recovered from a text no list named."
+  recovered: "%{title} was recovered: its text was still saved from an earlier session."
+  problem:
+    disk_full: "the disk is full"
+    permission_denied: "no permission to write in the session folder"
+    read_only: "the disk is read-only"
+    no_directory: "there is no folder to save it in"
+    system: "the system could not write the file (error %{code})"
+    unknown: "the file could not be written"
+    internal: "an internal error"

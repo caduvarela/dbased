@@ -26,6 +26,8 @@ pub enum ErrorKind {
     StaleBrowse,
     InvalidChange,
     Storage,
+    /// The saved session could not be written (18.3).
+    SessionStorage(crate::StorageProblem),
     SecretStore,
     Internal,
 }

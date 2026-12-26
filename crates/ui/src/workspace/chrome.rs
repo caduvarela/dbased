@@ -199,6 +199,7 @@ impl Workspace {
                         workspace.confirm_unencrypted(connection, window, cx);
                     }))
             }))
+            .children(self.render_recovered(cx))
             .children(self.render_session_status(cx))
             .child(div().flex_1())
             .child(self.render_theme_button(cx))

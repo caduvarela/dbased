@@ -123,7 +123,7 @@ fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool, bool)>, Str
 
 #[cfg(not(feature = "fake-core"))]
 fn start_core(runtime: &Runtime, core_link: CoreLink, _empty: bool) -> Started {
-    use dbased_commands::SessionNotice;
+    use dbased_commands::{SessionNotice, StorageProblem};
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,
         KeychainSecretStore, SecretStore, session,
@@ -161,10 +161,12 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _empty: bool) -> Started {
             (Some(store), restored)
         }
         Err(error) => {
-            let reason = error.to_string();
+            eprintln!("the session cannot be saved: {error}");
             let restored = RestoredSession {
                 saving: restore,
-                notices: vec![SessionNotice::NotSaving { reason }],
+                notices: vec![SessionNotice::NotSaving {
+                    problem: StorageProblem::NoDirectory,
+                }],
                 ..RestoredSession::default()
             };
             (None, restored)

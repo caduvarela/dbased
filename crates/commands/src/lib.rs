@@ -41,7 +41,7 @@ pub use object_names::{
 };
 pub use session::{
     CLOSED_TAB_LIMIT, RestoredSession, SavedConnection, SavedEditor, SavedNode, SavedPanel,
-    SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice,
+    SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice, StorageProblem,
 };
 pub use setting::{SettingValue, SettingsTable};
 pub use value::{ColumnMeta, Value};

@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dbased_commands::{SavedText, SessionLayout};
+use dbased_commands::{SavedText, SessionLayout, StorageProblem};
 
 use super::format;
 use crate::CoreError;
@@ -170,6 +170,20 @@ impl SessionDirectory {
     }
 }
 
-fn storage_error(context: &str, error: &std::io::Error) -> CoreError {
-    CoreError::Storage(format!("{context}: {error}"))
+pub(super) fn storage_error(context: &str, error: &std::io::Error) -> CoreError {
+    CoreError::SessionStorage {
+        problem: problem_of(error),
+        context: format!("{context}: {error}"),
+    }
+}
+
+fn problem_of(error: &std::io::Error) -> StorageProblem {
+    match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => StorageProblem::DiskFull,
+        ErrorKind::PermissionDenied => StorageProblem::PermissionDenied,
+        ErrorKind::ReadOnlyFilesystem => StorageProblem::ReadOnly,
+        _ => StorageProblem::Other {
+            code: error.raw_os_error(),
+        },
+    }
 }

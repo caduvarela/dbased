@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::{FakeCore, failed};
-use crate::{ErrorKind, Event, RequestId, RestoredSession, SavedTabId, SavedText, SessionLayout};
+use crate::{
+    ErrorKind, Event, RequestId, RestoredSession, SavedTabId, SavedText, SessionLayout,
+    StorageProblem,
+};
 
 pub(super) struct SessionState {
     saving: bool,
@@ -60,8 +63,8 @@ impl FakeCore {
         if self.session.refuses {
             return vec![failed(
                 request,
-                ErrorKind::Storage,
-                "cannot save the session",
+                ErrorKind::SessionStorage(StorageProblem::DiskFull),
+                "storage failure: cannot save the session",
             )];
         }
         if !self.session.saving {
