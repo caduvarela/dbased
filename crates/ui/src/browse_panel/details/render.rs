@@ -25,6 +25,8 @@ use crate::{
 
 /// How much of the height the first of two lists may take.
 const FIRST_LIST_SHARE: f32 = 0.6;
+/// The title of a list and the border under its table.
+const TITLE_HEIGHT: f32 = 40.0;
 
 impl DetailsPane {
     /// What the toolbar of a view offers: Reload, and on DDL Copy and Open in New Query.
@@ -108,6 +110,11 @@ impl DetailsPane {
             );
         }
         let content = section.content.as_deref();
+        let refreshing = content.is_some() && section.request.is_some();
+        let outdated = content.is_some() && section.failure.is_some();
+        if !refreshing && !outdated && !matches!(content, Some(Details::Columns { .. })) {
+            return div().into_any_element();
+        }
         if let Some(Details::Columns { summary, .. }) = content {
             strip = strip.child(
                 div()
@@ -181,7 +188,6 @@ impl DetailsPane {
                 .into_any_element()
         } else {
             let data = DataTable::new(&list.table)
-                .stripe(true)
                 .bordered(false)
                 .focus_ring(false);
             div()
@@ -199,7 +205,7 @@ impl DetailsPane {
         // @NOTE: the first of two lists takes only its rows, up to its share.
         if many && index == 0 {
             let row_height = Size::default().table_row_height();
-            let height = row_height * (rows as f32 + 1.0) + px(30.0);
+            let height = row_height * (rows as f32 + 1.0) + px(TITLE_HEIGHT);
             let section = section
                 .flex_shrink_0()
                 .max_h(gpui::relative(FIRST_LIST_SHARE));

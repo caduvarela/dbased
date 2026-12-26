@@ -56,6 +56,8 @@ pub use menu_bar::install_native_menus;
 mod perf;
 #[cfg(feature = "scenarios")]
 mod scenario;
+#[cfg(feature = "scenarios")]
+mod scenario_details;
 #[cfg(any(test, feature = "scenarios"))]
 // @NOTE: tests use only some of the sessions.
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]

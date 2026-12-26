@@ -151,9 +151,7 @@ impl Panel for RoutinePanel {
 impl Render for RoutinePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let details = self.details.read(cx);
-        let title = div().px_2().truncate().text_sm().child(self.title_text(cx));
         let bar = toolbar::bar(cx)
-            .child(title)
             .child(div().flex_1())
             .child(details.buttons(&self.details, cx));
         let strip = details.render_strip(cx);

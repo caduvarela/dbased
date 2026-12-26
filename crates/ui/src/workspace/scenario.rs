@@ -42,6 +42,8 @@ const ABOVE_SECOND_CONNECTION: (f32, f32) = (140.0, 142.0);
 const BROWSE_CELL: (f32, f32) = (520.0, 204.0);
 const RESULT_CELL: (f32, f32) = (420.0, 700.0);
 
+use super::scenario_details::{self, DetailShot};
+
 const POSTGRES: ConnectionId = ConnectionId(1);
 const STEP_PAUSE: Duration = Duration::from_millis(350);
 const SETTLE_PAUSE: Duration = Duration::from_millis(1200);
@@ -112,6 +114,7 @@ pub enum Scenario {
     SessionQuit,
     SessionTurnOff,
     SessionProduction,
+    Details(DetailShot),
 }
 
 impl Scenario {
@@ -177,6 +180,14 @@ impl Scenario {
         "session-quit",
         "session-turn-off",
         "session-production",
+        "details-columns",
+        "details-indexes",
+        "details-keys",
+        "details-triggers",
+        "details-ddl",
+        "details-ddl-incomplete",
+        "details-routine",
+        "details-unavailable",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -242,7 +253,7 @@ impl Scenario {
             "session-quit" => Self::SessionQuit,
             "session-turn-off" => Self::SessionTurnOff,
             "session-production" => Self::SessionProduction,
-            _ => return None,
+            _ => Self::Details(scenario_details::parse(name)?),
         };
         Some(scenario)
     }
@@ -313,6 +324,7 @@ impl Scenario {
         use Step::*;
         match self {
             Self::SessionProduction => Vec::new(),
+            Self::Details(shot) => vec![Connect, ExpandPublic, OpenDetails(shot)],
             Self::Empty => vec![],
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
@@ -529,6 +541,7 @@ enum Step {
     Connect,
     ExpandPublic,
     OpenUsers,
+    OpenDetails(DetailShot),
     PickEnvironment(EnvironmentChoice),
     /// The export dialog for a statement no fake result comes from.
     OpenExport(&'static str),
@@ -608,6 +621,10 @@ impl Workspace {
             Step::Connect => self.connect(POSTGRES, cx),
             Step::ExpandPublic => self.expand_first_row(window, cx),
             Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
+            Step::OpenDetails(shot) => match shot.target() {
+                Some((table, view)) => self.open_table_on(POSTGRES, table, view, window, cx),
+                None => self.open_routine(POSTGRES, scenario_details::routine(), window, cx),
+            },
             Step::OpenExport(sql) => {
                 let origin = ResultOrigin {
                     connection: POSTGRES,
