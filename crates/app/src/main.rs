@@ -1,3 +1,7 @@
+// @NOTE: without this Windows opens a console window behind the app; debug builds keep it so
+// startup messages stay visible.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::process::ExitCode;
 
 #[cfg(not(feature = "fake-core"))]
