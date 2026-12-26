@@ -13,6 +13,8 @@ use rustix::time::{ClockId, clock_gettime};
 use super::{Workspace, scenario};
 use crate::{actions::OpenSearch, editor_panel::RunMode};
 
+mod grid_cases;
+
 const POSTGRES: ConnectionId = ConnectionId(1);
 const SETTLE: Duration = Duration::from_millis(1500);
 // @NOTE: every yield lets the platform present a frame, which software rendering takes tens of
@@ -20,7 +22,8 @@ const SETTLE: Duration = Duration::from_millis(1500);
 const FRAMES_PER_YIELD: usize = 8;
 const YIELD: Duration = Duration::from_millis(4);
 const IDLE: Duration = Duration::from_secs(10);
-const FRAMES: usize = 150;
+// @NOTE: half of them follow a present, which leaves the p95 of those the sixth worst.
+const SCROLL_FRAMES: usize = 200;
 const SCRIPT_LINES: usize = 5_000;
 
 // @NOTE: positions in the 1920x1080 benchmark window; update them with the layout.
@@ -32,6 +35,8 @@ const EXPLORER: (f32, f32) = (140.0, 500.0);
 pub enum PerfRun {
     /// Time of each frame while scrolling, typing and opening things.
     Frames,
+    /// Only the grid cases of those, to compare builds in less time.
+    Grid,
     /// Draws and CPU time while nothing happens, with a query tab open.
     Idle,
     /// The same on an app with no connections.
@@ -44,6 +49,7 @@ impl PerfRun {
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "frames" => Some(Self::Frames),
+            "grid" => Some(Self::Grid),
             "idle" => Some(Self::Idle),
             "idle-empty" => Some(Self::IdleEmpty),
             "startup" => Some(Self::Startup),
@@ -96,6 +102,7 @@ impl Workspace {
             pause(cx, SETTLE).await;
             let driven = match run {
                 PerfRun::Frames => measure_frames(&workspace, cx).await,
+                PerfRun::Grid => measure_grid(&workspace, cx).await,
                 PerfRun::Idle => measure_idle(&workspace, true, cx).await,
                 PerfRun::IdleEmpty => measure_idle(&workspace, false, cx).await,
                 PerfRun::Startup => Some(()),
@@ -168,7 +175,23 @@ fn wheel(target: (f32, f32), x: f32, y: f32, window: &mut Window, cx: &mut gpui:
     window.dispatch_event(PlatformInput::Scroll(scrolled), cx);
 }
 
-/// Scrolls `FRAMES` frames by (`x`, `y`) pixels each, turning back every `run` frames.
+/// Waits until the platform has put a frame on the screen.
+async fn present(cx: &mut AsyncWindowContext) -> Option<()> {
+    let (presented, on_screen) = async_channel::bounded(1);
+    cx.update(|window, _| {
+        // @NOTE: the callback runs before the present of its frame, and this task goes on
+        // only once that frame is done.
+        window.on_next_frame(move |_, _| {
+            presented.try_send(()).ok();
+        });
+    })
+    .ok()?;
+    on_screen.recv().await.ok()
+}
+
+/// Scrolls `SCROLL_FRAMES` frames by (`x`, `y`) pixels each, turning back every `run` frames.
+/// Every other frame follows a present, as each frame does in real use; those are reported
+/// under `name` and are the figure of the goal, the ones drawn back to back below them.
 async fn scroll(
     name: &str,
     target: (f32, f32),
@@ -178,19 +201,26 @@ async fn scroll(
 ) -> Option<()> {
     cx.update(|window, cx| hover(target, window, cx)).ok()?;
     pause(cx, SETTLE).await;
-    let mut samples = Samples::default();
-    for index in 0..FRAMES {
+    let mut after_present = Samples::default();
+    let mut back_to_back = Samples::default();
+    for index in 0..SCROLL_FRAMES {
+        let samples = if index.is_multiple_of(2) {
+            present(cx).await?;
+            &mut after_present
+        } else {
+            &mut back_to_back
+        };
         let direction = if (index / run).is_multiple_of(2) {
             1.0
         } else {
             -1.0
         };
-        frame(&mut samples, cx, |window, cx| {
+        frame(samples, cx, |window, cx| {
             wheel(target, x * direction, y * direction, window, cx);
         })?;
-        breathe(index, cx).await;
     }
-    samples.report(name);
+    after_present.report(name);
+    back_to_back.report(&format!("  {name}, no present"));
     Some(())
 }
 
@@ -271,15 +301,25 @@ async fn connect_and_select(
     Some(())
 }
 
+async fn measure_grid(
+    workspace: &gpui::Entity<Workspace>,
+    cx: &mut AsyncWindowContext,
+) -> Option<()> {
+    connect_and_select(workspace, "select 100000 40", cx).await?;
+    grid_cases::small_and_tall(workspace, cx).await?;
+    grid_cases::wide(workspace, cx).await?;
+    grid_cases::table_tab(workspace, cx).await
+}
+
 async fn measure_frames(
     workspace: &gpui::Entity<Workspace>,
     cx: &mut AsyncWindowContext,
 ) -> Option<()> {
     connect_and_select(workspace, "select 100000 40", cx).await?;
     report_memory("after a 100k x 40 result");
-    scroll("grid scroll vertical", GRID, (0.0, -78.0), FRAMES, cx).await?;
-    scroll("grid scroll horizontal", GRID, (-60.0, 0.0), 80, cx).await?;
+    grid_cases::small_and_tall(workspace, cx).await?;
     report_memory("after scrolling it");
+    grid_cases::wide(workspace, cx).await?;
 
     let script = long_script();
     set_script(workspace, &script, cx)?;
@@ -328,6 +368,7 @@ async fn measure_frames(
     searching.report("search box: type");
 
     measure_explorer(workspace, cx).await?;
+    grid_cases::table_tab(workspace, cx).await?;
     report_memory("at the end");
     Some(())
 }
@@ -383,7 +424,7 @@ async fn measure_explorer(
         "grid scroll vertical, 10k tree open",
         GRID,
         (0.0, -78.0),
-        FRAMES,
+        SCROLL_FRAMES,
         cx,
     )
     .await

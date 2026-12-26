@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 # Measures the release build on FakeCore inside a private Xvfb display and prints a table:
-# frame times, start to first frame, resident memory and idle CPU. About a minute once built.
+# frame times, start to first frame, resident memory and idle CPU. About two minutes once built.
 # Never touches the real desktop or the user's files (dev/README.md says what the numbers mean).
 #
-# Usage: scripts/perf.sh [frames|startup|idle]...   (default: all)
-# Env:   SKIP_BUILD=1  STARTS=7  LP_NUM_THREADS=4 (software rasterizer threads)
+# Usage: scripts/perf.sh [frames|grid|startup|idle]...   (default: frames startup idle)
+#        `grid` is the grid cases of `frames` alone.
+# Env:   SKIP_BUILD=1  PERF_BINARY=<another build to measure>  RUN_TIMEOUT=300  STARTS=7  LP_NUM_THREADS=4 (software rasterizer threads)
 set -euo pipefail
 
 STARTS="${STARTS:-7}"
-RUN_TIMEOUT=180
+# @NOTE: longer on a loaded machine, where software presents take several times as long.
+RUN_TIMEOUT="${RUN_TIMEOUT:-300}"
 
 fail() { echo "perf: $*" >&2; exit 1; }
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 target_dir="${CARGO_TARGET_DIR:-$repo_root/target}"
 # @NOTE: a copy, so a later ordinary release build does not replace the measured binary.
-binary="$target_dir/release/dbased-perf"
+binary="${PERF_BINARY:-$target_dir/release/dbased-perf}"
 
 command -v Xvfb >/dev/null || fail "Xvfb is not installed"
 vulkan_icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1 || true)"
@@ -23,6 +25,7 @@ vulkan_icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -n1 ||
 
 if [ -z "${SKIP_BUILD:-}" ]; then
   (cd "$repo_root" && cargo build --release -p dbased-app --features perf) || fail "build failed"
+  binary="$target_dir/release/dbased-perf"
   cp "$target_dir/release/dbased" "$binary"
 fi
 [ -x "$binary" ] || fail "missing $binary (run without SKIP_BUILD)"
@@ -74,15 +77,22 @@ memory_rows() {
   done
 }
 
+# $1: `frames`, or `grid` for the grid cases alone.
 frames() {
   echo "Frames: input plus draw on the main thread, ms; 6 ms is one frame at 165 Hz (load $(load))"
-  run_app "$workdir/frames.log" frames
-  printf '  %-36s %6s | %7s %7s %7s | %7s %7s %7s\n' \
+  echo "A scroll row counts the frames that follow a present, the figure of the goal;"
+  echo "\"no present\" below it counts the ones drawn back to back."
+  run_app "$workdir/frames.log" "$1"
+  printf '  %-52s %6s | %7s %7s %7s | %7s %7s %7s\n' \
     "" frames "cpu p50" p95 max "wall p50" p95 max
   grep '^perf frame' "$workdir/frames.log" |
     while IFS=$'\t' read -r _ name count c50 c95 cmax w50 w95 wmax; do
-      printf '  %-36s %6s | %7s %7s %7s | %7s %7s %7s\n' \
+      printf '  %-52s %6s | %7s %7s %7s | %7s %7s %7s\n' \
         "$name" "$count" "$c50" "$c95" "$cmax" "$w50" "$w95" "$wmax"
+    done
+  grep '^perf grid' "$workdir/frames.log" |
+    while IFS=$'\t' read -r _ name rows columns; do
+      printf '  %-34s %3s rows by %3s columns on screen\n' "$name" "$rows" "$columns"
     done
   memory_rows "$workdir/frames.log"
   echo "  load after: $(load)"
@@ -133,7 +143,8 @@ start_display
 echo "dbased perf: $(uname -m), $(nproc) threads, $(date -I), software rendering (lavapipe)"
 for run in "${runs[@]}"; do
   case "$run" in
-    frames | startup | idle) "$run" ;;
+    frames | grid) frames "$run" ;;
+    startup | idle) "$run" ;;
     *) fail "unknown run $run" ;;
   esac
 done
