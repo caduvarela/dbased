@@ -382,7 +382,9 @@ fn running_again_replaces_the_result_panels(cx: &mut TestAppContext) {
 fn the_toolbar_run_matches_the_shortcut(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     type_script(&workspace, "select 4", cx);
-    workspace.update(cx, |workspace, cx| workspace.run(RunMode::All, cx));
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.run(RunMode::All, window, cx)
+    });
     cx.run_until_parked();
     assert_eq!(result_ids(&workspace, cx).len(), 1);
 }

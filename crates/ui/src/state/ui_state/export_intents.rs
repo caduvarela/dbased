@@ -18,6 +18,9 @@ impl UiState {
         let read_only = self
             .connection_dialect(origin.connection)
             .is_some_and(|dialect| is_clearly_read_only(&origin.sql, dialect));
+        // @NOTE: the write check also catches what reads as a comment, so the Core never
+        // refuses an export that was not asked about.
+        let unconfirmed = self.write_needs_confirmation(origin.connection, &origin.sql);
         let mut risks = Vec::new();
         let in_transaction = origin
             .tab
@@ -26,7 +29,7 @@ impl UiState {
         if in_transaction {
             risks.push(crate::i18n::text("export.open_transaction"));
         }
-        if !read_only {
+        if !read_only || unconfirmed {
             risks.push(crate::i18n::text("export.not_read_only"));
         }
         if replaces_file {
@@ -40,6 +43,7 @@ impl UiState {
         origin: ResultOrigin,
         path: PathBuf,
         options: CsvOptions,
+        confirmed: bool,
     ) -> (RequestId, Command) {
         let request = self.ids.request();
         self.exports.start(request, path.clone());
@@ -50,7 +54,7 @@ impl UiState {
             sql: origin.sql,
             path,
             options,
-            confirmed: false,
+            confirmed,
         };
         (request, command)
     }

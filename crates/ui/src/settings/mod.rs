@@ -1,14 +1,21 @@
 //! The user's preferences (docs/PROJECT.md 5.2): a handful of values, each applied at once
-//! and written to the config file as it changes.
+//! and sent to the Core to be written as it changes.
 
 mod store;
 
 pub use store::SettingsStore;
 
+use dbased_commands::{SettingValue, SettingsTable};
+
 use crate::{i18n, theme::ThemeChoice};
 
 pub const EDITOR_FONT_SIZES: std::ops::RangeInclusive<u16> = 10..=24;
 const DEFAULT_EDITOR_FONT_SIZE: u16 = 13;
+
+const LANGUAGE: &str = "language";
+const THEME: &str = "theme";
+const EDITOR_FONT_SIZE: &str = "editor_font_size";
+const INTERFACE_SIZE: &str = "interface_size";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -36,6 +43,25 @@ pub enum Setting {
     Theme(ThemeChoice),
     EditorFontSize(u16),
     InterfaceSize(InterfaceSize),
+}
+
+impl Setting {
+    /// The table, key and value the config file keeps it as.
+    pub fn entry(self) -> (SettingsTable, &'static str, SettingValue) {
+        let text = |value: &str| SettingValue::Text(value.to_string());
+        match self {
+            Self::Language(language) => (SettingsTable::General, LANGUAGE, text(language.name())),
+            Self::Theme(theme) => (SettingsTable::Appearance, THEME, text(theme.name())),
+            Self::EditorFontSize(size) => (
+                SettingsTable::Appearance,
+                EDITOR_FONT_SIZE,
+                SettingValue::Integer(i64::from(size)),
+            ),
+            Self::InterfaceSize(size) => {
+                (SettingsTable::Appearance, INTERFACE_SIZE, text(size.name()))
+            }
+        }
+    }
 }
 
 impl Settings {

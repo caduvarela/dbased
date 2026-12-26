@@ -117,15 +117,20 @@ impl UiState {
 
     /// Asks the Core for the SQL the staged changes would run.
     pub fn preview_browse_changes(&mut self, id: BrowseId) -> Vec<Command> {
-        self.send_change_set(id, false)
+        self.send_change_set(id, false, false)
     }
 
     /// Sends the staged changes to be committed as one transaction.
     pub fn apply_browse_changes(&mut self, id: BrowseId) -> Vec<Command> {
-        self.send_change_set(id, true)
+        self.send_change_set(id, true, false)
     }
 
-    fn send_change_set(&mut self, id: BrowseId, apply: bool) -> Vec<Command> {
+    /// The same, after the user agreed to the SQL shown.
+    pub fn apply_confirmed_browse_changes(&mut self, id: BrowseId) -> Vec<Command> {
+        self.send_change_set(id, true, true)
+    }
+
+    fn send_change_set(&mut self, id: BrowseId, apply: bool, confirmed: bool) -> Vec<Command> {
         if !self.browse_can_edit(id) {
             return Vec::new();
         }
@@ -144,7 +149,7 @@ impl UiState {
                 request,
                 browse: id,
                 changes,
-                confirmed: false,
+                confirmed,
             }
         } else {
             Command::PreviewChanges {

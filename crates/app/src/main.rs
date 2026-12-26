@@ -34,16 +34,20 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    #[cfg(feature = "fake-core")]
+    let fixture = scenario.map_or(Fixture::default(), |(scenario, ..)| Fixture {
+        empty: scenario.starts_empty(),
+        production: scenario.uses_production(),
+        folders: scenario.uses_folders(),
+        saving_fails: scenario.saving_fails(),
+    });
+    #[cfg(not(feature = "fake-core"))]
+    let fixture = Fixture::default();
     let Started {
         core_task,
         notices,
         restored,
-    } = start_core(
-        &runtime,
-        core_link,
-        #[cfg(feature = "fake-core")]
-        scenario.map(|(scenario, ..)| scenario),
-    );
+    } = start_core(&runtime, core_link, fixture);
 
     #[cfg(feature = "fake-core")]
     match scenario {
@@ -72,19 +76,32 @@ struct Started {
     restored: RestoredSession,
 }
 
+/// What the saved connections of a screenshot scenario are like.
+#[derive(Debug, Default, Clone, Copy)]
+#[cfg_attr(not(feature = "fake-core"), allow(dead_code))]
+struct Fixture {
+    empty: bool,
+    production: bool,
+    folders: bool,
+    saving_fails: bool,
+}
+
 #[cfg(feature = "fake-core")]
-fn start_core(
-    runtime: &Runtime,
-    core_link: CoreLink,
-    scenario: Option<dbased_ui::Scenario>,
-) -> Started {
+fn start_core(runtime: &Runtime, core_link: CoreLink, fixture: Fixture) -> Started {
     use dbased_commands::fake::FakeCore;
 
-    let core = match scenario {
-        Some(scenario) if scenario.starts_empty() => FakeCore::without_connections(),
-        Some(scenario) if scenario.saving_fails() => FakeCore::with_failing_session(),
-        _ => FakeCore::new(),
+    let mut core = if fixture.empty {
+        FakeCore::without_connections()
+    } else if fixture.saving_fails {
+        FakeCore::with_failing_session()
+    } else if fixture.folders {
+        FakeCore::with_folders()
+    } else {
+        FakeCore::new()
     };
+    if fixture.production {
+        core = core.marked_production();
+    }
     let restored = core.saved_session();
     Started {
         core_task: runtime.spawn(core.serve(core_link)),
@@ -127,7 +144,7 @@ fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool, bool)>, Str
 }
 
 #[cfg(not(feature = "fake-core"))]
-fn start_core(runtime: &Runtime, core_link: CoreLink) -> Started {
+fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Started {
     use dbased_commands::{SessionNotice, StorageProblem};
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,

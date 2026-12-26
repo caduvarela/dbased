@@ -9,6 +9,13 @@ menu:
   help: "Ajuda"
 
 action:
+  new_folder: "Nova pasta"
+  new_connection_here: "Nova conexão aqui"
+  rename_folder: "Renomear pasta"
+  delete_folder: "Excluir pasta"
+  move_to_folder: "Mover para pasta…"
+  move_up: "Mover para cima"
+  move_down: "Mover para baixo"
   command_palette: "Paleta de comandos"
   search: "Buscar em tudo"
   new_tab: "Nova aba"
@@ -79,7 +86,6 @@ common:
   save_password: "Salvar senha"
 
 settings:
-  not_a_table: "`%{section}` não é uma tabela"
   title: "Configurações"
   session: "Sessão"
   restore_session: "Manter as abas abertas e seu texto entre sessões"
@@ -177,7 +183,55 @@ result:
   failed_at: "Falhou: %{message} (SQLSTATE %{sqlstate}, posição %{position})"
   failed_with: "Falhou: %{message} (SQLSTATE %{sqlstate})"
 
+environment:
+  field: "Ambiente"
+  none: "Nenhum"
+  development: "Desenvolvimento"
+  staging: "Homologação"
+  production: "Produção"
+  custom: "Personalizado…"
+  name_placeholder: "Nome do ambiente, por exemplo QA"
+  custom_name: "Nome"
+  color_field: "Cor"
+  color:
+    red: "Vermelho"
+    orange: "Laranja"
+    yellow: "Amarelo"
+    green: "Verde"
+    teal: "Verde-azulado"
+    blue: "Azul"
+    purple: "Roxo"
+    gray: "Cinza"
+  name_required: "Dê um nome ao ambiente"
+  name_too_long: "No máximo 24 caracteres"
+  confirm_writes: "Perguntar antes de executar um comando que possa alterar dados"
+  confirm_writes_help: "Evita acidentes, mas não é uma permissão: um SELECT que chama uma função que grava continua rodando sem perguntar. Para proteger de verdade, conecte com um usuário somente leitura do banco."
+
+confirm_write:
+  title: "Executar em %{name}?"
+  summary:
+    one: "1 de %{total} comandos pode alterar dados"
+    other: "%{count} de %{total} comandos podem alterar dados"
+  line: "Linha %{line}"
+  run: "Executar"
+  run_all: "Executar %{count} comandos"
+  more_characters: "… e mais %{count} caracteres que não aparecem aqui"
+  more_statements: "… e mais %{count} comandos que podem alterar dados e não aparecem aqui"
+
+folder:
+  new_title: "Nova pasta"
+  rename_title: "Renomear pasta"
+  move_title: "Mover “%{name}” para"
+  name: "Nome"
+  name_required: "Dê um nome à pasta"
+  name_too_long: "No máximo 60 caracteres"
+  name_taken: "Já existe uma pasta com esse nome"
+
 explorer:
+  folder_empty: "Nenhuma conexão"
+  delete_folder_keeps: "Excluir pasta (mantém as conexões)"
+  no_folder: "Sem pasta"
+  new_folder_item: "Nova pasta…"
   title: "Explorador"
   new_query_tab: "Nova aba de consulta"
   read_only_badge: "somente leitura"
@@ -194,6 +248,7 @@ explorer:
   procedures: "Procedures"
 
 node:
+  user_folder: "Pasta"
   connection: "Conexão · %{kind} · %{state}"
   schema: "Schema"
   table: "Tabela"

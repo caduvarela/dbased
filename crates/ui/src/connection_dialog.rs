@@ -21,11 +21,16 @@ use crate::{
         ConnectionForm, FormErrors, SaveStatus, TestStatus, UiState, kind_label,
         may_be_unencrypted, tls_explanation, tls_label,
     },
+    toolbar,
 };
 
 use crate::unencrypted_alert;
 
+mod environment_fields;
 mod file_endpoint;
+
+#[cfg(any(test, feature = "scenarios"))]
+pub use environment_fields::EnvironmentPick;
 
 const DIALOG_WIDTH: f32 = 480.0;
 const LABEL_WIDTH: f32 = 84.0;
@@ -43,6 +48,7 @@ pub struct ConnectionDialog {
     user: Entity<InputState>,
     password: Entity<InputState>,
     path: Entity<InputState>,
+    custom_name: Entity<InputState>,
     /// Why a file prompt gave nothing usable.
     prompt_error: Option<String>,
     /// Shown after the first failed submit, so a fresh form is not covered in errors.
@@ -108,6 +114,11 @@ impl ConnectionDialog {
         let database = text_input(&form.database, window, cx);
         let user = text_input(&form.user, window, cx);
         let path = text_input(&form.path, window, cx);
+        let custom_name = text_input(&form.custom_name, window, cx);
+        custom_name.update(cx, |input, cx| {
+            let placeholder = crate::i18n::text("environment.name_placeholder");
+            input.set_placeholder(placeholder, window, cx);
+        });
         let placeholder = if form.password_was_saved() {
             crate::i18n::text("form.keep_password")
         } else {
@@ -121,7 +132,16 @@ impl ConnectionDialog {
         let mut subscriptions = vec![cx.observe_in(&state, window, |dialog, _, window, cx| {
             dialog.state_changed(window, cx);
         })];
-        for input in [&name, &host, &port, &database, &user, &password, &path] {
+        for input in [
+            &name,
+            &host,
+            &port,
+            &database,
+            &user,
+            &password,
+            &path,
+            &custom_name,
+        ] {
             subscriptions.push(cx.subscribe_in(
                 input,
                 window,
@@ -143,6 +163,7 @@ impl ConnectionDialog {
             user,
             password,
             path,
+            custom_name,
             prompt_error: None,
             errors: None,
             _subscriptions: subscriptions,
@@ -185,6 +206,7 @@ impl ConnectionDialog {
         form.database = self.database.read(cx).value().to_string();
         form.user = self.user.read(cx).value().to_string();
         form.path = self.path.read(cx).value().to_string();
+        form.custom_name = self.custom_name.read(cx).value().to_string();
         // @NOTE: the input keeps its own copy of the text; this only limits ours.
         form.password = SecretString::from(self.password.read(cx).value().to_string());
         form
@@ -266,6 +288,7 @@ impl ConnectionDialog {
             Field::User => &self.user,
             Field::Password => &self.password,
             Field::Path => &self.path,
+            Field::CustomName => &self.custom_name,
         }
     }
 
@@ -390,6 +413,7 @@ pub enum Field {
     User,
     Password,
     Path,
+    CustomName,
 }
 
 impl ConnectionDialog {
@@ -502,6 +526,7 @@ impl Render for ConnectionDialog {
             ))
             .child(self.field(crate::i18n::text("form.driver"), driver, None, cx))
             .child(endpoint_fields)
+            .child(self.render_environment_fields(&errors, cx))
             .child(self.render_test_result(cx))
             .children(save_error.map(|message| {
                 div()
@@ -529,7 +554,8 @@ impl Render for ConnectionDialog {
                                     .outline()
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             )
-                            .child(
+                            .child(toolbar::tagged(
+                                "save-connection",
                                 Button::new("save-connection")
                                     .label(crate::i18n::text("common.save"))
                                     .primary()
@@ -537,7 +563,7 @@ impl Render for ConnectionDialog {
                                     .on_click(cx.listener(|dialog, _, window, cx| {
                                         dialog.submit(window, cx);
                                     })),
-                            ),
+                            )),
                     ),
             )
     }

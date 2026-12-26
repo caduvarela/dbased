@@ -81,6 +81,9 @@ impl ExplorerModel {
     ) -> Vec<Command> {
         let connection = target.connection();
         self.expanded.extend(target.path());
+        if let Some(folder) = connections.folder_of(connection) {
+            self.set_folder_open(folder, true);
+        }
         self.reveal = Some(target);
         let root = NodeKey::Connection(connection);
         let state = connections.state_of(Some(connection));

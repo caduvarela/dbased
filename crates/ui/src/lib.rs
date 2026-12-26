@@ -8,11 +8,14 @@ mod actions;
 mod browse_panel;
 mod cell_copy;
 mod client;
+mod confirm_write;
 mod connection_dialog;
 mod discard_alert;
 mod editor_panel;
+mod environment;
 mod explorer_panel;
 mod export_dialog;
+mod folder_dialog;
 mod grid;
 mod icons;
 mod menus;
@@ -71,7 +74,7 @@ pub fn run(link: UiLink, notices: Vec<StartupNotice>, restored: RestoredSession)
         move |workspace, window, cx| {
             workspace.update(cx, |workspace, cx| {
                 if let Some(store) = settings::SettingsStore::in_config_dir() {
-                    workspace.use_store(store, window, cx);
+                    workspace.load_settings(&store, window, cx);
                 }
                 workspace.restore_session(restored, window, cx);
                 workspace.show_startup_notices(&notices, window, cx);

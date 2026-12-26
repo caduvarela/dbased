@@ -34,7 +34,9 @@ impl UiState {
                 .connections
                 .items()
                 .iter()
-                .map(connection_source)
+                .map(|connection| {
+                    connection_source(connection, self.connections.folder_name(connection.id))
+                })
                 .collect(),
             indexes: self.index_sources(),
             active: self.active_connection(),
@@ -135,15 +137,19 @@ impl UiState {
     }
 }
 
-fn connection_source(connection: &ConnectionSummary) -> ConnectionSource {
-    let endpoint = endpoint_detail(&connection.settings.endpoint);
-    let detail = match connection.state {
-        ConnectionState::Connected => endpoint,
-        state => format!("{endpoint} · {}", state_label(state)),
-    };
+/// The folder is told in the detail, and only the name is searched.
+fn connection_source(connection: &ConnectionSummary, folder: Option<&str>) -> ConnectionSource {
+    let mut detail = endpoint_detail(&connection.settings.endpoint);
+    if let Some(folder) = folder {
+        detail = format!("{folder} · {detail}");
+    }
+    if connection.state != ConnectionState::Connected {
+        detail = format!("{detail} · {}", state_label(connection.state));
+    }
     ConnectionSource {
         id: connection.id,
         name: connection.settings.name.clone(),
         detail,
+        environment: connection.settings.environment.clone(),
     }
 }

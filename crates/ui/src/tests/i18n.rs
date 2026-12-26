@@ -5,13 +5,13 @@ use std::{
     path::Path,
 };
 
-use dbased_commands::{ErrorInfo, ErrorKind};
+use dbased_commands::{Command, ErrorInfo, ErrorKind, SettingValue, SettingsTable, fake::FakeCore};
 use gpui::{TestAppContext, VisualTestContext};
 
-use super::{dialog_open, launch, settle};
+use super::{commands, dialog_open, launch, launch_on, settle};
 use crate::{
     i18n::{ENGLISH, PORTUGUESE, error_message},
-    settings::{Language, Setting, SettingsStore},
+    settings::{Language, Setting},
     startup::StartupNotice,
 };
 
@@ -257,19 +257,16 @@ fn switching_the_language_applies_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_language_is_saved_and_read_back(cx: &mut TestAppContext) {
-    let (workspace, cx) = launch(cx);
-    let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
-    let store = SettingsStore::at(directory.path());
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.use_store(store.clone(), window, cx);
-    });
+fn the_language_is_sent_to_be_saved(cx: &mut TestAppContext) {
+    let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
 
     switch_to(&workspace, Language::Portuguese, cx);
 
-    assert_eq!(store.load().settings.language, Language::Portuguese);
-    let written = std::fs::read_to_string(directory.path().join("config.toml"));
-    assert!(written.is_ok_and(|text| text.contains("[general]\nlanguage = \"pt-BR\"")));
+    let saved = commands(&sent).into_iter().any(|command| {
+        matches!(command, Command::SaveSetting { table: SettingsTable::General, key, value, .. }
+            if key == "language" && value == SettingValue::Text("pt-BR".to_string()))
+    });
+    assert!(saved);
 }
 
 #[gpui::test]

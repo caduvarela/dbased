@@ -2,11 +2,14 @@ mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
 mod export_intents;
+mod folder_intents;
 mod name_intents;
 mod restore_intents;
 mod reveal_intents;
 mod search_sources;
+mod setting_intents;
 mod suggest_intents;
+mod write_intents;
 
 #[cfg(test)]
 mod browse_edit_tests;
@@ -20,13 +23,14 @@ pub use search_sources::SearchStatus;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+#[cfg(test)]
+use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
-    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus, MetadataItem,
-    MetadataNode, RequestId, ResultId, ResultOutcome, SavedNode, SessionState, StatementSpan,
-    TabId,
+    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, MetadataItem, MetadataNode,
+    RequestId, ResultId, ResultOutcome, SavedNode, SessionState, StatementSpan, TabId,
 };
 use dbased_sql::Dialect;
 
@@ -43,6 +47,9 @@ use super::{
     search::RecentObject,
     tabs::{Activity, LastRun, NO_CONNECTION, TabModel, TabStatus, TabsModel},
 };
+
+pub use folder_intents::{Direction, ExplorerItem, FolderRequests, FolderSaveStatus};
+pub use write_intents::{WriteQuestion, WriteStatement};
 
 /// Why a command could not be handed to the Core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +89,8 @@ pub struct UiState {
     /// Explorer nodes of the last session whose connection is not in the list.
     unmatched_nodes: Vec<SavedNode>,
     connections_listed: bool,
+    setting_saves: HashSet<RequestId>,
+    pub folder_requests: FolderRequests,
 }
 
 impl UiState {
@@ -130,6 +139,11 @@ impl UiState {
         let tab = self.tabs.get(tab)?;
         let connection = self.connections.get(tab.connection).map(|item| item.state);
         Some(TabStatus::derive(tab.activity, tab.session, connection))
+    }
+
+    /// The connection whose state the status bar tells.
+    pub fn status_connection(&self) -> Option<&ConnectionSummary> {
+        self.connections.get(self.active_connection()?)
     }
 
     /// The connection and state of whatever tab is on screen, for the status bar.
@@ -296,7 +310,25 @@ impl UiState {
         Some((fresh, commands))
     }
 
+    /// Runs what `target` selects, without the user's agreement to write.
+    #[cfg(test)]
     pub fn execute(&mut self, tab: TabId, script: String, target: ExecuteTarget) -> Vec<Command> {
+        self.start_run(PendingExecute {
+            tab,
+            script,
+            target,
+            confirmed: false,
+        })
+    }
+
+    pub fn start_run(&mut self, run: PendingExecute) -> Vec<Command> {
+        let PendingExecute {
+            tab,
+            ref script,
+            target,
+            confirmed,
+        } = run;
+        let script = script.clone();
         let request = self.ids.request();
         let Some(model) = self.tabs.get_mut(tab) else {
             return Vec::new();
@@ -304,14 +336,7 @@ impl UiState {
         if model.activity.is_busy() {
             return Vec::new();
         }
-        self.flow.track_execute(
-            request,
-            PendingExecute {
-                tab,
-                script: script.clone(),
-                target,
-            },
-        );
+        self.flow.track_execute(request, run);
         self.markers.submitted(request, tab, script.clone());
         let stale = std::mem::take(&mut model.results);
         model.statements.clear();
@@ -327,7 +352,7 @@ impl UiState {
             tab,
             script,
             target,
-            confirmed: false,
+            confirmed,
         });
         commands
     }
@@ -389,11 +414,21 @@ impl UiState {
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
         // @NOTE: only the arms that answer with commands return early.
         match event {
-            Event::ConnectionsChanged { connections, .. } => {
+            Event::ConnectionsChanged {
+                folders,
+                connections,
+            } => {
+                self.connections.set_folders(folders);
                 return self.connections_changed(connections);
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
             Event::RequestCompleted { request } => {
+                if self.end_setting_save(request) {
+                    return Vec::new();
+                }
+                if let Some(commands) = self.folder_request_completed(request) {
+                    return commands;
+                }
                 return self.connection_request_completed(request);
             }
             Event::ChildrenLoaded {
@@ -587,6 +622,14 @@ impl UiState {
     }
 
     fn request_failed(&mut self, request: RequestId, error: ErrorInfo) {
+        if self.end_setting_save(request) {
+            let reason = crate::i18n::error_message(&error);
+            self.show_notice(tr!("settings.not_saved", error = reason));
+            return;
+        }
+        if self.folder_request_failed(request, &error) {
+            return;
+        }
         if self
             .exports
             .failed(request, &crate::i18n::error_message(&error))

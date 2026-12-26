@@ -52,7 +52,7 @@ impl UiState {
             id: form.editing(),
             settings,
             password: form.password_update(),
-            folder: None,
+            folder: form.folder,
         }])
     }
 
@@ -262,7 +262,7 @@ impl UiState {
 
     pub(super) fn connection_request_completed(&mut self, request: RequestId) -> Vec<Command> {
         match self.flow.completed(request) {
-            Outcome::Replay(execute) => self.execute(execute.tab, execute.script, execute.target),
+            Outcome::Replay(execute) => self.start_run(execute),
             Outcome::Expand(connection) => {
                 let mut commands = self.explorer.connected(connection, &mut self.ids);
                 commands.extend(self.explorer.continue_reveal(&mut self.ids));

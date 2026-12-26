@@ -6247,6 +6247,11 @@ Computed against the page, sidebar, tab bar, popover, secondary, hover and selec
 row colors of both Ayu themes, the lowest contrast is 5.09:1 in dark and 5.23:1 in
 light. A unit test keeps every pair at 4.5:1 or more.
 
+*(Implemented.)* A Production tab, editor or browse, also has a 2 px rule in the
+environment's color across its top, so it cannot be taken for another even with the
+badge out of sight. A server connection's explorer row with a badge leaves the engine
+out (it stays in the icon's tooltip), so the name is not cut to make room for it.
+
 *Library fact (gpui-base 0.9.1).* The tab bar draws `tab_name()` as plain text when
 it is `Some`, and the panel's `title()` element otherwise. A tab with an environment
 returns `None` there and draws badge and title in `title()`.
@@ -6304,18 +6309,21 @@ connection's own checkbox, a deliberate act away from the moment of running.
   does nothing there, so running twice in a hurry confirms nothing.
 - Cancel changes nothing: the previous results, the cursor and the focus stay.
 
-*Library fact.* gpui-base binds `Enter` to `Confirm` in every dialog, which calls
-`on_ok`. This dialog is a plain `open_dialog` with its own footer and an `on_ok` that
-returns `false`. The preview (13.5) and the export dialog do the same on such a
-connection. Whether `Enter` on a focused Run button reaches the button was not
-verified; both outcomes are acceptable, since the focus was moved on purpose.
+*Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, and the
+binding takes the key before the focused button sees it: `Enter` on a focused button does
+nothing by itself. `Space` presses it. So this dialog's `on_ok` answers `true`, closing,
+only while Cancel has the focus, and `false` otherwise; `Enter` never runs anything, from
+any focus. The preview (13.5) does the same with its Close button on such a connection,
+and the export dialog moves the focus to Cancel when it shows what must be accepted,
+because "Export anyway" appears where "Export" was.
 
 ### 16.5 Where it is enforced: both sides
 
 **Decision.** The UI asks; **the Core refuses** what was not confirmed.
 
-- The UI asks *before* `UiState::execute`, because that call already drops the old
-  results. It uses the same functions as the Core.
+- The UI asks *before* `UiState::start_run`, because that call already drops the old
+  results. It uses the same functions as the Core. The answer is kept with the run, so
+  the replay after a password prompt carries it.
 - `Execute`, `ApplyChanges` and `ExportCsv` gain `confirmed: bool`. When the
   connection asks, the statement needs it and `confirmed` is false, the Core answers
   `RequestFailed` with `ErrorKind::WriteNotConfirmed`, before it claims the tab, opens
@@ -6440,6 +6448,12 @@ belongs to the saved session (Part 18). Without one, folders are open.
   accepts it.
 - `Alt+Up` and `Alt+Down` are bound in the explorer's context only; in the editor they
   still move lines.
+
+*(Implemented.)* Right-click "Move to folder…" opens the same dialog as the palette
+and the menu (arrows and `Enter`, or a click) rather than a submenu: the tree's menu
+builder cannot make one, and one list for mouse and keyboard reads the same. No
+`Shift+F10` or menu key is bound. A selected folder is no connection, so the
+connection actions are off while it is selected.
 
 **Drag and drop.** Only connection rows and folder rows can be dragged.
 

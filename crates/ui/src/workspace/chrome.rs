@@ -1,6 +1,6 @@
 //! What surrounds the panels: the status bar and the dialogs.
 
-use dbased_commands::ConnectionId;
+use dbased_commands::{ConnectionId, FolderId};
 use gpui::{
     Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -16,7 +16,7 @@ use gpui_kit_assets::IconName;
 
 use super::Workspace;
 use crate::{
-    client, connection_dialog, discard_alert,
+    client, connection_dialog, discard_alert, environment,
     icons::with_hint,
     password_dialog,
     registry::{self, ActionId},
@@ -55,6 +55,31 @@ impl Workspace {
                 ConnectionForm::from_summary(summary)
             }
         };
+        self.open_connection_form(form, window, cx);
+    }
+
+    /// A new connection that will sit in `folder`.
+    pub(super) fn new_connection_in(
+        &mut self,
+        folder: FolderId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut form = ConnectionForm::new();
+        form.folder = Some(folder);
+        self.state.update(cx, |state, cx| {
+            state.explorer.set_folder_open(folder, true);
+            cx.notify();
+        });
+        self.open_connection_form(form, window, cx);
+    }
+
+    fn open_connection_form(
+        &mut self,
+        form: ConnectionForm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let dialog =
             connection_dialog::open(self.state.clone(), self.sink.clone(), form, window, cx);
         self.connection_dialog = dialog.downgrade();
@@ -148,6 +173,9 @@ impl Workspace {
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
         let tab_text = state.status_text();
+        let environment = state
+            .status_connection()
+            .and_then(|connection| connection.settings.environment.clone());
         let notice = state.notice.clone();
         let offer = state.notice_offer;
         let danger = cx.theme().danger;
@@ -162,7 +190,16 @@ impl Workspace {
             .border_t_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().status_bar)
-            .child(div().text_color(muted).child(SharedString::from(tab_text)))
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .children(environment.map(|environment| {
+                        environment::status_badge(&environment, cx)
+                            .debug_selector(|| "status-environment".to_string())
+                    }))
+                    .child(div().text_color(muted).child(SharedString::from(tab_text))),
+            )
             .children(notice.map(|message| {
                 let message = SharedString::from(message);
                 let full_message = message.clone();

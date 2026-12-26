@@ -89,6 +89,7 @@ fn sources() -> SearchSources {
         connections: vec![ConnectionSource {
             id: PROD,
             name: "prod".to_string(),
+            environment: None,
             detail: "localhost:5432".to_string(),
         }],
         indexes: vec![

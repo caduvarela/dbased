@@ -7,8 +7,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _, WindowExt as _,
@@ -21,6 +22,7 @@ use gpui_component::{
 
 use crate::{
     client::CommandSink,
+    confirm_write, environment,
     state::{Delimiter, ExportForm, ResultOrigin, UiState},
 };
 
@@ -28,6 +30,7 @@ const DIALOG_WIDTH: f32 = 520.0;
 const LABEL_WIDTH: f32 = 84.0;
 const DEFAULT_FILE_NAME: &str = "export.csv";
 const PREVIEW_CHARS: usize = 300;
+const STATEMENT_HEIGHT: f32 = 200.0;
 
 pub struct ExportDialog {
     state: Entity<UiState>,
@@ -40,6 +43,8 @@ pub struct ExportDialog {
     error: Option<String>,
     /// Non-empty while waiting for the user to accept these.
     risks: Vec<&'static str>,
+    /// Where the focus goes when a connection that confirms writes is asked about.
+    cancel_focus: FocusHandle,
     _path_changes: Subscription,
 }
 
@@ -63,10 +68,27 @@ pub fn open(
             .title(crate::i18n::text("export.title"))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            .on_ok(move |_, _, cx| on_ok.update(cx, |dialog, cx| dialog.submit(cx)))
+            .on_ok(move |_, window, cx| on_ok.update(cx, |dialog, cx| dialog.submit(window, cx)))
             .child(content.clone())
     });
     dialog
+}
+
+/// The start of the statement, enough to recognize it.
+fn short_statement(sql: &str, cx: &App) -> AnyElement {
+    let mut preview: String = sql.chars().take(PREVIEW_CHARS).collect();
+    if preview.len() < sql.len() {
+        preview.push('…');
+    }
+    div()
+        .p_2()
+        .text_xs()
+        .rounded(cx.theme().radius)
+        .bg(cx.theme().muted)
+        .max_h(px(96.0))
+        .overflow_hidden()
+        .child(SharedString::from(preview))
+        .into_any_element()
 }
 
 fn default_directory() -> PathBuf {
@@ -100,6 +122,7 @@ impl ExportDialog {
             picked: None,
             error: None,
             risks: Vec::new(),
+            cancel_focus: cx.focus_handle(),
             _path_changes: path_changes,
         }
     }
@@ -175,10 +198,11 @@ impl ExportDialog {
     }
 
     /// Starts the export, or asks for confirmation first. True once the dialog can close.
-    pub fn submit(&mut self, cx: &mut Context<Self>) -> bool {
-        // @NOTE: a pending confirmation is accepted only by its own button, not by Enter.
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // @NOTE: a pending confirmation is accepted only by its own button, not by Enter,
+        // which closes the dialog from the focused Cancel.
         if !self.risks.is_empty() {
-            return false;
+            return self.cancel_focus.is_focused(window);
         }
         let target = match self.collect(cx).target() {
             Ok(target) => target,
@@ -200,10 +224,15 @@ impl ExportDialog {
             .export_risks(&self.origin, replaces_file);
         if !self.risks.is_empty() {
             self.error = None;
+            // @NOTE: the button that accepts appears where Export was, so the focus goes to
+            // Cancel and a second Enter or Space cannot accept.
+            if self.asks_to_write(cx) {
+                self.cancel_focus.focus(window, cx);
+            }
             cx.notify();
             return false;
         }
-        self.start(target, cx);
+        self.start(target, false, cx);
         true
     }
 
@@ -215,16 +244,24 @@ impl ExportDialog {
         let Ok(target) = self.collect(cx).target() else {
             return false;
         };
-        self.start(target, cx);
+        let confirmed = self.asks_to_write(cx);
+        self.start(target, confirmed, cx);
         true
     }
 
-    fn start(&mut self, target: PathBuf, cx: &mut Context<Self>) {
+    /// Whether running the statement again needs the user's agreement to write.
+    fn asks_to_write(&self, cx: &App) -> bool {
+        self.state
+            .read(cx)
+            .write_needs_confirmation(self.origin.connection, &self.origin.sql)
+    }
+
+    fn start(&mut self, target: PathBuf, confirmed: bool, cx: &mut Context<Self>) {
         let origin = self.origin.clone();
         let options = self.form.options();
         let sink = self.sink.clone();
         self.state.update(cx, |state, cx| {
-            let (request, command) = state.start_export(origin, target, options);
+            let (request, command) = state.start_export(origin, target, options, confirmed);
             if let Err(failure) = sink.send(command) {
                 state
                     .exports
@@ -317,29 +354,32 @@ impl ExportDialog {
     }
 
     fn render_statement(&self, cx: &App) -> AnyElement {
-        let connection = self.state.read(cx).connections.name(self.origin.connection);
-        let mut preview: String = self.origin.sql.chars().take(PREVIEW_CHARS).collect();
-        if preview.len() < self.origin.sql.len() {
-            preview.push('…');
-        }
+        let connections = &self.state.read(cx).connections;
+        let heading = connections
+            .get(self.origin.connection)
+            .map(|connection| environment::connection_heading(connection, cx));
+        let connection = connections.name(self.origin.connection);
+        // @NOTE: where this is the question before a write, the whole text is shown.
+        let text = if self.asks_to_write(cx) {
+            div()
+                .id("export-statement")
+                .max_h(px(STATEMENT_HEIGHT))
+                .overflow_y_scroll()
+                .child(confirm_write::statement_text(&self.origin.sql, cx))
+                .into_any_element()
+        } else {
+            short_statement(&self.origin.sql, cx)
+        };
         v_flex()
             .gap_1()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
+            .children(heading.map(|heading| heading.text_color(cx.theme().foreground)))
             .child(SharedString::from(tr!(
                 "export.statement",
                 connection = connection
             )))
-            .child(
-                div()
-                    .p_2()
-                    .text_xs()
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().muted)
-                    .max_h(px(96.0))
-                    .overflow_hidden()
-                    .child(SharedString::from(preview)),
-            )
+            .child(text)
             .into_any_element()
     }
 
@@ -351,7 +391,7 @@ impl ExportDialog {
                     .primary()
                     .small()
                     .on_click(cx.listener(|dialog, _, window, cx| {
-                        if dialog.submit(cx) {
+                        if dialog.submit(window, cx) {
                             window.close_dialog(cx);
                         }
                     })),
@@ -378,6 +418,7 @@ impl ExportDialog {
                     .label(crate::i18n::text("common.cancel"))
                     .outline()
                     .small()
+                    .track_focus(&self.cancel_focus)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(accept)

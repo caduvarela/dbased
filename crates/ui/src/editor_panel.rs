@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use dbased_commands::{ConnectionId, ConnectionState, ExecuteTarget, SavedTabId, TabId};
+use dbased_commands::{
+    ConnectionId, ConnectionState, Environment, ExecuteTarget, SavedTabId, TabId,
+};
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
     FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
@@ -20,6 +22,7 @@ use gpui_kit_assets::IconName;
 use crate::{
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::{self, CommandSink},
+    environment,
     icons::with_hint,
     registry::ActionId,
     state::{TabStatus, UiState, kind_label, state_label},
@@ -41,7 +44,10 @@ pub use statement_selection::Step;
 /// The connection dot colour, label and engine shown by the selector.
 struct ConnectionRow {
     id: ConnectionId,
+    /// The explorer folder it is in.
+    folder: Option<SharedString>,
     name: String,
+    environment: Option<Environment>,
     engine: &'static str,
     state: ConnectionState,
 }
@@ -62,6 +68,11 @@ impl ConnectionRow {
                 div().size(px(8.0)).rounded_full().bg(dot),
             ))
             .child(SharedString::from(self.name.clone()))
+            .children(
+                self.environment
+                    .as_ref()
+                    .map(|environment| environment::environment_badge(environment, cx).text_xs()),
+            )
             .child(
                 div()
                     .text_xs()
@@ -78,7 +89,12 @@ fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
         .iter()
         .map(|connection| ConnectionRow {
             id: connection.id,
+            folder: state
+                .connections
+                .folder_name(connection.id)
+                .map(|name| name.to_string().into()),
             name: connection.settings.name.clone(),
+            environment: connection.settings.environment.clone(),
             engine: kind_label(connection.settings.kind()),
             state: connection.state,
         })
@@ -151,6 +167,7 @@ impl EditorPanel {
         });
         let observe_state = cx.observe(&state, |panel, _, cx| {
             panel.sync_error_underline(cx);
+            cx.notify();
             panel.refresh_late_suggestions(cx);
         });
         let observe_typing = cx.subscribe_in(&editor, window, |panel, _, event, window, cx| {
@@ -300,9 +317,17 @@ impl EditorPanel {
             .tooltip(crate::i18n::text("connection.tab_tooltip"))
             .dropdown_menu(move |menu, _window, cx| {
                 let rows = connection_rows(app_state.read(cx));
+                // @NOTE: the list is in explorer order, so each folder is named once.
+                let mut heading: Option<SharedString> = None;
                 rows.into_iter().fold(menu, |menu, row| {
                     let panel = panel.clone();
                     let id = row.id;
+                    let menu = match (&row.folder, &heading) {
+                        (folder, shown) if folder == shown => menu,
+                        (Some(folder), _) => menu.label(folder.clone()),
+                        (None, _) => menu.separator(),
+                    };
+                    heading = row.folder.clone();
                     menu.item(
                         PopupMenuItem::element(move |_, cx| row.render(cx))
                             .checked(Some(id) == current)
@@ -341,6 +366,18 @@ impl EditorPanel {
             return tr!("session.tab_not_saved", title = title);
         }
         title.to_string()
+    }
+
+    /// The environment of the connection this tab runs on.
+    fn environment(&self, cx: &App) -> Option<Environment> {
+        let state = self.state.read(cx);
+        let connection = state.tabs.get(self.tab)?.connection;
+        state
+            .connections
+            .get(connection)?
+            .settings
+            .environment
+            .clone()
     }
 
     /// Only for states that need attention: the selector's dot already says "connected".
@@ -469,6 +506,10 @@ impl BasePanel for EditorPanel {
 
 impl Panel for EditorPanel {
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
+        // @NOTE: the dock draws a name as plain text, so a tab with a badge has none.
+        if self.environment(cx).is_some() {
+            return None;
+        }
         let state = self.state.read(cx);
         // @NOTE: without a name the dock draws `title`, which carries the close button.
         state
@@ -499,9 +540,13 @@ impl Panel for EditorPanel {
                     })),
             )
         });
+        let badge = self
+            .environment(cx)
+            .map(|environment| environment::tab_badge(&environment, self.tab.0, cx));
         h_flex()
             .gap_1()
             .items_center()
+            .children(badge)
             .child(SharedString::from(self.marked_title(&title)))
             .children(close)
     }
@@ -519,6 +564,10 @@ impl Render for EditorPanel {
         v_flex()
             .size_full()
             .bg(cx.theme().background)
+            .children(environment::production_rule(
+                self.environment(cx).as_ref(),
+                cx,
+            ))
             .child(self.render_toolbar(cx))
             .child(
                 self.capture_suggestion_keys(editor, cx)
