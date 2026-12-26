@@ -135,6 +135,10 @@ async fn a_postgres_export_refuses_what_its_session_cannot_see() {
         .await;
     let (_, written) = tab.export("SELECT origin FROM other.t").await;
     assert_eq!(written, "origin\nother\n");
+
+    tab.run("BEGIN; SELECT 1 / 0").await;
+    tab.assert_refused("SELECT origin FROM other.t", "transaction has failed")
+        .await;
     tab.rig.close().await;
 }
 

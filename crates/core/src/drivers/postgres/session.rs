@@ -20,7 +20,7 @@ use super::errors::{
 };
 use super::search_path;
 use super::sql::looks_row_returning;
-use super::transaction::{TransactionState, probe_transaction_state};
+use super::transaction::{TransactionState, is_commit, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, SessionSettings, close_connection,
@@ -136,6 +136,16 @@ impl PostgresSession {
         }
     }
 
+    /// `health` with what is known about the user's transaction.
+    fn reported_health(&self, health: SessionHealth) -> SessionHealth {
+        if self.transaction == TransactionState::Aborted
+            && !matches!(health, SessionHealth::Closed(_))
+        {
+            return SessionHealth::TransactionAborted;
+        }
+        health.within_transaction(self.transaction.protects_user_work())
+    }
+
     async fn probe(&mut self) -> SessionHealth {
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
@@ -171,8 +181,7 @@ impl Session for PostgresSession {
                 cancel: Some(CancelReason::User),
                 ..RunReport::default()
             };
-            let in_transaction = self.transaction.protects_user_work();
-            let health = SessionHealth::Healthy.within_transaction(in_transaction);
+            let health = self.reported_health(SessionHealth::Healthy);
             let outcome = report.into_outcome(health);
             return Ok(finish_without_running(&sink, outcome).await);
         }
@@ -181,6 +190,7 @@ impl Session for PostgresSession {
             self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
             return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
         };
+        let was_aborted = self.transaction == TransactionState::Aborted;
         let context = RunContext {
             cancellation: CancelContext {
                 cancel_handle: &self.cancel_handle,
@@ -230,7 +240,9 @@ impl Session for PostgresSession {
             }
         }
         self.finish_operation();
-        let health = health.within_transaction(self.transaction.protects_user_work());
+        let health = self.reported_health(health);
+        report.rolled_back =
+            was_aborted && report.server_error.is_none() && is_commit(sql.as_str());
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
@@ -309,7 +321,7 @@ impl Session for PostgresSession {
         self.lifecycle = Lifecycle::Busy;
         let health = self.probe().await;
         self.finish_operation();
-        Ok(health.within_transaction(self.transaction.protects_user_work()))
+        Ok(self.reported_health(health))
     }
 
     async fn close(mut self: Box<Self>) {
@@ -354,6 +366,7 @@ struct RunReport {
     server_error: Option<DatabaseErrorInfo>,
     extra_statements: bool,
     drain_timed_out: bool,
+    rolled_back: bool,
     describe_timed_out: bool,
     /// A failure of the session itself (not a server error); the session must close.
     fatal: Option<CoreError>,
@@ -402,7 +415,7 @@ impl RunReport {
             server_error: self.server_error,
             cancel_error: self.cancel_error,
             extra_statements_discarded: self.extra_statements,
-            transaction_rolled_back: false,
+            transaction_rolled_back: self.rolled_back,
             session,
         }
     }

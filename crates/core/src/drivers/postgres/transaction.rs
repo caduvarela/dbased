@@ -30,6 +30,8 @@ const PROBE_SQL: &str = "SELECT CASE WHEN transaction_timestamp() = statement_ti
 pub(super) enum TransactionState {
     Idle,
     InTransaction,
+    /// A statement failed inside the block: only a rollback, whole or to a savepoint, works.
+    Aborted,
     /// A statement may have changed the state and the probe has not run yet.
     Unknown,
 }
@@ -47,6 +49,10 @@ impl TransactionState {
 
     /// The state after `sql` ran, without a round trip when the text proves it cannot matter.
     pub(super) fn after_statement(self, sql: &str, failed: bool) -> Self {
+        // @NOTE: an error inside a block aborts it, which only the server can confirm.
+        if failed && self != Self::Idle {
+            return Self::Unknown;
+        }
         let single_statement = !has_inner_semicolon(sql);
         let keyword = first_keyword(sql, Dialect::Postgres);
         if single_statement && STATE_PRESERVING_KEYWORDS.contains(&keyword.as_str()) {
@@ -66,6 +72,15 @@ fn has_inner_semicolon(sql: &str) -> bool {
     trimmed.contains(';')
 }
 
+/// A `COMMIT` of an aborted transaction succeeds as a command but rolls the block back.
+pub(super) fn is_commit(sql: &str) -> bool {
+    !has_inner_semicolon(sql)
+        && matches!(
+            first_keyword(sql, Dialect::Postgres).as_str(),
+            "commit" | "end"
+        )
+}
+
 /// Asks the server. `Err` means the connection itself failed and must be released.
 pub(super) async fn probe_transaction_state(
     connection: &mut PgConnection,
@@ -80,7 +95,7 @@ pub(super) async fn probe_transaction_state(
         },
         Ok(Err(sqlx::Error::Database(error))) => {
             if error.code().as_deref() == Some(TRANSACTION_ABORTED) {
-                return Ok(TransactionState::InTransaction);
+                return Ok(TransactionState::Aborted);
             }
             Ok(TransactionState::Unknown)
         }
@@ -142,6 +157,20 @@ mod tests {
             );
             assert_eq!(state.after_statement(sql, true), TransactionState::Unknown);
         }
+    }
+
+    #[test]
+    fn a_failure_inside_a_block_is_asked_about() {
+        for state in [TransactionState::InTransaction, TransactionState::Aborted] {
+            assert_eq!(
+                state.after_statement("select 1 / 0", true),
+                TransactionState::Unknown
+            );
+        }
+        assert_eq!(
+            TransactionState::Idle.after_statement("select 1 / 0", true),
+            TransactionState::Idle
+        );
     }
 
     #[test]
