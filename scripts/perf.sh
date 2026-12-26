@@ -5,11 +5,12 @@
 #
 # Usage: scripts/perf.sh [frames|grid|startup|idle]...   (default: frames startup idle)
 #        `grid` is the grid cases of `frames` alone.
-# Env:   SKIP_BUILD=1  PERF_BINARY=<another build to measure>  STARTS=7  LP_NUM_THREADS=4 (software rasterizer threads)
+# Env:   SKIP_BUILD=1  PERF_BINARY=<another build to measure>  RUN_TIMEOUT=300  STARTS=7  LP_NUM_THREADS=4 (software rasterizer threads)
 set -euo pipefail
 
 STARTS="${STARTS:-7}"
-RUN_TIMEOUT=300
+# @NOTE: longer on a loaded machine, where software presents take several times as long.
+RUN_TIMEOUT="${RUN_TIMEOUT:-300}"
 
 fail() { echo "perf: $*" >&2; exit 1; }
 
