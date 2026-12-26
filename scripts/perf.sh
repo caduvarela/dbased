@@ -90,7 +90,7 @@ frames() {
 
 startup() {
   local times=() number began ended
-  for number in $(seq "$STARTS"); do
+  for number in $(seq 0 "$STARTS"); do
     began="$(date +%s%3N)"
     run_app "$workdir/startup.log" startup
     ended="$(grep '^perf first-frame' "$workdir/startup.log" | cut -f2)"
@@ -98,9 +98,11 @@ startup() {
     times+=("$((ended - began))")
   done
   local sorted
-  sorted="$(printf '%s\n' "${times[@]}" | sort -n)"
-  echo "Start to first frame, ms, warm disk cache, $STARTS runs (load $(load))"
-  echo "  median $(sed -n "$(((STARTS + 1) / 2))p" <<<"$sorted")," \
+  # @NOTE: the first run has no shader cache yet, as on the first start after installing.
+  echo "Start to first frame, ms, warm disk cache (load $(load))"
+  echo "  first run, no shader cache: ${times[0]}"
+  sorted="$(printf '%s\n' "${times[@]:1}" | sort -n)"
+  echo "  then, over $STARTS runs: median $(sed -n "$(((STARTS + 1) / 2))p" <<<"$sorted")," \
     "min $(head -n1 <<<"$sorted"), max $(tail -n1 <<<"$sorted")"
 }
 
