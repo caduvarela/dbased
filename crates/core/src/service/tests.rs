@@ -1040,3 +1040,67 @@ async fn a_leftover_keychain_entry_is_never_sent() {
     );
     assert_eq!(harness.connector.connects.load(Ordering::SeqCst), 0);
 }
+
+struct LockedSecretStore;
+
+impl SecretStore for LockedSecretStore {
+    fn get(&self, _id: ConnectionId) -> Result<Option<SecretString>, CoreError> {
+        Err(CoreError::SecretStore("the keychain is locked".into()))
+    }
+
+    fn set(&self, _id: ConnectionId, _password: &SecretString) -> Result<(), CoreError> {
+        Ok(())
+    }
+
+    fn delete(&self, _id: ConnectionId) -> Result<(), CoreError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_locked_keychain_asks_for_the_password_and_says_why() {
+    let directory = tempfile::tempdir().unwrap();
+    let harness = Harness::start_over(
+        directory.path().join("config.toml"),
+        Arc::new(InMemorySecretStore::default()),
+        Arc::new(LockedSecretStore),
+        Arc::new(ScriptedConnector::default()),
+        1024,
+    )
+    .await;
+    let id = harness.save(1, None, "db").await;
+    harness
+        .request(
+            Command::SaveConnection {
+                request: RequestId(2),
+                id: Some(id),
+                settings: settings("db"),
+                password: PasswordUpdate::Save(SecretString::from("secret")),
+            },
+            RequestId(2),
+        )
+        .await;
+
+    let events = harness
+        .request(
+            Command::Connect {
+                request: RequestId(3),
+                id,
+                password: PasswordSource::Saved,
+            },
+            RequestId(3),
+        )
+        .await;
+
+    assert_eq!(
+        events.last().map(failed_kind),
+        Some(ErrorKind::PasswordRequired)
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::Error { error } if error.kind == ErrorKind::SecretStore
+        )),
+        "{events:?}"
+    );
+}

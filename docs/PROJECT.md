@@ -3629,7 +3629,8 @@ budget across results is not in this slice (see Open decisions).
 `spawn_blocking` (5.1), and only for a connection whose `password_saved` is
 true: a leftover entry is never sent. No saved password, or a locked or unavailable store,
 ends the request with `PasswordRequired` so the UI can prompt and resend with
-`Typed`. `Execute` on a tab whose connection is disconnected **connects
+`Typed`; a store that could not be read is also reported as an `Error` event of
+kind `SecretStore`, so the prompt has its reason. `Execute` on a tab whose connection is disconnected **connects
 first** with the saved password: the execute waits in `waiting_executes`, the
 UI sees `ConnectionStateChanged { Connecting }`, and a connect failure ends
 the execute with that error (the state change is visible, so this is not

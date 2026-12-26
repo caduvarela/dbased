@@ -607,7 +607,8 @@ impl Dispatcher {
         let saved = id.and_then(|id| self.saved_password_of(id));
         let task = async move {
             let outcome = async {
-                let driver = open_driver(secrets, connector, saved, &settings, password).await?;
+                let opening = open_driver(secrets, connector, &events, saved, &settings, password);
+                let driver = opening.await?;
                 driver.close().await;
                 Ok::<(), CoreError>(())
             }
@@ -665,8 +666,9 @@ impl Dispatcher {
 
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
+        let events = self.events.clone();
         let task = async move {
-            let opening = open_driver(secrets, connector, saved, &settings, password);
+            let opening = open_driver(secrets, connector, &events, saved, &settings, password);
             let result = tokio::select! {
                 () = attempt.cancelled() => Err(abandoned_attempt()),
                 result = opening => result,
@@ -1072,6 +1074,7 @@ fn abandoned_attempt() -> CoreError {
 async fn open_driver(
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,
+    events: &Sender<Event>,
     saved: Option<ConnectionId>,
     settings: &ConnectionSettings,
     source: PasswordSource,
@@ -1080,7 +1083,7 @@ async fn open_driver(
         check_file(file)?;
     }
     let password = if settings.needs_password() {
-        resolve_password(secrets, saved, source).await?
+        resolve_password(secrets, events, saved, source).await?
     } else {
         None
     };
@@ -1109,6 +1112,7 @@ async fn blocking<T: Send + 'static>(
 
 async fn resolve_password(
     secrets: Arc<dyn SecretStore>,
+    events: &Sender<Event>,
     // @NOTE: only a connection that says so has one; a leftover entry under its id may belong
     // to another server.
     saved: Option<ConnectionId>,
@@ -1119,8 +1123,15 @@ async fn resolve_password(
         PasswordSource::None => Ok(None),
         PasswordSource::Saved => {
             let id = saved.ok_or(CoreError::PasswordRequired)?;
-            let saved = blocking(move || secrets.get(id)).await?;
-            saved.map(Some).ok_or(CoreError::PasswordRequired)
+            let read = blocking(move || secrets.get(id)).await;
+            // @NOTE: a locked or missing keychain must not stop the user from typing the
+            // password; the notice says why they are asked.
+            if let Err(error) = &read {
+                let error = error_info(error);
+                events.send(Event::Error { error }).await.ok();
+            }
+            let password = read.ok().flatten();
+            password.map(Some).ok_or(CoreError::PasswordRequired)
         }
     }
 }
