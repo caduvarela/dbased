@@ -1,7 +1,9 @@
 //! What the menu bar and the right-click menus hold (docs/PROJECT.md 6.4). Every entry is an
 //! action of the registry, so its title and shortcut are the ones the palette shows.
 
-use gpui::{FocusHandle, ParentElement as _, SharedString, Styled as _, div};
+use gpui::{
+    FocusHandle, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _,
+};
 use gpui_component::{
     ActiveTheme as _, h_flex,
     kbd::Kbd,
@@ -30,6 +32,8 @@ impl MenuSpec {
         crate::i18n::text(self.key)
     }
 }
+
+const DISABLED_OPACITY: f32 = 0.5;
 
 use ActionId as Id;
 use Entry::{Action, Separator};
@@ -142,9 +146,12 @@ pub fn entry(menu: PopupMenu, state: EntryState, target: &FocusHandle) -> PopupM
         .map(|keystroke| SharedString::from(Kbd::format(&keystroke)));
     let action = spec.action();
     let target = target.clone();
+    let enabled = state.enabled;
     let item = PopupMenuItem::element(move |_, cx| {
         h_flex()
             .w_full()
+            // @NOTE: the theme's disabled colour is too close to the enabled one to tell apart.
+            .when(!enabled, |row| row.opacity(DISABLED_OPACITY))
             .gap_8()
             .justify_between()
             .child(title.clone())
