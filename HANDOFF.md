@@ -18,9 +18,11 @@ UX follow-ups from the screenshot review:
 
 ## Work in progress (2026-12-25, late)
 
-Worktrees under `../`, one agent each: `search-box` (Part 14 U1-U3), `completion-popup` (Part 15 A5-A7, merges `feat/search-box`), `environments-core` (Part 18.8 E1-E4), `core-fixes` (branch `fix/core-review`: defects found by the review before 0.1). The table details design for 0.2 is merged (Part 19).
+Worktrees under `../`, one agent each: `environments-ui` (E1 to E4 done and reviewed there; E5 to E8 in progress), `session-ui` (E9, E10), `core-fixes` (branch `fix/core-review`: defects found by the review before 0.1). The table details design for 0.2 is merged (Part 19).
 The app icon, Windows installer, `.deb`, portable archives and draft-release workflow are merged (7.3); CI run 51887919696 passed every job. Open: the window stays black on Ubuntu 22.04 and Debian 12 with their stock software Vulkan (real GPUs there unknown), and the draft-release step has never run.
 The menu follow-ups and our own title bar are merged at 0679216 (914 workspace and 477 integration tests passed). Real MATE and Windows behaviour of the bar still needs a person; with X11 compositing off it may show a dark 20 px margin.
+Search (Part 14) and autocomplete (Part 15) are merged at 93cad91 (998 workspace and 477 integration tests passed). Open: rerun the ignored timing tests (`search_stays`, `suggestions_stay`) on a quiet machine.
+`environments-ui` must land with E5 so that only the Core writes config.toml.
 **0.1 must not ship before `fix/core-review` is merged**: closing Postgres sessions over TLS hangs, sessions ignore the server's time zone and date order, export can read another schema, a failed COMMIT looks successful, TLS changes keep the old plaintext connection, connecting has no timeout.
 Then, in order: merge each and verify; E5 to E10 (UI of environments, folders, saved session); performance on a quiet machine; final code and visual review; the 0.1 pull request (ask the user first).
 

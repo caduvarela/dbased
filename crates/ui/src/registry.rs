@@ -13,16 +13,17 @@ use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
     CopyLineDown, CopyLineUp, DeleteRow, DeleteSelectedConnection, DiscardChanges,
     DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
-    FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette,
+    FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette, OpenSearch,
     OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
     RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement, SetCellDefault,
-    SetCellNull, ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
+    SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
     UseSystemTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionId {
     CommandPalette,
+    Search,
     NewTab,
     CloseTab,
     RunCurrent,
@@ -40,6 +41,7 @@ pub enum ActionId {
     Copy,
     Paste,
     SelectAll,
+    SuggestNames,
     ExportCsv,
     AutosizeColumns,
     NewConnection,
@@ -96,6 +98,12 @@ const MOVE_LINE_UP: &str = "ctrl-up";
 #[cfg(not(target_os = "macos"))]
 const MOVE_LINE_DOWN: &str = "ctrl-down";
 
+/// The second binding of "Suggest names": input methods often take Ctrl+Space.
+pub const SUGGEST_NAMES_ALTERNATE: &str = secondary!("i");
+
+/// The search box's second way to act on a row (docs/PROJECT.md 14.5).
+pub const INSERT_NAME_KEYS: &str = secondary!("enter");
+
 #[cfg(target_os = "macos")]
 const REDO: &str = "cmd-shift-z";
 #[cfg(not(target_os = "macos"))]
@@ -105,6 +113,8 @@ const REDO: &str = "ctrl-y";
 #[derive(Debug, Clone, Copy)]
 pub struct Shortcut {
     pub keys: &'static str,
+    /// Also bound, never shown.
+    pub alternates: &'static [&'static str],
     /// Key context predicates the keystrokes are bound in.
     pub contexts: &'static [&'static str],
 }
@@ -138,9 +148,11 @@ impl ActionSpec {
             return Vec::new();
         };
         shortcut
-            .contexts
-            .iter()
-            .map(|context| (self.binding)(shortcut.keys, context))
+            .all_keys()
+            .flat_map(|keys| {
+                let bind = move |context: &&'static str| (self.binding)(keys, context);
+                shortcut.contexts.iter().map(bind)
+            })
             .collect()
     }
 
@@ -149,12 +161,13 @@ impl ActionSpec {
         Keystroke::parse(self.shortcut?.keys).ok()
     }
 
-    /// The palette lists neither the action that opens it nor the ones about the text or
-    /// cell that has the keyboard, which the palette takes away.
-    pub fn listed_in_palette(&self) -> bool {
+    /// The box lists neither the actions that open it nor the ones about the text or
+    /// cell that has the keyboard, which the box takes away.
+    pub fn listed_in_search(&self) -> bool {
         !matches!(
             self.id,
             ActionId::CommandPalette
+                | ActionId::Search
                 | ActionId::Undo
                 | ActionId::Redo
                 | ActionId::Cut
@@ -195,8 +208,27 @@ const IN_EDITOR: &[&str] = &["Workspace > Input"];
 const IN_EXPLORER_TREE: &[&str] = &["Explorer > Tree"];
 const WHILE_RUNNING: &[&str] = &["Running > Input", RUNNING_CONTEXT];
 
+impl Shortcut {
+    /// The shown keystroke, then the others.
+    fn all_keys(self) -> impl Iterator<Item = &'static str> {
+        std::iter::once(self.keys).chain(self.alternates.iter().copied())
+    }
+}
+
 const fn bound(keys: &'static str, contexts: &'static [&'static str]) -> Option<Shortcut> {
-    Some(Shortcut { keys, contexts })
+    bound_also(keys, &[], contexts)
+}
+
+const fn bound_also(
+    keys: &'static str,
+    alternates: &'static [&'static str],
+    contexts: &'static [&'static str],
+) -> Option<Shortcut> {
+    Some(Shortcut {
+        keys,
+        alternates,
+        contexts,
+    })
 }
 
 fn boxed<A: Action + Default>() -> Box<dyn Action> {
@@ -228,6 +260,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::CommandPalette,
         "action.command_palette",
         bound(secondary!("shift-p"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<OpenSearch>(
+        ActionId::Search,
+        "action.search",
+        bound_also(secondary!("k"), &[secondary!("p")], ANYWHERE_IN_WORKSPACE),
     ),
     spec::<NewTab>(
         ActionId::NewTab,
@@ -309,6 +346,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::SelectAll,
         "action.select_all",
         bound(secondary!("a"), BOUND_BY_INPUTS),
+    ),
+    spec::<SuggestNames>(
+        ActionId::SuggestNames,
+        "action.suggest_names",
+        bound("ctrl-space", IN_EDITOR),
     ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,
@@ -461,12 +503,14 @@ mod tests {
                 continue;
             };
             assert!(spec.keystroke().is_some(), "{}", shortcut.keys);
-            for context in shortcut.contexts {
-                assert!(
-                    taken.insert((shortcut.keys, *context)),
-                    "{} is bound twice in {context}",
-                    shortcut.keys
-                );
+            for keys in shortcut.all_keys() {
+                assert!(Keystroke::parse(keys).is_ok(), "{keys}");
+                for context in shortcut.contexts {
+                    assert!(
+                        taken.insert((keys, *context)),
+                        "{keys} is bound twice in {context}"
+                    );
+                }
             }
         }
     }
@@ -483,14 +527,15 @@ mod tests {
     }
 
     #[test]
-    fn the_palette_leaves_out_itself_and_what_needs_the_keyboard() {
+    fn the_box_leaves_out_what_opens_it_and_what_needs_the_keyboard() {
         let hidden: Vec<ActionId> = ACTIONS
             .iter()
-            .filter(|spec| !spec.listed_in_palette())
+            .filter(|spec| !spec.listed_in_search())
             .map(|spec| spec.id)
             .collect();
         let expected = vec![
             ActionId::CommandPalette,
+            ActionId::Search,
             ActionId::Undo,
             ActionId::Redo,
             ActionId::Cut,

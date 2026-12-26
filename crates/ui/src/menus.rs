@@ -70,6 +70,8 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::CopyLineUp),
             Action(Id::CopyLineDown),
             Separator,
+            Action(Id::SuggestNames),
+            Separator,
             Action(Id::EditCell),
             Action(Id::SetCellNull),
             Action(Id::SetCellDefault),
@@ -87,6 +89,8 @@ pub const MENUS: &[MenuSpec] = &[
         key: "menu.view",
         selector: "menu-view",
         entries: &[
+            Action(Id::Search),
+            Separator,
             Action(Id::ToggleExplorer),
             Separator,
             Action(Id::FocusExplorer),

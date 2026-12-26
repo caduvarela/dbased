@@ -13,8 +13,7 @@ use gpui_component::{
 };
 
 use super::Workspace;
-use crate::environment;
-use crate::state::kind_label;
+use crate::{environment, search_box, state::kind_label};
 
 /// The room macOS needs on the left for its own window buttons.
 const TRAFFIC_LIGHTS_WIDTH: f32 = 80.0;
@@ -113,7 +112,8 @@ impl Workspace {
             .children(menu_button)
             .children(menu_words)
             .child(drag_area)
-            // @NOTE: the search entry goes here, between the drag area and the buttons.
+            // @NOTE: outside the drag area, so that pressing it never moves the window.
+            .child(search_box::entry_button())
             .child(right)
             .into_any_element()
     }

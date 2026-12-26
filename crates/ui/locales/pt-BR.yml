@@ -10,6 +10,7 @@ menu:
 
 action:
   command_palette: "Paleta de comandos"
+  search: "Buscar em tudo"
   new_tab: "Nova aba"
   close_tab: "Fechar aba"
   run_current: "Executar comando atual"
@@ -27,6 +28,7 @@ action:
   copy: "Copiar"
   paste: "Colar"
   select_all: "Selecionar tudo"
+  suggest_names: "Sugerir nomes"
   export_csv: "Exportar CSV…"
   autosize_columns: "Ajustar largura das colunas"
   new_connection: "Nova conexão…"
@@ -96,8 +98,29 @@ settings:
 about:
   text: "DBased %{version}. Um cliente SQL para desktop rápido e previsível."
 
-palette:
-  placeholder: "Digite um comando..."
+search:
+  entry: "Buscar"
+  placeholder: "Busque tabelas, abas, conexões… digite > para comandos"
+  no_matches: "Nada encontrado para \"%{text}\""
+  recent: "Recentes"
+  open_tabs: "Abas abertas"
+  connections: "Conexões"
+  commands: "Comandos"
+  kind_command: "Comando do aplicativo"
+  kind_editor_tab: "Aba do editor"
+  kind_browse_tab: "Aba de tabela"
+  kind_connection: "Conexão"
+  count: "%{shown} de %{total}"
+  insert_hint: "%{keys} insere o nome"
+  missing: "`%{name}` não existe mais"
+  loading: "Carregando os nomes de `%{connection}`…"
+  failed: "Não foi possível carregar os nomes de `%{connection}`: %{message}"
+  outdated: "Os nomes de `%{connection}` podem estar desatualizados: %{message}"
+  routines_failed: "Não foi possível carregar as funções de `%{connection}`: %{message}"
+  truncated: "Só os primeiros %{count} nomes de `%{connection}` são pesquisados"
+  not_connected:
+    one: "%{count} conexão não está conectada"
+    other: "%{count} conexões não estão conectadas"
 
 status:
   no_open_tab: "Nenhuma aba aberta"
@@ -432,3 +455,26 @@ startup:
 
 title_bar:
   menu_tooltip: "Menu (F10)"
+
+suggest:
+  names_loading: "Carregando os nomes de %{connection}…"
+  names_failed: "Não foi possível carregar os nomes de %{connection}: %{message}"
+  outdated: "Os nomes podem estar desatualizados: %{message}"
+  truncated: "Só os primeiros %{limit} nomes de %{connection} são conhecidos"
+  columns_loading: "Carregando as colunas de %{table}…"
+  columns_failed: "Não foi possível carregar as colunas de %{table}: %{message}"
+  table_not_found: "%{table} não foi encontrada (tabelas temporárias não são listadas)"
+  unknown_qualifier: "%{qualifier} não é uma tabela, apelido ou esquema aqui"
+  not_connected: "Sem conexão: só os nomes deste comando são conhecidos"
+  no_table: "Este comando ainda não tem nenhuma tabela"
+  inside_string: "Não há nomes dentro de um texto"
+  inside_comment: "Não há nomes dentro de um comentário"
+  inside_number: "Não há nomes dentro de um número"
+  inside_parameter: "Não há nomes dentro de um parâmetro"
+  no_match: "Nada corresponde a “%{typed}”"
+  kind_table: "Tabela"
+  kind_view: "Visão"
+  kind_cte: "Nome do WITH"
+  kind_schema: "Esquema"
+  kind_column: "Coluna"
+  kind_alias: "Apelido"

@@ -3,10 +3,11 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, Environment, TableName};
 use gpui::{
     Action as _, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
+use gpui_base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
@@ -132,6 +133,27 @@ impl ExplorerPanel {
 
     pub fn focus_tree(&self, window: &mut Window, cx: &mut App) {
         self.tree.update(cx, |tree, cx| tree.focus(window, cx));
+    }
+
+    /// Selects the row with this tree id, scrolls to it and takes the keyboard.
+    pub fn select_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = SharedString::from(id.to_string());
+        self.tree.update(cx, |tree, cx| {
+            let Some(index) = tree.index_of(&id) else {
+                return;
+            };
+            tree.set_selected_index(Some(index), cx);
+            tree.scroll_to_item(index, ScrollStrategy::Center);
+            tree.focus(window, cx);
+        });
+    }
+
+    /// Whatever the user does in the tree wins over a reveal still loading.
+    fn end_reveal(&mut self, cx: &mut Context<Self>) {
+        if self.state.read(cx).explorer.is_revealing() {
+            self.state
+                .update(cx, |state, _| state.explorer.end_reveal());
+        }
     }
 
     /// The connection the selected row belongs to.
@@ -692,6 +714,12 @@ impl Render for ExplorerPanel {
             .size_full()
             .key_context(EXPLORER_CONTEXT)
             .track_focus(&self.focus_handle)
+            .capture_any_mouse_down(cx.listener(|panel, _, _, cx| panel.end_reveal(cx)))
+            .capture_key_down(cx.listener(|panel, _, _, cx| panel.end_reveal(cx)))
+            .capture_action(cx.listener(|panel, _: &SelectUp, _, cx| panel.end_reveal(cx)))
+            .capture_action(cx.listener(|panel, _: &SelectDown, _, cx| panel.end_reveal(cx)))
+            .capture_action(cx.listener(|panel, _: &SelectLeft, _, cx| panel.end_reveal(cx)))
+            .capture_action(cx.listener(|panel, _: &SelectRight, _, cx| panel.end_reveal(cx)))
             .bg(cx.theme().sidebar)
             .child(header)
             .child(div().flex_1().min_h_0().child(body))

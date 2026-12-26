@@ -2,13 +2,21 @@ mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
 mod export_intents;
+mod name_intents;
+mod reveal_intents;
+mod search_sources;
 mod setting_intents;
+mod suggest_intents;
 mod write_intents;
 
 #[cfg(test)]
 mod browse_edit_tests;
 #[cfg(test)]
 mod browse_tests;
+#[cfg(test)]
+mod name_tests;
+
+pub use search_sources::SearchStatus;
 #[cfg(test)]
 mod tests;
 
@@ -31,7 +39,9 @@ use super::{
     explorer::{ExplorerModel, LoadFailure, NodeKey},
     export::{ExportsModel, ResultOrigin},
     ids::IdAllocator,
+    name_indexes::NameIndexes,
     results::ResultModel,
+    search::RecentObject,
     tabs::{Activity, LastRun, TabModel, TabStatus, TabsModel},
 };
 
@@ -56,7 +66,11 @@ pub struct UiState {
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
     pub browses: BrowsesModel,
+    pub names: NameIndexes,
+    suggest: suggest_intents::SuggestData,
     results: HashMap<ResultId, ResultModel>,
+    /// Objects opened or picked during this session, newest first.
+    recents: Vec<RecentObject>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
     /// The connection whose TLS failure the notice reports: the notice offers to retry it
@@ -246,6 +260,7 @@ impl UiState {
             self.results.remove(&result);
         }
         self.markers.forget(tab);
+        self.forget_search_path(tab);
         vec![Command::CloseTab { tab }]
     }
 
@@ -264,6 +279,7 @@ impl UiState {
         let fresh = self.ids.tab();
         let old = self.tabs.rebind(tab, fresh, connection)?;
         self.markers.forget(tab);
+        self.forget_search_path(tab);
         for result in old.results {
             self.results.remove(&result);
         }
@@ -373,6 +389,8 @@ impl UiState {
         if state != Some(ConnectionState::Connected) {
             return Vec::new();
         }
+        self.names.mark_stale(connection);
+        self.mark_columns_stale(connection);
         self.explorer.invalidate(connection, &mut self.ids)
     }
 
@@ -394,7 +412,12 @@ impl UiState {
                 connection,
                 node,
                 items,
-            } => return self.children_loaded(request, connection, &node, items),
+            } => {
+                if self.system_tables_loaded(request, connection, &items) {
+                    return Vec::new();
+                }
+                return self.children_loaded(request, connection, &node, items);
+            }
             Event::MetadataInvalidated { connection } => {
                 return self.refresh_metadata(connection);
             }
@@ -446,10 +469,14 @@ impl UiState {
             } => self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
-            // @TODO: the search box will keep these (docs/PROJECT.md 14.3).
+            // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
-            // @TODO: the editor's suggestions will keep these (docs/PROJECT.md 15.9).
-            Event::ColumnsLoaded { .. } | Event::SearchPathChanged { .. } => {}
+            Event::ColumnsLoaded {
+                request,
+                connection,
+                tables,
+            } => return self.columns_loaded(request, connection, tables),
+            Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
             Event::ExportProgress {
                 request,
                 rows_written,
@@ -479,6 +506,9 @@ impl UiState {
         self.connections.set_state(id, state);
         if state == ConnectionState::Disconnected {
             self.explorer.forget_connection(id);
+            self.names.forget(id);
+            self.forget_columns(id);
+            self.suggestion_data_changed();
         }
     }
 
@@ -495,13 +525,19 @@ impl UiState {
         {
             return Vec::new();
         }
-        self.explorer
-            .open_default_schema(connection, node, &self.connections, &mut self.ids)
+        let mut commands =
+            self.explorer
+                .open_default_schema(connection, node, &self.connections, &mut self.ids);
+        commands.extend(self.explorer.continue_reveal(&mut self.ids));
+        commands
     }
 
     fn session_state_changed(&mut self, tab: TabId, state: SessionState) {
         if let Some(model) = self.tabs.get_mut(tab) {
             model.session = state;
+        }
+        if matches!(state, SessionState::NotOpen | SessionState::Reset { .. }) {
+            self.forget_search_path(tab);
         }
     }
 
@@ -532,6 +568,8 @@ impl UiState {
     fn connections_changed(&mut self, connections: Vec<ConnectionSummary>) -> Vec<Command> {
         self.connections.replace(connections);
         self.explorer.retain_connections(&self.connections);
+        self.names.retain(&self.connections);
+        self.retain_columns();
         if self.first_tab_opened {
             return Vec::new();
         }
@@ -559,10 +597,22 @@ impl UiState {
         if self.browse_request_failed(request, &error) {
             return;
         }
+        // @NOTE: the search box says so itself; no notice.
+        if self.names.fail(request, &error) {
+            self.suggestion_data_changed();
+            return;
+        }
+        if self.suggestion_request_failed(request, &error) {
+            return;
+        }
         // @NOTE: an expansion that could not connect leaves its node closed, as the Core's
         // `Disconnected` does, so the next expand starts over.
         if let Some(connection) = self.flow.expanding(request) {
             self.explorer.forget_connection(connection);
+            // @NOTE: a password prompt follows, and the reveal goes on after it.
+            if error.kind != ErrorKind::PasswordRequired {
+                self.explorer.end_reveal();
+            }
         }
         match self.flow.failed(request, &error) {
             Some(Outcome::Notice(message)) => self.show_notice(message),

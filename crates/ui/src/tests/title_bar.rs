@@ -80,3 +80,18 @@ fn closing_from_the_bar_asks_about_an_open_transaction(cx: &mut TestAppContext) 
     assert!(super::dialog_open(cx));
     assert_eq!(cx.cx.windows().len(), 1);
 }
+
+#[gpui::test]
+fn the_search_entry_opens_the_box_and_the_editor_gets_the_keyboard_back(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch_with_title_bar(cx);
+    let editor = super::active_editor(&workspace, cx);
+    editor.update_in(cx, |editor, window, cx| editor.focus(window, cx));
+
+    click("search-entry", cx);
+    assert!(super::dialog_open(cx));
+
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(!super::dialog_open(cx));
+    assert!(editor.update_in(cx, |editor, window, cx| editor.is_focused(window, cx)));
+}
