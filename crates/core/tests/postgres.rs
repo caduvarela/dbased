@@ -1041,3 +1041,20 @@ async fn the_session_reports_an_open_transaction_until_it_ends() {
     }
     session.close().await;
 }
+
+#[tokio::test]
+async fn the_isolation_level_can_be_set_right_after_begin() {
+    let database = TestDatabase::create().await;
+    let (_driver, mut session) = open(&database).await;
+
+    for sql in [
+        "BEGIN",
+        "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
+        "SELECT 1",
+        "ROLLBACK",
+    ] {
+        let result = run(&mut session, sql).await;
+        assert_eq!(result.outcome.server_error, None, "{sql}");
+    }
+    session.close().await;
+}

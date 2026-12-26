@@ -1,6 +1,8 @@
 //! Interaction tests of the SQL editor's own keys (word motion and deletion, statement
 //! selection): the real keymap over the real input.
 
+use std::ops::Range;
+
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
 };
@@ -136,4 +138,193 @@ fn alt_up_on_the_only_statement_selects_it(cx: &mut TestAppContext) {
     press("alt-up", cx);
 
     assert_eq!(selected(&editor, cx), SCRIPT);
+}
+
+/// Three lines, the middle one longer than its neighbours.
+const LINES: &str = "select 1;\nselect 1234567;\nselect 3;";
+
+fn put_cursor(editor: &Entity<EditorState>, offset: usize, cx: &mut VisualTestContext) {
+    editor.update(cx, |editor, cx| {
+        editor.set_selected_range(offset..offset, cx)
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn up_on_the_first_line_goes_to_its_start_and_down_on_the_last_to_its_end(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, LINES, cx);
+
+    put_cursor(&editor, 4, cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 0);
+    // The column to aim for is now the new one.
+    press("down", cx);
+    assert_eq!(cursor(&editor, cx), 10);
+
+    put_cursor(&editor, 30, cx);
+    press("down", cx);
+    assert_eq!(cursor(&editor, cx), LINES.len());
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 19);
+}
+
+#[gpui::test]
+fn shift_up_and_down_extend_to_the_ends(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, LINES, cx);
+
+    put_cursor(&editor, 6, cx);
+    press("shift-up", cx);
+    assert_eq!(selected(&editor, cx), "select");
+    assert_eq!(cursor(&editor, cx), 0);
+    press("shift-down", cx);
+    assert_eq!(cursor(&editor, cx), 10);
+
+    put_cursor(&editor, 30, cx);
+    press("shift-down", cx);
+    assert_eq!(selected(&editor, cx), "ct 3;");
+    assert_eq!(cursor(&editor, cx), LINES.len());
+}
+
+#[gpui::test]
+fn up_and_down_inside_the_text_keep_the_column(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, LINES, cx);
+
+    put_cursor(&editor, 14, cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 4);
+    press("down", cx);
+    assert_eq!(cursor(&editor, cx), 14);
+}
+
+#[gpui::test]
+fn a_soft_wrapped_line_counts_its_rows(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let long = "select aaaa, bbbb, cccc, dddd ".repeat(40);
+    let editor = write(&workspace, &long, cx);
+
+    // From the last row, Up is an ordinary move to the row above.
+    press("up", cx);
+    let above = cursor(&editor, cx);
+    assert!(above > 0 && above < long.len(), "{above}");
+
+    press("down", cx);
+    press("down", cx);
+    assert_eq!(cursor(&editor, cx), long.len());
+
+    put_cursor(&editor, 5, cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 0);
+}
+
+#[gpui::test]
+fn several_cursors_keep_the_input_behavior_until_escape(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, LINES, cx);
+    put_cursor(&editor, 14, cx);
+
+    // The added cursor is on the first line; Up leaves its column as the input does.
+    press("ctrl-alt-up", cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 4);
+
+    press("escape", cx);
+    press("up", cx);
+    assert_eq!(cursor(&editor, cx), 0);
+}
+
+fn select_bytes(editor: &Entity<EditorState>, range: Range<usize>, cx: &mut VisualTestContext) {
+    editor.update(cx, |editor, cx| editor.set_selected_range(range, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn ctrl_arrows_move_the_selected_lines_and_one_undo_brings_them_back(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, "aa\nbb\ncc", cx);
+    select_bytes(&editor, 1..4, cx);
+
+    press("ctrl-down", cx);
+    assert_eq!(text(&editor, cx), "cc\naa\nbb");
+    assert_eq!(selected(&editor, cx), "a\nb");
+
+    press("ctrl-down", cx);
+    assert_eq!(text(&editor, cx), "cc\naa\nbb");
+
+    press("ctrl-up", cx);
+    assert_eq!(text(&editor, cx), "aa\nbb\ncc");
+
+    press("ctrl-z", cx);
+    assert_eq!(text(&editor, cx), "cc\naa\nbb");
+    assert_eq!(selected(&editor, cx), "a\nb");
+}
+
+#[gpui::test]
+fn shift_alt_arrows_copy_the_line_instead_of_adding_a_cursor(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, "aa\nbb", cx);
+    put_cursor(&editor, 4, cx);
+
+    press("shift-alt-down", cx);
+    assert_eq!(text(&editor, cx), "aa\nbb\nbb");
+    assert_eq!(cursor(&editor, cx), 7);
+
+    press("shift-alt-up", cx);
+    assert_eq!(text(&editor, cx), "aa\nbb\nbb\nbb");
+    assert_eq!(cursor(&editor, cx), 7);
+
+    press("ctrl-z", cx);
+    assert_eq!(text(&editor, cx), "aa\nbb\nbb");
+    assert_eq!(cursor(&editor, cx), 7);
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "aa\nbb\nbxb");
+}
+
+#[gpui::test]
+fn moving_a_crlf_line_keeps_the_line_endings(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, "aa\r\nbb\r\ncc", cx);
+    put_cursor(&editor, 1, cx);
+
+    press("ctrl-down", cx);
+
+    assert_eq!(text(&editor, cx), "bb\r\naa\r\ncc");
+    assert_eq!(cursor(&editor, cx), 5);
+}
+
+#[gpui::test]
+fn the_view_follows_the_moved_lines(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let script = (0..200)
+        .map(|line| format!("select {line};\n"))
+        .collect::<String>();
+    let editor = write(&workspace, &script, cx);
+    put_cursor(&editor, 0, cx);
+    let shows = |offset: usize, cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            editor.range_to_bounds(&(offset..offset)).is_some()
+        })
+    };
+
+    for _ in 0..100 {
+        press("ctrl-down", cx);
+    }
+    let at = cursor(&editor, cx);
+    assert!(shows(at, cx), "after moving down");
+
+    // Three selected lines, taken further in each direction.
+    select_bytes(&editor, 0..30, cx);
+    for _ in 0..100 {
+        press("ctrl-down", cx);
+    }
+    let at = cursor(&editor, cx);
+    assert!(shows(at, cx), "after moving a selection down");
+    for _ in 0..80 {
+        press("ctrl-up", cx);
+    }
+    let at = cursor(&editor, cx);
+    assert!(shows(at, cx), "after moving a selection up");
 }

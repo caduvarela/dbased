@@ -89,7 +89,7 @@ impl ExportForm {
         if !path.is_absolute() {
             return Err("Enter an absolute path.");
         }
-        if path.file_name().is_none() || text.ends_with(std::path::MAIN_SEPARATOR) {
+        if path.file_name().is_none() || text.ends_with(std::path::is_separator) {
             return Err("The path must name a file.");
         }
         Ok(path)

@@ -49,6 +49,7 @@ async fn the_answer_of_the_driver_is_one_event() {
             message: "permission denied".into(),
             database: None,
         }),
+        search_path: vec!["public".into()],
     };
     let scripted = ScriptedNames {
         answer: names.clone(),

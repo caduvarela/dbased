@@ -16,7 +16,7 @@ use crate::{
 };
 
 // @NOTE: under a directory that does not exist, so no run finds a file to replace.
-const TARGET: &str = "/nonexistent-dbased-test/orders.csv";
+const TARGET: &str = "//nonexistent-dbased-test/share/orders.csv";
 
 fn first_result(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<ResultPanel> {
     workspace
@@ -137,7 +137,7 @@ fn browse_fills_the_path_from_the_native_prompt(cx: &mut TestAppContext) {
     settle(cx);
     let input = dialog.read_with(cx, |dialog, _| dialog.path_input().clone());
     let value = input.read_with(cx, |input, _| input.value().to_string());
-    assert_eq!(value, "/nonexistent-dbased-test/picked.csv");
+    assert_eq!(value, "//nonexistent-dbased-test/share/picked.csv");
 }
 
 #[gpui::test]

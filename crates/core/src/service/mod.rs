@@ -27,6 +27,8 @@ mod object_names_tests;
 #[cfg(test)]
 mod scripted_session;
 #[cfg(test)]
+mod search_path_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests;

@@ -72,7 +72,7 @@ fn an_invalid_path_is_reported_under_the_field_and_sends_nothing(cx: &mut TestAp
 
     set_text(&dialog, Field::Path, "shop.sqlite", cx);
     assert_eq!(shown(&dialog, cx), Some("Path must be absolute"));
-    set_text(&dialog, Field::Path, "/data/shop.sqlite", cx);
+    set_text(&dialog, Field::Path, "//nas/data/shop.sqlite", cx);
     assert_eq!(shown(&dialog, cx), None);
 
     assert!(dialog_open(cx));
@@ -86,7 +86,7 @@ fn an_invalid_path_is_reported_under_the_field_and_sends_nothing(cx: &mut TestAp
 fn saving_sends_a_file_endpoint_and_the_explorer_marks_it_read_only(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let dialog = open_sqlite_dialog(&workspace, cx);
-    set_text(&dialog, Field::Path, "/data/shop.sqlite", cx);
+    set_text(&dialog, Field::Path, "//nas/data/shop.sqlite", cx);
     dialog.update(cx, |dialog, cx| dialog.set_read_only(true, cx));
     dialog.update_in(cx, |dialog, window, cx| dialog.submit(window, cx));
     settle(cx);
@@ -104,7 +104,7 @@ fn saving_sends_a_file_endpoint_and_the_explorer_marks_it_read_only(cx: &mut Tes
     assert_eq!(
         saved.settings.endpoint,
         Endpoint::File(FileEndpoint {
-            path: "/data/shop.sqlite".into(),
+            path: "//nas/data/shop.sqlite".into(),
             read_only: true,
         })
     );
@@ -182,21 +182,21 @@ fn browse_fills_the_path_from_the_open_prompt(cx: &mut TestAppContext) {
     let dialog = open_sqlite_dialog(&workspace, cx);
     click("browse-database", cx);
     assert!(cx.did_prompt_for_paths());
-    cx.simulate_path_prompt_response(|_| Some(vec!["/data/picked.sqlite".into()]));
+    cx.simulate_path_prompt_response(|_| Some(vec!["//nas/data/picked.sqlite".into()]));
     settle(cx);
-    assert_eq!(path_of(&dialog, cx), "/data/picked.sqlite");
+    assert_eq!(path_of(&dialog, cx), "//nas/data/picked.sqlite");
 }
 
 #[gpui::test]
 fn create_new_file_asks_the_core_and_uses_the_new_path(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let dialog = open_sqlite_dialog(&workspace, cx);
-    set_text(&dialog, Field::Path, "/data/old.sqlite", cx);
+    set_text(&dialog, Field::Path, "//nas/data/old.sqlite", cx);
     click("create-database", cx);
     assert!(cx.did_prompt_for_new_path());
     cx.simulate_new_path_selection(|directory| Some(directory.join("fresh.sqlite")));
     settle(cx);
-    assert_eq!(path_of(&dialog, cx), "/data/fresh.sqlite");
+    assert_eq!(path_of(&dialog, cx), "//nas/data/fresh.sqlite");
     assert!(
         dialog_open(cx),
         "creating a file does not save the connection"
@@ -209,7 +209,7 @@ fn a_file_that_cannot_be_created_keeps_the_path_and_says_why(cx: &mut TestAppCon
     let dialog = open_sqlite_dialog(&workspace, cx);
     click("create-database", cx);
     // @NOTE: The fake's own database already exists.
-    cx.simulate_new_path_selection(|_| Some("/dbased-fake/local.sqlite".into()));
+    cx.simulate_new_path_selection(|_| Some("//dbased-fake/data/local.sqlite".into()));
     settle(cx);
     assert_eq!(path_of(&dialog, cx), "");
     let status = workspace.read_with(cx, |workspace, cx| {

@@ -14,6 +14,7 @@ mod icons;
 mod password_dialog;
 mod registry;
 mod results_panel;
+mod smooth_scroll;
 mod state;
 mod theme;
 mod toolbar;
@@ -96,6 +97,14 @@ fn run_with(
                 }),
                 ..Default::default()
             };
+            // @NOTE: GPUI's default size ignores the title bar on Windows, which leaves part of
+            // the window off a 1080p or smaller screen.
+            #[cfg(target_os = "windows")]
+            {
+                let restored =
+                    gpui::Bounds::centered(None, gpui::size(gpui::px(1100.0), gpui::px(640.0)), cx);
+                options.window_bounds = Some(gpui::WindowBounds::Maximized(restored));
+            }
             customize(&mut options);
             let opened = cx.open_window(options, |window, cx| {
                 let view = cx.new(|cx| Workspace::new(link, window, cx));

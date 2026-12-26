@@ -808,7 +808,7 @@ Never blocks
 
 Scrolling:
 
-Always smooth
+Always smooth: 165 frames per second in the release build, which leaves 6 ms per frame *(2026-12)*
 
 Memory:
 
@@ -1962,8 +1962,10 @@ service-layer deviations found by the execution review are in 11.2):
   instead of cancelling. An explicit user cancel still cancels. Requires
   reliable transaction-state tracking (sqlx hides the ReadyForQuery status).
   *Implemented:* the session tracks Idle / InTransaction / Unknown. Plain
-  DML/DDL statements keep the state without a round trip; anything else
-  (BEGIN, COMMIT, ROLLBACK, DO, CALL, scripts) gets one probe,
+  DML/DDL statements keep the state without a round trip, and a successful
+  BEGIN is known to open a block (a probe there is a query, and would make a
+  following `SET TRANSACTION ISOLATION LEVEL` fail); anything else
+  (COMMIT, ROLLBACK, DO, CALL, scripts) gets one probe,
   `transaction_timestamp() = statement_timestamp()`. Unknown counts as inside
   a transaction (a false "inside" only costs time). Trade-off: a discard has
   no drain timeout, so a huge result inside a transaction is read to the end
@@ -2481,6 +2483,32 @@ such a session, rolling the transaction back.
 
 ---
 
+### 6.5 Wheel scrolling *(new 2026-12, product owner)*
+
+On Linux a wheel notch arrives as one event of three lines and the toolkit
+applies it in one jump; neither gpui nor gpui-component 0.9.1 eases it. The grids
+(results and browse) and the explorer tree do, through one small piece in `ui`
+that listens in the capture phase and moves the public scroll handles:
+
+- A notch adds to a target; the offset eases out towards it (exponential, time
+  constant 40 ms, so the path is the same at any frame rate), is clamped to the
+  content, ends exactly on the target and asks for no further frames.
+- Input that is already fine-grained is applied by the toolkit as before and
+  ends the motion: pixel deltas, and line deltas under one line (X11 reports
+  touchpads and high-resolution wheels as lines).
+- A key press, a mouse button (cell, scrollbar) or any other change of the
+  offset (`scroll_to_row`, a reload) ends the motion: it never pulls the view
+  back.
+- The system's reduced-motion setting turns it off.
+
+The dev profile builds dependencies with `opt-level = 1`: without it a grid of
+40 columns took about 58 ms to draw a frame, far over the budget, so no easing
+could look smooth in a dev build; with it about 9 ms, close to a release build.
+
+The SQL editor is not covered. Its offset can only be set for the next layout
+and its content height is not public, so it would need its own variant of this;
+it is revisited if the upstream input exposes a scroll handle.
+
 ## Part 7 — Testing *(revised 2026-11)*
 
 **Decision.** The Core is tested with (a) unit tests using a mock `Driver` impl
@@ -2530,6 +2558,25 @@ CI, and are slower than tests against an already-running database because
 containers must start (reusing one container per binary limits this). Keeping both
 testcontainers and a development compose file means image versions live in two
 places; the single declaration in item 2 prevents drift.
+
+### 7.2 Continuous integration and builds *(new 2026-12)*
+
+**Decision.** GitHub Actions builds and tests on Linux (`ubuntu-22.04`, so the
+binary also runs on older distributions) and Windows (`windows-2025`, MSVC).
+Linux runs format, clippy, tests, doctests, the dependency-direction checks and,
+in a separate job, the container integration tests. Windows runs clippy, the
+tests and a real Credential Manager round trip; it runs no containers. Both
+upload a release build as a short-lived artifact. The Windows exe is a GUI
+subsystem program with a version resource, a static C runtime and an 8 MiB main
+thread stack; CI checks its imports and starts it once. Third-party actions are
+pinned by commit SHA and only official ones are used.
+
+**Why.** Windows is a daily target and nothing else catches its path, line
+ending and linking differences.
+
+**Trade-off.** The hosted Windows runner has no GPU, so the smoke test shows
+that the app starts and paints through software rendering, not how it behaves on
+real graphics hardware, display scaling or keyboard layouts.
 
 ### 7.1 UI testing *(new 2026-11, revised 2026-11, human test)*
 
@@ -2642,6 +2689,13 @@ the built-in close button off and draws its own. Editing a connection asks
 nothing: saving settings leaves open sessions, and their transactions, as
 they are.
 
+**Staged row changes** *(new 2026-12)*. Closing the window and deleting a
+connection also drop staged edits (13.4), so the same confirmation covers them:
+one dialog that names the tables with changes, how many there are and the
+transactions to be rolled back, never one dialog after another. Text still
+being typed in a cell is staged first, so it is counted, and it stays staged
+if the user says no.
+
 **Limits.**
 
 - Nothing can ask when the process is killed, crashes or loses the
@@ -2728,7 +2782,7 @@ remapped. Presets are needed because the same shortcut collides across tools:
 VS Code Alt+Up/Down *moves lines*, DBeaver Alt+Up/Down *navigates between query
 blocks*. In the default preset block navigation (which reuses the statement
 boundaries from 9.2) takes Alt+Up/Down *(2026-12, product owner: statements
-matter more here than moving lines; move line has no binding until it is built)*,
+matter more here than moving lines, which is on Ctrl+Up/Down)*,
 and is always in the command palette. DBased's bindings live in its own
 `bind_keys` in the editor's `"Input"` key context.
 
@@ -2737,8 +2791,8 @@ Default preset (Linux and Windows; macOS uses Cmd for Ctrl, as VS Code does):
 | Action | Binding | Upstream (gpui-base 0.9.1) |
 |---|---|---|
 | Select previous / next statement | Alt+Up / Down | built |
-| Move line(s) up / down | none yet | build |
-| Copy line(s) up / down | Shift+Alt+Up / Down | build |
+| Move line(s) up / down | Ctrl+Up / Down (macOS: Ctrl+Cmd+Up / Down) | built |
+| Copy line(s) up / down | Shift+Alt+Up / Down | built |
 | Add cursor above / below | Ctrl+Alt+Up / Down | exists; rebind on Linux; smart by default (9.4.1) |
 | Add cursor at click | Alt+click, also Ctrl+Alt+click | Alt+click exists; Ctrl+Alt+click to verify |
 | Select next occurrence | Ctrl+D | build on `add_selection` |
@@ -2802,6 +2856,25 @@ does nothing is most likely grabbed by the desktop: every action stays
 reachable from the command palette and remappable. DBased never defaults to
 Ctrl+Alt+D or Ctrl+Alt+L (common desktop "show desktop" / "lock screen").
 
+**Up and Down at the ends** *(new 2026-12, product owner)*. Up on the first
+line goes to its start and Down on the last line to its end, from any column,
+and Shift extends the selection the same way; the next vertical move aims for
+the new column, as in VS Code. "Line" is the row on screen, so a soft-wrapped
+line has several. An open completion or code action menu takes the arrows
+first. With more than one cursor the arrows are left to the input: it has no
+public cursor count, so the editor takes "several" from the add-cursor keys and
+Alt+click until Escape or a plain click.
+
+**Move and copy line** *(new 2026-12, product owner)*. They behave as in VS
+Code: every line the selection touches goes, a selection ending at column 0
+leaves that line out, the selection stays on the moved text (on the lower copy
+after copying down, the upper one after copying up), nothing moves past an end
+of the text, and one undo takes back one press. Only the move keys differ:
+Alt+Up/Down already select statements here, so lines move with Ctrl+Up/Down
+(Ctrl+Cmd on macOS, where Ctrl+Up belongs to the system and Cmd+Up goes to the
+document start). With several cursors the commands act on the active one and
+drop the others, because the input has no public list of them.
+
 **What upstream gives and what DBased builds.** Upstream has add cursor
 above/below, Alt+click, column selection (Alt+Shift+drag, Ctrl+Alt+drag on
 Linux), undo/redo, search/replace, indent/outdent, word movement, and the
@@ -2809,7 +2882,7 @@ public `add_selection`, `set_selected_range`, `selected_range`, `cursor`
 and `selected_text`. Select all occurrences is built on `add_selection`
 (5,000 selections in about 75 ms in the spike). The selection list, the undo
 manager and `add_cursor_at` are private and there is no public selection-count
-getter, so multi-selection-aware move and copy line with one undo step, skip
+getter, so multi-selection-aware move and copy line, skip
 occurrence, undo last cursor and smart multi-cursor need upstream API first
 (OPEN-6: upstream-first, a pinned fork only until the PR merges).
 
@@ -4444,9 +4517,9 @@ nothing is written until Apply.
   through, new rows are pinned **above** the loaded rows (appends from
   `BrowseMore` never move them), and the tab title and status bar show a
   count of pending changes.
-- **Revert row** and **Discard all** undo staging. Closing a browse tab
-  with staged changes asks Apply / Discard / Cancel; so does quitting the
-  app.
+- **Revert row** and **Discard all** undo staging. Closing a browse tab,
+  quitting the app and deleting its connection ask before dropping staged
+  changes (9.1).
 - The Core is stateless about staging: preview and apply both receive the
   full change set, and the Core reads the loaded (original) values from its
   own buffer, never from the UI.
@@ -5066,7 +5139,9 @@ FROM main.sqlite_schema
 WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!';
 ```
 
-- **SQLite does not use `pragma_table_list`**, here or in the explorer (12.10).
+- **SQLite does not use `pragma_table_list`**, here, in the explorer (12.10) or in
+  `describe_table` (13.2). That one reads the kind from `sqlite_schema` and `WITHOUT ROWID` from
+  the primary-key index, the only index whose `index_xinfo` has no rowid column (`cid = -1`).
   On its first use in a connection that pragma resolves every view and restarts
   its scan of all tables after each one, so it is quadratic: 20 to 24 s for this
   catalog, against 3.2 to 3.8 s for `sqlite_schema` in the same run. The bundled
@@ -5398,8 +5473,12 @@ pub struct CompletionContext {
     pub quoted: bool,              // the user opened a quote
     pub qualifier: Vec<Name>,      // `a.` or `a.b.`
     pub scopes: Vec<Scope>,        // innermost first
+    pub ctes: Vec<Cte>,            // the `WITH` names visible at the cursor
+    pub listed: Vec<Name>,         // columns a `TargetColumn` list already names
 }
-pub enum Place { Never, Table, Column, TargetColumn, NewName, Unknown }
+pub enum Place { Never(Silence), Table, Column, TargetColumn, NewName, Unknown }
+pub enum Silence { String, Comment, Number, Parameter }
+pub struct Cte { pub name: Name, pub outputs: Vec<Output> }
 pub struct Scope { pub relations: Vec<Relation> }
 pub struct Relation { pub alias: Option<Name>, pub source: Source }
 pub enum Source { Table { schema: Option<Name>, name: Name }, Query(Vec<Output>) }  // CTE or subquery
@@ -5420,6 +5499,13 @@ pub struct Name { pub text: String, pub quoted: bool }
 
 `Ctrl+Space` in `NewName` and `Unknown` offers everything known (tables, and columns in scope):
 the finder can be wrong, the user asked. In `Never` it says why there is nothing.
+
+`Never` says what the cursor is inside of, so that 15.5 can name it without lexing again. The
+CTEs are listed apart because `with x as (...) select x.` has no relation to hold `x`, and a
+`Table` position offers them. In `TargetColumn`, one relation is the target and `listed` holds
+what to leave out; several relations are the sides of `USING`, the joined one last. `excluded`
+is added to the scope only when it is the qualifier, or every target column would be listed
+twice.
 
 *Which statement.* The one `split_statements` gives at the cursor; after a terminator, a new
 empty one. Completion then cuts softer than execution does (2.7): a second `SELECT` at the same
@@ -5451,7 +5537,8 @@ same: relations found anywhere in the statement stay usable through `x.`, unqual
 2.8 KB; `split_statements` 0.16 ms for 16 KB, 2.9 ms for 256 KB, 11.6 ms for 1 MB, 58 ms for 5 MB.
 So up to 256 KB the script is split on every edit. Above, the panel remembers where the current
 statement starts and calls the new `statement_from(script, start, cursor, dialect)`, which
-stops at that statement's end; the start is found once on the background executor, and again
+returns what `statement_at` answers over the whole split, reading only from `start` to that
+statement's end; the start is found once on the background executor, and again
 when an edit touches text before it, the cursor leaves the statement, or the script uses
 MySQL's `DELIMITER`.
 
@@ -5529,14 +5616,17 @@ them change.
 - A tab's own path is reported by its actor: `dbased_sql::SearchPathTracker`, fed with each executed
   statement like `SchemaChangeTracker` (4.2), says when it may have changed. On MySQL the text is
   enough: a completed `USE x`. On Postgres (any statement naming `search_path`, `SET SCHEMA`,
-  `SET ROLE`, `RESET ALL`, `DISCARD ALL`, and the end of a transaction after one of these) the
-  actor runs `SHOW search_path` on the session, before `ExecutionFinished`, and sends
-  `SearchPathChanged`.
+  `SET ROLE`, `SET SESSION AUTHORIZATION`, their `RESET`s, `RESET ALL`, `DISCARD ALL`, and the end
+  of a transaction after one of these) the actor runs `SHOW search_path` on the session, once
+  per execution and before `ExecutionFinished`, and sends `SearchPathChanged`.
 - It must be `SHOW`: verified, a `SELECT current_schemas(false)` inside the user's transaction makes a
   later `SET TRANSACTION ISOLATION LEVEL` fail, and `SHOW` does not. `"$user"` is replaced by the
-  connection's user. In an aborted transaction it is skipped until the `ROLLBACK`.
-- A session that closes or resets goes back to the default. `set_config()` inside other SQL is missed
-  unless its text names `search_path`; then ranking and qualification are off, not the names.
+  current role (`SHOW role`, or `SHOW session_authorization` when that is `none`), which is what the
+  server resolves it to after `SET ROLE`. In an aborted transaction it is skipped until the
+  `ROLLBACK`.
+- A session that closes or resets goes back to the default, with no `SearchPathChanged`: the UI
+  drops the tab's path on `SessionState::NotOpen` or `Reset`. `set_config()` inside other SQL is
+  missed unless its text names `search_path`; then ranking and qualification are off, not the names.
 
 *Temporary tables* live in the tab's session, invisible to the pool, and are not offered: asking
 the session would mean queries inside the user's transaction or waiting for a running one. Aliases
@@ -5564,12 +5654,18 @@ ORDER BY c.oid, a.attnum;
 -- MySQL 8.0+; the parameter is a JSON array of [schema, table] pairs
 SELECT CAST(c.TABLE_SCHEMA AS CHAR), CAST(c.TABLE_NAME AS CHAR), CAST(c.COLUMN_NAME AS CHAR),
        CAST(c.COLUMN_TYPE AS CHAR), c.IS_NULLABLE = 'YES'
-FROM JSON_TABLE(?, '$[*]' COLUMNS (s VARCHAR(64) PATH '$[0]', t VARCHAR(64) PATH '$[1]')) wanted
+FROM JSON_TABLE(?, '$[*]' COLUMNS (s VARCHAR(64) CHARACTER SET utf8mb3 PATH '$[0]',
+                                  t VARCHAR(64) CHARACTER SET utf8mb3 PATH '$[1]')) wanted
 JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = wanted.s AND c.TABLE_NAME = wanted.t
 ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION;
 ```
 
-SQLite runs the driver's existing `list_columns` once per table (50 took 3 ms, in process).
+SQLite runs the driver's existing `list_columns` once per table (50 took 3 ms, in process); a
+table it cannot read, such as a view over a dropped table, is left out like a missing one.
+
+The Core asks each table once. The MySQL query answers with the asked spelling, and its `wanted`
+columns take the catalog's character set: with the default `utf8mb4` the comparison ignored case,
+and `Users` was answered with the columns of `users`.
 
 ### 15.4 Candidates and ranking
 
@@ -5665,7 +5761,9 @@ pub search_path: Vec<String>,
   `Ok(None)` by default and is implemented by Postgres.
 - **FakeCore** answers from the catalog and overlay of `LoadChildren { Table }`; tables of
   `with_generated_tables` get ten columns. It sends `SearchPathChanged` for `set search_path to a, b`
-  and `use a`; its default path is `public` (`main` for SQLite).
+  and `use a`; its default path is `public` (`main` for SQLite). It reads no other form of setting
+  the path, so after `set schema` or `set local` it reports the path it had, and `rollback` restores
+  the path the transaction began with.
   `with_failing_columns(connection)` answers `RequestFailed`. It never delays: tests of late
   answers call `FakeCore::handle` themselves and hold its events back.
 
@@ -5852,8 +5950,7 @@ the programmatic equivalent of Alt-clicking another cursor.
    atomicity across cursors and multi-cursor painting.
 2. Build **select-next-occurrence** (Ctrl+D) and **select-all-occurrences**
    (Ctrl+Shift+L) in `ui` on top of `add_selection`, as keymap-layer actions
-   (9.4), then skip occurrence, undo last cursor, move and copy line, and
-   toggle line comment. *(Revised 2026-11, editor UX.)* The full default
+   (9.4), then skip occurrence, undo last cursor and toggle line comment. *(Revised 2026-11, editor UX.)* The full default
    mapping and what each command needs from upstream are in 9.4.
 3. Smart multi-cursor (9.4.1), on by default.
 4. Multi-cursor-aware completion (primary-cursor only until then).

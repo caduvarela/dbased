@@ -23,6 +23,7 @@ use crate::{
     client::{self, CommandSink},
     icons::with_hint,
     registry::{self, ActionId},
+    smooth_scroll::{Scrolled, SmoothScroll},
     state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label},
     toolbar,
 };
@@ -65,6 +66,7 @@ pub struct ExplorerPanel {
     owners: HashMap<SharedString, ConnectionId>,
     rows: RowTable,
     focus_handle: FocusHandle,
+    smooth_scroll: SmoothScroll,
     _observe_state: Subscription,
     _observe_tree: Subscription,
     _observe_selection: Subscription,
@@ -87,6 +89,7 @@ impl ExplorerPanel {
             owners: HashMap::new(),
             rows: Rc::new(RefCell::new(HashMap::new())),
             focus_handle: cx.focus_handle(),
+            smooth_scroll: SmoothScroll::new(cx),
             _observe_state: observe_state,
             _observe_tree: observe_tree,
             _observe_selection: observe_selection,
@@ -461,7 +464,11 @@ impl Render for ExplorerPanel {
                 )
                 .into_any_element()
         } else {
-            tree(&self.tree, move |index, entry, selected, _window, _cx| {
+            let scrolled = Scrolled {
+                vertical: Rc::new(self.tree.read(cx).scroll_handle().clone()),
+                horizontal: None,
+            };
+            let rows_tree = tree(&self.tree, move |index, entry, selected, _window, _cx| {
                 let info = rows.borrow().get(&entry.item().id).cloned();
                 let info = info.unwrap_or(RowInfo {
                     icon: None,
@@ -556,8 +563,10 @@ impl Render for ExplorerPanel {
                     .pl(px(4.0 + 16.0 * entry.depth() as f32))
                     .py_0p5()
                     .child(line)
-            })
-            .into_any_element()
+            });
+            self.smooth_scroll
+                .wrap(scrolled, self.tree.entity_id(), rows_tree)
+                .into_any_element()
         };
         let toolbar = self.render_toolbar(cx);
         v_flex()

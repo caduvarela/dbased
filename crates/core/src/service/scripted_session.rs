@@ -23,6 +23,7 @@ pub(super) struct SessionLog {
     pub(super) closes: AtomicUsize,
     pub(super) started: AtomicUsize,
     pub(super) slow_rows_sent: AtomicBool,
+    pub(super) search_path_reads: AtomicUsize,
 }
 
 pub(super) struct ScriptedSession {
@@ -236,6 +237,22 @@ impl Session for ScriptedSession {
             }
         };
         finish(&sink, result).await
+    }
+
+    /// Answers `read1`, `read2`, ... so a test can tell how often it was asked.
+    async fn search_path(&mut self) -> Result<Option<Vec<String>>, CoreError> {
+        let reads = self.log.search_path_reads.fetch_add(1, Ordering::SeqCst) + 1;
+        let lost = self
+            .log
+            .executed
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|text| text.contains("lose_path"));
+        if lost {
+            return Err(CoreError::SessionClosed(CloseReason::HealthCheckFailed));
+        }
+        Ok(Some(vec![format!("read{reads}")]))
     }
 
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError> {

@@ -1,6 +1,8 @@
 use gpui::{App, Window};
 use gpui_component::{WindowExt as _, button::ButtonVariant};
 
+use crate::state::staged_consequence;
+
 /// Asks before throwing staged edits away.
 pub fn open(
     title: &'static str,
@@ -10,7 +12,8 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    confirm(title, description(pending), ok_text, on_confirm, window, cx);
+    let description = staged_consequence(pending, &[]);
+    confirm(title, description, ok_text, on_confirm, window, cx);
 }
 
 /// Asks before losing work; `on_confirm` runs only on an explicit "yes".
@@ -22,8 +25,22 @@ pub fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
+    confirm_then(title, description, ok_text, on_confirm, |_| {}, window, cx);
+}
+
+/// The same, and runs `on_close` once the dialog is gone, whatever the answer.
+pub fn confirm_then(
+    title: &'static str,
+    description: String,
+    ok_text: &'static str,
+    on_confirm: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_close: impl Fn(&mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     window.open_alert_dialog(cx, move |alert, _, _| {
         let on_confirm = on_confirm.clone();
+        let on_close = on_close.clone();
         alert
             .title(title)
             .description(description.clone())
@@ -34,29 +51,6 @@ pub fn confirm(
                 on_confirm(window, cx);
                 true
             })
+            .on_close(move |_, _, cx| on_close(cx))
     });
-}
-
-fn description(pending: usize) -> String {
-    if pending == 1 {
-        return "1 staged change has not been applied and will be lost.".to_string();
-    }
-    format!("{pending} staged changes have not been applied and will be lost.")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::description;
-
-    #[test]
-    fn the_text_counts_the_staged_changes() {
-        assert_eq!(
-            description(3),
-            "3 staged changes have not been applied and will be lost."
-        );
-        assert_eq!(
-            description(1),
-            "1 staged change has not been applied and will be lost."
-        );
-    }
 }

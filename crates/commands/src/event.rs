@@ -2,7 +2,7 @@ use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
     ConnectionSummary, ErrorInfo, ExecutionStatus, ExportStatus, LoadedRows, MetadataItem,
     MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan,
-    TabId, Value,
+    TabId, TableColumns, Value,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -72,6 +72,19 @@ pub enum Event {
         request: RequestId,
         connection: ConnectionId,
         names: ObjectNames,
+    },
+    /// Terminal event of a `LoadColumns` that did not fail.
+    ColumnsLoaded {
+        request: RequestId,
+        connection: ConnectionId,
+        tables: Vec<TableColumns>,
+    },
+    /// The statements of a tab may have changed where its session finds unqualified names. Not
+    /// a request's answer; sent before `ExecutionFinished`. A session that closes or resets is
+    /// back on the connection's default, with no event.
+    SearchPathChanged {
+        tab: TabId,
+        schemas: Vec<String>,
     },
     BrowseOpened {
         request: RequestId,

@@ -7,15 +7,16 @@ use gpui_component::ActiveTheme as _;
 use super::Workspace;
 use crate::{
     actions::{
-        AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, DeleteRow,
-        DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
-        EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
-        OpenCommandPalette, OpenSelectedTable, PreviewChanges, RefreshMetadata, RevertRow,
-        SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ToggleTheme,
+        AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, CopyLineDown, CopyLineUp,
+        DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
+        EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, MoveLineDown,
+        MoveLineUp, NewConnection, OpenCommandPalette, OpenSelectedTable, PreviewChanges,
+        RefreshMetadata, RevertRow, SelectNextStatement, SelectPreviousStatement, SetCellDefault,
+        SetCellNull, ToggleTheme,
     },
     browse_panel::BrowsePanel,
     command_palette,
-    editor_panel::Step,
+    editor_panel::{EditorPanel, LineCommand, Step},
     registry::ActionId,
     results_panel::ResultPanel,
     theme::ThemeChoice,
@@ -135,19 +136,49 @@ impl Workspace {
                     workspace.select_statement(Step::Next, window, cx);
                 }),
             )
+            .on_action(cx.listener(|workspace, _: &MoveLineUp, window, cx| {
+                workspace.run_line_command(LineCommand::MoveUp, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &MoveLineDown, window, cx| {
+                workspace.run_line_command(LineCommand::MoveDown, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &CopyLineUp, window, cx| {
+                workspace.run_line_command(LineCommand::CopyUp, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &CopyLineDown, window, cx| {
+                workspace.run_line_command(LineCommand::CopyDown, window, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &FocusResults, window, cx| {
                 workspace.focus_results(window, cx);
             }))
     }
 
-    /// Only for the editor on screen: a browse tab's cell editor binds the same keys.
     fn select_statement(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.read(cx).browses.active().is_some() {
-            return;
-        }
-        if let Some(editor) = self.active_editor(cx) {
+        if let Some(editor) = self.editor_on_screen(cx) {
             editor.update(cx, |editor, cx| editor.select_statement(step, window, cx));
         }
+    }
+
+    fn run_line_command(
+        &mut self,
+        command: LineCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = self.editor_on_screen(cx) {
+            editor.update(cx, |editor, cx| {
+                editor.run_line_command(command, window, cx)
+            });
+        }
+    }
+
+    /// The editor an editing command acts on; none while a browse tab is in front, whose
+    /// cell editor binds the same keys.
+    fn editor_on_screen(&self, cx: &App) -> Option<Entity<EditorPanel>> {
+        if self.state.read(cx).browses.active().is_some() {
+            return None;
+        }
+        self.active_editor(cx)
     }
 
     fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,9 +219,12 @@ impl Workspace {
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
             ActionId::FocusEditor => active.is_some(),
-            ActionId::SelectPreviousStatement | ActionId::SelectNextStatement => {
-                editing && active.is_some()
-            }
+            ActionId::SelectPreviousStatement
+            | ActionId::SelectNextStatement
+            | ActionId::MoveLineUp
+            | ActionId::MoveLineDown
+            | ActionId::CopyLineUp
+            | ActionId::CopyLineDown => editing && active.is_some(),
             ActionId::RunCurrent | ActionId::RunAll => {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }

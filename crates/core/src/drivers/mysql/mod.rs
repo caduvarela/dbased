@@ -135,6 +135,13 @@ impl Driver for MysqlDriver {
         metadata::list_columns(&self.pool, table).await
     }
 
+    async fn columns_of(
+        &self,
+        tables: &[TableRef],
+    ) -> Result<Vec<(TableRef, Vec<Column>)>, CoreError> {
+        metadata::columns_of(&self.pool, tables).await
+    }
+
     async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError> {
         metadata::list_views(&self.pool, schema).await
     }

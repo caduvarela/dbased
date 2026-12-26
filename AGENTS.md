@@ -39,7 +39,7 @@ Linux build prerequisites (Debian/Ubuntu): `build-essential pkg-config cmake lib
 
 ```
 cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features dbased-core/integration -- -D warnings
 cargo build --workspace
 cargo test --workspace                     # plain runner, no extra tools
 cargo nextest run --workspace              # preferred runner (profiles: default, ci)
@@ -49,6 +49,10 @@ cargo tree -p dbased-ui | grep dbased-core # must print nothing
 ```
 
 Run fmt, clippy and tests before every commit. Rust toolchain is pinned in `rust-toolchain.toml`.
+
+Windows build prerequisites (MSVC): the Visual Studio Build Tools with the C++ workload and a Windows SDK (provides `fxc.exe` and `rc.exe`), plus rustup. The C runtime is linked statically (`.cargo/config.toml`; setting `RUSTFLAGS` overrides it).
+
+CI (`.github/workflows/ci.yml`) runs on pushes to `master` and `ci/**`, pull requests and by hand: all checks on Linux (integration tests in their own job), clippy, tests and the Credential Manager test on Windows, and release builds for both as downloadable artifacts. The Windows one is also checked for extra DLLs and smoke tested (`scripts/ci/`).
 
 Integration tests (real Postgres/MySQL via testcontainers) live behind the `integration` cargo feature of `dbased-core` (`cargo test -p dbased-core --features integration`, needs Docker; images come from `.env`).
 

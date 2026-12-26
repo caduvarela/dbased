@@ -25,9 +25,12 @@ use crate::{
 };
 
 mod error_underline;
+mod line_commands;
+mod line_edges;
 mod statement_selection;
 mod word_motion;
 
+pub use line_commands::LineCommand;
 pub use statement_selection::Step;
 
 /// The connection dot colour, label and engine shown by the selector.
@@ -100,6 +103,8 @@ pub struct EditorPanel {
     editor: Entity<EditorState>,
     /// Serial of the error marker last applied to the editor.
     shown_error: Option<u64>,
+    /// Set by the ways of adding a cursor, until one that leaves a single one.
+    may_have_cursors: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -126,6 +131,7 @@ impl EditorPanel {
             sink,
             editor,
             shown_error: None,
+            may_have_cursors: false,
             _subscriptions: [observe_state, observe_edits],
         }
     }
@@ -415,7 +421,7 @@ impl Render for EditorPanel {
             .bg(cx.theme().background)
             .child(self.render_toolbar(cx))
             .child(
-                Self::capture_word_actions(div(), cx)
+                Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx)
                     .flex_1()
                     .min_h_0()
                     .child(Editor::new(&self.editor).size_full()),

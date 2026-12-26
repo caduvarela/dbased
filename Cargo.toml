@@ -5,7 +5,7 @@ members = ["crates/commands", "crates/core", "crates/sql", "crates/ui", "crates/
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
@@ -21,6 +21,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 keyring-core = "1.0"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "mysql", "sqlite-bundled"] }
 tempfile = "3"
 testcontainers = "0.28"
@@ -38,6 +39,8 @@ zbus-secret-service-keyring-store = { version = "1.0", features = ["rt-tokio-cry
 # @NOTE: gpui-component pins gpui-pre exactly; both are pinned with `=` so the pair never drifts.
 gpui = { version = "=0.3.12", package = "gpui-pre" }
 gpui-component = "=0.9.1"
+# @NOTE: the actions gpui-component does not re-export; same version as gpui-component.
+gpui-base = "=0.9.1"
 gpui-kit-assets = "=0.9.1"
 gpui-platform = { version = "=0.3.12", package = "gpui-pre-platform" }
 
@@ -52,5 +55,8 @@ expect_used = "deny"
 [profile.dev]
 debug = "line-tables-only"
 
+# @NOTE: unoptimized dependencies take several frame budgets to draw a grid; level 1 is
+# enough, and optimizing our own crates too showed no clear gain.
 [profile.dev.package."*"]
 debug = false
+opt-level = 1

@@ -1,0 +1,3 @@
+# @NOTE: LF everywhere, so checkouts on Windows do not change embedded files, test fixtures or
+# shell scripts.
+* text=auto eol=lf

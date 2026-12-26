@@ -4,12 +4,14 @@
 mod browse;
 mod browse_edit;
 mod connection;
+mod data_loss;
 mod editor_keys;
 mod error_underline;
 mod export;
 mod hints;
 mod metadata;
 mod palette;
+mod smooth_scroll;
 mod sqlite;
 mod theme_choice;
 mod transaction;
