@@ -3328,6 +3328,9 @@ output on every machine.
   and keyword case; if not, it aborts and changes nothing. It does **not**
   print `sqlparser`'s AST back to text, which loses comments and layout. The
   `sqlformat` crate is only a baseline to compare against, not adopted.
+  *(Phase 1 placement)* The engine lives in the pure `dbased-sql` crate rather
+  than in `dbased-core`: it needs no I/O, and the UI may call it directly, as it
+  does for completion.
 - **Rules.** A small, deliberate set: keyword case, indentation, comma
   position, line breaks for `JOIN`, `AND` / `OR` and clauses, maximum width,
   plus dialect handling (dollar-quoted bodies, `DELIMITER`, MySQL `ON
