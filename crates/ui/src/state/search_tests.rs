@@ -285,6 +285,8 @@ fn search_stays_within_budget_with_50_000_names() {
         "log_log",
         "cp",
     ];
+    // @NOTE: every query is timed before failing, so that one run shows them all.
+    let mut over_budget = Vec::new();
     for query in queries {
         let mut times: Vec<_> = (0..200)
             .map(|_| {
@@ -296,7 +298,9 @@ fn search_stays_within_budget_with_50_000_names() {
         times.sort_unstable();
         let (median, worst) = (times[100], times[198]);
         println!("{query:>14}: p50 {median:?}, p99 {worst:?}");
-        assert!(median.as_millis() < 5, "{query}: p50 {median:?}");
-        assert!(worst.as_millis() < 16, "{query}: p99 {worst:?}");
+        if median.as_millis() >= 5 || worst.as_millis() >= 16 {
+            over_budget.push(query);
+        }
     }
+    assert!(over_budget.is_empty(), "over budget: {over_budget:?}");
 }

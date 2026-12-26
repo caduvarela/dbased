@@ -5433,6 +5433,11 @@ work (single p99 peaks reached 16 ms, so the budget test needs a quiet machine):
 | Today's `fuzzy.rs` | 45-111 ms | not measured |
 | Building the index (background) | 18 ms | 64-74 ms |
 
+*Measured on the implementation* (50,000 names, 16 threads, machine not fully
+idle): p50 0.9-4.7 ms and p99 under 8 ms for eleven of the benchmark's twelve
+queries; `tsy`, scattered over most names, is over the p50 budget at 7.3 ms
+(p99 7.6 ms). *@TODO:* measure it on an idle machine before optimizing further.
+
 *@TODO:* move the search to the background executor, dropping answers for old
 text, if real use passes 200,000 names over all connections.
 

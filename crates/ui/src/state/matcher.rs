@@ -198,21 +198,41 @@ fn walk_words(
             from
         } else {
             walk.runs += 1;
-            let mut occurrences = rest.match_indices(wanted).map(|(at, _)| from + at);
-            let first = occurrences.next()?;
-            let word = std::iter::once(first)
-                .chain(occurrences)
-                .find(|at| is_word_start(name, *at));
+            let (first, word) = occurrences_in_words(wanted, name, from);
             if only_word_starts && word.is_none() {
                 return None;
             }
             walk.all_at_word_starts &= word.is_some();
-            word.unwrap_or(first)
+            word.or(first)?
         };
         from = at + wanted.len_utf8();
         matched(at..from);
     }
     Some(walk)
+}
+
+/// The first occurrence of `wanted` from `from` on, and the first that starts a word.
+fn occurrences_in_words(wanted: char, name: &str, from: usize) -> (Option<usize>, Option<usize>) {
+    // @NOTE: names are walked on every keystroke, and a byte loop is several times faster
+    // than the string searcher on text this short.
+    if wanted.is_ascii() {
+        let bytes = name.as_bytes();
+        let mut first = None;
+        for (at, byte) in bytes.iter().enumerate().skip(from) {
+            if char::from(*byte) != wanted {
+                continue;
+            }
+            first = first.or(Some(at));
+            if is_word_start(name, at) {
+                return (first, Some(at));
+            }
+        }
+        return (first, None);
+    }
+    let mut occurrences = name[from..].match_indices(wanted).map(|(at, _)| from + at);
+    let first = occurrences.next();
+    let mut all = first.into_iter().chain(occurrences);
+    (first, all.find(|at| is_word_start(name, *at)))
 }
 
 /// The earliest occurrence of every character in turn: finds what `walk_words` jumped past.
