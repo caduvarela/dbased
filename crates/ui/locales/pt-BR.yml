@@ -44,7 +44,7 @@ action:
   select_all: "Selecionar tudo"
   suggest_names: "Sugerir nomes"
   format_sql: "Formatar SQL"
-  export_csv: "Exportar CSV…"
+  export: "Exportar…"
   autosize_columns: "Ajustar largura das colunas"
   new_connection: "Nova conexão…"
   edit_connection: "Editar conexão…"
@@ -392,8 +392,26 @@ tls:
   description: "O servidor não tem suporte a TLS. Sem criptografia, a senha e todos os dados trafegam abertos, legíveis por qualquer um no caminho da rede. Somente %{target} deixa de usar TLS; novas conexões continuam exigindo TLS."
 
 export:
-  title: "Exportar CSV"
+  title: "Exportar"
+  format: "Formato"
   file: "Arquivo"
+  table: "Tabela"
+  table_missing: "Digite a tabela em que as linhas serão inseridas."
+  table_incomplete: "Falta uma parte do nome. Use tabela ou esquema.tabela."
+  table_looking: "Procurando a tabela..."
+  table_unknown: "As colunas não vêm de uma única tabela. Digite o nome dela."
+  json_hint: "Uma lista com um objeto para cada linha."
+  json_lines_hint: "Um objeto por linha do arquivo, sem uma lista em volta."
+  lines:
+    one: "%{count} linha"
+    other: "%{count} linhas"
+  show_all: "Mostrar tudo"
+  values_cut:
+    one: "%{count} valor foi cortado: o Excel aceita 32.767 caracteres por célula"
+    other: "%{count} valores foram cortados: o Excel aceita 32.767 caracteres por célula"
+  generated_left_out:
+    one: "%{count} coluna gerada ficou de fora"
+    other: "%{count} colunas geradas ficaram de fora"
   delimiter: "Delimitador"
   options: "Opções"
   comma: "Vírgula"

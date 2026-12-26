@@ -1,6 +1,8 @@
 //! What the grid does under the pointer (docs/PROJECT.md 21.4). Cells are found by position,
 //! so the same tests hold for any way of drawing them: only the helpers know the grid.
 
+use std::time::Duration;
+
 use dbased_commands::{Command, fake::FakeCore};
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
@@ -344,4 +346,68 @@ fn a_jump_asks_for_the_same_rows(cx: &mut TestAppContext) {
         })
         .collect();
     assert_eq!(windows, [(4800, 200), (5000, 200), (5200, 200)]);
+}
+
+fn result_grid(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Grid {
+    let grid = workspace.read_with(cx, |workspace, cx| {
+        workspace.result_tables(cx).first().cloned()
+    });
+    grid.expect("a result grid")
+}
+
+#[gpui::test]
+fn only_the_cells_in_view_are_asked_for_their_text(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = launch_on(FakeCore::new(), cx);
+    cx.simulate_resize(size(px(800.), px(600.)));
+    run_script(&workspace, "select 200 1000", cx);
+    let grid = result_grid(&workspace, cx);
+    settle(cx);
+    grid.read_with(cx, |grid, cx| grid.delegate(cx).take_asked());
+
+    grid.update(cx, |grid, cx| grid.update_delegate(cx, |_, _| {}));
+    cx.run_until_parked();
+
+    let asked = grid.read_with(cx, |grid, cx| grid.delegate(cx).take_asked());
+    assert!(asked > 0 && asked < 400, "{asked} of 200,000 cells");
+}
+
+#[gpui::test]
+fn an_idle_grid_asks_for_no_frame(cx: &mut TestAppContext) {
+    let (_workspace, panel, _, cx) = users(cx);
+    let grid = grid(&panel, cx);
+    click(cell_center(&grid, 2, 1, cx), cx);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    while cx.update(|window, cx| window.simulate_next_frame(cx)) > 0 {
+        cx.run_until_parked();
+    }
+    grid.read_with(cx, |grid, cx| grid.delegate(cx).take_asked());
+
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+
+    let asked = grid.read_with(cx, |grid, cx| grid.delegate(cx).take_asked());
+    assert_eq!(asked, 0);
+}
+
+// @NOTE: a test window cannot turn accessibility on, so the nodes are read where they are
+// built. The library's table makes its own.
+#[cfg(not(feature = "table-grid"))]
+#[gpui::test]
+fn a_painted_cell_tells_its_text_and_whether_it_is_selected(cx: &mut TestAppContext) {
+    let (_workspace, panel, _, cx) = users(cx);
+    let grid = grid(&panel, cx);
+    click(cell_center(&grid, 2, 1, cx), cx);
+    let expected = grid.read_with(cx, |grid, cx| grid.delegate(cx).cell_text(2, 1, cx));
+
+    let nodes = grid.read_with(cx, |grid, cx| grid.accessible_cells(cx));
+
+    let selected: Vec<_> = nodes
+        .iter()
+        .filter(|node| node.is_selected() == Some(true))
+        .collect();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].label(), Some(expected.as_str()));
+    assert_eq!(selected[0].row_index(), Some(3));
+    assert_eq!(selected[0].column_index(), Some(1));
 }

@@ -29,8 +29,11 @@ gpui-platform = { workspace = true, features = ["wayland", "x11"] }
 image.workspace = true
 rustix = { workspace = true, optional = true }
 
-# @NOTE: dev-only screenshot scenarios (dev/README.md); never enabled in release builds.
+# @NOTE: draws the grids with the library's table instead of painting them; kept until 0.2
+# ships, then deleted (docs/PROJECT.md 21.3).
 [features]
+table-grid = []
+# @NOTE: dev-only screenshot scenarios (dev/README.md); never enabled in release builds.
 scenarios = []
 # @NOTE: the benchmark driver behind scripts/perf.sh; never enabled in release builds.
 perf = ["scenarios", "dep:rustix"]

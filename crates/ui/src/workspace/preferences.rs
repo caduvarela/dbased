@@ -29,6 +29,7 @@ impl Workspace {
         self.limit_corrections = loaded.corrections;
         self.session.tracker.set_limits(loaded.limits);
         self.state.update(cx, |state, _| {
+            state.export_format = loaded.export_format;
             state.history.set_keeping(loaded.keep_history);
             state.limits = loaded.limits;
         });

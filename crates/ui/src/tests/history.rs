@@ -275,7 +275,7 @@ fn export_to_nowhere(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) 
         tab: None,
         sql: "select 3".to_string(),
     };
-    let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, window, cx));
+    let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));
     settle(cx);
     let input = dialog.read_with(cx, |dialog, _| dialog.path_input().clone());
     input.update_in(cx, |input, window, cx| {

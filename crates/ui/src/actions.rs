@@ -10,7 +10,7 @@ actions!(
         RunCurrent,
         RunAll,
         CancelExecution,
-        ExportCsv,
+        ExportResult,
         AutosizeColumns,
         NewTab,
         CloseActiveTab,

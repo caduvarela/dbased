@@ -113,7 +113,7 @@ impl ResultPanel {
         };
         let state = self.state.clone();
         let sink = self.sink.clone();
-        let dialog = export_dialog::open(state, sink, origin, window, cx);
+        let dialog = export_dialog::open(state, sink, origin, Some(self.result), window, cx);
         self.export_dialog = dialog.downgrade();
     }
 
@@ -184,7 +184,7 @@ impl ResultPanel {
         let entries = [
             EntryState::new(ActionId::Copy, true),
             EntryState::new(ActionId::AutosizeColumns, true),
-            EntryState::new(ActionId::ExportCsv, self.can_export(cx)),
+            EntryState::new(ActionId::ExportResult, self.can_export(cx)),
         ];
         let target = focus.clone();
         let popup = Popup::open(

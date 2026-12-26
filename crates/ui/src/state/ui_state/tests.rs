@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 
 use dbased_commands::{
-    Command, ConnectionId, CsvOptions, ExecuteTarget, MetadataNode, ResultId, ResultStatus,
-    SessionState, TabId, fake::FakeCore,
+    Command, ConnectionId, CsvOptions, ExecuteTarget, ExportFormat, MetadataNode, ResultId,
+    ResultStatus, SessionState, TabId, fake::FakeCore,
 };
 
 use super::*;
@@ -730,10 +730,12 @@ fn an_export_runs_the_origin_again_and_finishes() {
     let tab = harness.execute("select 3");
     let result = harness.state.tabs.get(tab).expect("tab").results[0];
     let origin = harness.state.export_origin(result).expect("origin").clone();
-    let (_, command) =
-        harness
-            .state
-            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
+    let (_, command) = harness.state.start_export(
+        origin,
+        "/tmp/a.csv".into(),
+        ExportFormat::Csv(CsvOptions::default()),
+        false,
+    );
     assert!(matches!(&command, Command::Export { sql, .. } if sql == "select 3"));
     harness.run(vec![command]);
     let job = &harness.state.exports.jobs()[0];
@@ -750,10 +752,12 @@ fn a_running_export_can_be_cancelled() {
         tab: None,
         sql: "sleep".to_string(),
     };
-    let (request, command) =
-        harness
-            .state
-            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
+    let (request, command) = harness.state.start_export(
+        origin,
+        "/tmp/a.csv".into(),
+        ExportFormat::Csv(CsvOptions::default()),
+        false,
+    );
     harness.run(vec![command]);
     assert_eq!(harness.state.exports.jobs()[0].phase, ExportPhase::Running);
     let commands = harness.state.cancel_export(request);
@@ -774,10 +778,12 @@ fn a_refused_export_fails_without_a_status_bar_notice() {
         tab: None,
         sql: "select 1".to_string(),
     };
-    let (_, command) =
-        harness
-            .state
-            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
+    let (_, command) = harness.state.start_export(
+        origin,
+        "/tmp/a.csv".into(),
+        ExportFormat::Csv(CsvOptions::default()),
+        false,
+    );
     harness.run(vec![command]);
     assert_eq!(
         harness.state.exports.jobs()[0].phase,

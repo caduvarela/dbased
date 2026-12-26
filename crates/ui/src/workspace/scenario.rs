@@ -15,14 +15,14 @@ use super::{
 };
 use crate::{
     actions::{
-        ApplyChanges, CloseActiveTab, EditSelectedConnection, ExportCsv, MoveToFolder,
-        NewConnection, NewFolder, OpenCommandPalette, OpenSettings, Quit,
+        ApplyChanges, CloseActiveTab, EditSelectedConnection, MoveToFolder, NewConnection,
+        NewFolder, OpenCommandPalette, OpenSettings, Quit,
     },
     connection_dialog::{DialogTab, EnvironmentPick},
     editor_panel::RunMode,
     export_dialog,
     settings::{Language, Setting},
-    state::{EnvironmentChoice, ResultOrigin},
+    state::{EnvironmentChoice, ExportKind, ResultOrigin},
     theme::ThemeChoice,
 };
 
@@ -45,6 +45,7 @@ const RESULT_CELL: (f32, f32) = (420.0, 700.0);
 
 use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
+use super::scenario_export::ExportShot;
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 // @NOTE: enough result tabs to overflow the tab row.
@@ -73,7 +74,7 @@ pub enum Scenario {
     SearchDisconnected,
     SearchReveal,
     ErrorUnderline,
-    ExportDialog,
+    Export(ExportShot),
     ConnectedIdle,
     ConnectionPicker,
     InTransaction,
@@ -163,6 +164,14 @@ impl Scenario {
         "search-reveal",
         "error-underline",
         "export-dialog",
+        "export-excel",
+        "export-json",
+        "export-json-lines",
+        "export-insert",
+        "export-insert-named",
+        "export-long",
+        "export-long-open",
+        "export-production",
         "connected-idle",
         "connection-picker",
         "in-transaction",
@@ -252,7 +261,6 @@ impl Scenario {
             "search-disconnected" => Self::SearchDisconnected,
             "search-reveal" => Self::SearchReveal,
             "error-underline" => Self::ErrorUnderline,
-            "export-dialog" => Self::ExportDialog,
             "connected-idle" => Self::ConnectedIdle,
             "connection-picker" => Self::ConnectionPicker,
             "in-transaction" => Self::InTransaction,
@@ -312,9 +320,10 @@ impl Scenario {
             "history-no-match" => Self::HistoryNoMatch,
             "history-damaged" => Self::HistoryDamaged,
             "history-off" => Self::HistoryOff,
-            _ => match scenario_dialogs::parse(name) {
-                Some(shot) => Self::Dialog(shot),
-                None => Self::Details(scenario_details::parse(name)?),
+            _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
+                (Some(shot), _) => Self::Dialog(shot),
+                (None, Some(shot)) => Self::Export(shot),
+                (None, None) => Self::Details(scenario_details::parse(name)?),
             },
         };
         Some(scenario)
@@ -384,6 +393,7 @@ impl Scenario {
                 | Self::FolderPicker
                 | Self::SessionProduction
         ) || matches!(self, Self::Dialog(shot) if shot.production())
+            || matches!(self, Self::Export(shot) if shot.production())
     }
 
     /// Whether the connections are in folders: two in the first, the second one empty.
@@ -468,12 +478,7 @@ impl Scenario {
                 Sql("select 1;\nselect 2;\nfail nonexistent_column"),
                 RunAll,
             ],
-            Self::ExportDialog => vec![
-                Connect,
-                Sql("select 3"),
-                RunAll,
-                Do(|window, cx| window.dispatch_action(ExportCsv.boxed_clone(), cx)),
-            ],
+            Self::Export(shot) => shot.steps(),
             Self::ConnectedIdle => vec![Connect, ExpandPublic, Sql("select * from users")],
             Self::ConnectionPicker => vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)],
             Self::InTransaction => vec![
@@ -658,6 +663,8 @@ pub(super) enum Step {
     SubmitDialog,
     /// The export dialog for a statement no fake result comes from.
     OpenExport(&'static str),
+    /// The format the next export dialog opens with.
+    ExportAs(ExportKind),
     Sql(&'static str),
     /// Two limits off their defaults, one of them past what X11 pastes.
     ChangeLimits,
@@ -756,7 +763,11 @@ impl Workspace {
                     sql: (*sql).to_string(),
                 };
                 let (state, sink) = (self.state.clone(), self.sink.clone());
-                export_dialog::open(state, sink, origin, window, cx);
+                export_dialog::open(state, sink, origin, None, window, cx);
+            }
+            Step::ExportAs(kind) => {
+                self.state
+                    .update(cx, |state, _| state.export_format = *kind);
             }
             Step::PickEnvironment(choice) => {
                 if let Some(dialog) = self.connection_dialog() {

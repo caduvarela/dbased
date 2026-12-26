@@ -44,7 +44,7 @@ action:
   select_all: "Select all"
   suggest_names: "Suggest names"
   format_sql: "Format SQL"
-  export_csv: "Export CSV…"
+  export: "Export…"
   autosize_columns: "Autosize all columns"
   new_connection: "New connection…"
   edit_connection: "Edit connection…"
@@ -392,8 +392,26 @@ tls:
   description: "The server does not support TLS. Without encryption the password and all data travel unencrypted, readable by anyone on the network path. TLS is turned off for %{target} only; new connections still require it."
 
 export:
-  title: "Export CSV"
+  title: "Export"
+  format: "Format"
   file: "File"
+  table: "Table"
+  table_missing: "Type the table the rows are inserted into."
+  table_incomplete: "A part of the name is empty. Use table or schema.table."
+  table_looking: "Looking up the table..."
+  table_unknown: "The columns do not come from a single table. Type its name."
+  json_hint: "One list with an object for each row."
+  json_lines_hint: "One object per line, without a list around them."
+  lines:
+    one: "%{count} line"
+    other: "%{count} lines"
+  show_all: "Show all"
+  values_cut:
+    one: "%{count} value was cut: Excel holds 32,767 characters per cell"
+    other: "%{count} values were cut: Excel holds 32,767 characters per cell"
+  generated_left_out:
+    one: "%{count} generated column was left out"
+    other: "%{count} generated columns were left out"
   delimiter: "Delimiter"
   options: "Options"
   comma: "Comma"

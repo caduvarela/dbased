@@ -16,7 +16,7 @@ fn only_job(exports: &ExportsModel) -> &ExportJob {
 #[test]
 fn a_new_form_has_the_contract_defaults() {
     let form = ExportForm::new("//nas/tmp/a.csv".to_string());
-    assert_eq!(form.options(), CsvOptions::default());
+    assert_eq!(form.format(None), ExportFormat::Csv(CsvOptions::default()));
 }
 
 #[test]
@@ -25,7 +25,9 @@ fn the_form_choices_become_options() {
     form.delimiter = Delimiter::Tab;
     form.header = false;
     form.bom = true;
-    let options = form.options();
+    let ExportFormat::Csv(options) = form.format(None) else {
+        panic!("a CSV export");
+    };
     assert_eq!(options.delimiter, '\t');
     assert!(!options.header);
     assert!(options.bom);
@@ -58,7 +60,7 @@ fn progress_updates_the_message() {
 #[test]
 fn a_finished_export_keeps_its_final_counts() {
     let mut exports = running();
-    exports.finished(REQUEST, ExportStatus::Completed, 3, 48);
+    exports.finished(REQUEST, ExportStatus::Completed, 3, 48, Vec::new());
     exports.progress(REQUEST, 1, 1);
     assert_eq!(
         only_job(&exports).message(),
@@ -72,7 +74,7 @@ fn cancel_is_sent_once_and_ends_with_the_terminal_event() {
     assert!(exports.cancelling(REQUEST));
     assert!(!exports.cancelling(REQUEST));
     assert!(only_job(&exports).is_active());
-    exports.finished(REQUEST, ExportStatus::Cancelled, 0, 0);
+    exports.finished(REQUEST, ExportStatus::Cancelled, 0, 0, Vec::new());
     assert_eq!(only_job(&exports).phase, ExportPhase::Cancelled);
     assert!(!exports.cancelling(REQUEST));
 }
@@ -97,4 +99,78 @@ fn dismissing_removes_only_ended_exports() {
     exports.fail_active("the Core stopped");
     exports.dismiss(REQUEST);
     assert!(exports.jobs().is_empty());
+}
+
+fn form_of(kind: ExportKind) -> ExportForm {
+    let mut form = ExportForm::new("//nas/tmp/a.csv".to_string());
+    form.kind = kind;
+    form
+}
+
+#[test]
+fn each_kind_becomes_its_format() {
+    let mut excel = form_of(ExportKind::Excel);
+    excel.header = false;
+    assert_eq!(
+        excel.format(Some(7)),
+        ExportFormat::Excel {
+            header: false,
+            columns: Some(7)
+        }
+    );
+    assert_eq!(
+        form_of(ExportKind::Json).format(Some(7)),
+        ExportFormat::Json
+    );
+    assert_eq!(
+        form_of(ExportKind::JsonLines).format(None),
+        ExportFormat::JsonLines
+    );
+    let mut insert = form_of(ExportKind::SqlInsert);
+    insert.table = " public.users ".to_string();
+    assert_eq!(
+        insert.format(None),
+        ExportFormat::SqlInsert {
+            table: "public.users".to_string()
+        }
+    );
+}
+
+#[test]
+fn only_an_insert_waits_for_a_usable_table_name() {
+    let mut insert = form_of(ExportKind::SqlInsert);
+    assert!(insert.table_problem().is_some());
+    insert.table = "public.".to_string();
+    assert!(insert.table_problem().is_some());
+    insert.table = "public.users".to_string();
+    assert!(insert.table_problem().is_none());
+    assert!(form_of(ExportKind::Csv).table_problem().is_none());
+}
+
+#[test]
+fn the_extension_follows_the_format_only_when_it_was_ours() {
+    let changed = |path: &str| with_extension(path, ExportKind::Excel);
+    assert_eq!(changed("//nas/a.csv").as_deref(), Some("//nas/a.xlsx"));
+    assert_eq!(changed("//nas/a.b.JSON").as_deref(), Some("//nas/a.b.xlsx"));
+    assert_eq!(changed("//nas/a.jsonl").as_deref(), Some("//nas/a.xlsx"));
+    assert_eq!(changed("orders.sql").as_deref(), Some("orders.xlsx"));
+    assert_eq!(changed("//nas/a.txt"), None);
+    assert_eq!(changed("//nas/a"), None);
+    assert_eq!(changed("//nas.csv/a"), None);
+    assert_eq!(changed("//nas/.csv"), None);
+    assert_eq!(changed(""), None);
+}
+
+#[test]
+fn a_finished_export_tells_what_it_left_out() {
+    let mut exports = running();
+    let notes = vec![ExportNote::ValuesCut(3), ExportNote::GeneratedLeftOut(1)];
+    exports.finished(REQUEST, ExportStatus::Completed, 3, 48, notes);
+    assert_eq!(
+        only_job(&exports).note_lines(),
+        [
+            "3 values were cut: Excel holds 32,767 characters per cell",
+            "1 generated column was left out",
+        ]
+    );
 }
