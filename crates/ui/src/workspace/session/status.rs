@@ -3,9 +3,9 @@
 use dbased_commands::{SavedTabId, SessionNotice};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use gpui_component::ActiveTheme as _;
+use gpui_component::{ActiveTheme as _, tooltip::Tooltip};
 
 use crate::workspace::Workspace;
 
@@ -15,13 +15,20 @@ impl Workspace {
         &self,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let message = self.session_warning(cx)?;
+        let message = SharedString::from(self.session_warning(cx)?);
+        let full_message = message.clone();
         let status = div()
+            .id("session-status")
             .debug_selector(|| "session-status".to_string())
             .min_w_0()
             .truncate()
             .text_color(cx.theme().warning)
-            .child(SharedString::from(message));
+            .tooltip(move |window, cx| {
+                let message = full_message.clone();
+                Tooltip::element(move |_, _| div().max_w(px(640.0)).child(message.clone()))
+                    .build(window, cx)
+            })
+            .child(message);
         Some(status.into_any_element())
     }
 
