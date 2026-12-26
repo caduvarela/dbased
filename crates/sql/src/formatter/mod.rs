@@ -6,14 +6,19 @@
 mod atom;
 mod casing;
 mod clause;
+mod fragment;
 mod layout;
+mod merge;
 mod render;
 mod script;
 mod spacing;
+mod statement;
 mod tree;
 mod verify;
 
 use std::fmt;
+
+pub use fragment::{OffsetMap, format_fragment};
 
 use crate::token::Dialect;
 
@@ -26,6 +31,8 @@ pub enum FormatError {
     TokensChanged,
     /// The result did not split into the same statements as the input.
     StatementsChanged,
+    /// Every statement of the text was left as written.
+    NotUnderstood,
 }
 
 impl fmt::Display for FormatError {
@@ -33,6 +40,7 @@ impl fmt::Display for FormatError {
         let reason = match self {
             FormatError::TokensChanged => "formatting would have changed the SQL",
             FormatError::StatementsChanged => "formatting would have changed the statements",
+            FormatError::NotUnderstood => "no statement was understood",
         };
         formatter.write_str(reason)
     }
@@ -45,7 +53,11 @@ impl std::error::Error for FormatError {}
 pub fn format_sql(source: &str, dialect: Dialect) -> Result<String, FormatError> {
     let body = source.strip_prefix(BYTE_ORDER_MARK).unwrap_or(source);
     let line_ending = if body.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut formatted = script::format_script(body, dialect, line_ending);
+    let script = script::format_script(body, dialect, line_ending);
+    if script.not_understood {
+        return Err(FormatError::NotUnderstood);
+    }
+    let mut formatted = script.text;
     if formatted.is_empty() {
         return Ok(source.to_string());
     }

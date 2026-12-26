@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::format_sql;
+use super::{FormatError, format_sql};
 use crate::run_scope::{RunScope, statements_in};
 use crate::scanner::tokenize;
 use crate::token::{Dialect, TokenKind};
@@ -75,6 +75,7 @@ fn run_statements(source: &str, dialect: Dialect) -> Vec<Vec<(TokenKind, String)
 fn assert_safe(source: &str, dialect: Dialect) {
     let formatted = match format_sql(source, dialect) {
         Ok(formatted) => formatted,
+        Err(FormatError::NotUnderstood) => return,
         Err(error) => panic!("{dialect:?} {source:?}: {error}"),
     };
     assert_eq!(

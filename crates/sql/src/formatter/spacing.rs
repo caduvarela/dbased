@@ -59,6 +59,9 @@ fn needs_space(atoms: &[Atom], index: usize) -> bool {
     if next.is_comment() && is_symbol(previous) {
         return next.space_before;
     }
+    if previous.is_comment() && matches!(next.text, "," | ";" | ")") {
+        return false;
+    }
     if previous.is_comment() || next.is_comment() {
         return true;
     }

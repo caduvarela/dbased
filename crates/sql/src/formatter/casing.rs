@@ -15,7 +15,7 @@ const ALWAYS: [&str; 47] = [
 ];
 #[rustfmt::skip]
 const ALSO_ALWAYS: [&str; 7] = ["unique", "using", "values", "when", "where", "window", "with"];
-const STATEMENT_VERBS: [&str; 19] = [
+const STATEMENT_VERBS: [&str; 20] = [
     "alter",
     "analyze",
     "begin",
@@ -25,6 +25,7 @@ const STATEMENT_VERBS: [&str; 19] = [
     "explain",
     "grant",
     "insert",
+    "merge",
     "pragma",
     "release",
     "replace",
@@ -36,17 +37,42 @@ const STATEMENT_VERBS: [&str; 19] = [
     "truncate",
     "update",
 ];
-const DDL_WORDS: [&str; 9] = [
-    "add",
-    "column",
+/// Words of a `CREATE` that name no column there unless they start a definition.
+const DDL_WORDS: [&str; 21] = [
+    "always",
+    "auto_increment",
+    "autoincrement",
+    "concurrently",
+    "deferrable",
+    "deferred",
+    "generated",
+    "global",
+    "identity",
     "index",
+    "initially",
+    "local",
     "materialized",
+    "stored",
     "temp",
     "temporary",
     "unlogged",
+    "unsigned",
     "view",
-    "rename",
+    "virtual",
+    "zerofill",
 ];
+/// MySQL table options, written `name = value`.
+const TABLE_OPTIONS: [&str; 6] = [
+    "auto_increment",
+    "charset",
+    "collate",
+    "comment",
+    "engine",
+    "row_format",
+];
+/// What may stand before the query an `EXPLAIN` explains.
+pub(super) const EXPLAIN_WORDS: [&str; 6] =
+    ["analyse", "analyze", "explain", "plan", "query", "verbose"];
 
 /// One flag an atom: whether to write it in upper case.
 pub(super) fn keywords(atoms: &[Atom], dialect: Dialect) -> Vec<bool> {
@@ -83,7 +109,7 @@ impl<'a, 'b> Context<'a, 'b> {
         let Some(&atom) = self.at(position) else {
             return false;
         };
-        if atom.kind != TokenKind::Word || self.is_name(position) {
+        if atom.kind != TokenKind::Word || self.is_name(position) && !self.is_identity(position) {
             return false;
         }
         let previous = position.checked_sub(1).and_then(|before| self.at(before));
@@ -105,6 +131,12 @@ impl<'a, 'b> Context<'a, 'b> {
             return false;
         }
         self.is_keyword_here(&atom, previous, next)
+    }
+
+    /// `GENERATED ALWAYS AS IDENTITY` names nothing.
+    fn is_identity(&self, position: usize) -> bool {
+        self.at(0).is_some_and(|head| head.is("create"))
+            && self.at(position).is_some_and(|atom| atom.is("identity"))
     }
 
     fn is_name(&self, position: usize) -> bool {
@@ -140,6 +172,19 @@ impl<'a, 'b> Context<'a, 'b> {
             return true;
         }
         let closed = previous.is_some_and(|previous| previous.text == ")");
+        let starts_item = previous.is_some_and(|previous| matches!(previous.text, "(" | ","));
+        if head.is_some_and(|head| head.is("explain")) && atom.is_any(&EXPLAIN_WORDS) {
+            return true;
+        }
+        if head.is_some_and(|head| head.is("merge")) && is_merge_word(atom, previous) {
+            return true;
+        }
+        if is_ddl && next.is_some_and(|next| next.text == "=") && atom.is_any(&TABLE_OPTIONS) {
+            return true;
+        }
+        if let Some(keyword) = is_query_word(atom, previous, next) {
+            return keyword;
+        }
         match atom.text.to_ascii_lowercase().as_str() {
             "left" | "right" | "full" => before(&["join", "outer"]),
             "ilike" => self.dialect == Dialect::Postgres,
@@ -163,26 +208,65 @@ impl<'a, 'b> Context<'a, 'b> {
             "filter" => previous.is_some_and(|previous| previous.text == ")"),
             "recursive" => after(&["with"]),
             "nulls" => before(&["first", "last"]),
-            "first" | "last" => after(&["nulls"]),
-            "rows" | "range" => before(&["between", "unbounded", "current"]),
+            "first" | "last" => after(&["nulls", "fetch"]),
+            "rows" | "range" | "groups" => {
+                let fetched = previous.is_some_and(is_amount) && before(&["only", "with"]);
+                fetched || before(&["between", "unbounded", "current"])
+            }
             "unbounded" => before(&["preceding", "following"]),
             "preceding" | "following" => previous.is_some_and(|previous| {
                 previous.is("unbounded") || previous.kind == TokenKind::Number
             }),
             "current" => before(&["row"]),
             "row" => after(&["current", "each"]),
-            "explain" | "analyze" => after(&["explain"]),
             "if" => is_ddl && before(&["not", "exists"]),
             "cascade" | "restrict" => after(&["delete", "update"]) || is_ddl,
             "replace" => after(&["or"]),
-            word => is_ddl && DDL_WORDS.contains(&word),
+            "add" | "column" | "rename" => is_ddl,
+            word => is_ddl && !starts_item && DDL_WORDS.contains(&word),
         }
     }
 
     fn follows_update_target(&self) -> bool {
         self.at(0)
-            .is_some_and(|head| head.is_any(&["update", "insert", "with", "replace"]))
+            .is_some_and(|head| head.is_any(&["update", "insert", "with", "replace", "merge"]))
     }
+}
+
+fn is_merge_word(atom: &Atom, previous: Option<&Atom>) -> bool {
+    let after = |words: &[&str]| previous.is_some_and(|previous| previous.is_any(words));
+    match atom.text.to_ascii_lowercase().as_str() {
+        "matched" => after(&["when", "not"]),
+        "source" | "target" => after(&["by"]),
+        "update" | "delete" | "insert" => after(&["then"]),
+        "do" => after(&["then"]),
+        "nothing" => after(&["do"]),
+        _ => false,
+    }
+}
+
+/// Words of grouping, windows and locking; `None` for any other word.
+fn is_query_word(atom: &Atom, previous: Option<&Atom>, next: Option<&Atom>) -> Option<bool> {
+    let after = |words: &[&str]| previous.is_some_and(|previous| previous.is_any(words));
+    let before = |words: &[&str]| next.is_some_and(|next| next.is_any(words));
+    let keyword = match atom.text.to_ascii_lowercase().as_str() {
+        "within" => before(&["group"]),
+        "grouping" => before(&["sets"]),
+        "sets" => after(&["grouping"]),
+        "rollup" | "cube" => after(&["by", "with"]),
+        "exclude" => before(&["current", "group", "ties", "no"]),
+        "ties" => after(&["exclude", "with"]),
+        "others" => after(&["no"]),
+        "of" => after(&["update", "share"]),
+        "share" => after(&["for", "key", "in"]),
+        "no" => after(&["for", "exclude"]) && before(&["key", "others"]),
+        "key" if after(&["no", "for"]) => true,
+        "fetch" => before(&["first", "next"]),
+        "next" => after(&["fetch"]),
+        "only" => after(&["rows", "row"]),
+        _ => return None,
+    };
+    Some(keyword)
 }
 
 fn is_amount(atom: &Atom) -> bool {

@@ -1,6 +1,6 @@
 //! The default style, one readable pair a construct.
 
-use super::format_sql;
+use super::{FormatError, OffsetMap, format_fragment, format_sql};
 use crate::token::Dialect;
 
 fn check(dialect: Dialect, input: &str, expected: &str) {
@@ -193,24 +193,127 @@ fn crlf_input_gives_crlf_output() {
 }
 
 #[test]
-fn what_is_not_understood_stays_as_it_is() {
+fn what_is_not_understood_is_refused() {
     for text in [
         "create function f() returns int as $$ select  1 $$ language sql;",
         "do $$ begin   null; end $$;",
-        "copy t from stdin;\n1\tselect   a\n\\.\nselect  1;",
+        "alter table t add column x int, drop column y;",
+        "grant select, insert on t to bob",
+        "set transaction isolation level read committed",
+        "vacuum analyze t",
+        "explain (analyze, buffers) select 1",
+        "load data infile 'x' into table t",
+        "create sequence s start 1",
         "\\d users",
         "select (1",
         "select   'open",
         "select 1 /* open",
     ] {
-        postgres(text, text);
+        let refused = format_sql(text, Dialect::Postgres);
+        assert_eq!(refused, Err(FormatError::NotUnderstood), "{text}");
     }
-    mysql(
-        "DELIMITER //\ncreate procedure p() begin select 1; end //\nDELIMITER ;\nselect 2;",
-        "DELIMITER //\ncreate procedure p() begin select 1; end //\nDELIMITER ;\nSELECT 2;",
+}
+
+#[test]
+fn what_is_not_understood_stays_beside_what_is() {
+    postgres(
+        "show  search_path; select  1;",
+        "show  search_path;\n\nSELECT 1;",
+    );
+    postgres(
+        "select  1;\ncopy t from stdin;\n1\tselect   a\n\\.\nselect  1;",
+        "SELECT 1;\n\ncopy t from stdin;\n1\tselect   a\n\\.\nselect  1;",
+    );
+}
+
+#[test]
+fn a_comment_does_not_push_the_comma_away() {
+    postgres(
+        "select a.name /* n */, b from t",
+        "SELECT a.name /* n */, b\nFROM t",
+    );
+}
+
+#[test]
+fn merge_takes_a_line_a_branch() {
+    postgres(
+        "merge into t using s on t.id = s.id and s.live when matched and s.gone then delete \
+         when matched then update set a = s.a, b = s.b when not matched then insert (a) \
+         values (s.a) when not matched by source then do nothing returning t.id;",
+        "MERGE INTO t\nUSING s\nON t.id = s.id\n    AND s.live\nWHEN MATCHED AND s.gone THEN\n    \
+         DELETE\nWHEN MATCHED THEN\n    UPDATE SET a = s.a, b = s.b\nWHEN NOT MATCHED THEN\n    \
+         INSERT (a)\n    VALUES (s.a)\nWHEN NOT MATCHED BY SOURCE THEN\n    DO NOTHING\n\
+         RETURNING t.id;",
+    );
+    for odd in [
+        "merge into t using s",
+        "merge into t using s on a when matched then signal",
+    ] {
+        let refused = format_sql(odd, Dialect::Postgres);
+        assert_eq!(refused, Err(FormatError::NotUnderstood), "{odd}");
+    }
+}
+
+#[test]
+fn no_statement_is_upper_cased_in_part() {
+    postgres(
+        "explain analyze verbose select 1",
+        "EXPLAIN ANALYZE VERBOSE\nSELECT 1",
+    );
+    postgres(
+        "create unique index concurrently if not exists i on t (a)",
+        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS i ON t (a)",
+    );
+    postgres(
+        "create table t (id int generated always as identity, local text)",
+        "CREATE TABLE t (\n    id int GENERATED ALWAYS AS IDENTITY,\n    local text\n)",
     );
     mysql(
-        "create trigger g before insert on t for each row begin set new.a = 1;  end;",
-        "create trigger g before insert on t for each row begin set new.a = 1;  end;",
+        "create table t (id int unsigned auto_increment) engine=InnoDB default charset=utf8mb4",
+        "CREATE TABLE t (\n    id int UNSIGNED AUTO_INCREMENT\n) ENGINE = InnoDB DEFAULT \
+         CHARSET = utf8mb4",
+    );
+    postgres(
+        "select percentile_cont(0.5) within group (order by a), sum(b) over (order by c groups \
+         between unbounded preceding and current row exclude ties) from t group by grouping \
+         sets ((a), (b)) fetch first 5 rows only",
+        "SELECT\n    percentile_cont(0.5) WITHIN GROUP (ORDER BY a),\n    sum(b) OVER (ORDER BY c GROUPS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW \
+         EXCLUDE TIES)\nFROM t\nGROUP BY GROUPING SETS ((a), (b))\nFETCH FIRST 5 ROWS ONLY",
+    );
+    postgres("begin transaction;commit", "BEGIN TRANSACTION;\n\nCOMMIT");
+}
+
+#[test]
+fn a_selection_keeps_its_indentation() {
+    let formatted = format_fragment(
+        "    select a from t\n    where b",
+        Dialect::Postgres,
+        "    ",
+        true,
+    );
+    let expected = "    SELECT a\n    FROM t\n    WHERE b";
+    assert_eq!(formatted.as_deref(), Ok(expected));
+    let again = format_fragment(expected, Dialect::Postgres, "    ", true);
+    assert_eq!(again.as_deref(), Ok(expected));
+    let string = format_fragment("  select 'a\n  b'", Dialect::Postgres, "  ", true);
+    assert_eq!(string.as_deref(), Ok("  SELECT 'a\n  b'"));
+}
+
+#[test]
+fn offsets_stay_with_their_tokens() {
+    let before = "select a,b\nfrom   t -- x";
+    let after = format_sql(before, Dialect::Postgres).unwrap_or_default();
+    let map = OffsetMap::new(before, &after, Dialect::Postgres);
+    for word in ["select", "a", "b", "from", "t", "-- x"] {
+        let at = before.find(word).unwrap_or_default();
+        let carried = map.carry(at + 1);
+        let found = &after[carried - 1..];
+        assert!(found.to_lowercase().starts_with(word), "{word}: {found}");
+    }
+    assert_eq!(map.carry(before.len()), after.len());
+    // In a run of blanks the cursor stays with its line.
+    assert_eq!(
+        map.carry(before.find("  t").unwrap_or_default() + 1),
+        after.len() - 6
     );
 }

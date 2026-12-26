@@ -20,7 +20,7 @@ struct Clause<'n> {
 }
 
 impl<'a> Layout<'a, '_> {
-    fn atom(&self, node: &Node) -> Option<&Atom<'a>> {
+    pub fn atom(&self, node: &Node) -> Option<&Atom<'a>> {
         match node {
             Node::Leaf(index) => Some(&self.printer.atoms[*index]),
             _ => None,
@@ -100,7 +100,7 @@ impl<'a> Layout<'a, '_> {
         clauses
     }
 
-    fn comments_start(&self, nodes: &[Node], position: usize) -> usize {
+    pub fn comments_start(&self, nodes: &[Node], position: usize) -> usize {
         let owned = nodes[..position]
             .iter()
             .rev()
@@ -110,21 +110,24 @@ impl<'a> Layout<'a, '_> {
     }
 
     fn clause(&self, clause: &Clause, kind: ClauseKind) -> Doc {
-        let header = self.sequence(clause.header);
         let content = match kind {
             ClauseKind::Condition => self.condition(clause.content),
             ClauseKind::Other => self.sequence(clause.content),
-            ClauseKind::List => {
-                let items = self.items(clause.content);
-                if items.len() > 1 {
-                    let list = self.separated(items);
-                    let content = Doc::Indent(Box::new(Doc::Concat(vec![Doc::Soft, list])));
-                    return self.printer.group(Doc::Concat(vec![header, content]));
-                }
-                self.sequence(clause.content)
-            }
+            ClauseKind::List => return self.list(clause.header, clause.content),
         };
-        Doc::Concat(vec![header, content])
+        Doc::Concat(vec![self.sequence(clause.header), content])
+    }
+
+    /// Keywords and their comma separated items, on one line when they fit.
+    pub fn list(&self, header: &[Node], content: &[Node]) -> Doc {
+        let header = self.sequence(header);
+        let items = self.items(content);
+        if items.len() < 2 {
+            return Doc::Concat(vec![header, self.sequence(content)]);
+        }
+        let list = self.separated(items);
+        let content = Doc::Indent(Box::new(Doc::Concat(vec![Doc::Soft, list])));
+        self.printer.group(Doc::Concat(vec![header, content]))
     }
 
     /// Splits at top-level commas, which stay at the end of their item.
@@ -176,7 +179,7 @@ impl<'a> Layout<'a, '_> {
         parts
     }
 
-    fn condition(&self, nodes: &[Node]) -> Doc {
+    pub fn condition(&self, nodes: &[Node]) -> Doc {
         let mut parts = self.terms(nodes, || Doc::Hard);
         let first = parts.remove(0);
         Doc::Concat(vec![first, Doc::Indent(Box::new(Doc::Concat(parts)))])

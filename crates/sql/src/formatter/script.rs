@@ -1,37 +1,16 @@
 //! Walks a script statement by statement, keeping what lies between them.
 
 use super::atom::{Atom, atoms};
-use super::casing::keywords;
-use super::layout::Layout;
-use super::render::{Doc, Printer};
-use super::spacing::spaces;
-use super::tree::{self, Node};
+use super::statement::format_statement;
 use crate::scanner::tokenize;
 use crate::split::split_statements;
 use crate::token::{Dialect, TokenKind};
 
-/// Statements whose words after the first are not clauses.
-const UNSPLIT_HEADS: [&str; 17] = [
-    "alter",
-    "begin",
-    "call",
-    "commit",
-    "drop",
-    "grant",
-    "pragma",
-    "release",
-    "revoke",
-    "rollback",
-    "savepoint",
-    "set",
-    "show",
-    "start",
-    "truncate",
-    "use",
-    "vacuum",
-];
-const VERBATIM_HEADS: [&str; 4] = ["copy", "declare", "delimiter", "do"];
-const ROUTINE_KINDS: [&str; 4] = ["event", "function", "procedure", "trigger"];
+pub(super) struct Script {
+    pub text: String,
+    /// It has statements and every one was left as written.
+    pub not_understood: bool,
+}
 
 struct Writer<'a> {
     source: &'a str,
@@ -45,9 +24,11 @@ struct Writer<'a> {
     custom_delimiter: bool,
     /// The last thing written in a gap is a `--` comment, which would swallow what follows.
     line_is_commented: bool,
+    understood: bool,
+    left_as_written: bool,
 }
 
-pub(super) fn format_script(source: &str, dialect: Dialect, line_ending: &'static str) -> String {
+pub(super) fn format_script(source: &str, dialect: Dialect, line_ending: &'static str) -> Script {
     let mut writer = Writer {
         source,
         dialect,
@@ -57,6 +38,8 @@ pub(super) fn format_script(source: &str, dialect: Dialect, line_ending: &'stati
         after_statement: false,
         custom_delimiter: false,
         line_is_commented: false,
+        understood: false,
+        left_as_written: false,
     };
     for statement in split_statements(source, dialect) {
         let first = tokenize(statement.text(source), dialect)
@@ -84,11 +67,11 @@ pub(super) fn format_script(source: &str, dialect: Dialect, line_ending: &'stati
         writer.after_statement = true;
         if is_copy_from_input(statement.text(source), dialect) {
             writer.output.push_str(&source[writer.consumed..]);
-            return writer.output;
+            return writer.finish();
         }
     }
     writer.gap(source.len());
-    writer.output
+    writer.finish()
 }
 
 fn is_copy_from_input(statement: &str, dialect: Dialect) -> bool {
@@ -101,6 +84,13 @@ fn is_copy_from_input(statement: &str, dialect: Dialect) -> bool {
 }
 
 impl Writer<'_> {
+    fn finish(self) -> Script {
+        Script {
+            text: self.output,
+            not_understood: self.left_as_written && !self.understood,
+        }
+    }
+
     /// Writes what lies before `end`: comments, stray terminators and `DELIMITER` lines.
     fn gap(&mut self, end: usize) {
         let gap = &self.source[self.consumed..end.max(self.consumed)];
@@ -193,6 +183,7 @@ impl Writer<'_> {
             .flatten();
         match formatted {
             Some((formatted, ends_in_comment)) => {
+                self.understood = true;
                 self.output.push_str(&formatted);
                 Written {
                     ends_in_comment,
@@ -200,6 +191,7 @@ impl Writer<'_> {
                 }
             }
             None => {
+                self.left_as_written = true;
                 self.output.push_str(text);
                 let last = atoms(text, self.dialect).pop();
                 Written {
@@ -220,84 +212,4 @@ struct Written {
 fn leading_newlines(gap: &str) -> usize {
     let blank = gap.len() - gap.trim_start().len();
     gap[..blank].matches('\n').count()
-}
-
-/// `None` for a statement that is not understood and must stay as it is.
-fn format_statement(
-    text: &str,
-    dialect: Dialect,
-    line_ending: &'static str,
-) -> Option<(String, bool)> {
-    let atoms = atoms(text, dialect);
-    let head = atoms
-        .iter()
-        .find(|atom| !atom.is_comment() && atom.text != "(")?;
-    let unknown = atoms.iter().any(|atom| atom.kind == TokenKind::Unknown);
-    if unknown || head.is_any(&VERBATIM_HEADS) || is_unterminated(&atoms, dialect) {
-        return None;
-    }
-    let routine = head.is("create")
-        && atoms
-            .iter()
-            .take(16)
-            .any(|atom| atom.is_any(&ROUTINE_KINDS));
-    if routine {
-        return None;
-    }
-    let nodes = tree::build(&atoms)?;
-    let spaces = spaces(&atoms);
-    let upper = keywords(&atoms, dialect);
-    let layout = Layout {
-        printer: Printer {
-            atoms: &atoms,
-            spaces: &spaces,
-            upper: &upper,
-            line_ending,
-        },
-    };
-    let doc = if head.is_any(&UNSPLIT_HEADS) {
-        layout.sequence(&nodes)
-    } else if head.is("create") {
-        create(&layout, &atoms, &nodes)
-    } else {
-        layout.query(&nodes)
-    };
-    Some(layout.printer.print(&doc))
-}
-
-fn create(layout: &Layout, atoms: &[Atom], nodes: &[Node]) -> Doc {
-    let definitions = nodes
-        .iter()
-        .position(|node| matches!(node, Node::Group { .. }));
-    let Some(position) = definitions else {
-        return layout.query(nodes);
-    };
-    let is_table = nodes[..position]
-        .iter()
-        .any(|node| matches!(node, Node::Leaf(index) if atoms[*index].is("table")));
-    let Node::Group { open, body, close } = &nodes[position] else {
-        return layout.query(nodes);
-    };
-    if !is_table {
-        return layout.query(nodes);
-    }
-    Doc::Concat(vec![
-        layout.sequence(&nodes[..position]),
-        layout.definitions(*open, body, *close),
-        layout.sequence(&nodes[position + 1..]),
-    ])
-}
-
-/// A string, quoted name or comment left open runs to the end of the text.
-fn is_unterminated(atoms: &[Atom], dialect: Dialect) -> bool {
-    let Some(last) = atoms.last() else {
-        return false;
-    };
-    if last.kind == TokenKind::LineComment {
-        return false;
-    }
-    let probe = format!("{} x", last.text);
-    tokenize(&probe, dialect)
-        .first()
-        .is_some_and(|token| token.span.end > last.text.len())
 }

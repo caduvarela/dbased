@@ -104,6 +104,10 @@ pub(super) fn header_at(atoms: &[Atom], nodes: &[Node], position: usize) -> Opti
             words.first_of(position, &[&["with", "recursive"], &["with"]])?,
         ),
         "limit" | "window" => (ClauseKind::Other, 1),
+        "fetch" => (
+            ClauseKind::Other,
+            words.first_of(position, &[&["fetch", "first"], &["fetch", "next"]])?,
+        ),
         "offset" => (ClauseKind::Other, after_value(previous)?),
         "union" | "intersect" | "except" => (
             ClauseKind::Other,
