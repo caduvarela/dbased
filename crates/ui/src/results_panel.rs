@@ -113,7 +113,7 @@ impl ResultPanel {
         };
         let state = self.state.clone();
         let sink = self.sink.clone();
-        let dialog = export_dialog::open(state, sink, origin, window, cx);
+        let dialog = export_dialog::open(state, sink, origin, Some(self.result), window, cx);
         self.export_dialog = dialog.downgrade();
     }
 

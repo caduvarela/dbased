@@ -187,11 +187,13 @@ fn no_text_is_written_into_the_code() {
         "PopupMenuItem::new(",
     ];
     // Names that are the same in every language, and messages for the log.
-    const ALLOWED: [&str; 13] = [
+    const ALLOWED: [&str; 15] = [
         "DBased",
         "Ayu Light",
         "Ayu Dark",
         "Português (Brasil)",
+        "JSON Lines",
+        "SQL INSERT",
         "failed to open window: {error}",
         "failed to load the Ayu themes: {error}",
         "×",

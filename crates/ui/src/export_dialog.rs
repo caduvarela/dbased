@@ -1,43 +1,57 @@
-//! The CSV export dialog (docs/PROJECT.md 3.3): destination, options, and what the user
-//! must accept before the statement runs again.
+//! The export dialog (docs/PROJECT.md 3.3, 25.3): format, destination, options, and what the
+//! user must accept before the statement runs again.
+
+mod options;
+mod statement;
 
 use std::{
     cell::Cell,
     path::{Path, PathBuf},
 };
 
+use dbased_commands::{RequestId, ResultId};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, px,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    UniformListScrollHandle, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    checkbox::Checkbox,
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     v_flex,
 };
 
 use crate::{
     client::CommandSink,
-    confirm_write, environment, modal,
-    state::{Delimiter, ExportForm, ResultOrigin, UiState},
+    environment, modal,
+    state::{Delimiter, ExportForm, ExportKind, ResultOrigin, UiState, with_extension},
 };
+use statement::{PREVIEW_ROWS, Statement};
 
 const DIALOG_WIDTH: f32 = 520.0;
-const LABEL_WIDTH: f32 = 84.0;
-const DEFAULT_FILE_NAME: &str = "export.csv";
-const PREVIEW_CHARS: usize = 300;
-const STATEMENT_HEIGHT: f32 = 200.0;
+/// The most rows of the open statement, fewer in a low window.
+const OPEN_ROWS: usize = 10;
+const MIN_OPEN_ROWS: usize = 3;
+/// What the dialog takes besides the statement, so its buttons stay on screen.
+const HEIGHT_AROUND_STATEMENT: f32 = 500.0;
 
 pub struct ExportDialog {
     state: Entity<UiState>,
     sink: CommandSink,
     origin: ResultOrigin,
+    /// The result being exported, when it is one the Core holds.
+    result: Option<ResultId>,
     form: ExportForm,
     path: Entity<InputState>,
+    table: Entity<InputState>,
+    /// A name the user typed is never replaced by the looked up one.
+    table_typed: bool,
+    lookup: Option<RequestId>,
+    statement: Statement,
+    statement_open: bool,
+    statement_scroll: UniformListScrollHandle,
     /// The last path the native prompt returned; it already asked about replacing it.
     picked: Option<PathBuf>,
     error: Option<String>,
@@ -45,17 +59,18 @@ pub struct ExportDialog {
     risks: Vec<&'static str>,
     /// Where the focus goes when a connection that confirms writes is asked about.
     cancel_focus: FocusHandle,
-    _path_changes: Subscription,
+    _subscriptions: [Subscription; 3],
 }
 
 pub fn open(
     state: Entity<UiState>,
     sink: CommandSink,
     origin: ResultOrigin,
+    result: Option<ResultId>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ExportDialog> {
-    let dialog = cx.new(|cx| ExportDialog::new(state, sink, origin, window, cx));
+    let dialog = cx.new(|cx| ExportDialog::new(state, sink, origin, result, window, cx));
     let content = dialog.clone();
     let on_ok = dialog.clone();
     let initial_focus = Cell::new(true);
@@ -64,36 +79,25 @@ pub fn open(
             content.update(cx, |dialog, cx| dialog.focus(window, cx));
         }
         let on_ok = on_ok.clone();
+        // @NOTE: the footer stays put while the body scrolls, so the buttons never leave.
+        let footer = content.update(cx, |dialog, cx| dialog.render_footer(cx));
         shell
             .title(crate::i18n::text("export.title"))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
             .on_ok(move |_, window, cx| on_ok.update(cx, |dialog, cx| dialog.submit(window, cx)))
             .child(content.clone())
+            .footer(footer)
     });
     dialog
 }
 
-/// The start of the statement, enough to recognize it.
-fn short_statement(sql: &str, cx: &App) -> AnyElement {
-    let mut preview: String = sql.chars().take(PREVIEW_CHARS).collect();
-    if preview.len() < sql.len() {
-        preview.push('…');
-    }
-    div()
-        .p_2()
-        .text_xs()
-        .font_family(cx.theme().mono_font_family.clone())
-        .rounded(cx.theme().radius)
-        .bg(cx.theme().muted)
-        .max_h(px(96.0))
-        .overflow_hidden()
-        .child(SharedString::from(preview))
-        .into_any_element()
-}
-
 fn default_directory() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
+}
+
+fn default_file_name(kind: ExportKind) -> String {
+    format!("export.{}", kind.extension())
 }
 
 impl ExportDialog {
@@ -101,35 +105,68 @@ impl ExportDialog {
         state: Entity<UiState>,
         sink: CommandSink,
         origin: ResultOrigin,
+        result: Option<ResultId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let suggested = default_directory().join(DEFAULT_FILE_NAME);
-        let form = ExportForm::new(suggested.display().to_string());
+        let kind = state.read(cx).export_format;
+        let suggested = default_directory().join(default_file_name(kind));
+        let mut form = ExportForm::new(suggested.display().to_string());
+        form.kind = kind;
         let value = form.path.clone();
         let path = cx.new(|cx| InputState::new(window, cx).default_value(value));
-        let path_changes =
+        let table = cx.new(|cx| InputState::new(window, cx));
+        let subscriptions = [
             cx.subscribe_in(&path, window, |dialog, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     dialog.edited(cx);
                 }
-            });
-        Self {
+            }),
+            cx.subscribe_in(&table, window, |dialog, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    dialog.table_typed = true;
+                    dialog.edited(cx);
+                }
+            }),
+            cx.observe_in(&state, window, |dialog, _, window, cx| {
+                dialog.fill_table(window, cx);
+            }),
+        ];
+        let columns = statement::columns_that_fit(window, cx);
+        let statement = Statement::new(origin.sql.clone(), columns);
+        // @NOTE: where this is the question before a write, the whole text starts open.
+        let statement_open = state
+            .read(cx)
+            .write_needs_confirmation(origin.connection, &origin.sql);
+        let mut dialog = Self {
             state,
             sink,
             origin,
+            result,
             form,
             path,
+            table,
+            table_typed: false,
+            lookup: None,
+            statement,
+            statement_open,
+            statement_scroll: UniformListScrollHandle::new(),
             picked: None,
             error: None,
             risks: Vec::new(),
             cancel_focus: cx.focus_handle(),
-            _path_changes: path_changes,
-        }
+            _subscriptions: subscriptions,
+        };
+        dialog.look_up_table(cx);
+        dialog
     }
 
     fn focus(&self, window: &mut Window, cx: &mut App) {
         self.path.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn statement(&self) -> &Statement {
+        &self.statement
     }
 
     /// A change makes an earlier error or pending confirmation stale.
@@ -142,7 +179,24 @@ impl ExportDialog {
     fn collect(&self, cx: &App) -> ExportForm {
         let mut form = self.form.clone();
         form.path = self.path.read(cx).value().to_string();
+        form.table = self.table.read(cx).value().to_string();
         form
+    }
+
+    pub fn set_kind(&mut self, kind: ExportKind, window: &mut Window, cx: &mut Context<Self>) {
+        if kind == self.form.kind {
+            return;
+        }
+        self.form.kind = kind;
+        let path = self.path.read(cx).value().to_string();
+        if let Some(renamed) = with_extension(&path, kind).filter(|renamed| *renamed != path) {
+            // @NOTE: the prompt asked about the file of the old name only.
+            self.picked = None;
+            self.path
+                .update(cx, |input, cx| input.set_value(renamed, window, cx));
+        }
+        self.edited(cx);
+        self.look_up_table(cx);
     }
 
     pub fn set_delimiter(&mut self, delimiter: Delimiter, cx: &mut Context<Self>) {
@@ -160,6 +214,46 @@ impl ExportDialog {
         cx.notify();
     }
 
+    fn show_statement(&mut self, cx: &mut Context<Self>) {
+        self.statement_open = true;
+        cx.notify();
+    }
+
+    /// Asks once which table an `INSERT` would write into.
+    fn look_up_table(&mut self, cx: &mut Context<Self>) {
+        if self.form.kind != ExportKind::SqlInsert || self.lookup.is_some() {
+            return;
+        }
+        let Some(result) = self.result else {
+            return;
+        };
+        let sink = self.sink.clone();
+        self.lookup = Some(self.state.update(cx, |state, cx| {
+            let (request, command) = state.ask_source_table(result);
+            if let Err(failure) = sink.send(command) {
+                state.end_table_lookup(request);
+                state.send_failed(failure);
+                cx.notify();
+            }
+            request
+        }));
+    }
+
+    fn fill_table(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let untouched = !self.table_typed && self.table.read(cx).value().is_empty();
+        let found = self
+            .lookup
+            .filter(|_| untouched)
+            .and_then(|request| self.state.read(cx).source_table(request))
+            .flatten()
+            .map(str::to_string);
+        if let Some(name) = found {
+            self.table
+                .update(cx, |input, cx| input.set_value(name, window, cx));
+        }
+        cx.notify();
+    }
+
     /// Asks the platform where to save. The path stays editable if it has no prompt.
     pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = PathBuf::from(self.collect(cx).path);
@@ -170,8 +264,7 @@ impl ExportDialog {
         let name = current
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or(DEFAULT_FILE_NAME)
-            .to_string();
+            .map_or_else(|| default_file_name(self.form.kind), str::to_string);
         let selection = cx.prompt_for_new_path(&directory, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(answer) = selection.await else {
@@ -205,7 +298,12 @@ impl ExportDialog {
         if !self.risks.is_empty() {
             return self.cancel_focus.is_focused(window);
         }
-        let target = match self.collect(cx).target() {
+        let form = self.collect(cx);
+        if form.table_problem().is_some() {
+            cx.notify();
+            return false;
+        }
+        let target = match form.target() {
             Ok(target) => target,
             Err(reason) => {
                 self.error = Some(reason.to_string());
@@ -233,7 +331,7 @@ impl ExportDialog {
             cx.notify();
             return false;
         }
-        self.start(target, false, cx);
+        self.start(form, target, false, cx);
         true
     }
 
@@ -242,11 +340,12 @@ impl ExportDialog {
         if self.risks.is_empty() {
             return false;
         }
-        let Ok(target) = self.collect(cx).target() else {
+        let form = self.collect(cx);
+        let (None, Ok(target)) = (form.table_problem(), form.target()) else {
             return false;
         };
         let confirmed = self.asks_to_write(cx);
-        self.start(target, confirmed, cx);
+        self.start(form, target, confirmed, cx);
         true
     }
 
@@ -257,12 +356,26 @@ impl ExportDialog {
             .write_needs_confirmation(self.origin.connection, &self.origin.sql)
     }
 
-    fn start(&mut self, target: PathBuf, confirmed: bool, cx: &mut Context<Self>) {
+    fn start(
+        &mut self,
+        form: ExportForm,
+        target: PathBuf,
+        confirmed: bool,
+        cx: &mut Context<Self>,
+    ) {
         let origin = self.origin.clone();
-        let options = self.form.options();
         let sink = self.sink.clone();
+        let result = self.result;
         self.state.update(cx, |state, cx| {
-            let (request, command) = state.start_export(origin, target, options, confirmed);
+            let remember = state.remember_export_format(form.kind);
+            if let Some(Err(failure)) = remember.map(|command| sink.send(command)) {
+                state.send_failed(failure);
+            }
+            let columns = result
+                .and_then(|result| state.result(result))
+                .and_then(|result| u32::try_from(result.columns.len()).ok());
+            let format = form.format(columns);
+            let (request, command) = state.start_export(origin, target, format, confirmed);
             if let Err(failure) = sink.send(command) {
                 state
                     .exports
@@ -279,6 +392,11 @@ impl ExportDialog {
     }
 
     #[cfg(test)]
+    pub fn table_input(&self) -> &Entity<InputState> {
+        &self.table
+    }
+
+    #[cfg(test)]
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
@@ -288,88 +406,25 @@ impl ExportDialog {
         &self.risks
     }
 
-    fn render_row(&self, label: &'static str, content: AnyElement) -> AnyElement {
-        h_flex()
-            .gap_2()
-            .items_center()
-            .child(
-                div()
-                    .w(px(LABEL_WIDTH))
-                    .flex_shrink_0()
-                    .text_sm()
-                    .child(label),
-            )
-            .child(div().flex_1().min_w_0().child(content))
-            .into_any_element()
-    }
-
-    fn render_destination(&self, cx: &mut Context<Self>) -> AnyElement {
-        h_flex()
-            .gap_2()
-            .child(div().flex_1().child(Input::new(&self.path)))
-            .child(
-                div().debug_selector(|| "browse-export".to_string()).child(
-                    Button::new("browse-export")
-                        .label(crate::i18n::text("export.browse"))
-                        .small()
-                        .outline()
-                        .on_click(cx.listener(|dialog, _, window, cx| dialog.browse(window, cx))),
-                ),
-            )
-            .into_any_element()
-    }
-
-    fn render_delimiters(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut row = h_flex().gap_1();
-        for (index, delimiter) in Delimiter::ALL.into_iter().enumerate() {
-            let button = Button::new(("delimiter", index))
-                .label(delimiter.label())
-                .small()
-                .on_click(cx.listener(move |dialog, _, _, cx| {
-                    dialog.set_delimiter(delimiter, cx);
-                }));
-            let button = if delimiter == self.form.delimiter {
-                button.primary()
-            } else {
-                button.outline()
-            };
-            row = row.child(button);
-        }
-        row.into_any_element()
-    }
-
-    fn render_checkboxes(&self, cx: &mut Context<Self>) -> AnyElement {
-        let header = Checkbox::new("export-header")
-            .label(crate::i18n::text("export.header"))
-            .checked(self.form.header)
-            .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
-                dialog.set_header(*checked, cx);
-            }));
-        let bom = Checkbox::new("export-bom")
-            .label(crate::i18n::text("export.bom"))
-            .checked(self.form.bom)
-            .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
-                dialog.set_bom(*checked, cx);
-            }));
-        h_flex().gap_4().child(header).child(bom).into_any_element()
-    }
-
-    fn render_statement(&self, cx: &App) -> AnyElement {
+    fn render_statement(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let connections = &self.state.read(cx).connections;
         let heading = connections
             .get(self.origin.connection)
             .map(|connection| environment::connection_heading(connection, cx));
         let connection = connections.name(self.origin.connection);
-        // @NOTE: where this is the question before a write, the whole text is shown.
-        let text = if self.asks_to_write(cx) {
-            div()
-                .id("export-statement")
-                .max_h(px(STATEMENT_HEIGHT))
-                .overflow_y_scroll()
-                .child(confirm_write::statement_text(&self.origin.sql, cx))
-                .into_any_element()
+        let long = self.statement.rows() > PREVIEW_ROWS;
+        let text = if self.statement_open {
+            let spare = window.viewport_size().height - px(HEIGHT_AROUND_STATEMENT);
+            let fitting = (spare / statement::row_height(window)).max(0.0) as usize;
+            statement::scrolling(
+                &self.statement,
+                fitting.clamp(MIN_OPEN_ROWS, OPEN_ROWS),
+                &self.statement_scroll,
+                window,
+                cx,
+            )
         } else {
-            short_statement(&self.origin.sql, cx)
+            statement::preview(&self.statement, window, cx)
         };
         v_flex()
             .gap_1()
@@ -380,17 +435,43 @@ impl ExportDialog {
                 "export.statement",
                 connection = connection
             )))
-            .child(text)
+            .child(text.debug_selector(|| "statement-text".to_string()))
+            .children(long.then(|| self.render_line_count(cx)))
             .into_any_element()
     }
 
-    fn render_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// "3,214 lines", with the way to see them all while they are not.
+    fn render_line_count(&self, cx: &mut Context<Self>) -> AnyElement {
+        let lines = self.statement.lines() as u64;
+        let count = tr_count!("export.lines", lines);
+        let show = (!self.statement_open).then(|| {
+            div().debug_selector(|| "show-statement".to_string()).child(
+                Button::new("show-statement")
+                    .label(crate::i18n::text("export.show_all"))
+                    .link()
+                    .xsmall()
+                    .on_click(cx.listener(|dialog, _, _, cx| dialog.show_statement(cx))),
+            )
+        });
+        h_flex()
+            .gap_1()
+            .items_center()
+            .text_xs()
+            .child(SharedString::from(count))
+            .children(show.map(|show| h_flex().gap_1().child("·").child(show)))
+            .into_any_element()
+    }
+
+    /// What stands in the way, and the buttons.
+    fn render_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let waits = self.collect(cx).table_problem().is_some();
         let accept = if self.risks.is_empty() {
             div().debug_selector(|| "start-export".to_string()).child(
                 Button::new("start-export")
                     .label(crate::i18n::text("common.export"))
                     .primary()
                     .small()
+                    .disabled(waits)
                     .on_click(cx.listener(|dialog, _, window, cx| {
                         if dialog.submit(window, cx) {
                             window.close_dialog(cx);
@@ -410,7 +491,7 @@ impl ExportDialog {
                     })),
             )
         };
-        h_flex()
+        let buttons = h_flex()
             .justify_end()
             .gap_2()
             .pt_2()
@@ -422,26 +503,12 @@ impl ExportDialog {
                     .track_focus(&self.cancel_focus)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
-            .child(accept)
-            .into_any_element()
-    }
-}
-
-impl Render for ExportDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let statement = self.render_statement(cx);
-        let destination = self.render_destination(cx);
-        let delimiters = self.render_delimiters(cx);
-        let checkboxes = self.render_checkboxes(cx);
-        let buttons = self.render_buttons(cx);
+            .child(accept);
         let warning = cx.theme().warning;
         let danger = cx.theme().danger;
         v_flex()
-            .gap_2()
-            .child(statement)
-            .child(self.render_row(crate::i18n::text("export.file"), destination))
-            .child(self.render_row(crate::i18n::text("export.delimiter"), delimiters))
-            .child(self.render_row(crate::i18n::text("export.options"), checkboxes))
+            .w_full()
+            .gap_1()
             .children(self.error.clone().map(|message| {
                 div()
                     .text_sm()
@@ -454,5 +521,22 @@ impl Render for ExportDialog {
                     .map(|risk| div().text_sm().text_color(warning).child(*risk)),
             )
             .child(buttons)
+            .into_any_element()
+    }
+}
+
+impl Render for ExportDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let form = self.collect(cx);
+        let format = self.render_format(cx);
+        let destination = self.render_destination(cx);
+        let options = self.render_options(&form, cx);
+        let statement = self.render_statement(window, cx);
+        v_flex()
+            .gap_2()
+            .child(format)
+            .child(destination)
+            .child(options)
+            .child(statement)
     }
 }

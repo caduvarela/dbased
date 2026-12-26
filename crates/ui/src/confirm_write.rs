@@ -26,7 +26,7 @@ const MAX_STATEMENT_CHARS: usize = 10_000;
 const MAX_STATEMENTS: usize = 100;
 
 /// A statement's text in the editor font, whole up to a limit that it names.
-pub fn statement_text(text: &str, cx: &App) -> Div {
+fn statement_text(text: &str, cx: &App) -> Div {
     let shown: String = text.chars().take(MAX_STATEMENT_CHARS).collect();
     let hidden = text[shown.len()..].chars().count();
     let more = (hidden > 0).then(|| {

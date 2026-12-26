@@ -3,7 +3,8 @@
 
 use dbased_commands::RequestId;
 use gpui::{
-    AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div,
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, Styled as _, div,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -65,6 +66,12 @@ impl Workspace {
                 }));
             toolbar::tagged("dismiss-export", dismiss)
         };
+        let notes = job.note_lines().into_iter().map(|note| {
+            div()
+                .debug_selector(|| "export-note".to_string())
+                .text_color(cx.theme().warning)
+                .child(SharedString::from(note))
+        });
         h_flex()
             .px_3()
             .py_0p5()
@@ -73,11 +80,15 @@ impl Workspace {
             .justify_between()
             .text_xs()
             .child(
-                div()
+                v_flex()
                     .min_w_0()
-                    .truncate()
-                    .text_color(color)
-                    .child(SharedString::from(job.message())),
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(color)
+                            .child(SharedString::from(job.message())),
+                    )
+                    .children(notes),
             )
             .child(button.flex_shrink_0())
             .into_any_element()

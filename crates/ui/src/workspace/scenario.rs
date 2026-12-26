@@ -756,7 +756,7 @@ impl Workspace {
                     sql: (*sql).to_string(),
                 };
                 let (state, sink) = (self.state.clone(), self.sink.clone());
-                export_dialog::open(state, sink, origin, window, cx);
+                export_dialog::open(state, sink, origin, None, window, cx);
             }
             Step::PickEnvironment(choice) => {
                 if let Some(dialog) = self.connection_dialog() {
