@@ -64,7 +64,15 @@ pub fn match_lowercased(query: &str, name: &str) -> Option<Match> {
     if let Some(at) = occurrences.find(|at| is_word_start(name, *at)) {
         return found(Tier::WordStart, at);
     }
-    let walk = walk_words(query, name, |_| {});
+    // @NOTE: one character inside a word cannot start a run; short queries hit most names.
+    if let Some(at) = first_occurrence
+        && query.chars().nth(1).is_none()
+    {
+        return found(Tier::Inside, at);
+    }
+    // @NOTE: a contained match only loses to runs that all start words, so the walk gives up
+    // at the first that does not: most of a large catalog ends here.
+    let walk = walk_words(query, name, first_occurrence.is_some(), |_| {});
     if let Some(walk) = &walk
         && walk.all_at_word_starts
     {
@@ -111,12 +119,12 @@ pub fn match_ranges(query: &str, name: &str) -> Vec<Range<usize>> {
             add(start..start + query.len());
         }
         Tier::WordRuns => {
-            walk_words(query, &lowered, &mut add);
+            walk_words(query, &lowered, false, &mut add);
         }
         // @NOTE: the same walk that ranked it: the greedy one unless it came to a dead end.
         Tier::Scattered => {
-            if walk_words(query, &lowered, |_| {}).is_some() {
-                walk_words(query, &lowered, &mut add);
+            if walk_words(query, &lowered, false, |_| {}).is_some() {
+                walk_words(query, &lowered, false, &mut add);
             } else {
                 walk_forward(query, &lowered, &mut add);
             }
@@ -147,15 +155,13 @@ fn original_ranges(name: &str, lowered: &[Range<usize>]) -> Vec<Range<usize>> {
     ranges
 }
 
+// @NOTE: bytes are much cheaper than characters and never miss; the rare false yes for
+// non-ASCII text is rejected by the walks, which compare characters.
 fn is_subsequence(query: &str, name: &str) -> bool {
-    let mut rest = name;
-    query.chars().all(|wanted| match rest.find(wanted) {
-        Some(at) => {
-            rest = &rest[at + wanted.len_utf8()..];
-            true
-        }
-        None => false,
-    })
+    let mut rest = name.bytes();
+    query
+        .bytes()
+        .all(|wanted| rest.any(|found| found == wanted))
 }
 
 /// A word starts at the first character and after one that is neither letter nor digit.
@@ -172,8 +178,14 @@ struct Walk {
 }
 
 /// Greedy runs, without backtracking: continue the current run, else jump to the next word
-/// that starts with the character, else take its next occurrence.
-fn walk_words(query: &str, name: &str, mut matched: impl FnMut(Range<usize>)) -> Option<Walk> {
+/// that starts with the character, else take its next occurrence, or give up when
+/// `only_word_starts`.
+fn walk_words(
+    query: &str,
+    name: &str,
+    only_word_starts: bool,
+    mut matched: impl FnMut(Range<usize>),
+) -> Option<Walk> {
     let mut walk = Walk {
         runs: 0,
         all_at_word_starts: true,
@@ -186,15 +198,16 @@ fn walk_words(query: &str, name: &str, mut matched: impl FnMut(Range<usize>)) ->
             from
         } else {
             walk.runs += 1;
-            let word = rest
-                .match_indices(wanted)
-                .map(|(at, _)| from + at)
+            let mut occurrences = rest.match_indices(wanted).map(|(at, _)| from + at);
+            let first = occurrences.next()?;
+            let word = std::iter::once(first)
+                .chain(occurrences)
                 .find(|at| is_word_start(name, *at));
-            walk.all_at_word_starts &= word.is_some();
-            match word {
-                Some(at) => at,
-                None => from + rest.find(wanted)?,
+            if only_word_starts && word.is_none() {
+                return None;
             }
+            walk.all_at_word_starts &= word.is_some();
+            word.unwrap_or(first)
         };
         from = at + wanted.len_utf8();
         matched(at..from);

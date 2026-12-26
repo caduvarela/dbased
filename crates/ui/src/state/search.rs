@@ -194,7 +194,7 @@ enum Candidate<'a> {
 }
 
 /// The order of the results (docs/PROJECT.md 14.4), as the fields compare. It is total.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Order<'a> {
     tier: Tier,
     older: bool,
@@ -238,12 +238,29 @@ impl<'a> Hit<'a> {
     }
 }
 
+/// Every hit is counted, but only those that can still be shown are kept: a short query
+/// hits tens of thousands of names, and storing them all costs more than matching them.
 struct Hits<'a> {
-    found: Vec<(Order<'a>, Candidate<'a>)>,
+    kept: Vec<(Order<'a>, Candidate<'a>)>,
+    /// How many are kept after a trim, and how many are shown.
+    limit: usize,
+    /// Everything kept is at least as good as this; a worse hit cannot be shown.
+    worst: Option<Order<'a>>,
+    total: usize,
     active: Option<ConnectionId>,
 }
 
 impl<'a> Hits<'a> {
+    fn new(limit: usize, active: Option<ConnectionId>) -> Self {
+        Self {
+            kept: Vec::with_capacity(limit * 2),
+            limit,
+            worst: None,
+            total: 0,
+            active,
+        }
+    }
+
     fn add(&mut self, hit: Hit<'a>, candidate: Candidate<'a>) {
         let order = Order {
             tier: hit.matched.tier,
@@ -255,31 +272,40 @@ impl<'a> Hits<'a> {
             inactive: hit.connection.is_none() || hit.connection != self.active,
             connection: hit.connection_name,
             schema: hit.schema,
-            serial: self.found.len(),
+            serial: self.total,
         };
-        self.found.push((order, candidate));
+        self.total += 1;
+        if self.worst.as_ref().is_some_and(|worst| order > *worst) {
+            return;
+        }
+        self.kept.push((order, candidate));
+        if self.kept.len() == self.limit * 2 {
+            self.trim();
+        }
     }
 
-    /// The best `limit` in order, and how many there were.
-    fn best(mut self, limit: usize) -> (Vec<Candidate<'a>>, usize) {
-        let total = self.found.len();
-        if total > limit {
-            self.found
-                .select_nth_unstable_by(limit, |left, right| left.0.cmp(&right.0));
-            self.found.truncate(limit);
+    fn trim(&mut self) {
+        if self.kept.len() <= self.limit {
+            return;
         }
-        self.found
+        self.kept
+            .select_nth_unstable_by(self.limit - 1, |left, right| left.0.cmp(&right.0));
+        self.kept.truncate(self.limit);
+        self.worst = self.kept.last().map(|(order, _)| *order);
+    }
+
+    /// The best in order, and how many there were.
+    fn best(mut self) -> (Vec<Candidate<'a>>, usize) {
+        self.trim();
+        self.kept
             .sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        let best = self.found.into_iter().map(|(_, candidate)| candidate);
-        (best.collect(), total)
+        let best = self.kept.into_iter().map(|(_, candidate)| candidate);
+        (best.collect(), self.total)
     }
 }
 
 fn search_everything(sources: &SearchSources, query: &str) -> SearchResults {
-    let mut hits = Hits {
-        found: Vec::new(),
-        active: sources.active,
-    };
+    let mut hits = Hits::new(RESULT_LIMIT, sources.active);
     let qualified = query.split_once('.');
     for tab in &sources.tabs {
         let matched = match &tab.id {
@@ -310,7 +336,7 @@ fn search_everything(sources: &SearchSources, query: &str) -> SearchResults {
             hits.add(hit, Candidate::Command(command));
         }
     }
-    let (best, total) = hits.best(RESULT_LIMIT);
+    let (best, total) = hits.best();
     let rows = best
         .into_iter()
         .map(|candidate| row(candidate, query))
