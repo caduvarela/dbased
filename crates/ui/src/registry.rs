@@ -13,7 +13,7 @@ use crate::actions::{
     FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette,
     OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
     RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement, SetCellDefault,
-    SetCellNull, ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
+    SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
     UseSystemTheme, WORKSPACE_CONTEXT,
 };
 
@@ -31,6 +31,7 @@ pub enum ActionId {
     MoveLineDown,
     CopyLineUp,
     CopyLineDown,
+    SuggestNames,
     ExportCsv,
     AutosizeColumns,
     NewConnection,
@@ -86,6 +87,9 @@ const MOVE_LINE_DOWN: &str = "ctrl-cmd-down";
 const MOVE_LINE_UP: &str = "ctrl-up";
 #[cfg(not(target_os = "macos"))]
 const MOVE_LINE_DOWN: &str = "ctrl-down";
+
+/// The second binding of "Suggest names": input methods often take Ctrl+Space.
+pub const SUGGEST_NAMES_ALTERNATE: &str = secondary!("i");
 
 /// A default binding.
 #[derive(Debug, Clone, Copy)]
@@ -255,6 +259,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::CopyLineDown,
         "action.copy_line_down",
         bound("shift-alt-down", IN_EDITOR),
+    ),
+    spec::<SuggestNames>(
+        ActionId::SuggestNames,
+        "action.suggest_names",
+        bound("ctrl-space", IN_EDITOR),
     ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,

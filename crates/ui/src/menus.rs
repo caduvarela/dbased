@@ -62,6 +62,8 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::CopyLineUp),
             Action(Id::CopyLineDown),
             Separator,
+            Action(Id::SuggestNames),
+            Separator,
             Action(Id::EditCell),
             Action(Id::SetCellNull),
             Action(Id::SetCellDefault),

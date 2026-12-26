@@ -16,6 +16,7 @@ mod palette;
 mod settings;
 mod smooth_scroll;
 mod sqlite;
+mod suggestions;
 mod theme_choice;
 mod transaction;
 mod workspace;

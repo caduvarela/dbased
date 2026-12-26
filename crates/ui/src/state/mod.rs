@@ -15,6 +15,7 @@ mod glide;
 mod ids;
 mod results;
 mod staging;
+pub mod suggest;
 mod tabs;
 mod ui_state;
 mod window_cache;
