@@ -2,7 +2,9 @@
 //! and <https://sqlite.org/pragma.html>. What the pages leave out was tried on the bundled
 //! SQLite: `ATTACH` and `DETACH` run inside a transaction.
 
-use super::TransactionEffect::{self, CannotRunInside, ControlsTransaction, MayWrite, ReadOnly};
+use super::TransactionEffect::{
+    self, CannotRunInside, ControlsTransaction, MayWrite, NothingToSave,
+};
 use super::unquoted;
 
 /// Pragmas refused or silently ignored inside a transaction when they set a value.
@@ -67,7 +69,7 @@ pub(super) fn known_effect(words: &[&str]) -> Option<TransactionEffect> {
             ..,
         ] => Some(ControlsTransaction),
         ["vacuum", ..] => Some(CannotRunInside),
-        ["attach" | "detach", ..] => Some(ReadOnly),
+        ["attach" | "detach", ..] => Some(NothingToSave),
         ["pragma", _, ".", name, rest @ ..] | ["pragma", name, rest @ ..] => {
             Some(pragma_effect(unquoted(name), rest))
         }
@@ -90,7 +92,7 @@ fn pragma_effect(name: &str, rest: &[&str]) -> TransactionEffect {
     };
     match (fixed && has_value, reads) {
         (true, _) => CannotRunInside,
-        (false, true) => ReadOnly,
+        (false, true) => NothingToSave,
         (false, false) => MayWrite,
     }
 }

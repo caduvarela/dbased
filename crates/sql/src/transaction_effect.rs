@@ -13,8 +13,8 @@ use crate::token::{Dialect, Token, TokenKind};
 /// What opening a transaction just before a statement would mean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TransactionEffect {
-    /// Nothing to save: a plain read, or a statement that only changes the session.
-    ReadOnly,
+    /// Nothing to save: a plain read, or a setting that Roll back is no use for.
+    NothingToSave,
     /// Writes, or may write. Everything not recognised is here.
     MayWrite,
     /// Starts, ends or configures transactions itself, so it is sent as typed.
@@ -29,7 +29,7 @@ pub enum TransactionEffect {
 /// Classifies one statement, as produced by the splitter.
 ///
 /// @NOTE: this reads text, not the schema: a `SELECT` calling a function that writes is
-/// `ReadOnly`, and a `CALL` or `EXECUTE` hiding a commit is `MayWrite`.
+/// `NothingToSave`, and a `CALL` or `EXECUTE` hiding a commit is `MayWrite`.
 pub fn transaction_effect(statement: &str, dialect: Dialect) -> TransactionEffect {
     let Some(comments) = ConditionalComments::find(statement, dialect) else {
         return effect_of_plain_text(statement, dialect);
@@ -101,14 +101,14 @@ fn effect_of_plain_text(statement: &str, dialect: Dialect) -> TransactionEffect 
     };
     let effect = known.unwrap_or_else(|| {
         if is_clearly_read_only(statement, dialect) {
-            TransactionEffect::ReadOnly
+            TransactionEffect::NothingToSave
         } else {
             TransactionEffect::MayWrite
         }
     });
     // @NOTE: a text sent whole may hide a write after a harmless first statement.
-    let hides_more =
-        effect == TransactionEffect::ReadOnly && split_statements(statement, dialect).len() > 1;
+    let hides_more = effect == TransactionEffect::NothingToSave
+        && split_statements(statement, dialect).len() > 1;
     if hides_more {
         return TransactionEffect::MayWrite;
     }

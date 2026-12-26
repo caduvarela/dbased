@@ -1,5 +1,7 @@
 use crate::{Dialect, TransactionEffect, split_statements, transaction_effect};
-use TransactionEffect::{CannotRunInside, CommitsFirst, ControlsTransaction, MayWrite, ReadOnly};
+use TransactionEffect::{
+    CannotRunInside, CommitsFirst, ControlsTransaction, MayWrite, NothingToSave,
+};
 
 const DIALECTS: [Dialect; 3] = [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite];
 
@@ -19,7 +21,7 @@ fn check_everywhere(expected: TransactionEffect, statements: &[&str]) {
 #[test]
 fn reads_open_nothing() {
     check_everywhere(
-        ReadOnly,
+        NothingToSave,
         &[
             "select 1",
             "SeLeCt * from t",
@@ -170,10 +172,6 @@ fn mysql_statements_that_keep_the_transaction() {
             "deallocate prepare s",
             "execute s",
             "load data infile 'f' into table t",
-            "reset persist",
-            "set global max_connections = 10",
-            "set persist max_connections = 10",
-            "set @@global.max_connections = 10",
             "begin not atomic insert into t values (1); end",
             "replace into t values (1)",
             "select * from t lock in share mode",
@@ -186,7 +184,7 @@ fn mysql_statements_that_keep_the_transaction() {
 fn session_statements_open_nothing() {
     check(
         Dialect::Postgres,
-        ReadOnly,
+        NothingToSave,
         &[
             "set search_path to public",
             "set session statement_timeout = 0",
@@ -198,10 +196,14 @@ fn session_statements_open_nothing() {
     );
     check(
         Dialect::MySql,
-        ReadOnly,
+        NothingToSave,
         &[
             "use shop",
             "set names utf8mb4",
+            "reset persist",
+            "set global max_connections = 10",
+            "set persist max_connections = 10",
+            "set @@global.max_connections = 10",
             "set @a = 1",
             "set session sql_mode = 'GLOBAL'",
             "set role none",
@@ -212,7 +214,7 @@ fn session_statements_open_nothing() {
     );
     check(
         Dialect::Sqlite,
-        ReadOnly,
+        NothingToSave,
         &["attach database 'a.db' as a", "detach a"],
     );
     // Each lasts only as long as the transaction it is in.
@@ -295,7 +297,7 @@ fn sqlite_pragmas_and_vacuum() {
     );
     check(
         Dialect::Sqlite,
-        ReadOnly,
+        NothingToSave,
         &[
             "pragma foreign_keys",
             "pragma main.journal_mode",
@@ -339,7 +341,7 @@ fn mysql_conditional_comments_cannot_hide_a_statement() {
     );
     check(
         Dialect::MySql,
-        ReadOnly,
+        NothingToSave,
         &[
             "select /*!40001 sql_no_cache */ * from t",
             "/*!40101 set names utf8mb4 */",
@@ -365,16 +367,16 @@ fn mysql_conditional_comments_cannot_hide_a_statement() {
 fn comments_and_quotes_of_each_dialect_do_not_fool_it() {
     check(
         Dialect::MySql,
-        ReadOnly,
+        NothingToSave,
         &["# drop table t\nselect 1", "select `update` from t"],
     );
-    check(Dialect::Postgres, ReadOnly, &["select $$ delete $$"]);
+    check(Dialect::Postgres, NothingToSave, &["select $$ delete $$"]);
     check(
         Dialect::Postgres,
         MayWrite,
         &["/* /* */ select 1 */ delete from t"],
     );
-    check(Dialect::Sqlite, ReadOnly, &["select [drop] from t"]);
+    check(Dialect::Sqlite, NothingToSave, &["select [drop] from t"]);
 }
 
 #[test]

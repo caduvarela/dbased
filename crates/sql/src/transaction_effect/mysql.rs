@@ -2,7 +2,7 @@
 //! <https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html>, and the
 //! `CF_AUTO_COMMIT_TRANS` flags of `sql/sql_parse.cc` in the 8.4 server.
 
-use super::TransactionEffect::{self, CommitsFirst, ControlsTransaction, MayWrite, ReadOnly};
+use super::TransactionEffect::{self, CommitsFirst, ControlsTransaction, NothingToSave};
 use super::unquoted;
 
 /// What the words say by themselves; `None` leaves it to the read-only check.
@@ -14,13 +14,12 @@ pub(super) fn known_effect(words: &[&str]) -> Option<TransactionEffect> {
         | ["release", "savepoint", ..]
         | ["start", "transaction", ..] => Some(ControlsTransaction),
         ["set", rest @ ..] => Some(setting_effect(rest)),
-        ["use" | "show", ..] => Some(ReadOnly),
+        ["use" | "show", ..] | ["reset", "persist", ..] => Some(NothingToSave),
         _ => commits_first(words).then_some(CommitsFirst),
     }
 }
 
 fn setting_effect(words: &[&str]) -> TransactionEffect {
-    let has = |word: &str| words.contains(&word);
     if words.iter().any(|word| unquoted(word) == "autocommit") {
         return ControlsTransaction;
     }
@@ -29,9 +28,8 @@ fn setting_effect(words: &[&str]) -> TransactionEffect {
             ControlsTransaction
         }
         ["password", ..] | ["default", "role", ..] => CommitsFirst,
-        // @NOTE: these change the server, not only this session.
-        _ if has("global") || has("persist") || has("persist_only") => MayWrite,
-        _ => ReadOnly,
+        // @NOTE: also `GLOBAL` and `PERSIST`: they act at once and Roll back cannot undo them.
+        _ => NothingToSave,
     }
 }
 

@@ -1,7 +1,9 @@
 //! Sources: the command pages of the PostgreSQL 14 to 18 reference,
 //! <https://www.postgresql.org/docs/18/sql-commands.html>.
 
-use super::TransactionEffect::{self, CannotRunInside, ControlsTransaction, MayWrite, ReadOnly};
+use super::TransactionEffect::{
+    self, CannotRunInside, ControlsTransaction, MayWrite, NothingToSave,
+};
 use super::unquoted;
 
 /// What the words say by themselves; `None` leaves it to the read-only check.
@@ -13,7 +15,7 @@ pub(super) fn known_effect(words: &[&str]) -> Option<TransactionEffect> {
         ]
         | ["start" | "prepare", "transaction", ..] => Some(ControlsTransaction),
         ["set", rest @ ..] => Some(setting_effect(rest)),
-        ["reset" | "show", ..] => Some(ReadOnly),
+        ["reset" | "show", ..] => Some(NothingToSave),
         _ => cannot_run_inside(words).then_some(CannotRunInside),
     }
 }
@@ -41,7 +43,7 @@ fn setting_effect(words: &[&str]) -> TransactionEffect {
     if scope == Some("local") || rest.first() == Some(&"constraints") {
         return MayWrite;
     }
-    ReadOnly
+    NothingToSave
 }
 
 fn cannot_run_inside(words: &[&str]) -> bool {
