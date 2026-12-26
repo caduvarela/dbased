@@ -4,7 +4,9 @@
 
 use async_channel::{Receiver, Sender};
 
-use crate::{ApplyOutcome, ChangeRejection, Command, Details, Event, RequestId, ResultId};
+use crate::{
+    ApplyOutcome, ChangeRejection, Command, CopyOutcome, Details, Event, RequestId, ResultId,
+};
 
 /// True when `event` is the terminal event of `request` (docs/PROJECT.md 11.1).
 pub fn is_terminal(event: &Event, request: RequestId) -> bool {
@@ -16,6 +18,7 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::ObjectNamesLoaded { request: other, .. }
         | Event::ColumnsLoaded { request: other, .. }
         | Event::DetailsLoaded { request: other, .. }
+        | Event::RowsCopied { request: other, .. }
         | Event::HistoryLoaded { request: other, .. }
         | Event::ExecutionFinished { request: other, .. }
         | Event::ExportFinished { request: other, .. }
@@ -140,6 +143,7 @@ pub fn event_shape(event: &Event) -> String {
         Event::ResultFinished { outcome, .. } => format!("ResultFinished({:?})", outcome.status),
         Event::ExecutionFinished { status, .. } => format!("ExecutionFinished({status:?})"),
         Event::RowsWindow { .. } => "RowsWindow".to_string(),
+        Event::RowsCopied { outcome, .. } => format!("RowsCopied({})", copy_shape(outcome)),
         Event::ExportProgress { .. } => "ExportProgress".to_string(),
         Event::ExportFinished { status, .. } => format!("ExportFinished({status:?})"),
         Event::ChildrenLoaded { .. } => "ChildrenLoaded".to_string(),
@@ -171,6 +175,15 @@ pub fn event_shape(event: &Event) -> String {
         },
         Event::BrowseStale { .. } => "BrowseStale".to_string(),
         Event::BrowseClosed { .. } => "BrowseClosed".to_string(),
+    }
+}
+
+fn copy_shape(outcome: &CopyOutcome) -> &'static str {
+    match outcome {
+        CopyOutcome::Ready(_) => "Ready",
+        CopyOutcome::Nothing { .. } => "Nothing",
+        CopyOutcome::TooLarge { .. } => "TooLarge",
+        CopyOutcome::Cancelled => "Cancelled",
     }
 }
 

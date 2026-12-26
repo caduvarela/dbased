@@ -74,6 +74,16 @@ impl BrowseStore {
         Some(rows)
     }
 
+    /// The loaded rows and the columns of a browse buffer.
+    pub fn size(&self, result: ResultId) -> Option<(u64, usize)> {
+        let browse = self
+            .browses
+            .values()
+            .find(|browse| browse.result == result)?;
+        let columns = browse.table.shape().columns.len();
+        Some((browse.rows.len() as u64, columns))
+    }
+
     fn ids_of(&self, connection: ConnectionId) -> Vec<BrowseId> {
         let mut ids: Vec<BrowseId> = self
             .browses
@@ -251,6 +261,7 @@ impl FakeCore {
         let Some(data) = self.browsing.tables.get_mut(&key) else {
             return vec![missing_table(request)];
         };
+        let result = browse.result;
         let outcome = if loses_the_answer(changes) {
             browse.stale = true;
             ApplyOutcome::Unknown {
@@ -259,11 +270,17 @@ impl FakeCore {
         } else {
             apply(browse, data, changes)
         };
-        vec![Event::ChangesApplied {
+        // @NOTE: an apply reloads the buffer, so a copy of the old rows ends first.
+        let mut events = match outcome {
+            ApplyOutcome::Applied { .. } => self.cancel_copy_of(result),
+            _ => Vec::new(),
+        };
+        events.push(Event::ChangesApplied {
             request,
             browse: id,
             outcome,
-        }]
+        });
+        events
     }
 
     fn browse_asks_before_writing(&self, id: BrowseId) -> bool {

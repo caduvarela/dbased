@@ -397,6 +397,10 @@ impl Dispatcher {
                 count,
             } => self.fetch_rows(result, start, count).await,
             Command::ReleaseResult { result } => self.results.release(result),
+            Command::CopyRows { request, .. } => {
+                self.fail(request, &CoreError::NotImplemented("copy")).await;
+            }
+            Command::CancelCopy { .. } => {}
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database(request, path);
             }

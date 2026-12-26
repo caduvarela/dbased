@@ -6,6 +6,7 @@ mod browse_tables;
 mod catalog;
 mod columns;
 pub mod contract;
+mod copy;
 mod details;
 mod details_catalog;
 mod export;
@@ -23,6 +24,8 @@ mod setting;
 mod browse_tests;
 #[cfg(test)]
 mod columns_tests;
+#[cfg(test)]
+mod copy_tests;
 #[cfg(test)]
 mod details_tests;
 #[cfg(test)]
@@ -44,11 +47,11 @@ use std::path::PathBuf;
 use dbased_sql::{SchemaChangeTracker, first_keyword};
 
 use crate::{
-    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
-    DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
-    ExecutionStatus, FileEndpoint, FolderId, FolderSummary, MetadataNode, PasswordSource,
-    PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
-    StatementSpan, TabId, TlsMode, Value,
+    COPY_LIMIT_BYTES_DEFAULT, Command, ConnectionId, ConnectionSettings, ConnectionState,
+    ConnectionSummary, CoreLink, DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind,
+    Event, ExecuteTarget, ExecutionStatus, FileEndpoint, FolderId, FolderSummary, MetadataNode,
+    PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus,
+    SessionState, StatementSpan, TabId, TlsMode, Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
@@ -112,6 +115,9 @@ pub struct FakeCore {
     settings: setting::SettingStore,
     session: session::SessionState,
     history: history::HistoryState,
+    // @NOTE: a copy that stays running until something cancels it.
+    pending_copy: Option<copy::PendingCopy>,
+    copy_limit_bytes: u64,
 }
 
 impl Default for FakeCore {
@@ -140,6 +146,8 @@ impl FakeCore {
             settings: setting::SettingStore::default(),
             session: session::SessionState::default(),
             history: history::HistoryState::default(),
+            pending_copy: None,
+            copy_limit_bytes: COPY_LIMIT_BYTES_DEFAULT,
         }
     }
 
@@ -173,6 +181,12 @@ impl FakeCore {
     }
 
     pub fn handle(&mut self, command: Command) -> Vec<Event> {
+        let mut events = self.dispatch(command);
+        events.extend(self.cancel_orphaned_copy());
+        events
+    }
+
+    fn dispatch(&mut self, command: Command) -> Vec<Event> {
         match command {
             Command::SaveConnection {
                 request,
@@ -213,6 +227,13 @@ impl FakeCore {
                 self.results.remove(&result);
                 Vec::new()
             }
+            Command::CopyRows {
+                request,
+                result,
+                selection,
+                format,
+            } => self.copy_rows(request, result, &selection, format),
+            Command::CancelCopy { request } => self.cancel_copy(request),
             Command::OpenBrowse {
                 request,
                 browse,

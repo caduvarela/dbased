@@ -4,6 +4,7 @@
 mod bridge;
 mod browse;
 mod command;
+mod copy;
 mod details;
 mod dto;
 mod environment;
@@ -27,6 +28,9 @@ pub use browse::{
     LoadedRows, RowChange, RowIdentity, TableName,
 };
 pub use command::Command;
+pub use copy::{
+    COPY_LIMIT_BYTES_DEFAULT, CopiedText, CopyFormat, CopyNote, CopyOutcome, CopySelection,
+};
 pub use details::{
     ColumnDetail, ColumnExtra, Ddl, DdlGap, DdlNote, DdlOrigin, DetailLimit, DetailObject,
     DetailSection, DetailUnavailable, Details, IndexColumn, IndexCondition, IndexDetail,

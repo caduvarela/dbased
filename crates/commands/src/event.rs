@@ -1,8 +1,8 @@
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
-    ConnectionSummary, Details, ErrorInfo, ExecutionStatus, ExportStatus, FolderSummary,
-    HistoryPage, LoadedRows, MetadataItem, MetadataNode, ObjectNames, RequestId, ResultId,
-    ResultOutcome, SessionState, StatementSpan, TabId, TableColumns, Value,
+    ConnectionSummary, CopyOutcome, Details, ErrorInfo, ExecutionStatus, ExportStatus,
+    FolderSummary, HistoryPage, LoadedRows, MetadataItem, MetadataNode, ObjectNames, RequestId,
+    ResultId, ResultOutcome, SessionState, StatementSpan, TabId, TableColumns, Value,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -62,6 +62,11 @@ pub enum Event {
         result: ResultId,
         start: u64,
         rows: Vec<Vec<Value>>,
+    },
+    /// Terminal event of a `CopyRows` that did not fail.
+    RowsCopied {
+        request: RequestId,
+        outcome: CopyOutcome,
     },
     ChildrenLoaded {
         request: RequestId,

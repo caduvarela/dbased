@@ -477,6 +477,8 @@ error:
   stale_browse: "a tabela está desatualizada; atualize"
   write_not_confirmed: "não executado: confirme antes"
   invalid_change: "conjunto de alterações inválido: %{detail}"
+  unknown_result: "resultado desconhecido"
+  invalid_selection: "seleção inválida: %{detail}"
   storage: "falha de armazenamento: %{detail}"
   secret_store: "falha no cofre de senhas: %{detail}"
   internal: "erro interno: %{detail}"

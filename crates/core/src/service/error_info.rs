@@ -50,6 +50,8 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::BrowseBusy => ErrorKind::BrowseBusy,
         CoreError::StaleBrowse => ErrorKind::StaleBrowse,
         CoreError::InvalidChange(_) => ErrorKind::InvalidChange,
+        CoreError::UnknownResult => ErrorKind::UnknownResult,
+        CoreError::InvalidSelection(_) => ErrorKind::InvalidSelection,
         CoreError::Storage(_) => ErrorKind::Storage,
         CoreError::SessionStorage { problem, .. } => ErrorKind::SessionStorage(*problem),
         CoreError::HistoryStorage { problem, .. } => ErrorKind::HistoryStorage(*problem),

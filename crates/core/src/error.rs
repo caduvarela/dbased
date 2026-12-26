@@ -77,6 +77,10 @@ pub enum CoreError {
     StaleBrowse,
     #[error("invalid change set: {0}")]
     InvalidChange(&'static str),
+    #[error("unknown result")]
+    UnknownResult,
+    #[error("invalid selection: {0}")]
+    InvalidSelection(&'static str),
     /// The saved session could not be read or written (18.3).
     #[error("storage failure: {context}")]
     SessionStorage {

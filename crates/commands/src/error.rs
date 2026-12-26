@@ -25,6 +25,10 @@ pub enum ErrorKind {
     BrowseBusy,
     StaleBrowse,
     InvalidChange,
+    /// A copy of a result the Core does not hold.
+    UnknownResult,
+    /// A copy with no column, an index out of range or an `IN` list of several columns.
+    InvalidSelection,
     Storage,
     /// The saved session could not be written (18.3).
     SessionStorage(crate::StorageProblem),
