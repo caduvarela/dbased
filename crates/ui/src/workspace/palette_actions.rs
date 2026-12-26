@@ -11,7 +11,7 @@ use crate::{
         DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, MoveLineDown,
         MoveLineUp, NewConnection, OpenCommandPalette, OpenSearch, OpenSelectedTable, OpenSettings,
-        PreviewChanges, Quit, RefreshMetadata, RevertRow, SelectNextStatement,
+        PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab, RevertRow, SelectNextStatement,
         SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer,
         ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
     },
@@ -113,6 +113,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &ToggleExplorer, window, cx| {
                 workspace.toggle_explorer(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ReopenClosedTab, window, cx| {
+                workspace.reopen_closed_tab(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
                 workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));
@@ -244,6 +247,7 @@ impl Workspace {
             | ActionId::SelectAll => false,
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
+            ActionId::ReopenTab => self.has_closed_tabs(),
             ActionId::FocusEditor => active.is_some(),
             ActionId::SelectPreviousStatement
             | ActionId::SelectNextStatement

@@ -15,9 +15,9 @@ use crate::actions::{
     DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
     FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette, OpenSearch,
     OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
-    RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement, SetCellDefault,
-    SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
-    UseSystemTheme, WORKSPACE_CONTEXT,
+    ReopenClosedTab, RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement,
+    SetCellDefault, SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme,
+    UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,7 @@ pub enum ActionId {
     Search,
     NewTab,
     CloseTab,
+    ReopenTab,
     RunCurrent,
     RunAll,
     Cancel,
@@ -275,6 +276,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::CloseTab,
         "action.close_tab",
         bound(secondary!("w"), WORKSPACE),
+    ),
+    spec::<ReopenClosedTab>(
+        ActionId::ReopenTab,
+        "action.reopen_tab",
+        bound(secondary!("shift-t"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<RunCurrent>(
         ActionId::RunCurrent,

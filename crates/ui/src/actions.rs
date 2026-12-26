@@ -14,6 +14,7 @@ actions!(
         AutosizeColumns,
         NewTab,
         CloseActiveTab,
+        ReopenClosedTab,
         NewConnection,
         EditSelectedConnection,
         DeleteSelectedConnection,

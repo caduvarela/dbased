@@ -446,6 +446,40 @@ fn enter_loads_a_restored_browse_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_closed_tab_reopens_also_after_a_restart(cx: &mut TestAppContext) {
+    let (workspace, core, cx) = start(FakeCore::new(), fresh(), cx);
+    cx.simulate_input("select 4;\nselect 5");
+    cx.simulate_keystrokes("left left");
+    let cursor = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        let editor = active_editor(workspace, cx);
+        editor.read_with(cx, |editor, cx| editor.editor().read(cx).cursor())
+    };
+    let at = cursor(&workspace, cx);
+    cx.simulate_keystrokes("ctrl-w");
+    wait(Duration::from_secs(1), cx);
+    assert_eq!(tab_count(&workspace, cx), 0);
+    let session = core.next_start();
+    assert_eq!(session.layout.closed.len(), 1);
+
+    cx.simulate_keystrokes("ctrl-shift-t");
+    settle(cx);
+
+    assert_eq!(editor_text(&workspace, cx), "select 4;\nselect 5");
+    assert_eq!(cursor(&workspace, cx), at);
+    wait(Duration::from_secs(1), cx);
+    assert!(core.next_start().layout.closed.is_empty());
+
+    let (restarted, _, cx) = start(core_holding(&session), session, cx);
+    settle(cx);
+    assert_eq!(tab_count(&restarted, cx), 1);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    settle(cx);
+    assert_eq!(tab_count(&restarted, cx), 2);
+    assert_eq!(editor_text(&restarted, cx), "select 4;\nselect 5");
+    assert_eq!(cursor(&restarted, cx), at);
+}
+
+#[gpui::test]
 fn a_failed_save_shows_in_the_status_bar_until_one_works(cx: &mut TestAppContext) {
     let (workspace, core, cx) = start(FakeCore::with_failing_session(), fresh(), cx);
     cx.simulate_input("select 6");

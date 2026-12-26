@@ -87,6 +87,19 @@ impl UiState {
         commands
     }
 
+    /// Opens a closed tab again, bound if its connection is still there.
+    pub fn reopen_tab(&mut self, editor: &SavedEditor) -> (TabId, Vec<Command>) {
+        let listed = self.connections_listed;
+        let tab = self.restore_editor(editor);
+        self.browses.clear_active();
+        let commands = if listed {
+            self.bind_restored()
+        } else {
+            Vec::new()
+        };
+        (tab, commands)
+    }
+
     /// Loads a restored browse tab, connecting first when needed.
     pub fn load_restored_browse(&mut self, id: BrowseId) -> Vec<Command> {
         let Some(browse) = self.browses.get(id) else {

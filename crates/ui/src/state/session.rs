@@ -263,7 +263,6 @@ impl SessionTracker {
         &self.closed
     }
 
-    #[cfg(test)]
     pub fn reopen(&mut self) -> Option<ClosedTab> {
         (!self.closed.is_empty()).then(|| self.closed.remove(0))
     }

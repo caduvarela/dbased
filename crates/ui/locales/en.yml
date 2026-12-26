@@ -13,6 +13,7 @@ action:
   search: "Search everything"
   new_tab: "New tab"
   close_tab: "Close tab"
+  reopen_tab: "Reopen closed tab"
   run_current: "Run current statement"
   run_all: "Run all"
   cancel: "Cancel"

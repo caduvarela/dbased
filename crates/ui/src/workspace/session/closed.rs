@@ -1,10 +1,13 @@
-//! Closed tabs, kept with their text.
+//! Closed tabs: kept with their text, and reopened with `Ctrl+Shift+T`.
 
 use dbased_commands::SavedEditor;
-use gpui::{Context, Entity};
+use gpui::{Context, Entity, Window};
 
 use super::closed_tab;
-use crate::{editor_panel::EditorPanel, workspace::Workspace};
+use crate::{
+    editor_panel::{EditorPanel, EditorView},
+    workspace::Workspace,
+};
 
 impl Workspace {
     /// Takes the text of a tab whose panel is about to go.
@@ -34,5 +37,34 @@ impl Workspace {
         self.session
             .tracker
             .close(closed_tab(editor, text.to_shared()));
+    }
+
+    pub(in crate::workspace) fn has_closed_tabs(&self) -> bool {
+        !self.session.tracker.closed().is_empty()
+    }
+
+    pub fn reopen_closed_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(closed) = self.session.tracker.reopen() else {
+            return;
+        };
+        let (tab, commands) = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.reopen_tab(&closed.editor)
+        });
+        self.sync_panels(window, cx);
+        self.dispatch(commands, cx);
+        let Some(panel) = self.editor_for(tab, cx) else {
+            return;
+        };
+        let view = EditorView {
+            anchor: closed.editor.anchor,
+            cursor: closed.editor.cursor,
+            scroll: closed.editor.scroll,
+        };
+        panel.update(cx, |panel, cx| {
+            panel.restore_content(closed.text, view, cx);
+            panel.focus(window, cx);
+        });
+        self.observe_session(window, cx);
     }
 }
