@@ -8865,6 +8865,26 @@ so an `ALTER TABLE` waits: hence the time limit. MySQL drops a client that does 
 `net_write_timeout` (60 s by default), so the driver raises it on its own sessions above
 `pause_seconds`, and a dropped session during a pause counts as a pause that ended.
 
+**Server time limits** *(2026-12, P1)*. A pause never makes a statement fail or a transaction abort.
+Proven on Postgres 17 and MySQL 8.4: `statement_timeout`, `transaction_timeout` (which also ends the
+session) and `max_execution_time` count the paused time; `idle_in_transaction_session_timeout` does
+not. So a statement is not kept open (`MoreRows`; in a transaction the rest is drained) when the
+session has one of the three. The driver asks just before a statement that could stay open, never
+remembering the answer, because `SET` and functions change it: one more round trip for a clearly
+read-only statement that is last in its run, none otherwise. Postgres asks with `SHOW`, which takes
+no snapshot. Also not kept open: a text with `set_config`; on MySQL, `SHOW`, a `MAX_EXECUTION_TIME`
+hint, and `ROW_COUNT`, `FOUND_ROWS` or a warning or error count, which the question would overwrite.
+Not covered: a function that sets `transaction_timeout` while its own statement runs.
+
+**Decided in P1** *(2026-12, P1)*:
+
+- Disconnect and close cancel even inside a transaction, which ends with the session anyway.
+- Releasing the paused result, or exporting from its tab, also ends the pause.
+- History records a paused run when it pauses, without a row count. Loading more records nothing.
+- Loading more needs an open connection; it does not reconnect.
+- The contract has the portion per request (`LoadMore.rows`); a tab's own choice for new runs is P3.
+- The fake loads in portions only as `FakeCore::portioned()`.
+
 ### 26.2 Totals
 
 | Where | At once, for free | On request |
