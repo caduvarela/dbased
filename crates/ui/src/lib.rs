@@ -27,6 +27,7 @@ mod search_box;
 mod settings;
 mod settings_dialog;
 mod smooth_scroll;
+mod sql_highlight;
 mod startup;
 mod state;
 mod theme;
@@ -52,6 +53,7 @@ use workspace::Workspace;
 /// Registers what the UI needs at app level: components, key bindings.
 fn init(cx: &mut gpui::App) {
     gpui_component::init(cx);
+    sql_highlight::install();
     theme::install(cx);
     actions::bind_keys(cx);
     workspace::install_native_menus(cx);
