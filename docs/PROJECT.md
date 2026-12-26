@@ -234,7 +234,8 @@ Part 19, Table Details and DDL · Part 20, Query History · Part 21, Faster
 Result Grid · Part 22, Grid Selection and Copy · Part 23, Value Viewer ·
 Part 24, Configurable Numbers ·
 Part 25, Export Formats and the Result Bar ·
-Part 26, Loading a Result in Portions, and Totals · Open Decisions · Part 8, Constitution and Philosophy Alignment
+Part 26, Loading a Result in Portions, and Totals ·
+Part 27, Transaction Modes · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -2988,7 +2989,7 @@ unknown** (3.2.4, 12.5), and the tab actor emits it as
   will be rolled back. `TransactionAborted` counts too: a savepoint can still
   recover its work.
 
-The dock can forbid a close but not veto it, so a tab in a transaction turns
+*(2026-12: modes, Commit and Roll back buttons: Part 27.)* The dock can forbid a close but not veto it, so a tab in a transaction turns
 the built-in close button off and draws its own. Editing a connection asks
 nothing: saving settings leaves open sessions, and their transactions, as
 they are.
@@ -8865,6 +8866,51 @@ and a timeout during a pause; a transaction survives each of them; `ALTER TABLE`
 goes on after the time limit; a MySQL pause longer than 60 s; memory flat while paused. P2: count with a
 filter, with staged changes, cancelled, duplicate names. P3: fast scrolling asks for one portion at a
 time; selection and scroll position stay when rows arrive.
+
+---
+
+## Part 27 — Transaction Modes *(new 2026-12)*
+
+Asked for by the product owner, as in DBeaver, and off by default. Extends 9.1. Serves UX (a way
+back from a wrong `UPDATE`) and No Magic (what is not saved yet is always in sight).
+
+| Mode | What happens |
+|---|---|
+| **Automatic** (default) | as today: each statement is saved at once; the user may type `BEGIN` |
+| **Smart** | reading opens nothing; the first statement that is not clearly read-only opens a transaction, and the user saves or undoes it |
+| **Manual** | the first statement of any kind opens it |
+
+- **Where.** Per connection, on the Environment tab of its dialog, so Production can have it and the
+  others not. A tab can differ, from the mode's menu in its toolbar; that is not saved.
+- **What the user sees.** In Smart and Manual, an open transaction shows "Not saved: 3 statements, 4
+  min" with **Commit** and **Roll back** in the tab's toolbar. Both are also in the Query menu and the
+  palette. They show for a typed `BEGIN` too.
+- **DBased never commits or rolls back by itself.** After `transaction_reminder_minutes` (Part 24,
+  default 10, 0 to 1,440, 0 is off) the text turns to the warning color, because locks may hold others.
+- **Closing** a tab, connection or window with one open offers Commit, Roll back and Cancel, in
+  place of today's confirmation of 9.1. A failed commit keeps everything open and says why.
+- **An aborted transaction** (Postgres) offers only Roll back.
+
+**Statements that do not fit in a transaction:**
+
+- *MySQL* commits by itself before a DDL statement. With changes waiting, DBased asks first: "This
+  also saves the 3 statements before it". Without any, it runs without opening one.
+- *Postgres and SQLite* refuse some (`VACUUM`, `CREATE DATABASE`, `CREATE INDEX CONCURRENTLY`). A known
+  one runs outside when nothing is open; otherwise the server's error is shown as it is.
+- A statement with transaction control of its own (`BEGIN`, `COMMIT`, `SET autocommit`) is sent as
+  typed and only its effect is followed (3.2.4).
+
+**The opening is ours, not the user's SQL:** `BEGIN` on Postgres, `START TRANSACTION` on MySQL, `BEGIN` on
+SQLite, sent just before the statement and never shown as something the user ran in the history.
+A paused result (26.1) in a transaction is drained before Commit.
+
+**Not affected:** saving a table tab's edits is one transaction of its own (Part 13); exports, counts and
+the explorer use other connections, so they do not see what is not saved, as 3.3 already warns.
+
+**Steps.** T1 contract, fake, `sql` (which statements open one, which do not fit) and Core; T2 toolbar,
+menus, close dialog; T3 the choice per connection. T1 is not parallel with P1, C3 or V1; T2 not with S2
+or X3. *Tests:* per driver, each mode with a read, a write, a script that fails in the middle, a DDL, an
+aborted transaction, a lost connection and a close with each answer.
 
 ---
 
