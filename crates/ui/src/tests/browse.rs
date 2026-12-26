@@ -144,7 +144,7 @@ fn the_palette_opens_the_selected_table(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("ctrl-shift-p");
         cx.run_until_parked();
         let palette = workspace
-            .read_with(cx, |workspace, _| workspace.command_palette())
+            .read_with(cx, |workspace, _| workspace.search_box())
             .expect("the palette is open");
         palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::OpenTable))
     };

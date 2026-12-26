@@ -1,7 +1,8 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use dbased_commands::{
-    BrowseId, Command, ConnectionId, Event, ResultId, TabId, TableName, UiLink, Value,
+    BrowseId, Command, ConnectionId, Event, ObjectNames, RequestId, ResultId, TabId, TableName,
+    UiLink, Value,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
@@ -25,15 +26,15 @@ use crate::{
     },
     browse_panel::BrowsePanel,
     client::{self, CommandSink},
-    command_palette::CommandPalette,
     connection_dialog::ConnectionDialog,
     discard_alert,
     editor_panel::{EditorPanel, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
+    search_box::SearchBox,
     settings::{Settings, SettingsStore},
-    state::{UiState, rollback_consequence},
+    state::{NameIndex, UiState, rollback_consequence},
 };
 
 mod chrome;
@@ -43,6 +44,7 @@ mod menu_bar;
 mod palette_actions;
 mod panels;
 mod preferences;
+mod search_targets;
 pub use menu_bar::install_native_menus;
 #[cfg(feature = "scenarios")]
 mod scenario;
@@ -73,7 +75,7 @@ pub struct Workspace {
     browses: Vec<Entity<BrowsePanel>>,
     connection_dialog: WeakEntity<ConnectionDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
-    command_palette: WeakEntity<CommandPalette>,
+    search_box: WeakEntity<SearchBox>,
     /// The quit confirmation is on screen.
     asking_to_quit: bool,
     focus_handle: FocusHandle,
@@ -104,6 +106,8 @@ impl Workspace {
         let observe_state = cx.observe_in(&state, window, |workspace, _, window, cx| {
             workspace.sync_panels(window, cx);
             workspace.sync_dialogs(window, cx);
+            workspace.load_names_of_active_editor(cx);
+            workspace.finish_reveal(window, cx);
             cx.notify();
         });
         let observe_explorer = cx.subscribe_in(
@@ -149,7 +153,7 @@ impl Workspace {
             browses: Vec::new(),
             connection_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
-            command_palette: WeakEntity::new_invalid(),
+            search_box: WeakEntity::new_invalid(),
             asking_to_quit: false,
             focus_handle,
             settings: Settings::default(),
@@ -220,6 +224,15 @@ impl Workspace {
                 self.route_rows(result, start, rows, window, cx);
                 continue;
             }
+            if let Event::ObjectNamesLoaded {
+                request,
+                connection,
+                names,
+            } = event
+            {
+                self.build_name_index(request, connection, names, cx);
+                continue;
+            }
             let produced = self.state.update(cx, |state, cx| {
                 cx.notify();
                 state.apply(event)
@@ -229,6 +242,48 @@ impl Workspace {
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
         cx.notify();
+    }
+
+    /// An editor tab on a connected connection has its names before the first letter
+    /// (docs/PROJECT.md 15.3).
+    fn load_names_of_active_editor(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.browses.active().is_some() {
+            return;
+        }
+        let Some(tab) = state.tabs.active_id() else {
+            return;
+        };
+        let command = self
+            .state
+            .update(cx, |state, _| state.load_missing_names_for(tab));
+        self.dispatch(command.into_iter().collect(), cx);
+    }
+
+    /// Indexes the names on the background executor, then swaps the index in.
+    fn build_name_index(
+        &mut self,
+        request: RequestId,
+        connection: ConnectionId,
+        names: ObjectNames,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.read(cx).names.answers(connection, request) {
+            return;
+        }
+        let build = cx.background_spawn(async move { Arc::new(NameIndex::build(names)) });
+        cx.spawn(async move |this, cx| {
+            let index = build.await;
+            this.update(cx, |workspace, cx| {
+                workspace.state.update(cx, |state, cx| {
+                    if state.install_name_index(connection, request, index) {
+                        cx.notify();
+                    }
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn route_rows(
@@ -545,8 +600,8 @@ impl Workspace {
         self.password_dialog.upgrade()
     }
 
-    pub fn command_palette(&self) -> Option<Entity<CommandPalette>> {
-        self.command_palette.upgrade()
+    pub fn search_box(&self) -> Option<Entity<SearchBox>> {
+        self.search_box.upgrade()
     }
 
     pub fn center_tab_count(&self, cx: &App) -> usize {

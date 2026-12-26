@@ -26,6 +26,7 @@ pub use keyword::first_keyword;
 pub use params::{Parameter, find_parameters};
 pub use quote::quote_if_needed;
 pub use read_only::is_clearly_read_only;
+pub use reserved::is_reserved;
 pub use run_scope::{RunScope, statements_in};
 pub use scanner::{Scanner, tokenize};
 pub use schema_effect::{SchemaChangeTracker, SchemaEffect, schema_effect};

@@ -46,6 +46,10 @@ pub enum Scenario {
     BrowseEditing,
     DialogConnection,
     Palette,
+    Search,
+    SearchQuery,
+    SearchDisconnected,
+    SearchReveal,
     ErrorUnderline,
     ExportDialog,
     ConnectedIdle,
@@ -68,6 +72,9 @@ pub enum Scenario {
     IconTooltip,
     KeyTooltip,
     ThemeMenu,
+    SuggestTables,
+    SuggestColumns,
+    SuggestMissing,
 }
 
 impl Scenario {
@@ -79,6 +86,10 @@ impl Scenario {
         "browse-editing",
         "dialog-connection",
         "palette",
+        "search",
+        "search-query",
+        "search-disconnected",
+        "search-reveal",
         "error-underline",
         "export-dialog",
         "connected-idle",
@@ -101,6 +112,9 @@ impl Scenario {
         "icon-tooltip",
         "key-tooltip",
         "theme-menu",
+        "suggest-tables",
+        "suggest-columns",
+        "suggest-missing",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -112,6 +126,10 @@ impl Scenario {
             "browse-editing" => Self::BrowseEditing,
             "dialog-connection" => Self::DialogConnection,
             "palette" => Self::Palette,
+            "search" => Self::Search,
+            "search-query" => Self::SearchQuery,
+            "search-disconnected" => Self::SearchDisconnected,
+            "search-reveal" => Self::SearchReveal,
             "error-underline" => Self::ErrorUnderline,
             "export-dialog" => Self::ExportDialog,
             "connected-idle" => Self::ConnectedIdle,
@@ -134,6 +152,9 @@ impl Scenario {
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
             "theme-menu" => Self::ThemeMenu,
+            "suggest-tables" => Self::SuggestTables,
+            "suggest-columns" => Self::SuggestColumns,
+            "suggest-missing" => Self::SuggestMissing,
             _ => return None,
         };
         Some(scenario)
@@ -179,6 +200,19 @@ impl Scenario {
                 Connect,
                 Do(|window, cx| window.dispatch_action(OpenCommandPalette.boxed_clone(), cx)),
             ],
+            Self::Search => vec![Connect, ExpandPublic, OpenUsers, OpenSearch],
+            Self::SearchQuery => vec![
+                Connect,
+                Sql("select 1"),
+                // @NOTE: the virtual pointer rests mid-screen, over the list.
+                Hover((20.0, 880.0)),
+                OpenSearch,
+                TypeSearch("or"),
+            ],
+            Self::SearchDisconnected => vec![OpenSearch, TypeSearch("local")],
+            Self::SearchReveal => {
+                vec![Connect, OpenSearch, TypeSearch("order_total"), Key("enter")]
+            }
             Self::ErrorUnderline => vec![
                 Connect,
                 Sql("select 1;\nselect 2;\nfail nonexistent_column"),
@@ -240,8 +274,17 @@ impl Scenario {
             }
             Self::ThemeMenu => vec![Connect, Click(THEME_BUTTON)],
             Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
+            Self::SuggestTables => typing("select * from u"),
+            Self::SuggestColumns => typing("select * from users u where u."),
+            Self::SuggestMissing => typing("select * from tmp_x t where t."),
         }
     }
+}
+
+// @NOTE: typed key by key, since only typing opens the suggestions.
+fn typing(script: &'static str) -> Vec<Step> {
+    use Step::*;
+    vec![Connect, Sql(""), Type(script)]
 }
 
 // @NOTE: F10 opens the first menu and each arrow moves one to the right.
@@ -275,10 +318,13 @@ enum Step {
     Edit { row: usize, text: &'static str },
     CommitEdit,
     Do(fn(&mut Window, &mut gpui::App)),
+    OpenSearch,
+    TypeSearch(&'static str),
     Click((f32, f32)),
     RightClick((f32, f32)),
     Hover((f32, f32)),
     Key(&'static str),
+    Type(&'static str),
 }
 
 impl Workspace {
@@ -347,7 +393,18 @@ impl Workspace {
                     panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
                 }
             }
-            Step::Do(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Key(_) => {}
+            Step::OpenSearch => self.open_search("", window, cx),
+            Step::TypeSearch(text) => {
+                if let Some(search_box) = self.search_box.upgrade() {
+                    search_box.update(cx, |search_box, cx| search_box.type_text(text, window, cx));
+                }
+            }
+            Step::Do(_)
+            | Step::Click(_)
+            | Step::RightClick(_)
+            | Step::Hover(_)
+            | Step::Key(_)
+            | Step::Type(_) => {}
         }
     }
 
@@ -395,6 +452,7 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
             }
         }
         Step::Key(key) => press(key, window, cx),
+        Step::Type(script) => type_text(script, window, cx),
         Step::Do(action) => action(window, cx),
         Step::Click(target) => click(*target, MouseButton::Left, window, cx),
         Step::RightClick(target) => click(*target, MouseButton::Right, window, cx),
@@ -405,6 +463,22 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
 
 fn press(key: &'static str, window: &mut Window, cx: &mut gpui::App) {
     if let Ok(keystroke) = Keystroke::parse(key) {
+        window.dispatch_keystroke(keystroke, cx);
+    }
+}
+
+fn type_text(script: &str, window: &mut Window, cx: &mut gpui::App) {
+    for character in script.chars() {
+        let key = if character == ' ' {
+            "space".to_string()
+        } else {
+            character.to_string()
+        };
+        let keystroke = Keystroke {
+            key,
+            key_char: Some(character.to_string()),
+            ..Keystroke::default()
+        };
         window.dispatch_keystroke(keystroke, cx);
     }
 }

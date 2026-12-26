@@ -12,6 +12,9 @@ gpui_kit_assets::icon_assets!(
     ExtraIcons,
     [
         CircleSlash,
+        Command,
+        FileCode,
+        Search,
         Columns3,
         Database,
         Layers,
