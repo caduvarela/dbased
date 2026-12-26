@@ -4,6 +4,7 @@
 use dbased_commands::{ColumnMeta, DatabaseKind, EXCEL_MAX_COLUMNS, ExportNote, Value};
 use rust_xlsxwriter::{Format, Workbook, Worksheet, XlsxError};
 
+use super::super::streamer::size_of_row;
 use super::excel_cell::{Cell, DateShape, cell_of, fit};
 use super::{FileEncoder, Output, write_failure};
 use crate::CoreError;
@@ -13,6 +14,8 @@ use crate::service::copy::{SourceTarget, column_class};
 pub(super) const SHEET_ROWS: u32 = 1_048_576;
 /// Rows the column widths are measured on.
 const MEASURED_ROWS: usize = 100;
+/// Fewer, when they are this large.
+const MEASURED_BYTES: usize = 4 * 1024 * 1024;
 const NARROWEST: usize = 8;
 const WIDEST: usize = 60;
 /// Room after the longest text of a column.
@@ -30,6 +33,7 @@ pub(super) struct ExcelFile {
     widths: Vec<usize>,
     /// `Some` until the first sheet is opened.
     measured: Option<Vec<Vec<Value>>>,
+    measured_bytes: usize,
     styles: Styles,
     sheets: usize,
     next_row: u32,
@@ -92,11 +96,17 @@ impl ExcelFile {
             numeric: Vec::new(),
             widths: Vec::new(),
             measured: Some(Vec::new()),
+            measured_bytes: 0,
             styles: Styles::new(),
             sheets: 0,
             next_row: 0,
             cut: 0,
         }
+    }
+
+    #[cfg(test)]
+    pub fn holds_rows(&self) -> bool {
+        self.measured.is_some()
     }
 
     fn measure(&mut self, row: &[Value]) {
@@ -254,9 +264,10 @@ impl FileEncoder for ExcelFile {
             return self.write_row(&row);
         }
         self.measure(&row);
+        self.measured_bytes = self.measured_bytes.saturating_add(size_of_row(&row));
         let held = self.measured.get_or_insert_with(Vec::new);
         held.push(row);
-        if held.len() >= MEASURED_ROWS {
+        if held.len() >= MEASURED_ROWS || self.measured_bytes >= MEASURED_BYTES {
             self.start_sheets()?;
         }
         Ok(())

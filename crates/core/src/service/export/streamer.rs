@@ -199,7 +199,7 @@ impl Streamer {
 }
 
 /// About what a row takes in memory.
-fn size_of_row(row: &[Value]) -> usize {
+pub(super) fn size_of_row(row: &[Value]) -> usize {
     row.iter()
         .map(|value| {
             let held = match value {

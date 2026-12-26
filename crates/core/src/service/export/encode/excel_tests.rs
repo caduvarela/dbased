@@ -245,3 +245,17 @@ fn too_many_columns_are_refused() {
     let too_wide = vec!["int8"; 16_385];
     assert!(encoder.begin(&columns(&too_wide), None).is_err());
 }
+
+#[test]
+fn large_rows_are_not_held_to_measure_the_widths() {
+    let file = Shared::default();
+    let mut encoder = ExcelFile::with_sheet_rows(true, DatabaseKind::Postgres, file.output(), 10);
+    encoder.begin(&columns(&["bytea"]), None).unwrap();
+    let row = vec![Value::Bytes(vec![7; 3 * 1024 * 1024])];
+    encoder.row(row.clone()).unwrap();
+    assert!(encoder.holds_rows());
+    encoder.row(row).unwrap();
+    assert!(!encoder.holds_rows());
+    let notes = Box::new(encoder).finish().unwrap();
+    assert_eq!(notes, [ExportNote::ValuesCut(2)]);
+}
