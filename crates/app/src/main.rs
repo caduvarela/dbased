@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dbased_commands::{COMMAND_CAPACITY, CoreLink, EVENT_CAPACITY, bridge};
+use dbased_ui::StartupNotice;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -37,17 +38,17 @@ fn main() -> ExitCode {
     let empty = scenario.is_some_and(|(scenario, ..)| scenario.starts_empty());
     #[cfg(not(feature = "fake-core"))]
     let empty = false;
-    let core_task = start_core(&runtime, core_link, empty);
+    let (core_task, notices) = start_core(&runtime, core_link, empty);
 
     #[cfg(feature = "fake-core")]
     match scenario {
         Some((scenario, dark, portuguese)) => {
             dbased_ui::run_scenario(ui_link, scenario, dark, portuguese);
         }
-        None => dbased_ui::run(ui_link),
+        None => dbased_ui::run(ui_link, notices),
     }
     #[cfg(not(feature = "fake-core"))]
-    dbased_ui::run(ui_link);
+    dbased_ui::run(ui_link, notices);
 
     // @NOTE: the UI link is gone, so the Core sees the closed channel and shuts down on its own.
     // @NOTE: the timer must be created inside the runtime, hence the async block.
@@ -60,7 +61,11 @@ fn main() -> ExitCode {
 }
 
 #[cfg(feature = "fake-core")]
-fn start_core(runtime: &Runtime, core_link: CoreLink, empty: bool) -> JoinHandle<()> {
+fn start_core(
+    runtime: &Runtime,
+    core_link: CoreLink,
+    empty: bool,
+) -> (JoinHandle<()>, Vec<StartupNotice>) {
     use dbased_commands::fake::FakeCore;
 
     let core = if empty {
@@ -68,7 +73,7 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, empty: bool) -> JoinHandle
     } else {
         FakeCore::new()
     };
-    runtime.spawn(core.serve(core_link))
+    (runtime.spawn(core.serve(core_link)), Vec::new())
 }
 
 /// `--scenario <name> [--theme dark|light] [--language en|pt-BR]`: a deterministic screenshot state (dev/README.md).
@@ -105,26 +110,25 @@ fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool, bool)>, Str
 }
 
 #[cfg(not(feature = "fake-core"))]
-fn start_core(runtime: &Runtime, core_link: CoreLink, _empty: bool) -> JoinHandle<()> {
-    use dbased_commands::{ErrorInfo, ErrorKind, Event};
+fn start_core(
+    runtime: &Runtime,
+    core_link: CoreLink,
+    _empty: bool,
+) -> (JoinHandle<()>, Vec<StartupNotice>) {
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,
         KeychainSecretStore, SecretStore,
     };
 
     let _runtime_guard = runtime.enter();
-    let mut startup_errors = Vec::new();
+    let mut notices = Vec::new();
 
     let secret_store: Arc<dyn SecretStore> = match KeychainSecretStore::new() {
         Ok(store) => Arc::new(store),
         Err(error) => {
             // @NOTE: without a keychain passwords live only for this session (docs/PROJECT.md 5.1).
-            startup_errors.push(ErrorInfo {
-                kind: ErrorKind::SecretStore,
-                message: format!(
-                    "the system keychain is unavailable ({error}); passwords will be asked once per session"
-                ),
-                database: None,
+            notices.push(StartupNotice::KeychainUnavailable {
+                reason: error.to_string(),
             });
             Arc::new(InMemorySecretStore::default())
         }
@@ -133,27 +137,18 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _empty: bool) -> JoinHandl
     let connection_store = match ConnectionStore::default_path() {
         Ok(path) => ConnectionStore::new(path),
         Err(error) => {
-            // @NOTE: a temp-dir file keeps the app usable; the notice says nothing will persist reliably.
-            startup_errors.push(ErrorInfo {
-                kind: ErrorKind::Storage,
-                message: format!(
-                    "no config directory ({error}); connections are saved to a temporary file"
-                ),
-                database: None,
+            // @NOTE: a temp-dir file keeps the app usable; the notice says where things go.
+            notices.push(StartupNotice::NoConfigDirectory {
+                reason: error.to_string(),
             });
             ConnectionStore::new(std::env::temp_dir().join("dbased").join("config.toml"))
         }
     };
-
-    for error in startup_errors {
-        // @NOTE: try_send because the UI is not pumping yet; the channel is empty so it fits.
-        let _ = core_link.events.try_send(Event::Error { error });
-    }
 
     let core = Core::new(CoreDependencies {
         connection_store,
         secret_store,
         connector: Arc::new(DefaultConnector),
     });
-    runtime.spawn(core.run(core_link))
+    (runtime.spawn(core.run(core_link)), notices)
 }

@@ -9,7 +9,6 @@ use gpui_component::{
     ActiveTheme as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    menu::PopupMenu,
 };
 
 const HEIGHT: f32 = 36.0;
@@ -54,12 +53,4 @@ pub fn tagged(selector: &'static str, child: impl IntoElement) -> Div {
     div()
         .debug_selector(move || selector.to_string())
         .child(child)
-}
-
-/// A menu entry of an action for menus that dispatch to the focused element.
-pub fn menu_entry(menu: PopupMenu, action: ActionId, enabled: bool) -> PopupMenu {
-    let Some(spec) = registry::find(action) else {
-        return menu;
-    };
-    menu.menu_with_disabled(spec.title(), spec.action(), !enabled)
 }

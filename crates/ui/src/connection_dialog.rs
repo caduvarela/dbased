@@ -18,8 +18,8 @@ use secrecy::SecretString;
 use crate::{
     client::{self, CommandSink},
     state::{
-        ConnectionForm, FormErrors, SaveStatus, TestStatus, UiState, kind_label, tls_label,
-        tls_warning,
+        ConnectionForm, FormErrors, SaveStatus, TestStatus, UiState, kind_label,
+        may_be_unencrypted, tls_explanation, tls_label,
     },
 };
 
@@ -403,8 +403,12 @@ impl ConnectionDialog {
             |dialog, mode, _, cx| dialog.set_tls(mode, cx),
             cx,
         );
-        let warning = tls_warning(self.form.tls);
-        let warning_color = cx.theme().warning;
+        let explanation = tls_explanation(self.form.tls);
+        let explanation_color = if may_be_unencrypted(self.form.tls) {
+            cx.theme().warning
+        } else {
+            cx.theme().muted_foreground
+        };
         let save_password = Checkbox::new("save-password")
             .label(crate::i18n::text("common.save_password"))
             .checked(self.form.save_password)
@@ -445,13 +449,13 @@ impl ConnectionDialog {
             ))
             .child(h_flex().pl(px(LABEL_WIDTH + 8.0)).child(save_password))
             .child(self.field("TLS", tls, None, cx))
-            .children(warning.map(|text| {
+            .child(
                 div()
                     .pl(px(LABEL_WIDTH + 8.0))
                     .text_xs()
-                    .text_color(warning_color)
-                    .child(text)
-            }))
+                    .text_color(explanation_color)
+                    .child(explanation),
+            )
             .into_any_element()
     }
 }

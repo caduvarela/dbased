@@ -162,6 +162,9 @@ reasoning kept, rather than deleted.
   loaded one by one. MySQL and SQLite return their own DDL; Postgres DDL is rebuilt from
   the catalog, lists what it could not represent, and is proven by a round trip judged by
   `pg_dump`. Three product calls are listed as OPEN-26 to OPEN-28.
+- **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
+  behind a button, as the Zed editor does. It replaces the system's title bar
+  and the menu row (6.4).
 
 ---
 
@@ -2342,7 +2345,9 @@ sqlx's own default on Postgres is `prefer`, which silently falls back to
 plaintext, so DBased always sets the mode explicitly and never inherits the
 library default. Choosing `prefer` or `disable` is an explicit user choice shown
 with a visible warning in the connection form and on the connection itself
-(No Magic: an unencrypted connection is never an accident). *(Spike, 2026-11.)* `tls-rustls-ring-native-roots`
+(No Magic: an unencrypted connection is never an accident). The form names the
+modes in plain words (required, preferred, off) with one line saying what the
+chosen one does, including that none of them yet checks the server's identity. *(Spike, 2026-11.)* `tls-rustls-ring-native-roots`
 builds; `require` works on both databases and fails clearly against a server
 without TLS. Verification against native roots or a real CA bundle is
 **not yet tested** (the spike only had a self-signed certificate); this must
@@ -2538,17 +2543,44 @@ follows the appearance the OS reports, which on Linux comes from the XDG
 desktop portal (without one it reads as light). The choice is kept in the TOML
 config (5.2).
 
-**Menu bar** *(2026-12, product owner: the options were hard to find)*. A slim
-row of words at the top of the window: File, Edit, View, Connection, Query,
-Help. Its entries come from the action registry, as the palette and the
-tooltips do, with their shortcuts; every action is in exactly one menu, one
+**Title bar and menu** *(2026-12, product owner: the options were hard to find,
+then: one slim row that hides the menu)*. We draw the title bar. Folded, it is
+one row: the window's buttons, a menu button (tooltip "Menu (F10)"), the
+application name and the active tab's connection and engine, and room to drag.
+The button or F10 replaces the context with the words File, Edit, View,
+Connection, Query and Help, the first menu open; pointing at another word
+switches, and closing the menu folds them back. The connection's environment
+goes after its name and a search entry before the right-hand buttons.
+
+The window's buttons sit where the desktop's layout puts them (left on MATE,
+right on Windows); macOS keeps its traffic lights and native menu bar. Dragging,
+double-click to maximize, edge resizing and the right-click window menu work as
+in any window, and closing asks as Quit does. Where Linux only offers the
+system's title bar (X11 without a compositor or without `_GTK_FRAME_EXTENTS`,
+some Wayland compositors), it stays and the menu words get a row of their own,
+never two title bars. The library tells compositing apart loosely: an X11 window
+manager with compositing switched off can leave a dark margin around the window.
+While a dialog is open the bar is dimmed like the rest of the window.
+
+Its entries come from the action registry, as the palette and the
+tooltips do, with their shortcuts; every action is in exactly one menu (the theme toggle is in none: the three
+theme entries are enough), one
 that does not apply is disabled, and the current theme and the shown explorer
-are ticked. F10 opens it, arrows move, Esc closes. It is built on the upstream
-popup menu because upstream's `AppMenuBar` cannot be opened from the keyboard.
-It is not drawn into the title bar: that needs client-side window decorations,
-which would replace the desktop's own title bar and which X11 gives only with a
-compositor. Alt alone does not open it. On macOS the same entries go to the
+are ticked. Connect, disconnect, edit and delete (menu, explorer toolbar and
+palette) act on the connection selected in the explorer, else on the one of the
+tab on screen; the menu entry names it and delete still asks. F10 opens the menu, arrows move, Esc closes. The menus are built on the upstream popup menu because upstream's `AppMenuBar`
+cannot be opened from the keyboard, and the bar is our own because upstream's
+`TitleBar` draws its buttons on the right only, whatever the desktop says.
+Alt alone does not open it. On macOS the same entries go to the
 native menu bar, which shows no ticks or disabled states.
+
+**Edit menu and copying.** The Edit menu starts with undo, redo, cut, copy,
+paste and select all. They are the input's own actions and go to whatever had
+the keyboard when the menu opened; on a grid only copy applies. Ctrl+C on a grid
+cell copies its whole value (asked from the Core, because the grid holds
+shortened text), NULL as empty text. For this the result grids select cells, as
+browse grids do. These six are not in the palette, which takes away the focus
+they act on.
 
 **Settings** (Ctrl+comma, File menu, palette): theme, interface size, editor
 font size and language, each applied and saved as it is picked. It is our own
@@ -2613,7 +2645,7 @@ any `pt` is Portuguese, anything else English), `en` or `pt-BR`, and applies wit
 finds a command by its English or its translated name.
 
 Not translated: SQL, object names, database server messages, logs, and the
-names of TLS modes and drivers. An error from the core is put into words from
+names of drivers. An error from the core is put into words from
 its `ErrorKind`, keeping the detail as sent; sentences `core` writes inside that
 detail stay in English until the contract gives them a structure. A notice
 already on screen keeps the language it was written in.
@@ -2993,11 +3025,12 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Open the selected table (explorer) | Enter |
 | Export CSV | Ctrl+Shift+X |
 | Toggle theme | Ctrl+Shift+D |
-| Open the menu bar | F10 |
+| Open the menu | F10 |
 | Settings | Ctrl+, |
 | Show or hide the explorer | Ctrl+B |
 | Quit | Ctrl+Q |
 | Edit cell | F2 |
+| Copy the selected cell | Ctrl+C |
 | Set cell to NULL | Ctrl+Alt+N |
 | Add row / delete row | Alt+Insert / Alt+Delete |
 | Revert row | Ctrl+Alt+Z |
