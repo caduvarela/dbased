@@ -1,8 +1,8 @@
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
-    ConnectionSummary, ErrorInfo, ExecutionStatus, ExportStatus, FolderSummary, LoadedRows,
-    MetadataItem, MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState,
-    StatementSpan, TabId, TableColumns, Value,
+    ConnectionSummary, Details, ErrorInfo, ExecutionStatus, ExportStatus, FolderSummary,
+    LoadedRows, MetadataItem, MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome,
+    SessionState, StatementSpan, TabId, TableColumns, Value,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -80,6 +80,11 @@ pub enum Event {
         request: RequestId,
         connection: ConnectionId,
         tables: Vec<TableColumns>,
+    },
+    /// Terminal event of a `LoadDetails` that did not fail.
+    DetailsLoaded {
+        request: RequestId,
+        details: Details,
     },
     /// The statements of a tab may have changed where its session finds unqualified names. Not
     /// a request's answer; sent before `ExecutionFinished`. A session that closes or resets is

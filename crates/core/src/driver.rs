@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dbased_commands::{ColumnMeta, ObjectNames, Value};
+use dbased_commands::{ColumnMeta, DetailObject, DetailSection, Details, ObjectNames, Value};
 use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -216,6 +216,16 @@ pub trait Driver: Send + Sync {
     /// and every such schema (docs/PROJECT.md 14.6). Runs on the pool, one query at a time.
     async fn object_names(&self, _limit: usize) -> Result<ObjectNames, CoreError> {
         Err(CoreError::NotImplemented("object_names"))
+    }
+
+    /// One view of a table, view or routine (docs/PROJECT.md Part 19). Read-only, on the pool.
+    /// A routine is only ever asked for its DDL.
+    async fn details(
+        &self,
+        _object: &DetailObject,
+        _section: DetailSection,
+    ) -> Result<Details, CoreError> {
+        Err(CoreError::NotImplemented("details"))
     }
 
     /// The shape of a table or view for a browse: columns, row identity, what is read-only

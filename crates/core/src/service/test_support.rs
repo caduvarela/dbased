@@ -8,9 +8,9 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use async_trait::async_trait;
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, ConnectionSummary, Endpoint, ErrorKind, Event,
-    ObjectNames, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TlsMode,
-    bridge,
+    Command, ConnectionId, ConnectionSettings, ConnectionSummary, DetailObject, DetailSection,
+    Details, Endpoint, ErrorKind, Event, ObjectNames, PasswordSource, PasswordUpdate, RequestId,
+    ServerEndpoint, ServerKind, TlsMode, bridge,
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::task::JoinHandle;
@@ -36,6 +36,7 @@ pub(super) struct ScriptedNames {
 
 struct ScriptedDriver {
     names: ScriptedNames,
+    details: Option<Details>,
     panic_on_close: bool,
     closes: Arc<AtomicUsize>,
     sessions: Arc<SessionLog>,
@@ -125,6 +126,17 @@ impl Driver for ScriptedDriver {
         Ok(self.names.answer.clone())
     }
 
+    async fn details(
+        &self,
+        _object: &DetailObject,
+        _section: DetailSection,
+    ) -> Result<Details, CoreError> {
+        match &self.details {
+            Some(details) => Ok(details.clone()),
+            None => Err(CoreError::NotImplemented("details")),
+        }
+    }
+
     async fn close(&self) {
         assert!(!self.panic_on_close, "scripted panic on driver close");
         self.sessions.order.lock().unwrap().push("driver_close");
@@ -143,6 +155,8 @@ pub(super) struct ScriptedConnector {
     pub(super) panic_on_connect: bool,
     pub(super) panic_on_close: bool,
     pub(super) names: ScriptedNames,
+    /// `None` leaves the driver without details, like one that has not implemented them.
+    pub(super) details: Option<Details>,
     /// One entry per connect: whether a password came with it.
     pub(super) passwords_given: Mutex<Vec<bool>>,
 }
@@ -168,6 +182,7 @@ impl DriverConnector for ScriptedConnector {
         }
         Ok(Arc::new(ScriptedDriver {
             names: self.names.clone(),
+            details: self.details.clone(),
             panic_on_close: self.panic_on_close,
             closes: self.closes.clone(),
             sessions: self.sessions.clone(),
@@ -374,6 +389,7 @@ pub(super) fn terminal_request(event: &Event) -> Option<RequestId> {
         | Event::ChildrenLoaded { request, .. }
         | Event::ObjectNamesLoaded { request, .. }
         | Event::ColumnsLoaded { request, .. }
+        | Event::DetailsLoaded { request, .. }
         | Event::ExecutionFinished { request, .. }
         | Event::ExportFinished { request, .. } => Some(*request),
         _ => None,

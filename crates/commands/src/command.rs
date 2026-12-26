@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use crate::{
-    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CsvOptions, ExecuteTarget, FolderId,
-    MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText, SessionLayout,
-    SettingValue, SettingsTable, TabId, TableName,
+    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CsvOptions, DetailObject, DetailSection,
+    ExecuteTarget, FolderId, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId,
+    SavedText, SessionLayout, SettingValue, SettingsTable, TabId, TableName,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -124,6 +124,14 @@ pub enum Command {
         request: RequestId,
         connection: ConnectionId,
         tables: Vec<TableName>,
+    },
+    /// One view of a table, view or routine of a connected connection (docs/PROJECT.md 19.3).
+    /// It only reads. The terminal event is `DetailsLoaded` or `RequestFailed`.
+    LoadDetails {
+        request: RequestId,
+        connection: ConnectionId,
+        object: DetailObject,
+        section: DetailSection,
     },
     /// Creates an empty SQLite database file, only on the user's explicit request: connecting
     /// never does (docs/PROJECT.md 12.2). An existing file is left untouched and fails the

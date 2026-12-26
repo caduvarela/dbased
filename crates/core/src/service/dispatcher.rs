@@ -306,6 +306,15 @@ impl Dispatcher {
                 connection,
                 tables,
             } => self.load_columns(request, connection, tables).await,
+            Command::LoadDetails {
+                request,
+                connection,
+                object,
+                section,
+            } => {
+                self.load_details(request, connection, object, section)
+                    .await;
+            }
             Command::OpenTab { tab, connection } => self.open_tab(tab, connection).await,
             Command::CloseTab { tab } => self.close_tab(tab).await,
             Command::Execute {

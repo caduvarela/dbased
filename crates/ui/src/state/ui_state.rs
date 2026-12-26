@@ -503,6 +503,8 @@ impl UiState {
                 connection,
                 tables,
             } => return self.columns_loaded(request, connection, tables),
+            // @NOTE: nothing asks for details until the structure views exist.
+            Event::DetailsLoaded { .. } => {}
             Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
             Event::ExportProgress {
                 request,
