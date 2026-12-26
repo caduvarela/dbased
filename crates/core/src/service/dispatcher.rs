@@ -210,6 +210,7 @@ impl Dispatcher {
                 id,
                 settings,
                 password,
+                folder: _,
             } => self.save_connection(request, id, settings, password).await,
             Command::DeleteConnection { request, id } => self.delete_connection(request, id).await,
             Command::TestConnection {
@@ -245,6 +246,7 @@ impl Dispatcher {
                 tab,
                 script,
                 target,
+                confirmed: _,
             } => self.execute(request, tab, script, target).await,
             Command::Cancel { tab, request } => self.cancel(tab, request).await,
             Command::ExportCsv {
@@ -253,6 +255,7 @@ impl Dispatcher {
                 sql,
                 path,
                 options,
+                confirmed: _,
             } => {
                 self.export_csv(request, connection, sql, path, options)
                     .await;
@@ -288,7 +291,18 @@ impl Dispatcher {
                 request,
                 browse,
                 changes,
+                confirmed: _,
             } => self.apply_changes(request, browse, changes).await,
+            Command::SaveFolder { request, .. }
+            | Command::DeleteFolder { request, .. }
+            | Command::MoveFolder { request, .. }
+            | Command::MoveConnection { request, .. }
+            | Command::SaveSetting { request, .. }
+            | Command::SaveSession { request, .. }
+            | Command::SetSessionSaving { request, .. } => {
+                self.fail(request, &CoreError::NotImplemented("saving this"))
+                    .await;
+            }
         }
     }
 
@@ -331,9 +345,15 @@ impl Dispatcher {
                 settings: entry.settings.clone(),
                 password_saved: entry.password_saved,
                 state: entry.state,
+                folder: None,
             })
             .collect();
-        self.emit(Event::ConnectionsChanged { connections }).await;
+        let folders = Vec::new();
+        self.emit(Event::ConnectionsChanged {
+            folders,
+            connections,
+        })
+        .await;
     }
 
     /// Waits for the tabs first: cancels use the pool, so it must outlive every session (11.2).

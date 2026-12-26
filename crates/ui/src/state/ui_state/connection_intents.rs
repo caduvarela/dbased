@@ -52,6 +52,7 @@ impl UiState {
             id: form.editing(),
             settings,
             password: form.password_update(),
+            folder: None,
         }])
     }
 
@@ -129,6 +130,7 @@ impl UiState {
             id: Some(connection),
             settings,
             password: PasswordUpdate::Keep,
+            folder: None,
         }]
     }
 
@@ -246,6 +248,7 @@ impl UiState {
                 id: Some(connection),
                 settings,
                 password: PasswordUpdate::Save(password),
+                folder: None,
             });
         }
         commands

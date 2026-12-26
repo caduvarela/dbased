@@ -42,6 +42,8 @@ impl Service {
                 database: database.name.clone(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         let event = self
             .request(
@@ -50,6 +52,7 @@ impl Service {
                     id: None,
                     settings,
                     password: PasswordUpdate::Keep,
+                    folder: None,
                 },
                 1,
             )
@@ -275,6 +278,8 @@ async fn test_connection_succeeds_and_leaves_nothing_open() {
             database: database.name.clone(),
             tls: TlsMode::Disable,
         }),
+        environment: None,
+        confirm_writes: false,
     };
     let event = service
         .request(

@@ -34,6 +34,8 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
             database: database.name.clone(),
             tls: TlsMode::Require,
         }),
+        environment: None,
+        confirm_writes: false,
     };
 
     let saved = rig
@@ -43,6 +45,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
                 id: None,
                 settings,
                 password: PasswordUpdate::Keep,
+                folder: None,
             },
             RequestId(1),
         )
@@ -101,6 +104,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
                 tab: TAB,
                 script: "SELECT n FROM nums ORDER BY n; SELECT 'second'".into(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             },
             RequestId(4),
         )
@@ -140,6 +144,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
                 sql: "SELECT n FROM nums ORDER BY n".into(),
                 path: path.clone(),
                 options: CsvOptions::default(),
+                confirmed: false,
             },
             RequestId(5),
         )
@@ -164,6 +169,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
                 sql: "CALL list_numbers()".into(),
                 path: path.clone(),
                 options: CsvOptions::default(),
+                confirmed: false,
             },
             RequestId(7),
         )
@@ -188,6 +194,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
                 tab: TAB,
                 script: "CALL list_numbers()".into(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             },
             RequestId(8),
         )

@@ -58,7 +58,7 @@ async fn connections_round_trip_through_the_config_file() {
         .await;
     assert!(matches!(
         &events[0],
-        Event::ConnectionsChanged { connections } if connections.len() == 1
+        Event::ConnectionsChanged { connections, .. } if connections.len() == 1
     ));
     assert_eq!(
         events[1],
@@ -84,6 +84,7 @@ async fn save_validates_and_rejects_unknown_ids() {
                 id: Some(ConnectionId(99)),
                 settings: settings("x"),
                 password: PasswordUpdate::Keep,
+                folder: None,
             },
             RequestId(1),
         )
@@ -99,6 +100,7 @@ async fn save_validates_and_rejects_unknown_ids() {
                 id: None,
                 settings: nameless,
                 password: PasswordUpdate::Keep,
+                folder: None,
             },
             RequestId(2),
         )
@@ -126,13 +128,14 @@ async fn saved_passwords_drive_the_password_required_path() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordUpdate::Save(SecretString::from("hunter2")),
+                folder: None,
             },
             RequestId(3),
         )
         .await;
     assert!(matches!(
         &events[0],
-        Event::ConnectionsChanged { connections } if connections[0].password_saved
+        Event::ConnectionsChanged { connections, .. } if connections[0].password_saved
     ));
     assert_eq!(
         harness.secrets.get(id).unwrap().unwrap().expose_secret(),
@@ -168,13 +171,14 @@ async fn saved_passwords_drive_the_password_required_path() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordUpdate::Forget,
+                folder: None,
             },
             RequestId(7),
         )
         .await;
     assert!(matches!(
         &forgotten[0],
-        Event::ConnectionsChanged { connections } if !connections[0].password_saved
+        Event::ConnectionsChanged { connections, .. } if !connections[0].password_saved
     ));
     assert!(harness.secrets.get(id).unwrap().is_none());
 }
@@ -477,6 +481,7 @@ async fn execute_on_an_unknown_tab_ends_the_request() {
                 tab: TabId(1),
                 script: "select 1".into(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             },
             RequestId(1),
         )
@@ -515,6 +520,7 @@ async fn every_request_ends_with_exactly_one_terminal_event() {
             tab: TabId(1),
             script: "select 1".into(),
             target: ExecuteTarget::All,
+            confirmed: false,
         },
         Command::Disconnect {
             request: RequestId(7),
@@ -597,7 +603,9 @@ async fn an_unreadable_config_is_reported_and_never_overwritten() {
     let first = ui.events.recv().await.unwrap();
     assert!(matches!(first, Event::Error { error } if error.kind == ErrorKind::Storage));
     let second = ui.events.recv().await.unwrap();
-    assert!(matches!(second, Event::ConnectionsChanged { connections } if connections.is_empty()));
+    assert!(
+        matches!(second, Event::ConnectionsChanged { connections, .. } if connections.is_empty())
+    );
 
     ui.commands
         .send(Command::SaveConnection {
@@ -605,6 +613,7 @@ async fn an_unreadable_config_is_reported_and_never_overwritten() {
             id: None,
             settings: settings("x"),
             password: PasswordUpdate::Keep,
+            folder: None,
         })
         .await
         .unwrap();
@@ -684,6 +693,7 @@ fn every_core_error_maps_to_its_error_kind() {
         (CoreError::UnknownTab, ErrorKind::UnknownTab),
         (CoreError::TabBusy, ErrorKind::TabBusy),
         (CoreError::EmptyScript, ErrorKind::EmptyScript),
+        (CoreError::WriteNotConfirmed, ErrorKind::WriteNotConfirmed),
         (CoreError::UnknownBrowse, ErrorKind::UnknownBrowse),
         (CoreError::BrowseBusy, ErrorKind::BrowseBusy),
         (CoreError::InvalidChange("x"), ErrorKind::InvalidChange),

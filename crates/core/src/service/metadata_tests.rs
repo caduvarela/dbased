@@ -127,6 +127,7 @@ async fn children_requested_while_an_execute_connects_wait_for_it() {
         tab: TabId(1),
         script: "select 1".into(),
         target: ExecuteTarget::All,
+        confirmed: false,
     };
     let events = run_to_end(harness, vec![execute, load(3, id)], &[2, 3]).await;
 

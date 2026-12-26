@@ -90,6 +90,8 @@ impl Service {
                 database: database.name.clone(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         let password = PasswordUpdate::Save(SecretString::from(PASSWORD));
         let connection = rig.save(settings, password).await;
@@ -130,6 +132,7 @@ impl Service {
             sql: sql.to_owned(),
             path: path.to_owned(),
             options,
+            confirmed: false,
         })
         .await;
         request

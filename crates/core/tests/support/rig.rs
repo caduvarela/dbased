@@ -117,6 +117,7 @@ impl Rig {
                 id: None,
                 settings,
                 password,
+                folder: None,
             })
             .await;
         let Some(Event::ConnectionSaved { id, .. }) = events.last() else {

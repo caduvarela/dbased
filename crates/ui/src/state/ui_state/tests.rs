@@ -77,6 +77,7 @@ fn a_later_connection_list_does_not_open_more_tabs() {
     let commands = harness
         .state
         .apply(dbased_commands::Event::ConnectionsChanged {
+            folders: Vec::new(),
             connections: harness.state.connections.items().to_vec(),
         });
     assert!(commands.is_empty());
@@ -904,6 +905,7 @@ mod metadata {
             tab: harness.first_tab(),
             script: "drop table orders".into(),
             target: ExecuteTarget::All,
+            confirmed: false,
         });
         expand(&mut harness, &NodeKey::Connection(POSTGRES));
         expand(&mut harness, &schema("public"));
@@ -924,6 +926,7 @@ mod metadata {
             id: Some(connection),
             settings,
             password: PasswordUpdate::Forget,
+            folder: None,
         }]);
     }
 
@@ -1015,12 +1018,15 @@ mod unencrypted_fallback {
                 database: "d".into(),
                 tls: TlsMode::Require,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         harness.run(vec![Command::SaveConnection {
             request: RequestId(9000),
             id: None,
             settings,
             password: PasswordUpdate::Save(SecretString::from("pw")),
+            folder: None,
         }]);
         (harness, ConnectionId(4))
     }

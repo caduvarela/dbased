@@ -19,6 +19,8 @@ pub enum ErrorKind {
     UnknownTab,
     TabBusy,
     EmptyScript,
+    /// The connection asks before writing and the command was not confirmed (16.5).
+    WriteNotConfirmed,
     UnknownBrowse,
     BrowseBusy,
     StaleBrowse,

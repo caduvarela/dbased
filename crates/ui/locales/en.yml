@@ -358,6 +358,7 @@ error:
   unknown_browse: "unknown browse"
   browse_busy: "the browse already has a request in flight"
   stale_browse: "the browse is out of date; refresh it"
+  write_not_confirmed: "not run: confirm it first"
   invalid_change: "invalid change set: %{detail}"
   storage: "storage failure: %{detail}"
   secret_store: "secret store failure: %{detail}"

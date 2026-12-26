@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use dbased_commands::{
-    ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, Endpoint, FileEndpoint,
-    PasswordSource, PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode,
+    ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, Endpoint, Environment,
+    FileEndpoint, PasswordSource, PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 
@@ -57,6 +57,9 @@ pub struct ConnectionForm {
     port_driver: DatabaseKind,
     editing: Option<ConnectionId>,
     password_was_saved: bool,
+    // @NOTE: no control edits these yet; they are carried so a save does not erase them.
+    environment: Option<Environment>,
+    confirm_writes: bool,
 }
 
 /// One message per invalid field.
@@ -100,6 +103,8 @@ impl ConnectionForm {
             port_driver: DatabaseKind::Postgres,
             editing: None,
             password_was_saved: false,
+            environment: None,
+            confirm_writes: false,
         }
     }
 
@@ -113,6 +118,8 @@ impl ConnectionForm {
             save_password: summary.password_saved,
             editing: Some(summary.id),
             password_was_saved: summary.password_saved,
+            environment: settings.environment.clone(),
+            confirm_writes: settings.confirm_writes,
             ..Self::new()
         };
         match &settings.endpoint {
@@ -230,6 +237,8 @@ impl ConnectionForm {
         Ok(ConnectionSettings {
             name: self.name.trim().to_string(),
             endpoint,
+            environment: self.environment.clone(),
+            confirm_writes: self.confirm_writes,
         })
     }
 

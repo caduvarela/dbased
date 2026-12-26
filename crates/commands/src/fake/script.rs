@@ -1,4 +1,4 @@
-use dbased_sql::{Dialect, Statement, split_statements, statement_at};
+use dbased_sql::{Dialect, RunScope, statements_in};
 
 use crate::{DatabaseKind, ExecuteTarget};
 
@@ -55,11 +55,11 @@ pub(super) fn dialect_of(kind: DatabaseKind) -> Dialect {
     }
 }
 
-fn resolved(script: &str, statement: &Statement, offset: usize) -> ScriptStatement {
-    ScriptStatement {
-        start: statement.span.start + offset,
-        end: statement.span.end + offset,
-        text: statement.text(script).to_string(),
+fn scope_of(target: ExecuteTarget) -> RunScope {
+    match target {
+        ExecuteTarget::Current { cursor } => RunScope::Current { cursor },
+        ExecuteTarget::Selection { start, end } => RunScope::Selection { start, end },
+        ExecuteTarget::All => RunScope::All,
     }
 }
 
@@ -69,27 +69,14 @@ pub fn resolve_statements(
     target: ExecuteTarget,
     kind: DatabaseKind,
 ) -> Vec<ScriptStatement> {
-    let dialect = dialect_of(kind);
-    match target {
-        ExecuteTarget::All => split_statements(script, dialect)
-            .iter()
-            .map(|statement| resolved(script, statement, 0))
-            .collect(),
-        ExecuteTarget::Selection { start, end } => {
-            let Some(selected) = script.get(start..end) else {
-                return Vec::new();
-            };
-            split_statements(selected, dialect)
-                .iter()
-                .map(|statement| resolved(selected, statement, start))
-                .collect()
-        }
-        ExecuteTarget::Current { cursor } => {
-            let statements = split_statements(script, dialect);
-            statement_at(&statements, cursor)
-                .map(|statement| resolved(script, statement, 0))
-                .into_iter()
-                .collect()
-        }
-    }
+    let spans = statements_in(script, scope_of(target), dialect_of(kind));
+    spans
+        .unwrap_or_default()
+        .into_iter()
+        .map(|span| ScriptStatement {
+            start: span.start,
+            end: span.end,
+            text: span.text(script).to_string(),
+        })
+        .collect()
 }

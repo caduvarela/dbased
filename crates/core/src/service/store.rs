@@ -128,7 +128,12 @@ impl ConnectionRecord {
         };
         Ok(StoredConnection {
             id,
-            settings: ConnectionSettings { name, endpoint },
+            settings: ConnectionSettings {
+                name,
+                endpoint,
+                environment: None,
+                confirm_writes: false,
+            },
             password_saved,
         })
     }

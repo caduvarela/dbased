@@ -148,6 +148,7 @@ async fn tab_autocommit(rig: &mut Rig, connection: ConnectionId) -> Value {
             tab,
             script: "SELECT @@autocommit".to_owned(),
             target: ExecuteTarget::All,
+            confirmed: false,
         })
         .await;
     let result = events

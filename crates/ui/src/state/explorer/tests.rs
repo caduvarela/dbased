@@ -20,9 +20,12 @@ fn connections_in(state: ConnectionState) -> ConnectionsModel {
                 database: "d".to_string(),
                 tls: TlsMode::Prefer,
             }),
+            environment: None,
+            confirm_writes: false,
         },
         password_saved: true,
         state,
+        folder: None,
     }]);
     model
 }
@@ -498,9 +501,12 @@ fn sqlite_connections() -> ConnectionsModel {
                 path: "/data/shop.sqlite".into(),
                 read_only: true,
             }),
+            environment: None,
+            confirm_writes: false,
         },
         password_saved: false,
         state: ConnectionState::Connected,
+        folder: None,
     }]);
     model
 }

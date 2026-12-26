@@ -17,6 +17,7 @@ async fn run(fixture: &Fixture, request: u64, script: &str) -> Vec<Event> {
                 tab: TAB,
                 script: script.to_owned(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             },
             RequestId(request),
         )

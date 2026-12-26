@@ -5,10 +5,14 @@ mod bridge;
 mod browse;
 mod command;
 mod dto;
+mod environment;
 mod error;
 mod event;
+mod folder;
 mod ids;
 mod object_names;
+mod session;
+mod setting;
 mod value;
 
 #[cfg(feature = "fake")]
@@ -27,12 +31,19 @@ pub use dto::{
     MetadataNode, PasswordSource, PasswordUpdate, PathProblem, ResultOutcome, ResultStatus,
     ServerEndpoint, ServerKind, SessionResetReason, SessionState, StatementSpan, TlsMode,
 };
+pub use environment::{ENVIRONMENT_NAME_LIMIT, Environment, EnvironmentColor};
 pub use error::{DatabaseError, ErrorInfo, ErrorKind};
 pub use event::Event;
-pub use ids::{ConnectionId, RequestId, ResultId, TabId};
+pub use folder::{FOLDER_NAME_LIMIT, FolderSummary, check_folder_name};
+pub use ids::{ConnectionId, FolderId, RequestId, ResultId, SavedTabId, TabId};
 pub use object_names::{
     ColumnInfo, OBJECT_NAME_LIMIT, ObjectKind, ObjectName, ObjectNames, SchemaObjects, TableColumns,
 };
+pub use session::{
+    CLOSED_TAB_LIMIT, RestoredSession, SavedConnection, SavedEditor, SavedNode, SavedPanel,
+    SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice,
+};
+pub use setting::{SettingValue, SettingsTable};
 pub use value::{ColumnMeta, Value};
 
 /// Channel capacities from docs/PROJECT.md 11.1.

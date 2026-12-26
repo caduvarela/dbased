@@ -22,6 +22,8 @@ pub(super) fn file_settings(path: impl Into<PathBuf>) -> ConnectionSettings {
             path: path.into(),
             read_only: false,
         }),
+        environment: None,
+        confirm_writes: false,
     }
 }
 
@@ -105,6 +107,8 @@ fn a_file_written_before_sqlite_loads_and_saves_unchanged() {
                 database: "shop".to_owned(),
                 tls: TlsMode::Prefer,
             }),
+            environment: None,
+            confirm_writes: false,
         },
         password_saved: true,
     };
@@ -212,6 +216,7 @@ async fn save(
         id,
         settings,
         password,
+        folder: None,
     };
     let events = harness.request(command, RequestId(request)).await;
     events.into_iter().last().unwrap()
@@ -290,6 +295,7 @@ async fn a_file_connection_never_touches_the_secret_store() {
         tab,
         script: "rows 1".into(),
         target: ExecuteTarget::All,
+        confirmed: false,
     };
     let executed = harness.request(execute, RequestId(7)).await;
     assert!(matches!(
@@ -339,12 +345,13 @@ async fn turning_a_server_connection_into_a_file_drops_its_secret() {
         id: Some(id),
         settings: file,
         password: PasswordUpdate::Keep,
+        folder: None,
     };
     let events = harness.request(request, RequestId(2)).await;
 
     assert!(matches!(
         &events[0],
-        Event::ConnectionsChanged { connections } if !connections[0].password_saved
+        Event::ConnectionsChanged { connections, .. } if !connections[0].password_saved
     ));
     assert!(harness.secrets.get(id).unwrap().is_none());
     harness.shut_down().await;

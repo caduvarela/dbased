@@ -54,6 +54,7 @@ impl Fixture {
                 sql: sql.to_owned(),
                 path: path.to_owned(),
                 options,
+                confirmed: false,
             })
             .await;
     }
@@ -334,6 +335,7 @@ async fn export_needs_a_known_open_connection() {
             sql: "rows 1".into(),
             path: fixture.path("c.csv"),
             options: CsvOptions::default(),
+            confirmed: false,
         })
         .await;
     let events = fixture.harness.until_terminal(RequestId(11)).await;

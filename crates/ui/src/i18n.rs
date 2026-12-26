@@ -115,6 +115,7 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::UnknownBrowse => return fixed(error, "error.unknown_browse"),
         ErrorKind::BrowseBusy => return fixed(error, "error.browse_busy"),
         ErrorKind::StaleBrowse => return fixed(error, "error.stale_browse"),
+        ErrorKind::WriteNotConfirmed => return fixed(error, "error.write_not_confirmed"),
         ErrorKind::Database => return error.message.clone(),
     };
     match error.message.strip_prefix(prefix) {

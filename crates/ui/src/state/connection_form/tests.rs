@@ -29,9 +29,12 @@ fn summary(password_saved: bool) -> ConnectionSummary {
                 database: "shop".to_string(),
                 tls: TlsMode::Prefer,
             }),
+            environment: None,
+            confirm_writes: false,
         },
         password_saved,
         state: ConnectionState::Disconnected,
+        folder: None,
     }
 }
 
@@ -231,4 +234,17 @@ fn the_port_keeps_following_the_driver_across_sqlite() {
     form.set_kind(DatabaseKind::Sqlite);
     form.set_kind(DatabaseKind::Postgres);
     assert_eq!(form.port, "6000");
+}
+
+#[test]
+fn saving_an_edit_keeps_the_environment_and_the_confirmation() {
+    let mut existing = summary(true);
+    existing.settings.environment = Some(dbased_commands::Environment::Production);
+    existing.settings.confirm_writes = true;
+
+    let settings = ConnectionForm::from_summary(&existing)
+        .settings()
+        .expect("valid");
+
+    assert_eq!(settings, existing.settings);
 }

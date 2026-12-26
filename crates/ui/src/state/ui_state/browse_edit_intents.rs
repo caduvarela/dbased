@@ -144,6 +144,7 @@ impl UiState {
                 request,
                 browse: id,
                 changes,
+                confirmed: false,
             }
         } else {
             Command::PreviewChanges {

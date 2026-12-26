@@ -287,6 +287,7 @@ impl UiState {
             tab,
             script,
             target,
+            confirmed: false,
         });
         commands
     }
@@ -346,7 +347,7 @@ impl UiState {
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
         // @NOTE: only the arms that answer with commands return early.
         match event {
-            Event::ConnectionsChanged { connections } => {
+            Event::ConnectionsChanged { connections, .. } => {
                 return self.connections_changed(connections);
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),

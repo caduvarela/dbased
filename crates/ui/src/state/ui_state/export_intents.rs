@@ -42,6 +42,7 @@ impl UiState {
             sql: origin.sql,
             path,
             options,
+            confirmed: false,
         };
         (request, command)
     }

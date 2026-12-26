@@ -34,6 +34,7 @@ fn execute(core: &mut FakeCore, request: u64, script: &str) -> Vec<Event> {
         tab: TAB,
         script: script.to_string(),
         target: ExecuteTarget::All,
+        confirmed: false,
     })
 }
 
@@ -151,6 +152,8 @@ fn every_request_ends_with_exactly_one_terminal_event() {
             database: "d".into(),
             tls: TlsMode::Disable,
         }),
+        environment: None,
+        confirm_writes: false,
     };
     let requests: Vec<(u64, Command)> = vec![
         (
@@ -160,6 +163,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
                 id: None,
                 settings: settings.clone(),
                 password: PasswordUpdate::Save(SecretString::from("pw")),
+                folder: None,
             },
         ),
         (
@@ -194,6 +198,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
                 tab: TAB,
                 script: "select 2".into(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             },
         ),
         (
@@ -203,6 +208,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
                 tab: TabId(99),
                 script: "select 2".into(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             },
         ),
         (
@@ -212,6 +218,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
                 tab: TAB,
                 script: "  ".into(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             },
         ),
         (
@@ -397,6 +404,7 @@ fn execute_failures_use_the_documented_kinds() {
         tab: TabId(42),
         script: "select 1".into(),
         target: ExecuteTarget::All,
+        confirmed: false,
     });
     assert_eq!(kind(unknown_tab), ErrorKind::UnknownTab);
     assert_eq!(kind(execute(&mut core, 2, " ; ")), ErrorKind::EmptyScript);
@@ -420,6 +428,7 @@ fn execute_targets_pick_statements_with_script_offsets() {
         tab: TAB,
         script: script.into(),
         target: ExecuteTarget::Current { cursor: 12 },
+        confirmed: false,
     });
     let statements = spans(&current).unwrap();
     assert_eq!(statements.len(), 1);
@@ -430,6 +439,7 @@ fn execute_targets_pick_statements_with_script_offsets() {
         tab: TAB,
         script: script.into(),
         target: ExecuteTarget::Selection { start: 10, end: 31 },
+        confirmed: false,
     });
     let statements = spans(&selection).unwrap();
     assert_eq!(statements.len(), 2);
@@ -461,11 +471,11 @@ fn connection_crud_and_metadata() {
     let initial = core.initial_events();
     assert!(matches!(
         &initial[0],
-        Event::ConnectionsChanged { connections } if connections.len() == 3
+        Event::ConnectionsChanged { connections, .. } if connections.len() == 3
     ));
 
     let settings = match &initial[0] {
-        Event::ConnectionsChanged { connections } => connections[0].settings.clone(),
+        Event::ConnectionsChanged { connections, .. } => connections[0].settings.clone(),
         _ => unreachable!(),
     };
     let saved = core.handle(Command::SaveConnection {
@@ -473,6 +483,7 @@ fn connection_crud_and_metadata() {
         id: None,
         settings,
         password: PasswordUpdate::Forget,
+        folder: None,
     });
     assert!(matches!(
         saved[1],
@@ -548,7 +559,7 @@ fn the_sqlite_connection_splits_scripts_with_the_sqlite_dialect() {
 #[test]
 fn the_sqlite_connection_needs_no_password() {
     let mut core = FakeCore::new();
-    let Event::ConnectionsChanged { connections } = core.initial_events().remove(0) else {
+    let Event::ConnectionsChanged { connections, .. } = core.initial_events().remove(0) else {
         panic!("the first event is the connection list");
     };
     let sqlite = connections
@@ -578,6 +589,7 @@ fn the_sqlite_connection_needs_no_password() {
         id: Some(SQLITE),
         settings: sqlite.settings,
         password: PasswordUpdate::Save(SecretString::from("pw")),
+        folder: None,
     });
     assert_eq!(shapes(&saved), ["RequestFailed(Configuration)"]);
 
@@ -590,8 +602,11 @@ fn the_sqlite_connection_needs_no_password() {
                 path: ":memory:".into(),
                 read_only: false,
             }),
+            environment: None,
+            confirm_writes: false,
         },
         password: PasswordUpdate::Keep,
+        folder: None,
     });
     assert_eq!(shapes(&invalid), ["RequestFailed(Configuration)"]);
 }
@@ -660,6 +675,7 @@ fn serve_answers_over_the_bridge_and_stops_when_the_ui_leaves() {
                 tab: TAB,
                 script: "select 5; select 6".into(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             },
             RequestId(1),
         )
@@ -690,6 +706,7 @@ fn export(core: &mut FakeCore, request: u64, sql: &str) -> Vec<Event> {
         sql: sql.to_string(),
         path: "never-written.csv".into(),
         options: CsvOptions::default(),
+        confirmed: false,
     })
 }
 
@@ -865,6 +882,8 @@ fn require_against_the_no_tls_host_fails_with_tls_unsupported() {
             settings: ConnectionSettings {
                 name: "n".into(),
                 endpoint: Endpoint::Server(server(tls)),
+                environment: None,
+                confirm_writes: false,
             },
             password: PasswordSource::Typed(SecretString::from("pw")),
         })

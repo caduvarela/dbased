@@ -45,6 +45,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::UnknownTab => ErrorKind::UnknownTab,
         CoreError::TabBusy => ErrorKind::TabBusy,
         CoreError::EmptyScript => ErrorKind::EmptyScript,
+        CoreError::WriteNotConfirmed => ErrorKind::WriteNotConfirmed,
         CoreError::UnknownBrowse => ErrorKind::UnknownBrowse,
         CoreError::BrowseBusy => ErrorKind::BrowseBusy,
         CoreError::StaleBrowse => ErrorKind::StaleBrowse,

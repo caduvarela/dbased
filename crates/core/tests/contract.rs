@@ -330,6 +330,8 @@ impl Harness {
                 database: "d".into(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         Self::real(Flavor::Scripted, Arc::new(ScriptedConnector), settings).await
     }
@@ -341,6 +343,8 @@ impl Harness {
                 path,
                 read_only: false,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         Self::real(
             Flavor::Sqlite,
@@ -428,6 +432,7 @@ impl Harness {
             tab: TAB,
             script: render(steps, self.flavor),
             target,
+            confirmed: false,
         })
         .await;
         request
@@ -725,6 +730,8 @@ async fn the_postgres_core_matches_the_fake() {
             database: database.name.clone(),
             tls: TlsMode::Disable,
         }),
+        environment: None,
+        confirm_writes: false,
     };
     let real = Harness::real(
         Flavor::Postgres,
@@ -795,6 +802,7 @@ mod browse {
             request,
             browse: BROWSE,
             changes,
+            confirmed: false,
         })
         .await
     }
@@ -887,12 +895,15 @@ mod browse {
                 database: "elsewhere".into(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         let save = ask(rig, |request| Command::SaveConnection {
             request,
             id: Some(connection),
             settings: elsewhere,
             password: PasswordUpdate::Keep,
+            folder: None,
         })
         .await;
         log.push(("save another database", save));
@@ -924,6 +935,8 @@ mod browse {
                 database: database.name.clone(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         let mut real = Harness::real(
             Flavor::Postgres,

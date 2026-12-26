@@ -64,6 +64,9 @@ pub enum CoreError {
     TabBusy,
     #[error("there is no statement to run")]
     EmptyScript,
+    /// A connection that confirms writes got a possible write without the confirmation.
+    #[error("the statement may write and was not confirmed")]
+    WriteNotConfirmed,
     #[error("unknown browse")]
     UnknownBrowse,
     #[error("the browse already has a request in flight")]
