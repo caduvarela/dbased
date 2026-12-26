@@ -80,6 +80,7 @@ pub enum Scenario {
     SuggestColumns,
     SuggestMissing,
     SessionRestored,
+    SessionUnknown,
     SessionNotLoaded,
     SessionNotSaving,
     SessionTooLarge,
@@ -126,6 +127,7 @@ impl Scenario {
         "suggest-columns",
         "suggest-missing",
         "session-restored",
+        "session-unknown",
         "session-not-loaded",
         "session-not-saving",
         "session-too-large",
@@ -172,6 +174,7 @@ impl Scenario {
             "suggest-columns" => Self::SuggestColumns,
             "suggest-missing" => Self::SuggestMissing,
             "session-restored" => Self::SessionRestored,
+            "session-unknown" => Self::SessionUnknown,
             "session-not-loaded" => Self::SessionNotLoaded,
             "session-not-saving" => Self::SessionNotSaving,
             "session-too-large" => Self::SessionTooLarge,
@@ -191,6 +194,7 @@ impl Scenario {
     fn session(self) -> Option<ScenarioSession> {
         let restored = match self {
             Self::SessionRestored | Self::SessionTurnOff => restored::tabs(),
+            Self::SessionUnknown => restored::unknown_connection(),
             Self::SessionNotLoaded => restored::table(),
             Self::SessionNotSaving => return Some(restored::saving_nothing()),
             Self::SessionTooLarge | Self::SessionQuit | Self::Settings => restored::empty(),
@@ -304,7 +308,7 @@ impl Scenario {
             Self::MenuConnection => menu(3),
             Self::MenuQuery => menu(4),
             Self::MenuHelp => menu(5),
-            Self::SessionRestored => vec![Connect],
+            Self::SessionRestored | Self::SessionUnknown => vec![Connect],
             Self::SessionNotLoaded | Self::SessionNotSaving => vec![],
             Self::SessionTooLarge => vec![Connect, TooLargeText],
             Self::SessionQuit => vec![

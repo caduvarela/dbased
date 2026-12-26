@@ -27,10 +27,18 @@ pub fn empty() -> RestoredSession {
 }
 
 pub fn tabs() -> RestoredSession {
-    // @NOTE: no connection of this name exists, so the second tab shows as unknown.
-    let gone = SavedConnection {
+    tabs_bound_to("Local Postgres")
+}
+
+/// No connection of this name exists, so the active tab cannot be bound.
+pub fn unknown_connection() -> RestoredSession {
+    tabs_bound_to("old-staging")
+}
+
+fn tabs_bound_to(name: &str) -> RestoredSession {
+    let connection = SavedConnection {
         id: ConnectionId(1),
-        name: "old-staging".to_string(),
+        name: name.to_string(),
     };
     let editor = |id: u64, connection| SavedEditor {
         id: SavedTabId(id),
@@ -48,7 +56,7 @@ pub fn tabs() -> RestoredSession {
         layout: SessionLayout {
             tabs: vec![
                 SavedTab::Editor(editor(1, None)),
-                SavedTab::Editor(editor(2, Some(gone))),
+                SavedTab::Editor(editor(2, Some(connection))),
             ],
             active: Some(1),
             ..SessionLayout::default()
