@@ -83,6 +83,12 @@ pub enum CoreError {
         problem: dbased_commands::StorageProblem,
         context: String,
     },
+    /// The query history could not be read or written (20.4).
+    #[error("storage failure: {context}")]
+    HistoryStorage {
+        problem: dbased_commands::HistoryProblem,
+        context: String,
+    },
     #[error("storage failure: {0}")]
     Storage(String),
     #[error("secret store failure: {0}")]

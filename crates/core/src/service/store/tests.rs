@@ -465,6 +465,19 @@ fn the_session_is_restored_unless_the_file_says_not() {
 }
 
 #[test]
+fn history_is_kept_unless_the_file_says_not() {
+    let (_directory, store) = store_with("");
+    assert_eq!(store.keeps_history(), Some(true));
+
+    store.set_history_keep(false).unwrap();
+
+    assert_eq!(store.keeps_history(), Some(false));
+    assert!(text(&store).contains("[history]\nkeep = false"));
+    std::fs::write(store.path(), "not = = toml").unwrap();
+    assert_eq!(store.keeps_history(), None);
+}
+
+#[test]
 fn the_old_theme_file_moves_into_the_config() {
     let (directory, store) = store_with("# kept\n");
     let legacy = directory.path().join("theme");

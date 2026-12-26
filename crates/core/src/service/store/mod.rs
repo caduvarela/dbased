@@ -25,6 +25,8 @@ use crate::files::{Access, replace_atomically};
 
 const SESSION: &str = "session";
 const RESTORE: &str = "restore";
+const HISTORY: &str = "history";
+const KEEP: &str = "keep";
 /// Where earlier versions kept the theme choice.
 const LEGACY_THEME_FILE: &str = "theme";
 
@@ -160,6 +162,20 @@ impl ConnectionStore {
 
     pub fn set_session_restore(&self, restore: bool) -> Result<(), CoreError> {
         self.edit(|document| edit::put_in_table(document, SESSION, RESTORE, restore.into()))
+    }
+
+    /// `[history] keep`, true unless the file says otherwise (docs/PROJECT.md 20.5). `None`
+    /// when the file cannot be read, so the caller keeps the value it last saw.
+    pub fn keeps_history(&self) -> Option<bool> {
+        let document = self.read().ok()?.parse::<DocumentMut>().ok()?;
+        let keep = document
+            .get(HISTORY)
+            .and_then(|table| table.get(KEEP)?.as_bool());
+        Some(keep.unwrap_or(true))
+    }
+
+    pub fn set_history_keep(&self, keep: bool) -> Result<(), CoreError> {
+        self.edit(|document| edit::put_in_table(document, HISTORY, KEEP, keep.into()))
     }
 
     /// Moves the earlier `theme` file into `[appearance]`. The old file goes only once the
