@@ -10,6 +10,7 @@ use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
+    tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
 
@@ -163,11 +164,20 @@ impl Workspace {
             .bg(cx.theme().status_bar)
             .child(div().text_color(muted).child(SharedString::from(tab_text)))
             .children(notice.map(|message| {
+                let message = SharedString::from(message);
+                let full_message = message.clone();
                 h_flex()
                     .id("notice")
+                    .min_w_0()
                     .gap_2()
                     .text_color(danger)
-                    .child(SharedString::from(message))
+                    // @NOTE: a notice with file paths is wider than the window.
+                    .tooltip(move |window, cx| {
+                        let message = full_message.clone();
+                        Tooltip::element(move |_, _| div().max_w(px(640.0)).child(message.clone()))
+                            .build(window, cx)
+                    })
+                    .child(div().min_w_0().truncate().child(message))
                     .child(with_hint(
                         "dismiss-notice",
                         crate::i18n::text("common.dismiss"),
