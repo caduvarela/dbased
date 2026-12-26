@@ -13,6 +13,7 @@ mod environments;
 mod error_underline;
 mod export;
 mod folders;
+mod format;
 mod hints;
 mod i18n;
 mod menu;
