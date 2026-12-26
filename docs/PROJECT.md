@@ -6763,6 +6763,18 @@ SetSessionSaving { request: RequestId, enabled: bool },
 - Manual, Linux and Windows: kill the process while typing; cut the power of a virtual
   machine while typing; two instances; a display unplugged between runs.
 
+**As implemented in the UI** *(2026-12)*:
+
+- Quitting also asks, "Quit and lose the text", when the last save fails, cannot be
+  sent, or gets no answer while an earlier failure still stands.
+- The switch sends `SetSessionSaving`, not `SaveSetting`: only the former deletes the
+  files, and `SaveSetting` has no table for `[session]`.
+- The results dock is always saved as open, since nothing lets the user close it. Closed
+  folders are passed through unchanged until the explorer has folders.
+- Two restored tabs with the same "Query N" number are renumbered. A tab saved without
+  a connection (a recovered one) shows "unknown connection".
+- A long notice or save warning is cut in the status bar and shown whole on hover.
+
 ### 18.8 Implementation plan for Parts 16 to 18
 
 One pull request per step. File names are those of today.
