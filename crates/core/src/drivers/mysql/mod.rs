@@ -15,6 +15,7 @@ mod dialect;
 mod errors;
 mod metadata;
 mod session;
+mod source;
 mod sql;
 mod transaction;
 mod values;
@@ -236,6 +237,11 @@ impl Driver for MysqlDriver {
 
 fn quote_identifier(identifier: &str) -> String {
     format!("`{}`", identifier.replace('`', "``"))
+}
+
+#[cfg(test)]
+pub(crate) fn test_dialect() -> &'static dyn crate::browse::EditDialect {
+    &dialect::DIALECT
 }
 
 #[cfg(test)]

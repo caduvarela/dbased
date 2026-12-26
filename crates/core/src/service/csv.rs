@@ -1,5 +1,5 @@
-//! CSV encoding of one row at a time, by hand: quoting is a few lines and the Core never needs
-//! a reader (docs/PROJECT.md 3.3).
+//! CSV writing, by hand: quoting is a few lines and the Core never needs a reader. The export
+//! (docs/PROJECT.md 3.3) and the copy of a selection (22.5) share it.
 
 use dbased_commands::{ColumnMeta, CsvOptions, Value};
 
@@ -27,6 +27,10 @@ impl CsvEncoder {
         Ok(Self { delimiter })
     }
 
+    pub(super) fn comma() -> Self {
+        Self { delimiter: b',' }
+    }
+
     pub(super) fn write_byte_order_mark(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(BYTE_ORDER_MARK);
     }
@@ -48,13 +52,13 @@ impl CsvEncoder {
         out.extend_from_slice(LINE_END);
     }
 
-    fn write_separator(&self, index: usize, out: &mut Vec<u8>) {
+    pub(super) fn write_separator(&self, index: usize, out: &mut Vec<u8>) {
         if index > 0 {
             out.push(self.delimiter);
         }
     }
 
-    fn write_value(&self, value: &Value, out: &mut Vec<u8>) {
+    pub(super) fn write_value(&self, value: &Value, out: &mut Vec<u8>) {
         match value {
             // @NOTE: NULL is an unquoted empty field and an empty string is `""`, so a loader
             // that tells them apart (Postgres COPY ... CSV does) round-trips both.
@@ -76,7 +80,7 @@ impl CsvEncoder {
 
     /// Quotes when the field has a delimiter, a quote or a line break, or when it is empty.
     /// Values are written as the server rendered them: no formula or whitespace "fixing".
-    fn write_text(&self, text: &str, out: &mut Vec<u8>) {
+    pub(super) fn write_text(&self, text: &str, out: &mut Vec<u8>) {
         let needs_quotes = text.is_empty()
             || text
                 .bytes()
@@ -97,7 +101,7 @@ impl CsvEncoder {
 }
 
 /// The spelling Postgres uses for non-finite floats, so a re-import parses them.
-fn float_text(number: f64) -> String {
+pub(super) fn float_text(number: f64) -> String {
     if number.is_nan() {
         return "NaN".to_owned();
     }
@@ -109,7 +113,7 @@ fn float_text(number: f64) -> String {
 }
 
 /// Postgres `bytea_output = hex` form, the one the grid shows too (docs/PROJECT.md 2.5).
-fn hex_text(bytes: &[u8]) -> String {
+pub(super) fn hex_text(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut text = String::with_capacity(2 + bytes.len() * 2);
     text.push_str("\\x");

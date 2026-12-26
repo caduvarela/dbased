@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 pub mod browse;
+pub mod copy;
 pub mod details_corpus;
 pub mod details_corpus_more;
 pub mod details_server;
@@ -249,6 +250,7 @@ pub async fn run_with(
                 RowSinkMessage::Columns(found) => columns = found,
                 RowSinkMessage::Row(row) => rows.push(row),
                 RowSinkMessage::Outcome(found) => outcome = Some(found),
+                RowSinkMessage::Origins(_) => {}
             }
         }
         (columns, rows, outcome)

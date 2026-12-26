@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
 use crate::{
-    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CsvOptions, DetailObject, DetailSection,
-    ExecuteTarget, FolderId, HistoryId, HistoryQuery, MetadataNode, PasswordSource, PasswordUpdate,
-    RequestId, ResultId, SavedText, SessionLayout, SettingValue, SettingsTable, TabId, TableName,
+    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CsvOptions,
+    DetailObject, DetailSection, ExecuteTarget, FolderId, HistoryId, HistoryQuery, MetadataNode,
+    PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText, SessionLayout, SettingValue,
+    SettingsTable, TabId, TableName,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -63,6 +64,18 @@ pub enum Command {
     },
     ReleaseResult {
         result: ResultId,
+    },
+    /// Builds the text of a selection of a result's loaded rows (docs/PROJECT.md 22.6). The
+    /// terminal event is `RowsCopied` or `RequestFailed`. A newer copy cancels the one running.
+    CopyRows {
+        request: RequestId,
+        result: ResultId,
+        selection: CopySelection,
+        format: CopyFormat,
+    },
+    /// `request` is the `CopyRows` request to stop; a no-op when it is not running.
+    CancelCopy {
+        request: RequestId,
     },
     /// Reusing a live `browse` id replaces it.
     OpenBrowse {

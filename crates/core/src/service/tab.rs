@@ -1,7 +1,7 @@
 //! One actor per open tab. It owns the tab's session, opened lazily on the first run, and runs
 //! one execution at a time (docs/PROJECT.md 9.1, 11.2).
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_channel::Sender;
@@ -17,9 +17,11 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use super::copy::{Origin, QueryOrigin, ResultSource};
 use super::error_info::{database_error, error_info};
 use super::history_task::{Recorder, RunContext, RunTrace};
 use super::results::{ResultRows, ResultStore, append_rows};
+use crate::browse::EditDialect;
 use crate::{
     CloseReason, CoreError, Driver, RowSink, RowSinkMessage, Session, SessionContext,
     SessionHealth, StatementOutcome, StatementStatus, UserSql,
@@ -164,6 +166,8 @@ pub(super) fn new_tab(
         search_path_change: None,
         history,
         current_database: None,
+        edit_dialect: None,
+        driver: None,
         trace: RunTrace::default(),
     };
     let handle = TabHandle {
@@ -202,6 +206,10 @@ struct TabActor {
     history: Option<Recorder>,
     /// Where a MySQL `USE` moved the session.
     current_database: Option<String>,
+    /// The SQL forms of the driver that ran last, for copying its results.
+    edit_dialect: Option<&'static dyn EditDialect>,
+    /// That driver, to name the tables of its results later.
+    driver: Option<Weak<dyn Driver>>,
     /// What the running execution leaves for the history.
     trace: RunTrace,
 }
@@ -339,6 +347,8 @@ impl TabActor {
 
     async fn execute(&mut self, job: PendingExecute, driver: Arc<dyn Driver>) {
         let request = job.request;
+        self.edit_dialect = driver.edit_dialect();
+        self.driver = Some(Arc::downgrade(&driver));
         let terminal = match self.prepare(&job, driver.as_ref()).await {
             Ok(()) => {
                 self.trace = RunTrace::start(self.current_database.as_deref());
@@ -453,6 +463,12 @@ impl TabActor {
             self.results.clone(),
             self.owner(),
             result,
+            ResultKind {
+                kind: kind_of(job.dialect),
+                dialect: self.edit_dialect,
+                statement: Arc::from(text),
+                driver: self.driver.clone(),
+            },
         );
         self.trace.sent = true;
         // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
@@ -680,12 +696,29 @@ pub(super) fn plan_statements(
     Ok(planned)
 }
 
+/// The database a result comes from.
+struct ResultKind {
+    statement: Arc<str>,
+    driver: Option<Weak<dyn Driver>>,
+    kind: DatabaseKind,
+    dialect: Option<&'static dyn EditDialect>,
+}
+
+fn kind_of(dialect: Dialect) -> DatabaseKind {
+    match dialect {
+        Dialect::Postgres => DatabaseKind::Postgres,
+        Dialect::MySql => DatabaseKind::MySql,
+        Dialect::Sqlite => DatabaseKind::Sqlite,
+    }
+}
+
 /// Drains the row sink into the result buffer and reports progress.
 struct Collector {
     events: Sender<Event>,
     results: ResultStore,
     owner: (TabId, u64),
     result: ResultId,
+    kind: ResultKind,
     rows: Option<ResultRows>,
     started: bool,
     has_columns: bool,
@@ -700,12 +733,14 @@ impl Collector {
         results: ResultStore,
         owner: (TabId, u64),
         result: ResultId,
+        kind: ResultKind,
     ) -> Self {
         Self {
             events,
             results,
             owner,
             result,
+            kind,
             rows: None,
             started: false,
             has_columns: false,
@@ -731,6 +766,9 @@ impl Collector {
                     RowSinkMessage::Columns(columns) => {
                         self.append(&mut batch).await;
                         self.start(columns).await;
+                    }
+                    RowSinkMessage::Origins(origins) => {
+                        self.results.set_sources(self.result, origins);
                     }
                     RowSinkMessage::Row(row) => batch.push(row),
                     RowSinkMessage::Outcome(_) => {
@@ -759,6 +797,7 @@ impl Collector {
             Ok(rows) => self.rows = rows,
             Err(error) => self.failure = Some(error),
         }
+        self.results.describe(self.result, self.source(&columns));
         self.events
             .send(Event::ResultStarted {
                 result: self.result,
@@ -766,6 +805,19 @@ impl Collector {
             })
             .await
             .ok();
+    }
+
+    fn source(&self, columns: &[ColumnMeta]) -> ResultSource {
+        ResultSource {
+            columns: columns.to_vec(),
+            kind: self.kind.kind,
+            dialect: self.kind.dialect,
+            origin: Origin::Query(QueryOrigin {
+                statement: self.kind.statement.clone(),
+                sources: Vec::new(),
+                driver: self.kind.driver.clone(),
+            }),
+        }
     }
 
     async fn report_failure(&self) {

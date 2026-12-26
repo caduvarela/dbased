@@ -516,6 +516,8 @@ impl UiState {
             } => self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
+            // @TODO: the view layer writes the clipboard (22.9, S2).
+            Event::RowsCopied { .. } => {}
             // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
             Event::ColumnsLoaded {

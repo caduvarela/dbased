@@ -2,8 +2,10 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use dbased_commands::{ResultId, TabId, Value};
+use tokio_util::sync::CancellationToken;
 
-use crate::CoreError;
+use super::copy::{Origin, ResultSource};
+use crate::{ColumnSource, CoreError};
 
 /// Largest window a single `FetchRows` returns (docs/PROJECT.md 11.2).
 pub(super) const FETCH_WINDOW_LIMIT: u32 = 200;
@@ -27,6 +29,28 @@ enum Owner {
 struct StoredResult {
     owner: Owner,
     rows: ResultRows,
+    /// `None` until the result is described, which is before anyone can ask to copy it.
+    source: Option<Arc<ResultSource>>,
+    // @NOTE: parent of the tokens of its copies, so closing or reloading it ends them.
+    copies: CancellationToken,
+}
+
+impl StoredResult {
+    fn new(owner: Owner, rows: ResultRows) -> Self {
+        Self {
+            owner,
+            rows,
+            source: None,
+            copies: CancellationToken::new(),
+        }
+    }
+}
+
+/// What a copy reads, and the token that ends it.
+pub(super) struct HeldResult {
+    pub rows: ResultRows,
+    pub source: Arc<ResultSource>,
+    pub token: CancellationToken,
 }
 
 #[derive(Default)]
@@ -58,10 +82,7 @@ impl ResultStore {
             return Ok(None);
         }
         let rows = ResultRows::default();
-        let stored = StoredResult {
-            owner: Owner::Tab { tab, generation },
-            rows: rows.clone(),
-        };
+        let stored = StoredResult::new(Owner::Tab { tab, generation }, rows.clone());
         state.results.insert(result, stored);
         Ok(Some(rows))
     }
@@ -70,12 +91,48 @@ impl ResultStore {
     pub(super) fn create_browse(&self, result: ResultId) -> Result<ResultRows, CoreError> {
         let mut state = self.state.lock().map_err(|_| poisoned())?;
         let rows = ResultRows::default();
-        let stored = StoredResult {
-            owner: Owner::Browse,
-            rows: rows.clone(),
-        };
+        let stored = StoredResult::new(Owner::Browse, rows.clone());
         state.results.insert(result, stored);
         Ok(rows)
+    }
+
+    /// Says what a result is, so that it can be copied. A no-op once released.
+    pub(super) fn describe(&self, result: ResultId, source: ResultSource) {
+        if let Some(stored) = self.lock().results.get_mut(&result) {
+            stored.source = Some(Arc::new(source));
+        }
+    }
+
+    /// Where the columns of a query result come from. A no-op for any other result.
+    pub(super) fn set_sources(&self, result: ResultId, sources: Vec<Option<ColumnSource>>) {
+        let mut state = self.lock();
+        let source = state.results.get_mut(&result);
+        let Some(source) = source.and_then(|stored| stored.source.as_mut()) else {
+            return;
+        };
+        if let Origin::Query(query) = &mut Arc::make_mut(source).origin {
+            query.sources = sources;
+        }
+    }
+
+    /// `None` when the result is unknown, or has nothing to copy yet.
+    pub(super) fn copy_source(&self, result: ResultId) -> Result<Option<HeldResult>, CoreError> {
+        let state = self.state.lock().map_err(|_| poisoned())?;
+        let held = state.results.get(&result).and_then(|stored| {
+            Some(HeldResult {
+                rows: stored.rows.clone(),
+                source: stored.source.clone()?,
+                token: stored.copies.child_token(),
+            })
+        });
+        Ok(held)
+    }
+
+    /// Called before a buffer is emptied, so a copy never mixes old rows with new ones.
+    pub(super) fn cancel_copies(&self, result: ResultId) {
+        if let Some(stored) = self.lock().results.get_mut(&result) {
+            std::mem::take(&mut stored.copies).cancel();
+        }
     }
 
     /// `None` when the result is unknown (released, or never started).
@@ -101,7 +158,8 @@ impl ResultStore {
 
     pub(super) fn release(&self, result: ResultId) {
         let mut state = self.lock();
-        if state.results.remove(&result).is_some() {
+        if let Some(stored) = state.results.remove(&result) {
+            stored.copies.cancel();
             return;
         }
         if state.released_early.len() == RELEASED_MEMORY {
@@ -114,10 +172,14 @@ impl ResultStore {
     /// actor never frees the results of a tab that reused its id.
     pub(super) fn release_tab(&self, tab: TabId, generation: u64) {
         self.lock().results.retain(|_, stored| {
-            !matches!(
+            let released = matches!(
                 stored.owner,
                 Owner::Tab { tab: owner, generation: created } if owner == tab && created == generation
-            )
+            );
+            if released {
+                stored.copies.cancel();
+            }
+            !released
         });
     }
 
@@ -173,6 +235,43 @@ mod tests {
             store.release(result(statement));
         }
         assert!(store.create(TAB, 1, result(0)).unwrap().is_some());
+    }
+
+    fn described(store: &ResultStore, id: ResultId) -> CancellationToken {
+        store.describe(
+            id,
+            ResultSource {
+                columns: Vec::new(),
+                kind: dbased_commands::DatabaseKind::Sqlite,
+                dialect: None,
+                origin: Origin::Query(Default::default()),
+            },
+        );
+        store.copy_source(id).unwrap().unwrap().token
+    }
+
+    #[test]
+    fn releasing_or_reloading_a_result_cancels_its_copies() {
+        let store = ResultStore::default();
+        for statement in 0..3 {
+            store.create(TAB, 1, result(statement)).unwrap();
+        }
+        assert!(store.copy_source(result(0)).unwrap().is_none());
+
+        let reloaded = described(&store, result(0));
+        store.cancel_copies(result(0));
+        assert!(reloaded.is_cancelled());
+        let after = store.copy_source(result(0)).unwrap().unwrap().token;
+        assert!(!after.is_cancelled());
+
+        store.release(result(0));
+        assert!(after.is_cancelled());
+        let closed = described(&store, result(1));
+        let other = described(&store, result(2));
+        other.cancel();
+        assert!(!closed.is_cancelled());
+        store.release_tab(TAB, 1);
+        assert!(closed.is_cancelled());
     }
 
     #[test]

@@ -4,7 +4,6 @@
 //! takes the target's name once the statement completed, so a failed or cancelled export never
 //! leaves a partial file behind.
 
-mod encoder;
 #[cfg(test)]
 mod encoder_tests;
 #[cfg(test)]
@@ -23,7 +22,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use self::encoder::CsvEncoder;
+use super::csv::CsvEncoder;
 use super::error_info::error_info;
 use crate::{
     CoreError, Driver, RowSink, RowSinkMessage, SessionContext, StatementOutcome, StatementStatus,
@@ -344,6 +343,7 @@ impl Streamer {
             match message {
                 RowSinkMessage::Columns(columns) => self.start(&columns),
                 RowSinkMessage::Row(row) => self.append(&row).await,
+                RowSinkMessage::Origins(_) => {}
                 RowSinkMessage::Outcome(_) => return,
             }
         }

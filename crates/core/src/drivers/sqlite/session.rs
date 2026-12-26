@@ -19,15 +19,16 @@ use super::sql::{Refusal, refusal, reports_rows_affected};
 use super::transaction::{
     TransactionState, can_change_state, probe_transaction_state, rolled_back_implicitly,
 };
-use super::values::{column_metadata, convert_row, estimated_size};
+use super::values::{column_metadata, column_origins, convert_row, estimated_size};
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
     send_best_effort, send_or_cancel,
 };
 use crate::user_sql::assert_user_sql;
 use crate::{
-    CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionContext, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
+    CancelHandle, CancelReason, CloseReason, ColumnSource, CoreError, DatabaseErrorInfo, RowSink,
+    RowSinkMessage, Session, SessionContext, SessionHealth, SessionId, StatementOutcome,
+    StatementStatus, UserSql,
 };
 
 pub(super) struct SqliteSession {
@@ -380,7 +381,7 @@ async fn run_statement(
 
     // @NOTE: preparing runs nothing, so headers always precede execution (12.8). The exception
     // is a few pragmas, which SQLite applies while preparing them, even if stopped right after.
-    let columns = prepare(context, connection, sql, &mut cancel, &mut report).await;
+    let (columns, origins) = prepare(context, connection, sql, &mut cancel, &mut report).await;
     let returns_rows = !columns.is_empty();
     let message = RowSinkMessage::Columns(columns.clone());
     if !send_or_cancel(
@@ -393,6 +394,9 @@ async fn run_statement(
     .await
     {
         send_best_effort(sink, RowSinkMessage::Columns(columns)).await;
+    }
+    if !origins.is_empty() {
+        send_best_effort(sink, RowSinkMessage::Origins(origins)).await;
     }
     if context.token.is_cancelled() {
         cancel
@@ -425,7 +429,7 @@ async fn prepare(
     sql: &UserSql,
     cancel: &mut CancelState,
     report: &mut RunReport,
-) -> Vec<ColumnMeta> {
+) -> (Vec<ColumnMeta>, Vec<Option<ColumnSource>>) {
     let preparing = connection.prepare(assert_user_sql(sql).into_sql_str());
     tokio::pin!(preparing);
     loop {
@@ -434,10 +438,13 @@ async fn prepare(
         tokio::select! {
             prepared = &mut preparing => {
                 return match prepared {
-                    Ok(statement) => column_metadata(statement.columns()),
+                    Ok(statement) => {
+                        let columns = statement.columns();
+                        (column_metadata(columns), column_origins(columns))
+                    }
                     Err(error) => {
                         record_error(report, error);
-                        Vec::new()
+                        Default::default()
                     }
                 };
             }
@@ -446,7 +453,7 @@ async fn prepare(
             }
             () = sleep_until(deadline), if draining => {
                 report.drain_timed_out = true;
-                return Vec::new();
+                return Default::default();
             }
         }
     }

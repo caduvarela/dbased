@@ -19,6 +19,7 @@ use super::errors::{
     sqlstate_means_session_lost,
 };
 use super::search_path;
+use super::source::column_origins;
 use super::sql::looks_row_returning;
 use super::transaction::{TransactionState, is_commit, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
@@ -449,6 +450,8 @@ async fn run_statement(
             if send_or_cancel(sink, message, token, &mut cancel, &context.cancellation).await {
                 columns_sent = true;
                 report.headers_known = true;
+                let origins = column_origins(&described);
+                send_best_effort(sink, RowSinkMessage::Origins(origins)).await;
             } else {
                 pending_columns = Some(columns);
             }
@@ -520,6 +523,8 @@ async fn run_statement(
                         }
                         columns_sent = true;
                         report.headers_known = true;
+                        let origins = column_origins(row.columns());
+                        send_best_effort(sink, RowSinkMessage::Origins(origins)).await;
                     }
                     let values = match convert_row(&row) {
                         Ok(values) => values,

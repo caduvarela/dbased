@@ -431,7 +431,8 @@ pub(super) fn terminal_request(event: &Event) -> Option<RequestId> {
         | Event::DetailsLoaded { request, .. }
         | Event::HistoryLoaded { request, .. }
         | Event::ExecutionFinished { request, .. }
-        | Event::ExportFinished { request, .. } => Some(*request),
+        | Event::ExportFinished { request, .. }
+        | Event::RowsCopied { request, .. } => Some(*request),
         _ => None,
     }
 }
