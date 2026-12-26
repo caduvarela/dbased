@@ -7,7 +7,7 @@ use super::{Body, List, body};
 fn first_list(section: DetailSection, details: &Details) -> List {
     match body(section, details) {
         Body::Lists { mut lists, .. } => lists.remove(0),
-        Body::Message(lines) => panic!("no list: {lines:?}"),
+        other => panic!("no list: {other:?}"),
     }
 }
 

@@ -2,7 +2,7 @@
 //! once per answer. What the database does not report is said in words.
 
 use dbased_commands::{
-    ColumnDetail, ColumnExtra, DetailLimit, DetailSection, DetailUnavailable, Details,
+    ColumnDetail, ColumnExtra, Ddl, DetailLimit, DetailSection, DetailUnavailable, Details,
     ObjectSummary, RelationKind, RowEstimate, TableName,
 };
 
@@ -49,6 +49,7 @@ pub enum Body {
         footer: Vec<&'static str>,
     },
     Message(Vec<String>),
+    Ddl(Ddl),
 }
 
 pub fn body(section: DetailSection, details: &Details) -> Body {
@@ -68,7 +69,7 @@ pub fn body(section: DetailSection, details: &Details) -> Body {
             footer: limits.iter().map(|limit| limit_text(*limit)).collect(),
         },
         Details::Triggers(triggers) => lists(vec![trigger_list(triggers)]),
-        Details::Ddl(ddl) => Body::Message(vec![ddl.sql.clone()]),
+        Details::Ddl(ddl) => Body::Ddl(ddl.clone()),
         Details::Unavailable(reason) => Body::Message(vec![unavailable_text(section, *reason)]),
     }
 }

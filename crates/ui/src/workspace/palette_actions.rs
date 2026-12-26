@@ -70,7 +70,9 @@ impl Workspace {
                 let table = workspace.explorer.read(cx).selected_table(cx);
                 let Some((connection, table)) = table else {
                     // @NOTE: Enter on any other row is left to whoever else binds it.
-                    cx.propagate();
+                    if !workspace.open_selected_routine(window, cx) {
+                        cx.propagate();
+                    }
                     return;
                 };
                 workspace.open_table(connection, table, window, cx);
@@ -152,9 +154,10 @@ impl Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &FocusEditor, window, cx| {
                 // @NOTE: a browse tab hides the editor, which could not take the keyboard.
-                if let Some(browse) = workspace.active_browse(cx) {
-                    browse.update(cx, |browse, cx| browse.focus(window, cx));
-                } else if let Some(editor) = workspace.active_editor(cx) {
+                if workspace.focus_object_tab(window, cx) {
+                    return;
+                }
+                if let Some(editor) = workspace.active_editor(cx) {
                     editor.update(cx, |editor, cx| editor.focus(window, cx));
                 }
             }))
@@ -306,10 +309,16 @@ impl Workspace {
             | ActionId::ViewKeys
             | ActionId::ViewTriggers
             | ActionId::ViewDdl => self.active_browse(cx).is_some(),
-            ActionId::ShowStructure => self.is_available(ActionId::OpenTable, cx),
+            ActionId::ShowStructure => {
+                let routine = self.explorer.read(cx).selected_routine(cx);
+                routine.is_some() || self.is_available(ActionId::OpenTable, cx)
+            }
             ActionId::CopyDefinition => self
-                .active_browse(cx)
-                .is_some_and(|panel| panel.read(cx).details().read(cx).has_definition(cx)),
+                .active_details(cx)
+                .is_some_and(|details| details.read(cx).has_definition(cx)),
+            ActionId::CopyDdl | ActionId::OpenDdlInQuery => self
+                .active_details(cx)
+                .is_some_and(|details| details.read(cx).shown_ddl(cx).is_some()),
             ActionId::EditCell
             | ActionId::SetCellNull
             | ActionId::SetCellDefault

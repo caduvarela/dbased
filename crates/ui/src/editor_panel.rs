@@ -238,7 +238,7 @@ impl EditorPanel {
         &self.editor
     }
 
-    #[cfg(any(test, feature = "scenarios"))]
+    /// Fills the editor as if it had been typed; nothing runs.
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_string();
         self.unfilled = None;

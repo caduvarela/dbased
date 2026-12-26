@@ -6,9 +6,10 @@ use gpui_component::dock::{DockPlacement, PanelId, panel_handle};
 
 use super::Workspace;
 use crate::{
-    browse_panel::BrowsePanel,
+    browse_panel::{BrowsePanel, DetailsPane},
     editor_panel::{EditorPanel, EditorPanelEvent},
     results_panel::ResultPanel,
+    routine_panel::RoutinePanel,
 };
 
 impl Workspace {
@@ -50,6 +51,110 @@ impl Workspace {
         self.browse_panel(browse, cx)
     }
 
+    fn routine_panel(&self, routine: BrowseId, cx: &App) -> Option<Entity<RoutinePanel>> {
+        self.routines
+            .iter()
+            .find(|panel| panel.read(cx).routine() == routine)
+            .cloned()
+    }
+
+    /// The routine tab on screen, when the tab on screen is one.
+    pub fn active_routine(&self, cx: &App) -> Option<Entity<RoutinePanel>> {
+        let routine = self.state.read(cx).browses.active()?;
+        self.routine_panel(routine, cx)
+    }
+
+    /// The structure views of the table or routine tab on screen.
+    pub(super) fn active_details(&self, cx: &App) -> Option<Entity<DetailsPane>> {
+        if let Some(panel) = self.active_browse(cx) {
+            return Some(panel.read(cx).details().clone());
+        }
+        let panel = self.active_routine(cx)?;
+        Some(panel.read(cx).details().clone())
+    }
+
+    /// Every structure view that is open.
+    pub(super) fn all_details<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = &'a Entity<DetailsPane>> {
+        let browses = self.browses.iter().map(|panel| panel.read(cx).details());
+        let routines = self.routines.iter().map(|panel| panel.read(cx).details());
+        browses.chain(routines)
+    }
+
+    /// Gives the keyboard to the table or routine tab on screen, when one is.
+    pub(super) fn focus_object_tab(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(browse) = self.active_browse(cx) {
+            browse.update(cx, |browse, cx| browse.focus(window, cx));
+            return true;
+        }
+        let routine = self.active_routine(cx);
+        if let Some(routine) = &routine {
+            routine.update(cx, |routine, cx| routine.focus(window, cx));
+        }
+        routine.is_some()
+    }
+
+    /// Brings the open table or routine tab `id` to the front.
+    pub(super) fn show_object_tab(
+        &mut self,
+        id: BrowseId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(panel) = self.browse_panel(id, cx) {
+            self.show_browse(&panel, window, cx);
+        } else if let Some(panel) = self.routine_panel(id, cx) {
+            let panel_id = PanelId::from(panel.entity_id());
+            self.dock
+                .update(cx, |dock, cx| dock.select_panel(panel_id, window, cx));
+            panel.update(cx, |panel, cx| panel.focus(window, cx));
+        }
+    }
+
+    pub(super) fn sync_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open: Vec<BrowseId> = {
+            let state = self.state.read(cx);
+            state.browses.routines().map(|routine| routine.id).collect()
+        };
+        let stale: Vec<Entity<RoutinePanel>> = self
+            .routines
+            .iter()
+            .filter(|panel| !open.contains(&panel.read(cx).routine()))
+            .cloned()
+            .collect();
+        for panel in stale {
+            self.routines.retain(|known| known != &panel);
+            self.dock
+                .update(cx, |dock, cx| dock.remove_panel(panel, window, cx));
+        }
+        for routine in open {
+            if self.routine_panel(routine, cx).is_none() {
+                self.add_routine(routine, window, cx);
+            }
+        }
+    }
+
+    fn add_routine(&mut self, routine: BrowseId, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.state.clone();
+        let sink = self.sink.clone();
+        let panel = cx.new(|cx| RoutinePanel::new(routine, state, sink, window, cx));
+        let details = panel.read(cx).details().clone();
+        self.follow_details(&details, routine, window, cx);
+        self.routines.push(panel.clone());
+        self.dock.update(cx, |dock, cx| {
+            dock.add_panel_view(
+                panel_handle(panel.clone()),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
+        });
+        panel.update(cx, |panel, cx| panel.focus(window, cx));
+    }
+
     pub fn active_editor(&self, cx: &App) -> Option<Entity<EditorPanel>> {
         let tab = self.state.read(cx).tabs.active_id()?;
         self.editor_for(tab, cx)
@@ -60,9 +165,8 @@ impl Workspace {
     ///
     /// @NOTE: shortcuts need a focused element inside the workspace.
     pub(super) fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.active_browse(cx) {
-            Some(browse) => browse.update(cx, |browse, cx| browse.focus(window, cx)),
-            None => self.focus_handle.focus(window, cx),
+        if !self.focus_object_tab(window, cx) {
+            self.focus_handle.focus(window, cx);
         }
     }
 
@@ -71,6 +175,7 @@ impl Workspace {
     pub(super) fn sync_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_editors(window, cx);
         self.sync_browses(window, cx);
+        self.sync_routines(window, cx);
         self.sync_results(window, cx);
         self.sync_bottom_dock(window, cx);
     }
@@ -115,7 +220,8 @@ impl Workspace {
         let state = self.state.clone();
         let sink = self.sink.clone();
         let panel = cx.new(|cx| BrowsePanel::new(browse, state, sink, window, cx));
-        self.follow_references(&panel, window, cx);
+        let details = panel.read(cx).details().clone();
+        self.follow_details(&details, browse, window, cx);
         self.browses.push(panel.clone());
         self.dock.update(cx, |dock, cx| {
             dock.add_panel_view(

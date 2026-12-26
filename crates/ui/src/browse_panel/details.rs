@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use dbased_commands::{BrowseId, ConnectionId, DetailSection, Details, TableName};
+use dbased_commands::{
+    BrowseId, ConnectionId, DetailSection, DetailUnavailable, Details, TableName,
+};
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
@@ -28,7 +30,9 @@ use crate::{
     smooth_scroll::SmoothScroll,
     state::{DetailView, UiState},
 };
+use ddl::DdlView;
 
+mod ddl;
 mod render;
 
 /// What the user asked that the workspace must carry out.
@@ -36,6 +40,8 @@ mod render;
 pub enum DetailsEvent {
     /// `Enter` on a foreign key: the other table, on its Keys.
     Follow(TableName),
+    /// The DDL, to be put in a new query tab of this connection.
+    OpenInQuery(ConnectionId, String),
 }
 
 struct ListView {
@@ -52,6 +58,7 @@ enum Shown {
         footer: Vec<&'static str>,
     },
     Message(Vec<String>),
+    Ddl(DdlView),
 }
 
 /// What one view was built from, so that it is only built again when that changes.
@@ -133,7 +140,17 @@ impl DetailsPane {
                 lists: self.build_lists(lists, previous, window, cx),
                 footer,
             },
-            Body::Message(lines) => Shown::Message(lines),
+            Body::Message(mut lines) => {
+                lines.extend(self.aggregate_lines(&content, cx));
+                Shown::Message(lines)
+            }
+            Body::Ddl(ddl) => {
+                let previous = match previous {
+                    Some(Shown::Ddl(view)) => Some(view),
+                    _ => None,
+                };
+                Shown::Ddl(DdlView::new(&ddl, previous, window, cx))
+            }
         };
         self.built[index] = Some(Built {
             content,
@@ -144,6 +161,24 @@ impl DetailsPane {
         if self.focus_handle.is_focused(window) {
             self.focus(window, cx);
         }
+    }
+
+    /// An aggregate has no source, so what the explorer listed stands for it.
+    fn aggregate_lines(&self, content: &Details, cx: &App) -> Vec<String> {
+        let aggregate = Details::Unavailable(DetailUnavailable::Aggregate);
+        if *content != aggregate {
+            return Vec::new();
+        }
+        let Some(routine) = self.state.read(cx).browses.routine(self.id) else {
+            return Vec::new();
+        };
+        let routine = &routine.routine;
+        let result = routine.result.clone();
+        let result = result.unwrap_or_else(|| crate::i18n::text("detail.not_reported").to_string());
+        vec![
+            tr!("detail.arguments", arguments = routine.arguments),
+            tr!("detail.returns", result = result),
+        ]
     }
 
     /// New tables, or the old ones with new rows: a reload keeps the place and the cell.
@@ -244,6 +279,10 @@ impl DetailsPane {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if let Some(editor) = self.ddl_editor(cx) {
+            editor.focus_handle(cx).focus(window, cx);
+            return;
+        }
         match self.tables(cx).first() {
             Some(table) => give_keyboard(table, window, cx),
             None => self.focus_handle.clone().focus(window, cx),
@@ -252,7 +291,10 @@ impl DetailsPane {
 
     #[cfg(test)]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        self.focused_table(window, cx).is_some() || self.focus_handle.is_focused(window)
+        let editor = self.ddl_editor(cx);
+        editor.is_some_and(|editor| editor.focus_handle(cx).is_focused(window))
+            || self.focused_table(window, cx).is_some()
+            || self.focus_handle.is_focused(window)
     }
 
     #[cfg(test)]
@@ -312,6 +354,18 @@ impl DetailsPane {
 
     pub fn has_definition(&self, cx: &App) -> bool {
         self.definition(cx).is_some()
+    }
+
+    pub fn copy_ddl(&mut self, cx: &mut Context<Self>) {
+        if let Some(sql) = self.shown_ddl(cx) {
+            cx.write_to_clipboard(ClipboardItem::new_string(sql));
+        }
+    }
+
+    pub fn open_ddl_in_query(&mut self, cx: &mut Context<Self>) {
+        if let (Some(connection), Some(sql)) = (self.connection(cx), self.shown_ddl(cx)) {
+            cx.emit(DetailsEvent::OpenInQuery(connection, sql));
+        }
     }
 
     pub fn copy_definition(&mut self, cx: &mut Context<Self>) {
@@ -411,7 +465,7 @@ impl Render for DetailsPane {
             self.content(section, cx)?;
             self.built[section as usize].as_ref()
         });
-        let has_table = !self.tables(cx).is_empty();
+        let has_body = !self.tables(cx).is_empty() || self.ddl_editor(cx).is_some();
         let body = match built {
             Some(built) => self.render_shown(&built.shown, cx),
             None => self.render_waiting(cx),
@@ -429,8 +483,8 @@ impl Render for DetailsPane {
             .on_action(cx.listener(|pane, _: &NextList, window, cx| {
                 pane.focus_next_list(window, cx);
             }));
-        // @NOTE: a table tracks its own focus; without one the pane has to.
-        if !has_table {
+        // @NOTE: a table or editor tracks its own focus; without one the pane has to.
+        if !has_body {
             root = root.track_focus(&self.focus_handle);
         }
         root.child(div().size_full().child(body))

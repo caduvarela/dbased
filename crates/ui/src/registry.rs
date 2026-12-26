@@ -21,8 +21,8 @@ use crate::actions::{
     ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
 };
 use crate::actions::{
-    CopyDefinition, ShowStructure, ViewColumns, ViewData, ViewDdl, ViewIndexes, ViewKeys,
-    ViewTriggers,
+    CopyDdl, CopyDefinition, OpenDdlInQuery, ShowStructure, ViewColumns, ViewData, ViewDdl,
+    ViewIndexes, ViewKeys, ViewTriggers,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +93,8 @@ pub enum ActionId {
     ViewTriggers,
     ViewDdl,
     CopyDefinition,
+    CopyDdl,
+    OpenDdlInQuery,
 }
 
 /// The platform's main modifier in front of `keys`: Cmd on macOS, Ctrl elsewhere.
@@ -578,6 +580,8 @@ pub const ACTIONS: &[ActionSpec] = &[
         bound(view_keys!("6"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<CopyDefinition>(ActionId::CopyDefinition, "action.copy_definition", None),
+    spec::<CopyDdl>(ActionId::CopyDdl, "action.copy_ddl", None),
+    spec::<OpenDdlInQuery>(ActionId::OpenDdlInQuery, "action.open_ddl_in_query", None),
     spec::<ShowAbout>(ActionId::About, "action.about", None),
     spec::<Quit>(
         ActionId::Quit,

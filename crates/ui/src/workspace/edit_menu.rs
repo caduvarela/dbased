@@ -54,7 +54,7 @@ impl Workspace {
         let in_grid = results.chain(browses).any(|table| {
             table.focus_handle(cx) == *focused && table.read(cx).selected_cell().is_some()
         });
-        let mut lists = self.browses.iter().map(|panel| panel.read(cx).details());
+        let mut lists = self.all_details(cx);
         in_grid || lists.any(|details| details.read(cx).has_cell(focused, cx))
     }
 }

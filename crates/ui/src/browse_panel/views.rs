@@ -1,6 +1,7 @@
 //! The six views of a browse tab (docs/PROJECT.md 19.1): plain words in the toolbar, always
 //! in the same place.
 
+use dbased_commands::{DetailSection, Details};
 use gpui::{Context, Div, ParentElement as _, Styled as _, Window};
 use gpui_component::{Selectable as _, Sizable as _, button::Button, button::ButtonVariants as _};
 
@@ -69,12 +70,26 @@ impl BrowsePanel {
         cx.notify();
     }
 
+    fn has_incomplete_ddl(&self, cx: &gpui::App) -> bool {
+        let Some(browse) = self.state.read(cx).browse(self.browse) else {
+            return false;
+        };
+        let ddl = browse
+            .details
+            .section(DetailSection::Ddl)
+            .content
+            .as_deref();
+        matches!(ddl, Some(Details::Ddl(ddl)) if !ddl.gaps.is_empty())
+    }
+
     pub(super) fn render_view_words(&self, bar: Div, cx: &mut Context<Self>) -> Div {
         let shown = self.view(cx);
         let pending = self.state.read(cx).staged_change_count(self.browse);
+        let incomplete = self.has_incomplete_ddl(cx);
         let words = VIEWS.map(|(view, key, selector, action)| {
             let label = match view {
                 DetailView::Data if pending > 0 => tr!("detail.data_count", count = pending),
+                DetailView::Ddl if incomplete => tr!("detail.ddl_incomplete"),
                 _ => tr!(key),
             };
             let tooltip = match view {

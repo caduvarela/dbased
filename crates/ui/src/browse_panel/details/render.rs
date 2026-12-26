@@ -9,20 +9,55 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _, FocusableExt as _, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
+    h_flex,
     table::DataTable,
     v_flex,
 };
 use gpui_kit_assets::IconName;
 
 use super::{DetailsPane, ListView, Shown};
-use crate::{browse_panel::details_text, smooth_scroll::Scrolled, toolbar};
+use crate::{
+    browse_panel::details_text,
+    registry::{self, ActionId},
+    smooth_scroll::Scrolled,
+    toolbar,
+};
 
 /// How much of the height the first of two lists may take.
 const FIRST_LIST_SHARE: f32 = 0.6;
 
 impl DetailsPane {
+    /// What the toolbar of a view offers: Reload, and on DDL Copy and Open in New Query.
+    pub fn buttons(&self, pane: &Entity<Self>, cx: &App) -> gpui::Div {
+        let mut buttons = h_flex()
+            .gap_1()
+            .flex_shrink_0()
+            .child(self.reload_button(pane, cx));
+        if self.shown_ddl(cx).is_none() {
+            return buttons;
+        }
+        let copying = pane.clone();
+        let copy = Button::new("ddl-copy")
+            .icon(IconName::Copy)
+            .label(crate::i18n::text("common.copy"))
+            .small()
+            .ghost()
+            .tooltip(registry::tooltip(ActionId::CopyDdl))
+            .on_click(move |_, _, cx| copying.update(cx, |pane, cx| pane.copy_ddl(cx)));
+        let opening = pane.clone();
+        let open = Button::new("ddl-open")
+            .icon(IconName::Plus)
+            .label(crate::i18n::text("detail.open_in_query"))
+            .small()
+            .ghost()
+            .tooltip(registry::tooltip(ActionId::OpenDdlInQuery))
+            .on_click(move |_, _, cx| opening.update(cx, |pane, cx| pane.open_ddl_in_query(cx)));
+        buttons = buttons.child(toolbar::tagged("ddl-copy", copy));
+        buttons.child(toolbar::tagged("ddl-open", open))
+    }
+
     /// Reload, or Connect while the connection is closed.
-    pub fn reload_button(&self, pane: &Entity<Self>, cx: &App) -> AnyElement {
+    fn reload_button(&self, pane: &Entity<Self>, cx: &App) -> AnyElement {
         let state = self.state.read(cx);
         let pane = pane.clone();
         if !state.details_connected(self.id) {
@@ -175,6 +210,7 @@ impl DetailsPane {
 
     pub(super) fn render_shown(&self, shown: &Shown, cx: &App) -> AnyElement {
         match shown {
+            Shown::Ddl(view) => view.render(cx).into_any_element(),
             Shown::Message(lines) => self
                 .render_lines("detail-message", lines.clone(), cx)
                 .into_any_element(),

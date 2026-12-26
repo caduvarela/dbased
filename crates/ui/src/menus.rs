@@ -66,6 +66,8 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::Paste),
             Action(Id::SelectAll),
             Action(Id::CopyDefinition),
+            Action(Id::CopyDdl),
+            Action(Id::OpenDdlInQuery),
             Separator,
             Action(Id::MoveLineUp),
             Action(Id::MoveLineDown),

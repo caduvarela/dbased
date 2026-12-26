@@ -549,3 +549,5 @@ fn sqlite_says_that_checks_are_only_in_the_ddl(cx: &mut TestAppContext) {
     assert!(has("detail-limit", cx));
     assert_eq!(list(&workspace, 0, cx)[0][1], "not reported");
 }
+
+mod ddl;

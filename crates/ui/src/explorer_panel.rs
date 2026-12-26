@@ -241,7 +241,6 @@ impl ExplorerPanel {
     }
 
     /// The function or procedure the selected row stands for.
-    #[allow(dead_code)]
     pub fn selected_routine(&self, cx: &App) -> Option<(ConnectionId, Routine)> {
         let item = self.tree.read(cx).selected_item()?;
         let routine = self.routines.get(&item.id)?;

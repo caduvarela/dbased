@@ -75,6 +75,8 @@ actions!(
         ViewTriggers,
         ViewDdl,
         CopyDefinition,
+        CopyDdl,
+        OpenDdlInQuery,
         FollowReference,
         NextList
     ]

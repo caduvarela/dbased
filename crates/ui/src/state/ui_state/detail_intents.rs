@@ -158,7 +158,6 @@ impl UiState {
     }
 
     /// Opens the tab of a routine, or focuses the one already open for it.
-    #[allow(dead_code)]
     pub fn open_routine(
         &mut self,
         connection: ConnectionId,

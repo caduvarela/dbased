@@ -460,8 +460,8 @@ impl BrowsePanel {
         let bar = self.render_view_words(toolbar::bar(cx), cx);
         let bar = bar.child(toolbar::divider(cx));
         if self.view(cx) != DetailView::Data {
-            let button = self.details.read(cx).reload_button(&self.details, cx);
-            return bar.child(div().flex_1()).child(button);
+            let buttons = self.details.read(cx).buttons(&self.details, cx);
+            return bar.child(div().flex_1()).child(buttons);
         }
         let state = self.state.read(cx);
         let Some(model) = state.browse(self.browse) else {
