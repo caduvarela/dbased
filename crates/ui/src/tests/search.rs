@@ -12,7 +12,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use gpui_component::Root;
 
 use super::{active_editor, browse_ids, connection_state, dialog_open, launch, run_script, settle};
-use crate::{init, search_box::SearchBox, workspace::Workspace};
+use crate::{init, search_box::SearchBox, state::RevealTarget, workspace::Workspace};
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 const MYSQL: ConnectionId = ConnectionId(2);
@@ -132,7 +132,7 @@ fn details(search_box: &Entity<SearchBox>, cx: &mut VisualTestContext) -> Vec<St
 }
 
 fn status(search_box: &Entity<SearchBox>, cx: &mut VisualTestContext) -> Option<String> {
-    search_box.read_with(cx, |search_box, _| search_box.footer_status())
+    search_box.read_with(cx, |search_box, cx| search_box.footer_status(cx))
 }
 
 fn highlighted(search_box: &Entity<SearchBox>, cx: &mut VisualTestContext) -> Option<String> {
@@ -434,4 +434,143 @@ fn the_entry_in_the_menu_row_opens_the_box(cx: &mut TestAppContext) {
     settle(cx);
 
     assert!(dialog_open(cx));
+}
+
+fn selected_row(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    workspace.read_with(cx, |workspace, cx| {
+        let tree = workspace.explorer().read(cx).tree().read(cx);
+        tree.selected_item().map(|item| item.label.to_string())
+    })
+}
+
+fn editor_text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    let editor = active_editor(workspace, cx);
+    editor.read_with(cx, |editor, cx| {
+        editor.editor().read(cx).value().to_string()
+    })
+}
+
+#[gpui::test]
+fn a_routine_is_revealed_through_levels_that_were_not_loaded(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    connect(&workspace, POSTGRES, cx);
+    open(&workspace, "ctrl-k", cx);
+    type_text("order_total", cx);
+
+    press("enter", cx);
+
+    assert_eq!(
+        selected_row(&workspace, cx).as_deref(),
+        Some("order_total(order_id bigint)")
+    );
+    let shown = super::labels(&workspace, cx);
+    assert!(shown.iter().any(|label| label == "public"), "{shown:?}");
+}
+
+#[gpui::test]
+fn revealing_a_schema_selects_it_expanded(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    connect(&workspace, POSTGRES, cx);
+    open(&workspace, "ctrl-k", cx);
+    type_text("sales", cx);
+
+    press("enter", cx);
+
+    assert_eq!(selected_row(&workspace, cx).as_deref(), Some("sales"));
+    assert!(
+        super::labels(&workspace, cx)
+            .iter()
+            .any(|label| label == "invoices")
+    );
+}
+
+#[gpui::test]
+fn picking_a_disconnected_connection_reveals_it_once_open(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    open(&workspace, "ctrl-k", cx);
+    type_text("mysql", cx);
+
+    press("enter", cx);
+
+    assert_eq!(selected_row(&workspace, cx).as_deref(), Some("Local MySQL"));
+    assert!(
+        super::labels(&workspace, cx)
+            .iter()
+            .any(|label| label == "sales")
+    );
+}
+
+#[gpui::test]
+fn a_name_that_is_gone_says_so(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    connect(&workspace, POSTGRES, cx);
+    workspace.update_in(cx, |workspace, window, cx| {
+        let gone = RevealTarget::Routine {
+            connection: POSTGRES,
+            schema: "public".to_string(),
+            name: "gone".to_string(),
+            procedure: false,
+        };
+        workspace.reveal(gone, window, cx);
+    });
+    settle(cx);
+
+    let notice = workspace.read_with(cx, |workspace, cx| {
+        workspace.state().read(cx).notice.clone()
+    });
+    assert_eq!(notice.as_deref(), Some("`gone` no longer exists"));
+}
+
+#[gpui::test]
+fn a_click_in_the_tree_ends_a_pending_reveal(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let state = workspace.read_with(cx, |workspace, _| workspace.state().clone());
+    let pending =
+        |cx: &mut VisualTestContext| state.read_with(cx, |state, _| state.explorer.is_revealing());
+    state.update(cx, |state, _| {
+        state.reveal(RevealTarget::Connection(POSTGRES))
+    });
+    cx.run_until_parked();
+    assert!(pending(cx), "nothing answers until the commands are sent");
+
+    super::click("explorer-row-1", cx);
+
+    assert!(!pending(cx));
+}
+
+#[gpui::test]
+fn ctrl_enter_inserts_the_quoted_name_in_the_editor(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    connect(&workspace, POSTGRES, cx);
+    run_script(&workspace, "create table Order", cx);
+    let editor = active_editor(&workspace, cx);
+    editor.update_in(cx, |editor, window, cx| {
+        editor.set_text("", window, cx);
+        editor.focus(window, cx);
+    });
+    let search_box = open(&workspace, "ctrl-k", cx);
+    type_text("public.order", cx);
+    let hint = search_box.read_with(cx, |search_box, cx| search_box.footer_hint(cx));
+    assert_eq!(hint.as_deref(), Some("Ctrl+Enter inserts the name"));
+
+    press("ctrl-enter", cx);
+
+    assert!(!dialog_open(cx));
+    assert_eq!(editor_text(&workspace, cx), "public.\"Order\"");
+    assert!(editor.update_in(cx, |editor, window, cx| editor.is_focused(window, cx)));
+}
+
+#[gpui::test]
+fn a_name_of_another_connection_is_not_offered_for_insertion(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    connect(&workspace, MYSQL, cx);
+    let search_box = open(&workspace, "ctrl-k", cx);
+    type_text("invoices", cx);
+    let hint = search_box.read_with(cx, |search_box, cx| search_box.footer_hint(cx));
+    assert_eq!(hint, None);
+
+    press("ctrl-enter", cx);
+
+    assert!(dialog_open(cx));
+    assert_eq!(editor_text(&workspace, cx), "");
 }

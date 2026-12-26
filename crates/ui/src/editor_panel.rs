@@ -156,6 +156,15 @@ impl EditorPanel {
             .update(cx, |editor, cx| editor.set_value(text, window, cx));
     }
 
+    /// Replaces the selection with `text`, as one step to undo, and takes the keyboard.
+    pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.editor.update(cx, |editor, cx| {
+            editor.replace(text, window, cx);
+            editor.focus(window, cx);
+        });
+    }
+
     /// Docs/PROJECT.md 6.1: the editor takes keyboard focus when its tab opens or activates.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.editor

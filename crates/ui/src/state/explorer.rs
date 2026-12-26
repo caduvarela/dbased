@@ -10,6 +10,10 @@ use super::{
     ids::IdAllocator,
 };
 
+mod reveal;
+
+pub use reveal::{RevealEnd, RevealTarget};
+
 const SQLITE_MAIN_SCHEMA: &str = "main";
 
 /// Identifies one expandable node of the explorer tree.
@@ -228,6 +232,7 @@ pub struct ExplorerModel {
     default_schema_opened: HashSet<ConnectionId>,
     // @NOTE: requests whose answer is no longer wanted, so their failure raises no notice.
     superseded: HashSet<RequestId>,
+    reveal: Option<RevealTarget>,
 }
 
 impl ExplorerModel {
@@ -531,10 +536,17 @@ impl ExplorerModel {
             return Some(LoadFailure::Superseded);
         }
         let message = crate::i18n::error_message(error);
-        for load in self.loads.values_mut() {
+        for (key, load) in &mut self.loads {
             match load {
                 LoadState::Loading(pending) if *pending == request => {
+                    let revealing_failed = self
+                        .reveal
+                        .as_ref()
+                        .is_some_and(|target| target.connection() == key.connection());
                     *load = LoadState::Failed(message);
+                    if revealing_failed {
+                        self.reveal = None;
+                    }
                     return Some(LoadFailure::Shown);
                 }
                 LoadState::Loaded(loaded) if matches!(loaded.freshness, Freshness::Refreshing(pending) if pending == request) =>
@@ -556,6 +568,11 @@ impl ExplorerModel {
     }
 
     pub fn retain_connections(&mut self, connections: &ConnectionsModel) {
+        if let Some(target) = &self.reveal
+            && connections.get(target.connection()).is_none()
+        {
+            self.reveal = None;
+        }
         self.expanded
             .retain(|key| connections.get(key.connection()).is_some());
         self.loads

@@ -88,6 +88,9 @@ const MOVE_LINE_UP: &str = "ctrl-up";
 #[cfg(not(target_os = "macos"))]
 const MOVE_LINE_DOWN: &str = "ctrl-down";
 
+/// The search box's second way to act on a row (docs/PROJECT.md 14.5).
+pub const INSERT_NAME_KEYS: &str = secondary!("enter");
+
 /// A default binding.
 #[derive(Debug, Clone, Copy)]
 pub struct Shortcut {

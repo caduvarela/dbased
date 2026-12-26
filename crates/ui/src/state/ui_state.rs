@@ -3,6 +3,7 @@ mod browse_intents;
 mod connection_intents;
 mod export_intents;
 mod name_intents;
+mod reveal_intents;
 mod search_sources;
 
 #[cfg(test)]
@@ -472,8 +473,11 @@ impl UiState {
         {
             return Vec::new();
         }
-        self.explorer
-            .open_default_schema(connection, node, &self.connections, &mut self.ids)
+        let mut commands =
+            self.explorer
+                .open_default_schema(connection, node, &self.connections, &mut self.ids);
+        commands.extend(self.explorer.continue_reveal(&mut self.ids));
+        commands
     }
 
     fn session_state_changed(&mut self, tab: TabId, state: SessionState) {
@@ -540,6 +544,10 @@ impl UiState {
         // `Disconnected` does, so the next expand starts over.
         if let Some(connection) = self.flow.expanding(request) {
             self.explorer.forget_connection(connection);
+            // @NOTE: a password prompt follows, and the reveal goes on after it.
+            if error.kind != ErrorKind::PasswordRequired {
+                self.explorer.end_reveal();
+            }
         }
         match self.flow.failed(request, &error) {
             Some(Outcome::Notice(message)) => self.show_notice(message),

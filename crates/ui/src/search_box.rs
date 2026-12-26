@@ -6,9 +6,9 @@ use std::cell::Cell;
 
 use gpui::{
     Action as _, AnyElement, App, AppContext as _, Context, Entity, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, WeakEntity, Window,
-    div, px,
+    InteractiveElement as _, IntoElement, Keystroke, ParentElement as _, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription,
+    WeakEntity, Window, div, px,
 };
 use gpui_base::actions::Cancel;
 use gpui_component::{
@@ -21,10 +21,10 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use crate::{
-    actions::OpenSearch,
+    actions::{InsertSelectedName, OpenSearch, SEARCH_CONTEXT},
     client::{self, CommandSink},
     icons::with_hint,
-    registry::{self, ActionId},
+    registry::{self, ActionId, INSERT_NAME_KEYS},
     state::{
         COMMAND_PREFIX, CommandSource, RowKind, SearchResults, SearchRow, SearchSources,
         SearchStatus, SectionTitle, Target, UiState, format_count, search,
@@ -162,6 +162,37 @@ impl SearchBox {
             })
     }
 
+    /// The row Enter would act on.
+    fn highlighted_target(&self) -> Option<&Target> {
+        self.moved_to.as_ref().or_else(|| {
+            let rows = self
+                .results
+                .sections
+                .iter()
+                .flat_map(|section| &section.rows);
+            rows.into_iter()
+                .find(|row| row.enabled)
+                .map(|row| &row.target)
+        })
+    }
+
+    /// Writes the highlighted name into the editor; the box stays when it cannot.
+    fn insert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.highlighted_target().cloned() else {
+            return;
+        };
+        if self.state.read(cx).insertion(&target).is_none() {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        window.close_dialog(cx);
+        workspace
+            .update(cx, |workspace, cx| {
+                workspace.insert_search_target(&target, window, cx);
+            })
+            .ok();
+    }
+
     /// Runs the row's action once the box is closed, so that an action which moves the focus
     /// or opens a dialog wins.
     fn confirm(&mut self, path: IndexPath, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,7 +230,7 @@ impl SearchBox {
         });
     }
 
-    fn footer(&self) -> Footer {
+    fn footer(&self, cx: &App) -> Footer {
         let listing_commands = self.query.trim_start().starts_with(COMMAND_PREFIX);
         let status = self
             .status
@@ -214,7 +245,18 @@ impl SearchBox {
                 total = format_count(self.results.total as u64)
             )
         });
-        Footer { status, count }
+        let insertable = self
+            .highlighted_target()
+            .is_some_and(|target| self.state.read(cx).insertion(target).is_some());
+        let hint = insertable
+            .then(|| Keystroke::parse(INSERT_NAME_KEYS).ok())
+            .flatten()
+            .map(|keys| tr!("search.insert_hint", keys = Kbd::format(&keys)));
+        Footer {
+            status,
+            hint,
+            count,
+        }
     }
 
     #[cfg(feature = "scenarios")]
@@ -245,8 +287,13 @@ impl SearchBox {
     }
 
     #[cfg(test)]
-    pub fn footer_status(&self) -> Option<String> {
-        self.footer().status
+    pub fn footer_status(&self, cx: &App) -> Option<String> {
+        self.footer(cx).status
+    }
+
+    #[cfg(test)]
+    pub fn footer_hint(&self, cx: &App) -> Option<String> {
+        self.footer(cx).hint
     }
 
     #[cfg(test)]
@@ -259,12 +306,13 @@ impl SearchBox {
 #[derive(Clone)]
 struct Footer {
     status: Option<String>,
+    hint: Option<String>,
     count: Option<String>,
 }
 
 impl Footer {
     fn is_empty(&self) -> bool {
-        self.status.is_none() && self.count.is_none()
+        self.status.is_none() && self.hint.is_none() && self.count.is_none()
     }
 
     fn render(&self, cx: &App) -> AnyElement {
@@ -287,6 +335,7 @@ impl Footer {
                     .truncate()
                     .children(self.status.clone().map(SharedString::from)),
             )
+            .children(self.hint.clone().map(SharedString::from))
             .children(self.count.clone().map(SharedString::from))
             .into_any_element()
     }
@@ -405,7 +454,7 @@ fn item(serial: usize, row: &SearchRow) -> CommandItem {
 impl Render for SearchBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.keep_highlight(window, cx);
-        let footer = self.footer();
+        let footer = self.footer(cx);
         let typed = self.query.clone();
         let on_query = cx.weak_entity();
         let on_select = cx.weak_entity();
@@ -464,6 +513,12 @@ impl Render for SearchBox {
         }
         // @NOTE: a lone prefix was not typed by the user, so one Esc closes, as before.
         div()
+            .key_context(SEARCH_CONTEXT)
+            .on_action(
+                cx.listener(|search_box, _: &InsertSelectedName, window, cx| {
+                    search_box.insert(window, cx);
+                }),
+            )
             .capture_action(cx.listener(|search_box, _: &Cancel, window, cx| {
                 if search_box.query.trim() == COMMAND_PREFIX.to_string() {
                     window.close_dialog(cx);

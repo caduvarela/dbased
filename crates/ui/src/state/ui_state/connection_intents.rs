@@ -136,6 +136,7 @@ impl UiState {
         if self.connections.get(connection).is_none() {
             return Vec::new();
         }
+        self.explorer.end_reveal();
         let request = self.ids.request();
         self.flow.track(request, Pending::Disconnect);
         vec![Command::Disconnect {
@@ -253,12 +254,17 @@ impl UiState {
 
     pub fn cancel_password(&mut self) {
         self.flow.password_prompt = None;
+        self.explorer.end_reveal();
     }
 
     pub(super) fn connection_request_completed(&mut self, request: RequestId) -> Vec<Command> {
         match self.flow.completed(request) {
             Outcome::Replay(execute) => self.execute(execute.tab, execute.script, execute.target),
-            Outcome::Expand(connection) => self.explorer.connected(connection, &mut self.ids),
+            Outcome::Expand(connection) => {
+                let mut commands = self.explorer.connected(connection, &mut self.ids);
+                commands.extend(self.explorer.continue_reveal(&mut self.ids));
+                commands
+            }
             Outcome::Notice(message) => {
                 self.show_notice(message);
                 Vec::new()

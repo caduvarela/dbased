@@ -99,6 +99,7 @@ impl Workspace {
         let observe_state = cx.observe_in(&state, window, |workspace, _, window, cx| {
             workspace.sync_panels(window, cx);
             workspace.sync_dialogs(window, cx);
+            workspace.finish_reveal(window, cx);
             cx.notify();
         });
         let observe_explorer = cx.subscribe_in(

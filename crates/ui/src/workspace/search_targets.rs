@@ -1,6 +1,6 @@
 //! Opening the search box and doing what a chosen row stands for (docs/PROJECT.md 14.5).
 
-use dbased_commands::{ConnectionId, ConnectionState, ObjectKind, TabId, TableName};
+use dbased_commands::{ConnectionId, ObjectKind, TabId, TableName};
 use gpui::{Context, Window};
 use gpui_component::dock::PanelId;
 
@@ -8,7 +8,7 @@ use super::Workspace;
 use crate::{
     registry::{self, ACTIONS},
     search_box,
-    state::{CommandSource, RecentObject, Target},
+    state::{CommandSource, RecentObject, RevealTarget, Target, is_routine},
 };
 
 impl Workspace {
@@ -58,7 +58,9 @@ impl Workspace {
                     self.show_browse(&panel, window, cx);
                 }
             }
-            Target::Connection(connection) => self.pick_connection(*connection, cx),
+            Target::Connection(connection) => {
+                self.reveal(RevealTarget::Connection(*connection), window, cx);
+            }
             Target::Object {
                 connection,
                 schema,
@@ -75,9 +77,87 @@ impl Workspace {
                 connection,
                 schema,
                 name,
-                ..
-            } => self.remember_routine(*connection, schema, name, cx),
-            Target::Schema { .. } => {}
+                kind,
+            } => {
+                self.remember(*connection, schema, name, true, cx);
+                let routine = RevealTarget::Routine {
+                    connection: *connection,
+                    schema: schema.clone(),
+                    name: name.clone(),
+                    procedure: *kind == ObjectKind::Procedure,
+                };
+                self.reveal(routine, window, cx);
+            }
+            Target::Schema { connection, schema } => {
+                let schema = RevealTarget::Schema {
+                    connection: *connection,
+                    schema: schema.clone(),
+                };
+                self.reveal(schema, window, cx);
+            }
+        }
+    }
+
+    /// Writes the row's name into the editor on screen.
+    pub fn insert_search_target(
+        &mut self,
+        target: &Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((tab, text)) = self.state.read(cx).insertion(target) else {
+            return;
+        };
+        let Some(panel) = self.editor_for(tab, cx) else {
+            return;
+        };
+        if let Target::Object {
+            connection,
+            schema,
+            name,
+            kind,
+        } = target
+        {
+            self.remember(*connection, schema, name, is_routine(*kind), cx);
+        }
+        panel.update(cx, |panel, cx| panel.insert(&text, window, cx));
+    }
+
+    pub(crate) fn reveal(
+        &mut self,
+        target: RevealTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_explorer(cx);
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.reveal(target)
+        });
+        self.dispatch(commands, cx);
+        // @NOTE: a row that is loaded already is selected now; the others as they arrive.
+        self.finish_reveal(window, cx);
+    }
+
+    /// Selects the row a reveal was waiting for, if it exists by now.
+    pub(super) fn finish_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.state.read(cx).explorer.is_revealing() {
+            return;
+        }
+        let row = self.state.update(cx, |state, cx| {
+            let row = state.take_revealed_row();
+            // @NOTE: only when it ended, or this would observe itself for ever.
+            if !state.explorer.is_revealing() {
+                cx.notify();
+            }
+            row
+        });
+        if let Some(row) = row {
+            // @NOTE: deferred until the tree has the rows the state now describes.
+            let explorer = self.explorer.clone();
+            window.defer(cx, move |window, cx| {
+                explorer.update(cx, |explorer, cx| explorer.select_row(&row, window, cx));
+            });
         }
     }
 
@@ -91,25 +171,19 @@ impl Workspace {
         panel.update(cx, |panel, cx| panel.focus(window, cx));
     }
 
-    fn pick_connection(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
-        let state = self.state.read(cx).connections.state_of(Some(connection));
-        if state == Some(ConnectionState::Disconnected) {
-            self.connect(connection, cx);
-        }
-    }
-
-    fn remember_routine(
+    fn remember(
         &mut self,
         connection: ConnectionId,
         schema: &str,
         name: &str,
+        routine: bool,
         cx: &mut Context<Self>,
     ) {
         let object = RecentObject {
             connection,
             schema: schema.to_string(),
             name: name.to_string(),
-            routine: true,
+            routine,
         };
         self.state.update(cx, |state, cx| {
             state.remember_recent(object);

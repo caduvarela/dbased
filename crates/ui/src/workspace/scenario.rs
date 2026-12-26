@@ -49,6 +49,7 @@ pub enum Scenario {
     Search,
     SearchQuery,
     SearchDisconnected,
+    SearchReveal,
     ErrorUnderline,
     ExportDialog,
     ConnectedIdle,
@@ -85,6 +86,7 @@ impl Scenario {
         "search",
         "search-query",
         "search-disconnected",
+        "search-reveal",
         "error-underline",
         "export-dialog",
         "connected-idle",
@@ -121,6 +123,7 @@ impl Scenario {
             "search" => Self::Search,
             "search-query" => Self::SearchQuery,
             "search-disconnected" => Self::SearchDisconnected,
+            "search-reveal" => Self::SearchReveal,
             "error-underline" => Self::ErrorUnderline,
             "export-dialog" => Self::ExportDialog,
             "connected-idle" => Self::ConnectedIdle,
@@ -189,8 +192,18 @@ impl Scenario {
                 Do(|window, cx| window.dispatch_action(OpenCommandPalette.boxed_clone(), cx)),
             ],
             Self::Search => vec![Connect, ExpandPublic, OpenUsers, OpenSearch],
-            Self::SearchQuery => vec![Connect, Sql("select 1"), OpenSearch, TypeSearch("or")],
+            Self::SearchQuery => vec![
+                Connect,
+                Sql("select 1"),
+                // @NOTE: the virtual pointer rests mid-screen, over the list.
+                Hover((20.0, 880.0)),
+                OpenSearch,
+                TypeSearch("or"),
+            ],
             Self::SearchDisconnected => vec![OpenSearch, TypeSearch("local")],
+            Self::SearchReveal => {
+                vec![Connect, OpenSearch, TypeSearch("order_total"), Key("enter")]
+            }
             Self::ErrorUnderline => vec![
                 Connect,
                 Sql("select 1;\nselect 2;\nfail nonexistent_column"),
