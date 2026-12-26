@@ -57,6 +57,7 @@ fn production_turns_the_confirmation_on_and_it_can_be_turned_off(cx: &mut TestAp
     choose(&dialog, EnvironmentChoice::Staging, cx);
     assert!(!confirms(&dialog, cx));
     choose(&dialog, EnvironmentChoice::Production, cx);
+    click("tab-environment-settings", cx);
     click("confirm-writes", cx);
     click("save-connection", cx);
 

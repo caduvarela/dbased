@@ -2,32 +2,36 @@ use std::cell::Cell;
 
 use dbased_commands::{Command, DatabaseKind, TlsMode};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    checkbox::Checkbox,
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{InputEvent, InputState},
     v_flex,
 };
 use secrecy::SecretString;
 
 use crate::{
     client::{self, CommandSink},
-    state::{
-        ConnectionForm, FormErrors, SaveStatus, TestStatus, UiState, kind_label,
-        may_be_unencrypted, tls_explanation, tls_label,
-    },
+    state::{ConnectionForm, FormErrors, SaveStatus, TestStatus, UiState},
     toolbar,
 };
 
 use crate::{modal, unencrypted_alert};
 
+mod connection_fields;
 mod environment_fields;
 mod file_endpoint;
+mod tabs;
+
+#[cfg(any(test, feature = "scenarios"))]
+pub use tabs::DialogTab;
+#[cfg(not(any(test, feature = "scenarios")))]
+use tabs::DialogTab;
 
 #[cfg(any(test, feature = "scenarios"))]
 pub use environment_fields::EnvironmentPick;
@@ -53,6 +57,9 @@ pub struct ConnectionDialog {
     prompt_error: Option<String>,
     /// Shown after the first failed submit, so a fresh form is not covered in errors.
     errors: Option<FormErrors>,
+    tab: DialogTab,
+    /// The tab strip is one tab stop; the arrows move between the tabs.
+    tabs_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -166,6 +173,8 @@ impl ConnectionDialog {
             custom_name,
             prompt_error: None,
             errors: None,
+            tab: DialogTab::default(),
+            tabs_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,
         }
     }
@@ -238,31 +247,39 @@ impl ConnectionDialog {
         cx.notify();
     }
 
-    pub fn test(&mut self, cx: &mut Context<Self>) {
+    pub fn test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = self.collect(cx);
         let result = self.state.update(cx, |state, cx| {
             cx.notify();
             state.test_connection(&form)
         });
-        self.send(result, cx);
+        self.send(result, window, cx);
     }
 
-    pub fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let form = self.collect(cx);
         let result = self.state.update(cx, |state, cx| {
             cx.notify();
             state.save_connection(&form)
         });
-        self.send(result, cx);
+        self.send(result, window, cx);
     }
 
-    fn send(&mut self, result: Result<Vec<Command>, FormErrors>, cx: &mut Context<Self>) {
+    fn send(
+        &mut self,
+        result: Result<Vec<Command>, FormErrors>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match result {
             Ok(commands) => {
                 self.errors = None;
                 client::dispatch(&self.sink, &self.state, commands, cx);
             }
-            Err(errors) => self.errors = Some(errors),
+            Err(errors) => {
+                self.reveal_errors(&errors, window, cx);
+                self.errors = Some(errors);
+            }
         }
         cx.notify();
     }
@@ -354,9 +371,9 @@ impl ConnectionDialog {
     }
 
     /// Switches this form (and so this connection only) to unencrypted and tests again.
-    fn allow_unencrypted(&mut self, cx: &mut Context<Self>) {
+    fn allow_unencrypted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_tls(TlsMode::Disable, cx);
-        self.test(cx);
+        self.test(window, cx);
     }
 
     pub fn confirm_unencrypted(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -364,7 +381,9 @@ impl ConnectionDialog {
         let dialog = cx.entity();
         unencrypted_alert::open(
             &name,
-            move |_, cx| dialog.update(cx, |dialog, cx| dialog.allow_unencrypted(cx)),
+            move |window, cx| {
+                dialog.update(cx, |dialog, cx| dialog.allow_unencrypted(window, cx));
+            },
             window,
             cx,
         );
@@ -416,74 +435,6 @@ pub enum Field {
     CustomName,
 }
 
-impl ConnectionDialog {
-    fn render_server_fields(&self, errors: &FormErrors, cx: &mut Context<Self>) -> AnyElement {
-        let tls_modes = [TlsMode::Require, TlsMode::Prefer, TlsMode::Disable]
-            .map(|mode| (mode, tls_label(mode)));
-        let tls = self.choice(
-            "tls",
-            &tls_modes,
-            self.form.tls,
-            |dialog, mode, _, cx| dialog.set_tls(mode, cx),
-            cx,
-        );
-        let explanation = tls_explanation(self.form.tls);
-        let explanation_color = if may_be_unencrypted(self.form.tls) {
-            cx.theme().warning
-        } else {
-            cx.theme().muted_foreground
-        };
-        let save_password = Checkbox::new("save-password")
-            .label(crate::i18n::text("common.save_password"))
-            .checked(self.form.save_password)
-            .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
-                dialog.set_save_password(*checked, cx);
-            }));
-        v_flex()
-            .gap_2()
-            .child(self.field(
-                crate::i18n::text("form.host"),
-                Input::new(&self.host).into_any_element(),
-                errors.host,
-                cx,
-            ))
-            .child(self.field(
-                crate::i18n::text("form.port"),
-                Input::new(&self.port).into_any_element(),
-                errors.port,
-                cx,
-            ))
-            .child(self.field(
-                crate::i18n::text("form.database"),
-                Input::new(&self.database).into_any_element(),
-                None,
-                cx,
-            ))
-            .child(self.field(
-                crate::i18n::text("form.user"),
-                Input::new(&self.user).into_any_element(),
-                errors.user,
-                cx,
-            ))
-            .child(self.field(
-                crate::i18n::text("form.password"),
-                Input::new(&self.password).mask_toggle().into_any_element(),
-                None,
-                cx,
-            ))
-            .child(h_flex().pl(px(LABEL_WIDTH + 8.0)).child(save_password))
-            .child(self.field("TLS", tls, None, cx))
-            .child(
-                div()
-                    .pl(px(LABEL_WIDTH + 8.0))
-                    .text_xs()
-                    .text_color(explanation_color)
-                    .child(explanation),
-            )
-            .into_any_element()
-    }
-}
-
 impl Render for ConnectionDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let errors = self.errors.clone().unwrap_or_default();
@@ -498,35 +449,13 @@ impl Render for ConnectionDialog {
             SaveStatus::Failed(message) => Some(message.clone()),
             _ => None,
         };
-        let kinds = [
-            (DatabaseKind::Postgres, kind_label(DatabaseKind::Postgres)),
-            (DatabaseKind::MySql, kind_label(DatabaseKind::MySql)),
-            (DatabaseKind::Sqlite, kind_label(DatabaseKind::Sqlite)),
-        ];
-        let driver = self.choice(
-            "driver",
-            &kinds,
-            self.form.kind,
-            |dialog, kind, window, cx| dialog.set_kind(kind, window, cx),
-            cx,
-        );
-        let endpoint_fields = match self.form.kind {
-            DatabaseKind::Sqlite => self.render_file_fields(&errors, cx),
-            DatabaseKind::Postgres | DatabaseKind::MySql => self.render_server_fields(&errors, cx),
-        };
         let danger = cx.theme().danger;
 
         v_flex()
             .gap_2()
-            .child(self.field(
-                crate::i18n::text("form.name"),
-                Input::new(&self.name).into_any_element(),
-                errors.name,
-                cx,
-            ))
-            .child(self.field(crate::i18n::text("form.driver"), driver, None, cx))
-            .child(endpoint_fields)
-            .child(self.render_environment_fields(&errors, cx))
+            .on_key_down(cx.listener(Self::cycle_tab))
+            .child(self.render_tab_strip(cx))
+            .child(self.render_panels(&errors, cx))
             .child(self.render_test_result(cx))
             .children(save_error.map(|message| {
                 div()
@@ -543,7 +472,7 @@ impl Render for ConnectionDialog {
                             .label(crate::i18n::text("form.test"))
                             .outline()
                             .disabled(testing)
-                            .on_click(cx.listener(|dialog, _, _, cx| dialog.test(cx))),
+                            .on_click(cx.listener(|dialog, _, window, cx| dialog.test(window, cx))),
                     )
                     .child(
                         h_flex()

@@ -90,7 +90,7 @@ fn a_port_the_user_typed_survives_a_driver_change(cx: &mut TestAppContext) {
 fn an_invalid_form_shows_errors_and_sends_nothing(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let dialog = open_dialog(&workspace, None, cx);
-    dialog.update(cx, |dialog, cx| dialog.test(cx));
+    dialog.update_in(cx, |dialog, window, cx| dialog.test(window, cx));
     cx.run_until_parked();
     let errors = dialog.read_with(cx, |dialog, _| dialog.errors().cloned());
     assert!(errors.expect("errors shown").name.is_some());
@@ -105,7 +105,7 @@ fn testing_the_connection_reports_success_from_the_core(cx: &mut TestAppContext)
     let (workspace, cx) = launch(cx);
     let dialog = open_dialog(&workspace, None, cx);
     fill_required(&dialog, cx);
-    dialog.update(cx, |dialog, cx| dialog.test(cx));
+    dialog.update_in(cx, |dialog, window, cx| dialog.test(window, cx));
     cx.run_until_parked();
     let test = workspace.read_with(cx, |workspace, cx| {
         workspace.state().read(cx).flow.test.clone()
@@ -376,7 +376,7 @@ fn tested_against_the_no_tls_host(
     let dialog = open_dialog(workspace, None, cx);
     fill_required(&dialog, cx);
     set_text(&dialog, Field::Host, NO_TLS_HOST, cx);
-    dialog.update(cx, |dialog, cx| dialog.test(cx));
+    dialog.update_in(cx, |dialog, window, cx| dialog.test(window, cx));
     cx.run_until_parked();
     dialog
 }

@@ -5,6 +5,7 @@ mod browse;
 mod browse_edit;
 mod confirm_write;
 mod connection;
+mod connection_tabs;
 mod connection_target;
 mod data_loss;
 mod details;
