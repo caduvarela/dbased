@@ -235,6 +235,18 @@ pub trait Driver: Send + Sync {
         Err(CoreError::NotImplemented("fetch_browse_page"))
     }
 
+    /// Like `fetch_browse_page`, and `stop` ends the query on the server. A driver without one
+    /// reads to the end.
+    async fn fetch_browse_page_until(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        limit: u64,
+        _stop: &CancellationToken,
+    ) -> Result<BrowsePage, CoreError> {
+        self.fetch_browse_page(shape, cursor, limit).await
+    }
+
     /// Runs the whole plan in one transaction, all or nothing (13.6 steps 2 to 4). The only
     /// method that writes. Statement failures come back as `RolledBack`; `Err` is for
     /// everything before the transaction starts.

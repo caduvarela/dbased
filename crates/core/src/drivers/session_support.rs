@@ -8,8 +8,8 @@ use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    CancelHandle, CancelOutcome, CancelReason, CloseReason, CoreError, RowSink, RowSinkMessage,
-    SessionLimits, StatementOutcome,
+    CancelHandle, CancelOutcome, CancelReason, Canceller, CloseReason, CoreError, RowSink,
+    RowSinkMessage, SessionId, SessionLimits, StatementOutcome,
 };
 
 /// How often a cancel is re-sent while draining, in case the first one arrived before the
@@ -42,6 +42,41 @@ pub(super) fn may_still_be_running(reason: CloseReason, abandoned: bool) -> bool
         CloseReason::ClosedByCaller => abandoned,
         CloseReason::ConnectionError | CloseReason::HealthCheckFailed => false,
     }
+}
+
+/// How long a stopped query may take to end before its connection is given up.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Runs a query that `stop` ends on the server. `None` when it was stopped, after which the
+/// connection is not to be reused: a late cancel may still reach it.
+pub(super) async fn run_stoppable<T>(
+    running: impl Future<Output = T>,
+    stop: &CancellationToken,
+    canceller: &dyn Canceller,
+    backend: SessionId,
+) -> Option<T> {
+    if stop.is_cancelled() {
+        return None;
+    }
+    let mut running = std::pin::pin!(running);
+    tokio::select! {
+        output = &mut running => return Some(output),
+        () = stop.cancelled() => {}
+    }
+    let draining = async {
+        loop {
+            canceller.cancel_backend(backend).await.ok();
+            if timeout(CANCEL_RESEND_INTERVAL, &mut running).await.is_ok() {
+                return;
+            }
+        }
+    };
+    timeout(STOP_TIMEOUT, draining).await.ok();
+    None
+}
+
+pub(super) fn browse_stopped() -> CoreError {
+    CoreError::Connection("the browse was stopped".to_owned())
 }
 
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);

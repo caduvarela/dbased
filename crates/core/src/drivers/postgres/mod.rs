@@ -22,6 +22,7 @@ use dbased_commands::ObjectNames;
 use sqlx::PgConnection;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::{Connection, postgres::PgConnectOptions};
+use tokio_util::sync::CancellationToken;
 
 use self::canceller::PostgresCanceller;
 use self::errors::map_sqlx_error;
@@ -196,7 +197,20 @@ impl Driver for PostgresDriver {
         cursor: &PageCursor,
         limit: u64,
     ) -> Result<BrowsePage, CoreError> {
-        browse::fetch_page(&self.pool, shape, cursor, limit).await
+        let stop = CancellationToken::new();
+        self.fetch_browse_page_until(shape, cursor, limit, &stop)
+            .await
+    }
+
+    async fn fetch_browse_page_until(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        limit: u64,
+        stop: &CancellationToken,
+    ) -> Result<BrowsePage, CoreError> {
+        let canceller = self.canceller.as_ref();
+        browse::fetch_page(&self.pool, canceller, shape, cursor, limit, stop).await
     }
 
     async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {

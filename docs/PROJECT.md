@@ -4446,13 +4446,17 @@ event per request (11.1), the dispatcher that never awaits database I/O
   `BrowseMore` and `ApplyChanges` fail with the `Connection` error of
   `LoadChildren` ("the connection is not open") and the UI offers Connect.
   `Disconnect` waits for a running apply to finish (bounded by the lock
-  timeout of 13.6) before closing the pool; it never interrupts one.
+  timeout of 13.6) before closing the pool; it never interrupts one. A page
+  still being read is another matter: `CloseBrowse`, `Disconnect` and
+  `DeleteConnection` cancel its query on Postgres and MySQL (on SQLite it
+  reads to the end).
   `DeleteConnection` closes the connection's browses (`BrowseClosed`).
 - **A save that changes where the connection leads** (kind, host, port,
-  user, database, file path or read-only flag; not the name or the TLS
-  mode) closes the open connection exactly like `Disconnect`, so no tab,
+  user, database, file path or read-only flag; not the name) closes the open
+  connection exactly like `Disconnect`, so no tab,
   explorer node or export keeps running on the old target, and marks its
-  browses stale (`BrowseStale`). A stale browse keeps its rows readable;
+  browses stale (`BrowseStale`). A change of TLS mode closes it too, so
+  nothing goes on in plaintext, and leaves the browses as they are. A stale browse keeps its rows readable;
   `BrowseMore`, `PreviewChanges` and `ApplyChanges` fail with
   `StaleBrowse` until it is opened again. A connect attempt that was
   running with the replaced settings fails instead of being installed.

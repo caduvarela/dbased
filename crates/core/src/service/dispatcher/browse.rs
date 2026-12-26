@@ -9,6 +9,7 @@ use dbased_commands::{
     ResultId, TableName, Value,
 };
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use super::{Completion, Dispatcher, TaskRole};
 use crate::browse::{
@@ -195,6 +196,7 @@ async fn load_portions(
     shape: &TableShape,
     mut cursor: PageCursor,
     target: u64,
+    stop: &CancellationToken,
 ) -> Result<Loaded, CoreError> {
     let mut rows: Vec<BrowseRow> = Vec::new();
     let mut more = false;
@@ -205,7 +207,9 @@ async fn load_portions(
             // @NOTE: the target is reached; whether the table goes on is what the last page said.
             break;
         }
-        let page = driver.fetch_browse_page(shape, &cursor, wanted).await?;
+        let page = driver
+            .fetch_browse_page_until(shape, &cursor, wanted, stop)
+            .await?;
         rows.extend(page.rows);
         cursor = page.next;
         more = page.more;
@@ -216,12 +220,17 @@ async fn load_portions(
     Ok(Loaded { rows, cursor, more })
 }
 
-async fn open_table(driver: Arc<dyn Driver>, table: TableRef) -> Result<Opened, CoreError> {
+async fn open_table(
+    driver: Arc<dyn Driver>,
+    table: TableRef,
+    stop: CancellationToken,
+) -> Result<Opened, CoreError> {
     let dialect = driver
         .edit_dialect()
         .ok_or(CoreError::NotImplemented("table browse"))?;
     let shape = driver.describe_table(&table).await?;
-    let loaded = load_portions(driver.as_ref(), &shape, PageCursor::Start, BROWSE_PORTION).await?;
+    let start = PageCursor::Start;
+    let loaded = load_portions(driver.as_ref(), &shape, start, BROWSE_PORTION, &stop).await?;
     Ok(Opened {
         shape,
         dialect,
@@ -239,7 +248,10 @@ async fn apply_and_reload(
     let report = driver.apply_edits(&plan).await?;
     let reload = match report {
         ApplyReport::Committed(_) => {
-            Some(load_portions(driver.as_ref(), &shape, PageCursor::Start, target).await)
+            // @NOTE: a committed apply is always read back, so nothing stops this.
+            let stop = CancellationToken::new();
+            let start = PageCursor::Start;
+            Some(load_portions(driver.as_ref(), &shape, start, target, &stop).await)
         }
         ApplyReport::RolledBack { .. } | ApplyReport::Unknown { .. } => None,
     };
@@ -282,8 +294,9 @@ impl Dispatcher {
             schema: table.schema,
             name: table.name,
         };
+        let stop = self.browse_stops.entry(browse).or_default().clone();
         let task = async move {
-            let work = BrowseWork::Opened(open_table(driver, table).await);
+            let work = BrowseWork::Opened(open_table(driver, table, stop).await);
             Completion::Browse(BrowseCompletion {
                 request,
                 browse,
@@ -336,9 +349,10 @@ impl Dispatcher {
         let shape = entry.shape.clone();
         let cursor = entry.cursor.clone();
         let generation = entry.generation;
+        let stop = self.browse_stops.entry(browse).or_default().clone();
         let task = async move {
             let work = BrowseWork::More(
-                load_portions(driver.as_ref(), &shape, cursor, BROWSE_PORTION).await,
+                load_portions(driver.as_ref(), &shape, cursor, BROWSE_PORTION, &stop).await,
             );
             Completion::Browse(BrowseCompletion {
                 request,
@@ -364,8 +378,33 @@ impl Dispatcher {
     }
 
     fn drop_browse(&mut self, browse: BrowseId) {
+        self.stop_browse(browse);
         if let Some(entry) = self.browses.remove(&browse) {
             self.results.release(entry.result);
+        }
+    }
+
+    fn stop_browse(&mut self, browse: BrowseId) {
+        if let Some(stop) = self.browse_stops.remove(&browse) {
+            stop.cancel();
+        }
+    }
+
+    /// Stops what the connection's browses are reading, which would hold its pool open.
+    pub(super) fn stop_browses_of(&mut self, connection: ConnectionId) {
+        let opening = self
+            .opening
+            .iter()
+            .filter(|(_, pending)| pending.connection == connection)
+            .map(|(id, _)| *id);
+        let open = self
+            .browses
+            .iter()
+            .filter(|(_, entry)| entry.connection == connection)
+            .map(|(id, _)| *id);
+        let reading: Vec<BrowseId> = opening.chain(open).collect();
+        for browse in reading {
+            self.stop_browse(browse);
         }
     }
 
@@ -389,6 +428,7 @@ impl Dispatcher {
 
     /// The connection was deleted: its browses are gone (13.1).
     pub(super) async fn close_browses_of(&mut self, connection: ConnectionId) {
+        self.stop_browses_of(connection);
         self.opening
             .retain(|_, pending| pending.connection != connection);
         let mut ids: Vec<BrowseId> = self

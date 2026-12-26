@@ -144,6 +144,8 @@ pub(super) struct Dispatcher {
     results: ResultStore,
     browses: HashMap<BrowseId, BrowseEntry>,
     opening: HashMap<BrowseId, PendingOpen>,
+    /// Stops the query a browse is reading with.
+    browse_stops: HashMap<BrowseId, CancellationToken>,
     // @NOTE: set when the config file could not be read, so a save never overwrites it blindly.
     storage_blocked: Option<String>,
     tasks: JoinSet<Completion>,
@@ -165,6 +167,7 @@ impl Dispatcher {
             results: ResultStore::default(),
             browses: HashMap::new(),
             opening: HashMap::new(),
+            browse_stops: HashMap::new(),
             storage_blocked: None,
             tasks: JoinSet::new(),
             roles: HashMap::new(),
@@ -704,6 +707,7 @@ impl Dispatcher {
             return;
         };
         entry.state = ConnectionState::Disconnected;
+        self.stop_browses_of(id);
         let mut released = self.release_sessions(id);
         released.extend(self.apply_waiters_of(id));
         self.emit(Event::ConnectionStateChanged {
@@ -1017,6 +1021,9 @@ impl Dispatcher {
     /// Closes every tab session first, then every pool (11.2).
     async fn shut_down(&mut self) {
         self.shutting_down = true;
+        for stop in self.browse_stops.values() {
+            stop.cancel();
+        }
         for entry in self.exports.values() {
             entry.token.cancel();
         }
