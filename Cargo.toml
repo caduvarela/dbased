@@ -33,6 +33,7 @@ tokio-util = { version = "0.7", default-features = false }
 toml = "1"
 toml_edit = "0.25"
 rust-i18n = "4.2"
+rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
 sys-locale = "0.3"
 unicode-segmentation = "1.13"
 
@@ -60,6 +61,13 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+
+# @NOTE: the whole program optimized as one unit draws a frame about a tenth faster and makes the
+# binary a quarter smaller, for a slower release build. Panics still unwind, so that one in a
+# Core task does not take the editor's text with it.
+[profile.release]
+lto = "fat"
+codegen-units = 1
 
 # @NOTE: keep debug info for our crates only; dependency debug info dominates target/ size.
 [profile.dev]

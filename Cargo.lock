@@ -1702,6 +1702,7 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "rust-i18n",
+ "rustix",
  "secrecy",
  "sys-locale",
  "tempfile",

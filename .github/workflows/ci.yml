@@ -51,6 +51,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --features dbased-core/integration --locked -- -D warnings
         if: ${{ !cancelled() }}
+      # The benchmark driver exists only with this feature (dev/README.md).
+      - run: cargo clippy -p dbased-app --all-targets --features perf --locked -- -D warnings
+        if: ${{ !cancelled() }}
       - run: cargo test --workspace --all-targets --locked --no-fail-fast
         if: ${{ !cancelled() }}
       - run: cargo test --workspace --doc --locked

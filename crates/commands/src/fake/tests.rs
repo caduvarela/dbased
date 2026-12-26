@@ -292,7 +292,7 @@ fn rows_are_deterministic_and_cover_every_value_variant() {
     let discriminants: std::collections::HashSet<_> =
         first.iter().flatten().map(std::mem::discriminant).collect();
     assert_eq!(discriminants.len(), 13);
-    assert_eq!(first[0].len(), rows::select_columns().len());
+    assert_eq!(first[0].len(), rows::column_count("select 1"));
 }
 
 #[test]
@@ -962,4 +962,12 @@ fn a_blank_line_separates_statements_for_every_target() {
         DatabaseKind::Postgres,
     );
     assert_eq!(current[0].text, "begin");
+}
+
+#[test]
+fn a_third_word_sets_the_width_of_a_select() {
+    let columns = rows::select_columns(rows::column_count("select 5 40"));
+    assert_eq!(columns.len(), 40);
+    assert_eq!(columns[13].name, "id_1");
+    assert_eq!(rows::select_row(2, 40).len(), 40);
 }

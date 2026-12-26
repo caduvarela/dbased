@@ -5,9 +5,9 @@ use dbased_commands::{
     UiLink, Value,
 };
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
-    px,
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _,
+    Subscription, WeakEntity, Window, div, px,
 };
 #[cfg(test)]
 use gpui_component::table::TableState;
@@ -50,6 +50,8 @@ mod preferences;
 mod search_targets;
 mod session;
 pub use menu_bar::install_native_menus;
+#[cfg(all(feature = "perf", target_os = "linux"))]
+mod perf;
 #[cfg(feature = "scenarios")]
 mod scenario;
 #[cfg(any(test, feature = "scenarios"))]
@@ -57,6 +59,8 @@ mod scenario;
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
 pub(crate) mod scenario_sessions;
 mod title_bar;
+#[cfg(all(feature = "perf", target_os = "linux"))]
+pub use perf::PerfRun;
 #[cfg(feature = "scenarios")]
 pub use scenario::Scenario;
 
@@ -91,6 +95,9 @@ pub struct Workspace {
     settings: Settings,
     session: session::Session,
     subscriptions: Vec<Subscription>,
+    /// Frames drawn, for the benchmark: the root view renders on every one.
+    #[cfg(feature = "perf")]
+    draws: u64,
 }
 
 impl Workspace {
@@ -178,6 +185,8 @@ impl Workspace {
             focus_handle,
             settings: Settings::default(),
             session,
+            #[cfg(feature = "perf")]
+            draws: 0,
             subscriptions: vec![
                 observe_state,
                 observe_explorer,
@@ -717,7 +726,12 @@ impl Workspace {
                     .size_full()
                     .border_r_1()
                     .border_color(cx.theme().border)
-                    .child(self.explorer.clone()),
+                    // @NOTE: cached, so that a grid or an editor redrawing does not build the
+                    // explorer again; it is drawn anew when it or its tree notifies.
+                    .child(
+                        AnyView::from(self.explorer.clone())
+                            .cached(StyleRefinement::default().size_full()),
+                    ),
             );
         h_resizable("workspace-body")
             .with_state(&self.session.explorer_size)
@@ -752,6 +766,10 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "perf")]
+        {
+            self.draws += 1;
+        }
         let running = {
             let state = self.state.read(cx);
             state

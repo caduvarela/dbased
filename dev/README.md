@@ -58,3 +58,23 @@ THEMES=dark LANGUAGES=pt-BR SKIP_BUILD=1 scripts/ui-shots.sh palette
 ```
 
 Scenarios: `empty`, `connected`, `editor-result`, `browse`, `browse-editing`, `dialog-connection`, `palette`, `error-underline`, `export-dialog`, `connected-idle`, `connection-picker`, `in-transaction`, `close-in-transaction`, `run-tooltip`, `browse-context`, `result-context`, `connection-context`, `table-context`, `menu-file`, `menu-edit`, `menu-view`, `menu-connection`, `menu-query`, `menu-help`, `settings`, `tree-columns`, `icon-tooltip`, `key-tooltip`, `theme-menu`. Run one by hand (needs a display) with `cargo run -p dbased-app --features fake-core -- --scenario browse --theme light --language pt-BR`; it prints `DBASED_SHOT_READY` on stderr when the state is on screen. The scenario code exists only with the `fake-core` feature.
+
+## Performance benchmark
+
+Builds the release profile with the `perf` feature (the driver in `crates/ui/src/workspace/perf.rs`; release builds for users do not have it), runs it on FakeCore in a private Xvfb with software Vulkan and prints a table. Like the screenshots, it never touches the real desktop, and it gives the app an empty `HOME` and no session bus. Linux only; needs `Xvfb` and `mesa-vulkan-drivers`.
+
+```
+scripts/perf.sh                      # frames, start and idle: about two minutes once built
+scripts/perf.sh frames               # one of them
+SKIP_BUILD=1 scripts/perf.sh idle    # reuse target/release/dbased-perf
+```
+
+A clean release build takes over eight minutes (fat LTO), and so does every rebuild after a change. `STARTS` sets the number of starts, `LP_NUM_THREADS` the rasterizer's threads (4).
+
+**What the numbers are.** A frame is one input (a scroll, a key) plus the draw it causes, timed on the main thread: element building, layout, painting into the scene. CPU time is the figure to compare; wall time is beside it to show preemption. The window is 1920x1080.
+
+**What they are not.** Nothing after the scene: no GPU time and no present. The software rasterizer does that work here, on threads reported apart and at a cost no GPU would pay, so frame rate, tearing and input-to-screen latency cannot be judged. Nor the real Core: FakeCore holds no rows, so memory with a big result leaves out the result buffer. Frames requested against frames needed shows only in the idle counts.
+
+**Comparing.** Results move by 10 to 20% with machine load. Note the load printed beside each table, keep the two binaries and run them back to back, more than once.
+
+**On a real GPU** (the part a person has to check): run a release build of the app against the development databases on a 165 Hz display, with `MANGOHUD=1` (MangoHud, `present_mode` as the desktop gives it) or the desktop's own frame meter, and watch the frame time while flinging the `events` grid, scrolling a long script and typing in it. Under 6 ms at the 95th percentile is the goal. Leave the window alone for 15 seconds: the meter should stop counting frames, and `pidstat -p $(pgrep -x dbased) 1` should read near zero.

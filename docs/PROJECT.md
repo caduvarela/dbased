@@ -851,6 +851,60 @@ Optimize architecture first.
 
 Micro-optimizations come last.
 
+## Measured *(2026-12-26)*
+
+`scripts/perf.sh` (dev/README.md) on an AMD Ryzen 7 5700U (16 threads, Linux
+6.12), release build, FakeCore, 1920x1080 in Xvfb with software rendering. A
+frame is one input plus the draw it causes, on the main thread's CPU; GPU time
+and presenting are **not** in it. Load average 0.6 to 1.9; "before" and "after"
+run alternately, twice each, and each cell is their mean. p50 / p95 in ms,
+against a budget of 6 ms:
+
+| Frame | Before | After |
+|---|---|---|
+| Result grid, 40 columns x 100,000 rows, vertical | 5.6 / 8.2 | 3.9 / 6.3 |
+| The same, horizontal | 5.6 / 7.7 | 3.8 / 6.2 |
+| Editor scroll, 5,000 lines | 4.9 / 7.2 | 3.7 / 6.4 |
+| Typing, small script, suggestions open | 3.5 / 5.4 | 2.5 / 4.3 |
+| Typing, 5,000-line script (330 KB) | 6.5 / 9.5 | 4.9 / 6.7 |
+| Search box: open (8 samples, p95 is the worst) | 5.8 / 11.2 | 4.7 / 9.6 |
+| Search box: type (24 samples) | 7.0 / 12.3 | 5.9 / 8.6 |
+| Explorer scroll, 10,000 tables | 7.8 / 10.2 | 4.3 / 6.8 |
+| Grid scroll with that tree open | 7.8 / 10.1 | 4.3 / 6.7 |
+| Explorer: expand 10,000 tables | 96 / 103 | 83 / 88 |
+| Running a query with them expanded (whole action) | 191 / 237 | 41 / 96 |
+
+| Other | Before | After |
+|---|---|---|
+| Start to first frame, median | 202 ms | 200 ms |
+| First start, no shader cache | 883 ms | 869 ms |
+| Resident after start, no connections | 165 MB (47 private) | the same |
+| With a query tab and a small result | 215 MB (68) | 208 MB (67) |
+| After a 100,000-row result (no rows held: FakeCore) | 236 MB (86) | 230 MB (85) |
+| Idle, query tab focused | 2 frames a second | none after 10 s |
+| Release binary | 82.5 MB | 59.7 MB |
+| Clean release build, `-j 4` | about 6 min | 8.5 min |
+
+Idle CPU once nothing is drawn is 0.5 to 0.6% of one core, all of it the
+toolkit's refresh timer on X11.
+
+What got it there: the explorer view is redrawn only when it changes and its
+tree rebuilt only when the connections or the explorer model change; a plain
+grid cell is its text alone; a long script is no longer split whole after every
+space; release builds are optimized as one unit (fat LTO, one codegen unit,
+panics still unwinding); and the caret **stops blinking, visible, after 10 s**
+without typing or moving, as GTK desktops do.
+
+**Still over budget.** p95 of the grid, the editor and the explorer sits at 6 to
+7 ms, mostly inside the toolkit (element building, layout, painting). Opening
+the search box takes up to 10 ms once. Expanding 10,000 tables stalls for about
+85 ms: the whole tree is built at once. A run of the query scenario still has
+one frame sequence near 95 ms. The `tsy` search takes 5.3 ms (14.4).
+
+**Not measured.** GPU time, presenting and input-to-screen latency need a person
+on real hardware (dev/README.md). Memory of a big result in the real Core, and
+its startup with a keychain and a configuration file, are not covered.
+
 ---
 
 # Logging
@@ -2557,8 +2611,9 @@ virtualization mandate.
 
 **Trade-off.** Tied to gpui-component's component APIs, which are pre-1.0 and
 change on minor versions. Contained to `ui` and pinned per 0.1. The grid's
-fixed per-frame cost is the tightest performance margin in the UI; 120/144 Hz
-displays (6.9-8.3 ms per frame) are not reachable at today's cost.
+fixed per-frame cost is the tightest performance margin in the UI; the release
+build now draws it near the 6 ms of a 165 Hz frame on the CPU side
+(Performance Goals, Measured), with little to spare.
 
 ### 6.4 Theme and toolbars *(new 2026-12)*
 
@@ -5476,7 +5531,8 @@ work (single p99 peaks reached 16 ms, so the budget test needs a quiet machine):
 *Measured on the implementation* (50,000 names, 16 threads, machine not fully
 idle): p50 0.9-4.7 ms and p99 under 8 ms for eleven of the benchmark's twelve
 queries; `tsy`, scattered over most names, is over the p50 budget at 7.3 ms
-(p99 7.6 ms). *@TODO:* measure it on an idle machine before optimizing further.
+(p99 7.6 ms). On an idle machine with the current release profile *(2026-12-26)*
+it takes 5.3 ms (p99 5.5) and the other eleven 0.7 to 3.8 ms; left as it is.
 
 *@TODO:* move the search to the background executor, dropping answers for old
 text, if real use passes 200,000 names over all connections.

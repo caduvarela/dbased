@@ -23,6 +23,8 @@ embed-resource = "3"
 [features]
 # @NOTE: serves FakeCore instead of the real Core, for manual UI work; never in release builds.
 fake-core = ["dbased-commands/fake", "dbased-ui/scenarios"]
+# @NOTE: the benchmark runs of scripts/perf.sh, on FakeCore; never in release builds.
+perf = ["fake-core", "dbased-ui/perf"]
 
 [lints]
 workspace = true

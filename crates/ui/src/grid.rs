@@ -377,7 +377,14 @@ impl TableDelegate for GridDelegate {
                 )
                 .into_any_element();
         };
-        let mut content = div().relative().child(SharedString::from(text));
+        let text = SharedString::from(text);
+        let bar_here = change == Some(RowChange::Rejected) && column_index == 0;
+        // @NOTE: nearly every cell is a plain one, and each wrapper costs layout on every
+        // frame, so those are the text alone.
+        if !muted && !edited && !bar_here && change != Some(RowChange::Deleted) {
+            return text.into_any_element();
+        }
+        let mut content = div().relative().child(text);
         if muted {
             content = content.italic().text_color(cx.theme().muted_foreground);
         }
@@ -395,7 +402,7 @@ impl TableDelegate for GridDelegate {
                 .right(-padding.right)
                 .bg(cx.theme().primary.opacity(0.28))
         });
-        let bar = (change == Some(RowChange::Rejected) && column_index == 0).then(|| {
+        let bar = bar_here.then(|| {
             div()
                 .absolute()
                 .top(-padding.top)
