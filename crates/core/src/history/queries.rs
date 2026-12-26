@@ -369,26 +369,33 @@ fn local_time(text: &str) -> Result<LocalTime, CoreError> {
     })
 }
 
+// @NOTE: `secure_delete` is not enough: when pages are rebalanced SQLite can leave old
+// copies of a row in their free space. `VACUUM` writes every page anew.
 pub(super) async fn delete(
     connection: &mut SqliteConnection,
     id: HistoryId,
 ) -> Result<(), CoreError> {
     sqlx::query("delete from runs where id = ?")
         .bind(id.0)
+        .execute(&mut *connection)
+        .await
+        .map_err(history_error)?;
+    vacuum(connection).await
+}
+
+pub(super) async fn clear(connection: &mut SqliteConnection) -> Result<(), CoreError> {
+    sqlx::query("delete from runs")
+        .execute(&mut *connection)
+        .await
+        .map_err(history_error)?;
+    vacuum(connection).await
+}
+
+async fn vacuum(connection: &mut SqliteConnection) -> Result<(), CoreError> {
+    sqlx::query("vacuum")
         .execute(connection)
         .await
         .map_err(history_error)?;
-    Ok(())
-}
-
-/// `VACUUM` rebuilds the file, so no old copy of a page is left in it.
-pub(super) async fn clear(connection: &mut SqliteConnection) -> Result<(), CoreError> {
-    for statement in ["delete from runs", "vacuum"] {
-        sqlx::query(statement)
-            .execute(&mut *connection)
-            .await
-            .map_err(history_error)?;
-    }
     Ok(())
 }
 

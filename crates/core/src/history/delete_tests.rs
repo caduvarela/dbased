@@ -115,6 +115,8 @@ async fn delete_at_random(seed: u64, rounds: u64, added: u64, deleted: usize) {
 #[tokio::test]
 async fn deleted_texts_are_in_no_file() {
     delete_at_random(1, 4, 80, 60).await;
+    // @NOTE: left a byte behind before deleting rebuilt the file.
+    delete_at_random(2, 2, 150, 130).await;
 }
 
 /// Far more deletions, each looked at; run after changing how the file is written.

@@ -480,4 +480,14 @@ async fn timed_search_of_a_full_history() {
     }
     writes.sort();
     println!("one write: median {:?}, p95 {:?}", writes[100], writes[190]);
+
+    let doomed = page(&mut store, "").await.entries;
+    let mut deletions = Vec::new();
+    for entry in doomed.iter().take(7) {
+        let started = Instant::now();
+        store.delete(entry.id).await.unwrap();
+        deletions.push(started.elapsed());
+    }
+    deletions.sort();
+    println!("one deletion: median {:?}", deletions[3]);
 }
