@@ -39,7 +39,7 @@ pub use rows::MAX_ROWS;
 
 /// A server at this host has no TLS: `require` against it fails with `TlsUnsupported`.
 pub const NO_TLS_HOST: &str = "no-tls.test";
-use rows::{select_columns, select_row};
+use rows::{column_count, select_columns, select_row};
 use script::{Cue, ScriptStatement, dialect_of, parse_cue, resolve_statements};
 use search_path::TabSearchPath;
 
@@ -67,6 +67,7 @@ struct TabState {
 struct ResultState {
     tab: TabId,
     rows: u64,
+    columns: usize,
 }
 
 pub struct FakeCore {
@@ -578,8 +579,9 @@ impl FakeCore {
             insert_before_the_end(&mut run.events, state.search_path.changed(tab, kind));
         }
         events.extend(run.events);
-        for (result, rows) in run.results {
-            self.results.insert(result, ResultState { tab, rows });
+        for (result, rows, columns) in run.results {
+            self.results
+                .insert(result, ResultState { tab, rows, columns });
         }
         if let Some(state) = self.tabs.get_mut(&tab) {
             state.invalidates = invalidated && run.running.is_some();
@@ -652,7 +654,9 @@ impl FakeCore {
         };
         let first = start.min(state.rows);
         let end = start.saturating_add(u64::from(count)).min(state.rows);
-        let rows: Vec<Vec<Value>> = (first..end).map(select_row).collect();
+        let rows: Vec<Vec<Value>> = (first..end)
+            .map(|index| select_row(index, state.columns))
+            .collect();
         vec![Event::RowsWindow {
             result,
             start,
@@ -714,7 +718,7 @@ struct Run {
     events: Vec<Event>,
     /// How many statements were started, the failing or sleeping one included.
     attempted: usize,
-    results: Vec<(ResultId, u64)>,
+    results: Vec<(ResultId, u64, usize)>,
     running: Option<Running>,
 }
 
@@ -761,10 +765,11 @@ fn run_statements(
                 } else {
                     (ResultStatus::Completed, rows)
                 };
-                run.results.push((result, count));
+                let width = column_count(&statement.text);
+                run.results.push((result, count, width));
                 run.events.push(Event::ResultStarted {
                     result,
-                    columns: select_columns(),
+                    columns: select_columns(width),
                 });
                 run.events.push(Event::ResultProgress {
                     result,
