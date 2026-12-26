@@ -1,14 +1,30 @@
 //! The grid of a result or a table (docs/PROJECT.md 21.3). Panels talk to [`Grid`] only, so
 //! how it is drawn can change without them.
 
+#[cfg(not(feature = "table-grid"))]
+mod body;
 mod delegate;
+#[cfg(not(feature = "table-grid"))]
+mod header;
+#[cfg(not(feature = "table-grid"))]
+mod input;
+#[cfg(feature = "table-grid")]
 mod library;
+#[cfg(not(feature = "table-grid"))]
+mod painted;
+#[cfg(not(feature = "table-grid"))]
+mod painter;
+#[cfg(not(feature = "table-grid"))]
+mod view;
 
 use gpui::{
     App, Context, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, Subscription, Window,
 };
 
-use self::library::LibraryGrid;
+#[cfg(feature = "table-grid")]
+use self::library::LibraryGrid as Body;
+#[cfg(not(feature = "table-grid"))]
+use self::painted::PaintedGrid as Body;
 use crate::{smooth_scroll::Scrolled, state::GridSelection};
 
 pub use delegate::GridDelegate;
@@ -21,7 +37,7 @@ pub enum GridEvent {
 }
 
 pub struct Grid {
-    body: LibraryGrid,
+    body: Body,
     _body_events: Subscription,
 }
 
@@ -35,7 +51,7 @@ impl Focusable for Grid {
 
 impl Grid {
     pub fn new(delegate: GridDelegate, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (body, body_events) = LibraryGrid::new(delegate, window, cx);
+        let (body, body_events) = Body::new(delegate, window, cx);
         Self {
             body,
             _body_events: body_events,
@@ -141,6 +157,12 @@ mod test_support {
 
         pub fn scroll_to_col(&mut self, column_index: usize, cx: &mut App) {
             self.body.scroll_to_col(column_index, cx);
+        }
+
+        /// The painted cells as assistive technology is told of them.
+        #[cfg(not(feature = "table-grid"))]
+        pub fn accessible_cells(&self, cx: &App) -> Vec<gpui::accesskit::Node> {
+            self.body.accessible_cells(cx)
         }
     }
 }

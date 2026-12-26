@@ -56,6 +56,9 @@ jobs:
         if: ${{ !cancelled() }}
       - run: cargo test --workspace --all-targets --locked --no-fail-fast
         if: ${{ !cancelled() }}
+      # @NOTE: the grid kept as a way back until version 0.2 is out.
+      - run: cargo test -p dbased-ui --features table-grid --locked grid
+        if: ${{ !cancelled() }}
       - run: cargo test --workspace --doc --locked
         if: ${{ !cancelled() }}
       - name: Check the dependency direction
