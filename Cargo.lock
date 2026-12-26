@@ -7284,6 +7284,7 @@ dependencies = [
 [[package]]
 name = "sqlx-postgres"
 version = "0.9.0"
+source = "git+https://github.com/caduvarela/sqlx-postgres-dbased?rev=e36e0c60b3526a0e64f68c7d49028c8946fb3a2d#e36e0c60b3526a0e64f68c7d49028c8946fb3a2d"
 dependencies = [
  "atoi",
  "base64 0.22.1",
