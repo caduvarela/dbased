@@ -60,4 +60,6 @@ pub fn format_sql(source: &str, dialect: Dialect) -> Result<String, FormatError>
 }
 
 #[cfg(test)]
+mod safety_tests;
+#[cfg(test)]
 mod style_tests;
