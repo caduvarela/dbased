@@ -7,6 +7,7 @@
 
 pub mod browse;
 pub mod copy;
+pub mod count;
 pub mod details_corpus;
 pub mod details_corpus_more;
 pub mod details_server;
