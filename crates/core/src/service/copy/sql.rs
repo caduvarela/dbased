@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use dbased_commands::{ColumnReadOnly, CopyNote, DatabaseKind, Value};
 
 use super::output::Output;
+use super::source::SourceTarget;
 use super::value::{ColumnClass, is_number};
 use super::{Format, Stop};
 use crate::browse::{Bind, EditDialect, TableShape};
@@ -108,6 +109,23 @@ impl InsertTarget {
             .collect();
         Self {
             table: Some(dialect.table_name(&shape.table)),
+            columns,
+        }
+    }
+
+    /// The selected columns of the one table a query result comes from.
+    pub fn found(target: &SourceTarget, dialect: &dyn EditDialect) -> Self {
+        let columns = target
+            .columns
+            .iter()
+            .map(|column| InsertColumn {
+                name: dialect.quote_identifier(&column.name),
+                generated: column.generated,
+                identity_always: column.identity_always,
+            })
+            .collect();
+        Self {
+            table: Some(dialect.table_name(&target.table)),
             columns,
         }
     }

@@ -910,6 +910,7 @@ async fn timed_run(
                         assert!(columns_at.is_some(), "Columns before any Row");
                     }
                     dbased_core::RowSinkMessage::Outcome(found) => outcome = Some(found),
+                    dbased_core::RowSinkMessage::Origins(_) => {}
                 }
             }
             (columns_at, started.elapsed(), outcome)

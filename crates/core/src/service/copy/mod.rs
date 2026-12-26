@@ -5,6 +5,7 @@
 mod json;
 mod markdown;
 mod output;
+mod source;
 mod sql;
 mod text;
 mod value;
@@ -19,7 +20,7 @@ mod sql_tests;
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use dbased_commands::{
     CellEdit, ColumnMeta, CopiedText, CopyFormat, CopyNote, CopyOutcome, CopySelection,
@@ -30,18 +31,20 @@ use tokio_util::sync::CancellationToken;
 use self::json::Json;
 use self::markdown::Markdown;
 use self::output::Output;
+pub(super) use self::source::{SourceTarget, find_table};
 use self::sql::{InList, Insert, InsertTarget, Literals};
 use self::text::{Csv, TabText};
 use self::value::{ColumnClass, column_class, typed_value};
 use super::results::ResultRows;
-use crate::CoreError;
 use crate::browse::{EditDialect, TableShape};
+use crate::{ColumnSource, CoreError, Driver};
 
 /// Rows read under one lock.
 pub(super) const ROWS_PER_READ: usize = 1_024;
 const IN_LIST_LINE_WIDTH: usize = 100;
 
 /// What a result is, which its rows alone do not say.
+#[derive(Clone)]
 pub(super) struct ResultSource {
     pub columns: Vec<ColumnMeta>,
     pub kind: DatabaseKind,
@@ -50,10 +53,31 @@ pub(super) struct ResultSource {
     pub origin: Origin,
 }
 
+#[derive(Clone)]
 pub(super) enum Origin {
-    Query,
+    Query(QueryOrigin),
     /// A table browse, whose table is certain.
     Table(Arc<TableShape>),
+}
+
+/// What is known of an ad-hoc result, to name the table of an `INSERT`.
+#[derive(Clone)]
+pub(super) struct QueryOrigin {
+    pub statement: Arc<str>,
+    /// One per column; empty when the driver told nothing.
+    pub sources: Vec<Option<ColumnSource>>,
+    /// The driver that ran the statement, gone once its connection is.
+    pub driver: Option<Weak<dyn Driver>>,
+}
+
+impl Default for QueryOrigin {
+    fn default() -> Self {
+        Self {
+            statement: Arc::from(""),
+            sources: Vec::new(),
+            driver: None,
+        }
+    }
 }
 
 pub(super) struct CopyJob {
@@ -65,6 +89,8 @@ pub(super) struct CopyJob {
     pub rows_per_read: usize,
     /// Cancelled by a newer copy, by `CancelCopy` and by closing or reloading the result.
     pub token: CancellationToken,
+    /// The table of a query result's `INSERT`, looked up before the copy runs.
+    pub table: Option<SourceTarget>,
 }
 
 pub(super) enum Stop {
@@ -156,7 +182,10 @@ fn write_insert(job: &CopyJob, staged: &Staged, out: &mut Output) -> Result<Vec<
         Origin::Table(shape) => {
             InsertTarget::browsed(shape, &job.selection.columns, literals.dialect)
         }
-        Origin::Query => InsertTarget::unknown(&headers(job), literals.dialect),
+        Origin::Query(_) => match &job.table {
+            Some(table) => InsertTarget::found(table, literals.dialect),
+            None => InsertTarget::unknown(&headers(job), literals.dialect),
+        },
     };
     let notes = target.notes();
     if target.generated() == target.columns.len() {
@@ -278,7 +307,7 @@ fn class_of(source: &ResultSource, column: u32) -> ColumnClass {
             .columns
             .get(column as usize)
             .map(|column| column.decode_type.as_str()),
-        Origin::Query => source
+        Origin::Query(_) => source
             .columns
             .get(column as usize)
             .map(|column| column.type_name.as_str()),

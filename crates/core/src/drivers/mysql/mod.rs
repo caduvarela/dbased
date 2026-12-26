@@ -15,6 +15,7 @@ mod dialect;
 mod errors;
 mod metadata;
 mod session;
+mod source;
 mod sql;
 mod transaction;
 mod values;

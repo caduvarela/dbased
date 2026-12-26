@@ -151,10 +151,53 @@ pub struct StatementOutcome {
     pub session: SessionHealth,
 }
 
+/// The table column a result column shows, as the server reported it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnSource {
+    pub table: SourceTable,
+    pub column: SourceColumn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceTable {
+    /// A Postgres table, named only when a copy needs it.
+    Oid(u32),
+    Named {
+        schema: Option<String>,
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceColumn {
+    /// A Postgres attribute number.
+    Number(i16),
+    Named(String),
+}
+
+/// The names behind a `SourceTable::Oid`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSource {
+    pub table: TableRef,
+    pub columns: Vec<NamedColumn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedColumn {
+    pub number: i16,
+    pub name: String,
+    pub generated: bool,
+    /// A Postgres identity that only takes a value when told to.
+    pub identity_always: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RowSinkMessage {
     /// Always first, exactly once (empty for statements without columns).
     Columns(Vec<ColumnMeta>),
+    /// Where each column comes from, at most once, after `Columns`. A driver that cannot
+    /// tell sends none.
+    Origins(Vec<Option<ColumnSource>>),
     Row(Vec<Value>),
     /// Always last; also returned by `Session::execute`.
     Outcome(StatementOutcome),
@@ -232,6 +275,17 @@ pub trait Driver: Send + Sync {
     /// (docs/PROJECT.md 13.2). Runs on the pool.
     async fn describe_table(&self, _table: &TableRef) -> Result<TableShape, CoreError> {
         Err(CoreError::NotImplemented("describe_table"))
+    }
+
+    /// The names of a table and of its columns `numbers`, for copying an `INSERT`
+    /// (docs/PROJECT.md 22.5). `None` when the table is gone or the driver has no numbers.
+    /// Read-only, on the pool.
+    async fn name_source(
+        &self,
+        _table: u32,
+        _numbers: &[i16],
+    ) -> Result<Option<NamedSource>, CoreError> {
+        Ok(None)
     }
 
     /// One portion of a browse: up to `limit` rows after `cursor`, values decoded like an

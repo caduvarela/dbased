@@ -15,6 +15,7 @@ mod errors;
 mod metadata;
 mod search_path;
 mod session;
+mod source;
 mod sql;
 mod transaction;
 mod values;
@@ -34,6 +35,7 @@ use self::canceller::PostgresCanceller;
 use self::errors::map_sqlx_error;
 use self::session::PostgresSession;
 use super::session_support::{SessionSettings, close_connection, within};
+use crate::NamedSource;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
@@ -199,6 +201,14 @@ impl Driver for PostgresDriver {
         section: DetailSection,
     ) -> Result<Details, CoreError> {
         details::details(&self.pool, object, section).await
+    }
+
+    async fn name_source(
+        &self,
+        table: u32,
+        numbers: &[i16],
+    ) -> Result<Option<NamedSource>, CoreError> {
+        source::name_source(&self.pool, table, numbers).await
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {

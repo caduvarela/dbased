@@ -343,6 +343,7 @@ impl Streamer {
             match message {
                 RowSinkMessage::Columns(columns) => self.start(&columns),
                 RowSinkMessage::Row(row) => self.append(&row).await,
+                RowSinkMessage::Origins(_) => {}
                 RowSinkMessage::Outcome(_) => return,
             }
         }

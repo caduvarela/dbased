@@ -80,6 +80,7 @@ pub async fn run_with(session: &mut Box<dyn Session>, sql: &str, token: Cancella
                 }
                 RowSinkMessage::Row(values) => rows.push(values),
                 RowSinkMessage::Outcome(outcome) => last = Some(outcome),
+                RowSinkMessage::Origins(_) => {}
             }
         }
         (columns.unwrap(), rows, last.unwrap())

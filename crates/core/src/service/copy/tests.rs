@@ -8,7 +8,7 @@ use dbased_commands::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{CopyJob, Origin, ROWS_PER_READ, ResultSource, run_copy};
+use super::{CopyJob, Origin, QueryOrigin, ROWS_PER_READ, ResultSource, run_copy};
 use crate::browse::{EditDialect, ShapeColumn, ShapeIdentity, TableKind, TableShape};
 use crate::drivers::{mysql, postgres, sqlite};
 use crate::{CoreError, TableRef};
@@ -58,13 +58,14 @@ pub(super) fn job(
             columns: columns(named),
             kind,
             dialect: Some(dialect_of(kind)),
-            origin: Origin::Query,
+            origin: Origin::Query(QueryOrigin::default()),
         }),
         selection,
         format,
         limit: 1 << 20,
         rows_per_read: ROWS_PER_READ,
         token: CancellationToken::new(),
+        table: None,
     }
 }
 

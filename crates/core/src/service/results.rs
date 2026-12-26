@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use dbased_commands::{ResultId, TabId, Value};
 use tokio_util::sync::CancellationToken;
 
-use super::copy::ResultSource;
-use crate::CoreError;
+use super::copy::{Origin, ResultSource};
+use crate::{ColumnSource, CoreError};
 
 /// Largest window a single `FetchRows` returns (docs/PROJECT.md 11.2).
 pub(super) const FETCH_WINDOW_LIMIT: u32 = 200;
@@ -100,6 +100,18 @@ impl ResultStore {
     pub(super) fn describe(&self, result: ResultId, source: ResultSource) {
         if let Some(stored) = self.lock().results.get_mut(&result) {
             stored.source = Some(Arc::new(source));
+        }
+    }
+
+    /// Where the columns of a query result come from. A no-op for any other result.
+    pub(super) fn set_sources(&self, result: ResultId, sources: Vec<Option<ColumnSource>>) {
+        let mut state = self.lock();
+        let source = state.results.get_mut(&result);
+        let Some(source) = source.and_then(|stored| stored.source.as_mut()) else {
+            return;
+        };
+        if let Origin::Query(query) = &mut Arc::make_mut(source).origin {
+            query.sources = sources;
         }
     }
 
@@ -232,7 +244,7 @@ mod tests {
                 columns: Vec::new(),
                 kind: dbased_commands::DatabaseKind::Sqlite,
                 dialect: None,
-                origin: crate::service::copy::Origin::Query,
+                origin: Origin::Query(Default::default()),
             },
         );
         store.copy_source(id).unwrap().unwrap().token

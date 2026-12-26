@@ -14,6 +14,7 @@ use super::context;
 use super::errors::{
     database_error_info, error_means_session_lost, error_number, is_interruption, map_sqlx_error,
 };
+use super::source::column_origins;
 use super::sql::{looks_row_returning, may_return_several_results};
 use super::transaction::{TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
@@ -450,6 +451,8 @@ async fn run_statement(
                         }
                         columns_sent = true;
                         report.headers_known = true;
+                        let origins = column_origins(row.columns());
+                        send_best_effort(sink, RowSinkMessage::Origins(origins)).await;
                     }
                     let values = match convert_row(&row) {
                         Ok(values) => values,

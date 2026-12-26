@@ -1,7 +1,7 @@
 //! One actor per open tab. It owns the tab's session, opened lazily on the first run, and runs
 //! one execution at a time (docs/PROJECT.md 9.1, 11.2).
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_channel::Sender;
@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::copy::{Origin, ResultSource};
+use super::copy::{Origin, QueryOrigin, ResultSource};
 use super::error_info::{database_error, error_info};
 use super::history_task::{Recorder, RunContext, RunTrace};
 use super::results::{ResultRows, ResultStore, append_rows};
@@ -167,6 +167,7 @@ pub(super) fn new_tab(
         history,
         current_database: None,
         edit_dialect: None,
+        driver: None,
         trace: RunTrace::default(),
     };
     let handle = TabHandle {
@@ -207,6 +208,8 @@ struct TabActor {
     current_database: Option<String>,
     /// The SQL forms of the driver that ran last, for copying its results.
     edit_dialect: Option<&'static dyn EditDialect>,
+    /// That driver, to name the tables of its results later.
+    driver: Option<Weak<dyn Driver>>,
     /// What the running execution leaves for the history.
     trace: RunTrace,
 }
@@ -345,6 +348,7 @@ impl TabActor {
     async fn execute(&mut self, job: PendingExecute, driver: Arc<dyn Driver>) {
         let request = job.request;
         self.edit_dialect = driver.edit_dialect();
+        self.driver = Some(Arc::downgrade(&driver));
         let terminal = match self.prepare(&job, driver.as_ref()).await {
             Ok(()) => {
                 self.trace = RunTrace::start(self.current_database.as_deref());
@@ -462,6 +466,8 @@ impl TabActor {
             ResultKind {
                 kind: kind_of(job.dialect),
                 dialect: self.edit_dialect,
+                statement: Arc::from(text),
+                driver: self.driver.clone(),
             },
         );
         self.trace.sent = true;
@@ -691,8 +697,9 @@ pub(super) fn plan_statements(
 }
 
 /// The database a result comes from.
-#[derive(Clone, Copy)]
 struct ResultKind {
+    statement: Arc<str>,
+    driver: Option<Weak<dyn Driver>>,
     kind: DatabaseKind,
     dialect: Option<&'static dyn EditDialect>,
 }
@@ -760,6 +767,9 @@ impl Collector {
                         self.append(&mut batch).await;
                         self.start(columns).await;
                     }
+                    RowSinkMessage::Origins(origins) => {
+                        self.results.set_sources(self.result, origins);
+                    }
                     RowSinkMessage::Row(row) => batch.push(row),
                     RowSinkMessage::Outcome(_) => {
                         finished = true;
@@ -802,7 +812,11 @@ impl Collector {
             columns: columns.to_vec(),
             kind: self.kind.kind,
             dialect: self.kind.dialect,
-            origin: Origin::Query,
+            origin: Origin::Query(QueryOrigin {
+                statement: self.kind.statement.clone(),
+                sources: Vec::new(),
+                driver: self.kind.driver.clone(),
+            }),
         }
     }
 

@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Completion, Dispatcher, TaskRole, blocking};
 use crate::CoreError;
-use crate::service::copy::{CopyJob, ROWS_PER_READ, run_copy};
+use crate::service::copy::{CopyJob, ROWS_PER_READ, find_table, run_copy};
 use crate::service::error_info::error_info;
 
 pub(super) struct RunningCopy {
@@ -36,7 +36,7 @@ impl Dispatcher {
             Ok(None) => return self.fail(request, &CoreError::UnknownResult).await,
             Err(error) => return self.fail(request, &error).await,
         };
-        let job = CopyJob {
+        let mut job = CopyJob {
             rows: held.rows,
             source: held.source,
             selection,
@@ -44,6 +44,7 @@ impl Dispatcher {
             limit: self.copy_limit_bytes(),
             rows_per_read: ROWS_PER_READ,
             token: held.token.clone(),
+            table: None,
         };
         self.copying = Some(RunningCopy {
             request,
@@ -51,6 +52,9 @@ impl Dispatcher {
         });
         let events = self.events.clone();
         self.spawn_task(TaskRole::Request(request), async move {
+            if job.format == CopyFormat::SqlInsert {
+                job.table = find_table(&job.source, &job.selection.columns).await;
+            }
             let terminal = match blocking(move || run_copy(&job)).await {
                 Ok(outcome) => Event::RowsCopied { request, outcome },
                 Err(error) => Event::RequestFailed {
