@@ -42,8 +42,6 @@ pub struct NameIndex {
     relations_by_name: Vec<u32>,
     pub truncated: bool,
     pub routines_error: Option<ErrorInfo>,
-    // @TODO: read by the editor's suggestions (docs/PROJECT.md 15.3).
-    #[allow(dead_code)]
     pub search_path: Vec<String>,
 }
 
