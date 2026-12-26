@@ -14,7 +14,7 @@ use gpui_component::{
 };
 
 use super::BrowsePanel;
-use crate::{environment, toolbar};
+use crate::{environment, modal, toolbar};
 
 const DIALOG_WIDTH: f32 = 680.0;
 const SQL_HEIGHT: f32 = 320.0;
@@ -38,7 +38,7 @@ impl BrowsePanel {
         let confirms = self.confirms_writes(cx);
         let close_focus = cx.focus_handle();
         let initial_focus = Cell::new(confirms);
-        window.open_dialog(cx, move |shell, window, cx| {
+        modal::open(window, cx, move |shell, window, cx| {
             if initial_focus.replace(false) {
                 close_focus.focus(window, cx);
             }

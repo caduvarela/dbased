@@ -1,7 +1,7 @@
 use gpui::{App, Window};
-use gpui_component::{WindowExt as _, button::ButtonVariant};
+use gpui_component::button::ButtonVariant;
 
-use crate::state::staged_consequence;
+use crate::{modal, state::staged_consequence};
 
 /// Asks before throwing staged edits away.
 pub fn open(
@@ -38,7 +38,7 @@ pub fn confirm_then(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.open_alert_dialog(cx, move |alert, _, _| {
+    modal::alert(window, cx, move |alert, _, _| {
         let on_confirm = on_confirm.clone();
         let on_close = on_close.clone();
         alert

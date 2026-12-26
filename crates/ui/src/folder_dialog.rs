@@ -20,6 +20,7 @@ use gpui_component::{
 
 use crate::{
     client::{self, CommandSink},
+    modal,
     state::{FolderSaveStatus, UiState},
     toolbar,
 };
@@ -63,7 +64,7 @@ pub fn open_name(
     let content = dialog.clone();
     let on_ok = dialog.clone();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             let content = content.clone();
             window.defer(cx, move |window, cx| {
@@ -225,7 +226,7 @@ pub fn open_move(
     let content = dialog.clone();
     let on_ok = dialog.clone();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             let focus = content.read(cx).focus_handle.clone();
             window.defer(cx, move |window, cx| focus.focus(window, cx));

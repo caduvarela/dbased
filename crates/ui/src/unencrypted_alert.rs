@@ -1,5 +1,6 @@
+use crate::modal;
 use gpui::{App, Window};
-use gpui_component::{WindowExt as _, button::ButtonVariant};
+use gpui_component::button::ButtonVariant;
 
 /// The label of every control that offers the unencrypted retry (docs/PROJECT.md 5.3).
 pub fn action_label() -> &'static str {
@@ -15,7 +16,7 @@ pub fn open(
     cx: &mut App,
 ) {
     let description = description(connection_name);
-    window.open_alert_dialog(cx, move |alert, _, _| {
+    modal::alert(window, cx, move |alert, _, _| {
         let on_confirm = on_confirm.clone();
         alert
             .title(crate::i18n::text("tls.title"))

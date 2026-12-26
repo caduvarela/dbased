@@ -24,7 +24,7 @@ use crate::{
     toolbar,
 };
 
-use crate::unencrypted_alert;
+use crate::{modal, unencrypted_alert};
 
 mod environment_fields;
 mod file_endpoint;
@@ -77,7 +77,7 @@ pub fn open(
     let content = dialog.clone();
     let on_ok = dialog.clone();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             content.update(cx, |dialog, cx| dialog.focus_first(window, cx));
         }

@@ -32,6 +32,7 @@ use crate::{
     editor_panel::{EditorPanel, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     folder_dialog::FolderNameDialog,
+    modal,
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
     routine_panel::RoutinePanel,
@@ -832,5 +833,6 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)
             .child(status_bar)
+            .children(modal::backdrop(window, cx))
     }
 }

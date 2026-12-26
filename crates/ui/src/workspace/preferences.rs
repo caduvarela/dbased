@@ -5,7 +5,7 @@ use gpui_component::WindowExt as _;
 
 use super::Workspace;
 use crate::{
-    i18n,
+    i18n, modal,
     settings::{Setting, Settings, SettingsStore},
     settings_dialog,
     startup::StartupNotice,
@@ -106,7 +106,7 @@ impl Workspace {
     }
 
     pub(super) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.open_alert_dialog(cx, |alert, _, _| {
+        modal::alert(window, cx, |alert, _, _| {
             alert
                 .title(crate::i18n::text("action.about"))
                 .description(tr!("about.text", version = env!("CARGO_PKG_VERSION")))
