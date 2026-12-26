@@ -8781,11 +8781,23 @@ cancel, no whole result in memory.
 - *Long values:* a cell holds 32,767 characters. A longer one is cut, and the end message counts
   them: "3 values were cut: Excel holds 32,767 characters per cell". Never silently.
 - Over 16,384 columns the export is refused before the query runs again, when they are known.
-- Header bold and frozen; column widths from the header and the first rows.
+- Header bold and frozen; column widths from the header and the first 100 rows, or fewer once they take
+  4 MB, because they are held until the widths are known.
+- NULL and empty text are the same empty cell. Cut header names count too.
 
 **SQL INSERT.** The table name is a field, filled in when 22.5 knows it. Otherwise it is empty and
 Export waits for it: a file full of `<table>` helps nobody. The user's text is split at dots
-and quoted by the dialect, never pasted raw.
+and quoted by the dialect, never pasted raw. A name that itself has a dot cannot be typed.
+
+- When the typed name is the table the columns come from, the file uses that table's column names and
+  leaves out generated columns, as a copy does; otherwise the names of the result.
+- MySQL's comment on backslashes stands before the first statement that has one: a stream cannot go
+  back to the top.
+- **JSON Lines:** a line break inside a JSON value becomes a space, so one row stays one line.
+
+*Contract:* `Command::Export { format: ExportFormat }` replaces `ExportCsv`; `ExportFinished` carries
+`notes` (values cut, generated columns left out); `LoadSourceTable` gives the name for the field. The
+dialog passes the result's column count, for the refusal before the query runs.
 
 ### 25.3 The dialog
 
