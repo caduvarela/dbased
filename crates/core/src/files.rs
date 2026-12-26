@@ -6,6 +6,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use dbased_commands::StorageProblem;
+
 const RENAME_ATTEMPTS: u32 = 3;
 const RENAME_PAUSE: Duration = Duration::from_millis(50);
 /// As many links as Linux follows before it gives up.
@@ -57,6 +59,18 @@ pub(crate) fn create_private_directory(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(path)
+}
+
+/// Why the system refused to read or write, for the user's language.
+pub(crate) fn storage_problem(error: &io::Error) -> StorageProblem {
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => StorageProblem::DiskFull,
+        io::ErrorKind::PermissionDenied => StorageProblem::PermissionDenied,
+        io::ErrorKind::ReadOnlyFilesystem => StorageProblem::ReadOnly,
+        _ => StorageProblem::Other {
+            code: error.raw_os_error(),
+        },
+    }
 }
 
 pub(crate) fn owner_only(options: &mut OpenOptions) -> &mut OpenOptions {

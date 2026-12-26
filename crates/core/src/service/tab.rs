@@ -7,8 +7,8 @@ use std::time::Duration;
 use async_channel::Sender;
 use dbased_commands::{
     ColumnMeta, ConnectionId, DatabaseError, DatabaseKind, Event, ExecuteTarget, ExecutionStatus,
-    RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
-    StatementSpan, TabId, Value,
+    HistoryRows, RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason,
+    SessionState, StatementSpan, TabId, Value,
 };
 use dbased_sql::{
     Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker, statements_in,
@@ -18,6 +18,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::error_info::{database_error, error_info};
+use super::history_task::{Recorder, RunContext, RunTrace};
 use super::results::{ResultRows, ResultStore, append_rows};
 use crate::{
     CloseReason, CoreError, Driver, RowSink, RowSinkMessage, Session, SessionContext,
@@ -91,6 +92,7 @@ pub(super) struct PendingExecute {
     pub(super) plan: Vec<StatementSpan>,
     pub(super) dialect: Dialect,
     pub(super) token: CancellationToken,
+    pub(super) context: RunContext,
 }
 
 impl PendingExecute {
@@ -143,6 +145,7 @@ pub(super) fn new_tab(
     connection: ConnectionId,
     events: Sender<Event>,
     results: ResultStore,
+    history: Option<Recorder>,
 ) -> (TabHandle, impl Future<Output = ()> + Send + 'static) {
     let (messages, mailbox) = mpsc::unbounded_channel();
     let running = RunningSlot::default();
@@ -159,6 +162,9 @@ pub(super) fn new_tab(
         schema_may_have_changed: false,
         search_paths: SearchPathTracker::default(),
         search_path_change: None,
+        history,
+        current_database: None,
+        trace: RunTrace::default(),
     };
     let handle = TabHandle {
         connection,
@@ -192,6 +198,12 @@ struct TabActor {
     search_paths: SearchPathTracker,
     /// A change of search path not reported yet (15.3).
     search_path_change: Option<SearchPathChange>,
+    /// `None` when nothing is recorded.
+    history: Option<Recorder>,
+    /// Where a MySQL `USE` moved the session.
+    current_database: Option<String>,
+    /// What the running execution leaves for the history.
+    trace: RunTrace,
 }
 
 impl TabActor {
@@ -254,6 +266,7 @@ impl TabActor {
         self.search_paths.session_ended();
         // @NOTE: a new session is on the connection's default path, so nothing is left to read.
         self.search_path_change = None;
+        self.current_database = None;
     }
 
     /// Sends the path a session is on once its statements may have moved it.
@@ -266,7 +279,10 @@ impl TabActor {
             return;
         };
         let schemas = match change {
-            SearchPathChange::Use(database) => Some(vec![database]),
+            SearchPathChange::Use(database) => {
+                self.current_database = Some(database.clone());
+                Some(vec![database])
+            }
             SearchPathChange::Reread => self.read_search_path().await,
         };
         let Some(schemas) = schemas else { return };
@@ -325,7 +341,10 @@ impl TabActor {
         let request = job.request;
         let terminal = match self.prepare(&job, driver.as_ref()).await {
             Ok(()) => {
+                self.trace = RunTrace::start(self.current_database.as_deref());
                 let status = self.run_plan(&job).await;
+                // @NOTE: sent before the terminal event, so a search after it finds the run.
+                self.record(&job, &status);
                 if std::mem::take(&mut self.schema_may_have_changed) {
                     let connection = self.connection;
                     emit(&self.events, Event::MetadataInvalidated { connection }).await;
@@ -341,6 +360,17 @@ impl TabActor {
         // @NOTE: cleared before the terminal event so the UI can run again as soon as it sees it.
         self.running.finish();
         emit(&self.events, terminal).await;
+    }
+
+    /// Copies the text of an ended run for the history; it never waits.
+    fn record(&mut self, job: &PendingExecute, status: &ExecutionStatus) {
+        let trace = std::mem::take(&mut self.trace);
+        let Some(history) = &self.history else { return };
+        let statements = job.plan.len();
+        let run = trace.finish(&job.context, &job.script, job.dialect, statements, status);
+        if let Some(run) = run {
+            history.record(run);
+        }
     }
 
     /// Everything that can still end the request with `RequestFailed`.
@@ -424,6 +454,7 @@ impl TabActor {
             self.owner(),
             result,
         );
+        self.trace.sent = true;
         // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
         let (executed, ()) = tokio::join!(
             session.execute(UserSql::new(text), sink, job.token.clone()),
@@ -477,6 +508,7 @@ impl TabActor {
             .await;
         }
         collector.report_failure().await;
+        self.trace_outcome(&outcome, collector.has_columns);
         emit(
             &self.events,
             Event::ResultFinished {
@@ -523,6 +555,18 @@ impl TabActor {
             }),
         };
         Ok(stop)
+    }
+
+    /// Rows as the result tab says them, and the message of a failure.
+    fn trace_outcome(&mut self, outcome: &StatementOutcome, has_columns: bool) {
+        self.trace.rows = if has_columns {
+            Some(HistoryRows::Returned(outcome.rows_received))
+        } else {
+            outcome.rows_affected.map(HistoryRows::Affected)
+        };
+        if let Some(error) = &outcome.server_error {
+            self.trace.message = error.message.clone();
+        }
     }
 
     async fn abort_statement(
@@ -644,6 +688,7 @@ struct Collector {
     result: ResultId,
     rows: Option<ResultRows>,
     started: bool,
+    has_columns: bool,
     buffered: u64,
     last_progress: Option<Instant>,
     failure: Option<CoreError>,
@@ -663,6 +708,7 @@ impl Collector {
             result,
             rows: None,
             started: false,
+            has_columns: false,
             buffered: 0,
             last_progress: None,
             failure: None,
@@ -705,6 +751,7 @@ impl Collector {
             return;
         }
         self.started = true;
+        self.has_columns = !columns.is_empty();
         // @NOTE: the buffer exists before the event, so a FetchRows after it always finds it.
         let (tab, generation) = self.owner;
         match self.results.create(tab, generation, self.result) {

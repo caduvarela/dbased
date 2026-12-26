@@ -511,6 +511,8 @@ impl UiState {
                 tables,
             } => return self.columns_loaded(request, connection, tables),
             Event::DetailsLoaded { request, details } => self.details_loaded(request, details),
+            // @TODO: the history dialog keeps its own pages (20.8, H5).
+            Event::HistoryLoaded { .. } => {}
             Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
             Event::ExportProgress {
                 request,

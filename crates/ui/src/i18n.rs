@@ -105,6 +105,8 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::InvalidChange => ("error.invalid_change", "invalid change set: "),
         ErrorKind::Storage => ("error.storage", "storage failure: "),
         ErrorKind::SessionStorage(problem) => return storage_problem(problem),
+        // @TODO: a text per problem comes with the history dialog (20.8, H5).
+        ErrorKind::HistoryStorage(_) => ("error.storage", "storage failure: "),
         ErrorKind::SecretStore => ("error.secret_store", "secret store failure: "),
         ErrorKind::Internal => ("error.internal", "internal error: "),
         ErrorKind::TlsUnsupported => return fixed(error, "error.tls_unsupported"),

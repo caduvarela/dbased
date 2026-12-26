@@ -16,6 +16,7 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::ObjectNamesLoaded { request: other, .. }
         | Event::ColumnsLoaded { request: other, .. }
         | Event::DetailsLoaded { request: other, .. }
+        | Event::HistoryLoaded { request: other, .. }
         | Event::ExecutionFinished { request: other, .. }
         | Event::ExportFinished { request: other, .. }
         | Event::BrowseOpened { request: other, .. }
@@ -153,6 +154,7 @@ pub fn event_shape(event: &Event) -> String {
         Event::SearchPathChanged { schemas, .. } => {
             format!("SearchPathChanged({})", schemas.join(","))
         }
+        Event::HistoryLoaded { page, .. } => format!("HistoryLoaded({})", page.entries.len()),
         Event::Error { error } => format!("Error({:?})", error.kind),
         Event::BrowseOpened { rows, .. } => format!("BrowseOpened({:?})", rows.end),
         Event::BrowseRows { rows, .. } => format!("BrowseRows({:?})", rows.end),

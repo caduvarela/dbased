@@ -5,6 +5,7 @@ mod driver;
 pub mod drivers;
 mod error;
 mod files;
+pub mod history;
 mod service;
 pub mod session;
 mod user_sql;
