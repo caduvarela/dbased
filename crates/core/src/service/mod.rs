@@ -24,6 +24,8 @@ mod export_tests;
 #[cfg(test)]
 mod file_tests;
 #[cfg(test)]
+mod history_file_tests;
+#[cfg(test)]
 mod history_tests;
 #[cfg(test)]
 mod invalidation_tests;

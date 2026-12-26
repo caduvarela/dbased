@@ -3,6 +3,10 @@
 //! opened only here, never as a connection of the user's.
 
 mod damage;
+#[cfg(test)]
+mod delete_tests;
+#[cfg(test)]
+mod file_tests;
 mod queries;
 mod schema;
 

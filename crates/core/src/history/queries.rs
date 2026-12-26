@@ -24,9 +24,10 @@ const COMPLETED: i64 = 0;
 const FAILED: i64 = 1;
 const CANCELLED: i64 = 2;
 
+// @NOTE: the `+` keeps SQLite on the index of the text's hash.
 pub(super) const FIND_REPEAT: &str = "select id from runs
-    where connection_id = ?1 and size = ?2 and substr(sql, 1, 64) = substr(?3, 1, 64)
-    and +connection_name = ?4 and database_name is ?5 and sql = ?3";
+    where connection_id = ?1 and sql_hash = ?2
+    and +connection_name = ?3 and database_name is ?4 and sql = ?5";
 
 pub(super) const CONNECTIONS: &str = "select connection_id, connection_name from runs
     group by connection_id, connection_name order by max(ran_at) desc, max(id) desc";
@@ -56,12 +57,13 @@ pub(super) async fn write(
 async fn upsert(connection: &mut SqliteConnection, run: &NewRun) -> Result<(), CoreError> {
     let connection_id = run.connection.id.0 as i64;
     let size = run.sql.len() as i64;
+    let hash = sql_hash(&run.sql);
     let repeated: Option<i64> = sqlx::query_scalar(FIND_REPEAT)
         .bind(connection_id)
-        .bind(size)
-        .bind(run.sql.as_str())
+        .bind(hash)
         .bind(run.connection.name.as_str())
         .bind(run.database.as_deref())
+        .bind(run.sql.as_str())
         .fetch_optional(&mut *connection)
         .await
         .map_err(history_error)?;
@@ -74,7 +76,8 @@ async fn upsert(connection: &mut SqliteConnection, run: &NewRun) -> Result<(), C
         None => {
             "insert into runs (ran_at, statements, stopped_at, elapsed_ms, rows_returned,
              rows_affected, outcome, error, connection_id, connection_name, database_name,
-             size, sql) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+             size, sql_hash, sql)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
         }
     };
     let (outcome, stopped_at, message) = match &run.outcome {
@@ -107,10 +110,22 @@ async fn upsert(connection: &mut SqliteConnection, run: &NewRun) -> Result<(), C
             .bind(run.connection.name.as_str())
             .bind(run.database.as_deref())
             .bind(size)
+            .bind(hash)
             .bind(run.sql.as_str()),
     };
     query.execute(connection).await.map_err(history_error)?;
     Ok(())
+}
+
+/// FNV-1a over the bytes. It is stored, so it must never change: the standard library's
+/// hasher may between Rust versions.
+pub(super) fn sql_hash(sql: &str) -> i64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in sql.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash.cast_signed()
 }
 
 /// The oldest go first: by age, then by count, then by the size of their SQL.
@@ -354,26 +369,33 @@ fn local_time(text: &str) -> Result<LocalTime, CoreError> {
     })
 }
 
+// @NOTE: `secure_delete` is not enough: when pages are rebalanced SQLite can leave old
+// copies of a row in their free space. `VACUUM` writes every page anew.
 pub(super) async fn delete(
     connection: &mut SqliteConnection,
     id: HistoryId,
 ) -> Result<(), CoreError> {
     sqlx::query("delete from runs where id = ?")
         .bind(id.0)
+        .execute(&mut *connection)
+        .await
+        .map_err(history_error)?;
+    vacuum(connection).await
+}
+
+pub(super) async fn clear(connection: &mut SqliteConnection) -> Result<(), CoreError> {
+    sqlx::query("delete from runs")
+        .execute(&mut *connection)
+        .await
+        .map_err(history_error)?;
+    vacuum(connection).await
+}
+
+async fn vacuum(connection: &mut SqliteConnection) -> Result<(), CoreError> {
+    sqlx::query("vacuum")
         .execute(connection)
         .await
         .map_err(history_error)?;
-    Ok(())
-}
-
-/// `VACUUM` rebuilds the file, so no old copy of a page is left in it.
-pub(super) async fn clear(connection: &mut SqliteConnection) -> Result<(), CoreError> {
-    for statement in ["delete from runs", "vacuum"] {
-        sqlx::query(statement)
-            .execute(&mut *connection)
-            .await
-            .map_err(history_error)?;
-    }
     Ok(())
 }
 
