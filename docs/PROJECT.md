@@ -232,7 +232,7 @@ Part 14, Global Search · Part 15, Autocomplete · Part 16, Connection
 Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
 Part 19, Table Details and DDL · Part 20, Query History · Part 21, Faster
 Result Grid · Part 22, Grid Selection and Copy · Part 23, Value Viewer ·
-Open Decisions · Part 8, Constitution and Philosophy Alignment
+Part 24, Configurable Numbers · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -8174,8 +8174,7 @@ up a Postgres table name.
 
 - One `spawn_blocking` task per request. It reads 1,024 rows at a time under the read lock,
   writing straight into the text without cloning rows, so a running query keeps appending.
-- **Limit: 10 MB of text by default, configurable** (product owner: `[copy] limit_mb`, 1 to
-  100, also in the settings), checked before each value is written, so memory is at most that plus
+- **Limit: 10 MB of text by default, configurable** (`copy_mb`, Part 24), checked before each value is written, so memory is at most that plus
   one copy in the clipboard. Past it nothing is copied, and the strip says "Too large to copy
   (over 10 MB)" with "Export to CSV" for a query result and "select fewer rows" for a table.
   Never a part of it. *Why 10:* on X11 the toolkit answers a paste in a single request, and the
@@ -8644,6 +8643,64 @@ SVG references; folding; freeing images; opening files; the languages and crates
 verified:** every time and limit of 23.4 and 23.9, none of which was measured; the size of the HTML
 grammar and how well it colors XML; that Windows really contacts a share named in an SVG (read, not
 run); memory given back by the graphics driver.
+
+---
+
+## Part 24 — Configurable Numbers *(new 2026-12)*
+
+**Rule.** Product owner: "whenever there is one of these arbitrary numbers, it must be
+configurable." A number that decides what the user can do or see (a limit, a size, a
+count, a wait) has a setting, a good default and a safe range. A design that adds one
+names all three. This replaces "fixed" limits in 20.5, 22 and 23.
+
+**Not included**, because no user can choose them better: channel capacities, retry
+pauses, parser depths, chunk sizes, error codes, animation curves. A real ceiling (the
+X11 clipboard, image bombs) stays, and the setting says so in one line.
+
+```toml
+[limits]                    # default    range
+rows_per_load = 200         # 50 to 5,000      rows a table tab loads at a time
+cell_characters = 512       # 64 to 4,096      drawn per cell
+copy_mb = 10                # 1 to 100         one copy; over 15, X11 may not paste it
+delete_rows = 1000          # 1 to 100,000     rows one Delete Row marks
+history_days = 365          # 1 to 3,650
+history_entries = 10000     # 100 to 1,000,000
+history_mb = 50             # 1 to 2,000
+history_entry_kb = 256      # 1 to 4,096       a longer text is not kept
+closed_tabs = 10            # 0 to 100         that can be reopened
+saved_tab_mb = 5            # 1 to 50          a longer text is not in the saved session
+search_results = 50         # 10 to 500
+suggestions = 100           # 10 to 1,000
+suggestion_rows = 8         # 4 to 20          visible at once
+indexed_objects = 100000    # 1,000 to 1,000,000   names searched and suggested
+connect_seconds = 15        # 1 to 300
+```
+
+Part 23 adds its own to the same table.
+
+- **Reading.** One pure type, `Limits`, in `commands`, with `Default` and one table of
+  (key, default, range) from which the file, the settings page and the tests are made. A
+  missing key is its default. A value out of range or of another type is replaced by the
+  nearest valid one, or the default, for this run; the file is not rewritten and the
+  settings page says which value is in force.
+- **Passing.** Code receives values, never reads the file or a global. The Core gets
+  `Limits` in `CoreDependencies` and again when they change (`SetLimits`, which also writes
+  them, as the single writer of 5.2); the UI reads them before the first frame. A change
+  applies to the next action, without a restart, except where the page says otherwise.
+- **Showing.** A page "Limits" in the settings: groups (Results, History, Editor and search,
+  Connections, Value viewer), one row each with name, field, unit and default, a reset per
+  row shown only when changed, and "Reset all". A filter field on top. It is one click away
+  and never in the way of the usual settings.
+- **Messages** that refuse something name the limit in force and where to change it.
+- Lowering a history limit deletes older entries, so the page says how many and asks.
+
+**Trade-off.** More settings than Simplicity would like. They sit on one page nobody has to
+open, and each has a default meant to be right.
+
+**Steps.** N1 `Limits`, reading, writing and passing (`commands`, `core`, `app`); N2 the
+values in use, replacing constants; N3 the settings page. N1 needs C1 of Part 22; N3 needs
+the settings changes of H6. *Tests:* the table drives a test per key (missing, low, high,
+wrong type); each limit changed at run time takes effect; both languages.
 
 ---
 
