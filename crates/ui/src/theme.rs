@@ -111,6 +111,20 @@ mod tests {
         });
     }
 
+    // @NOTE: the toolkit ignores a color it does not know and falls back to another in silence.
+    #[test]
+    fn every_color_of_the_themes_is_known_to_the_toolkit() {
+        let written: serde_json::Value = serde_json::from_str(AYU).unwrap();
+        let read: gpui_component::ThemeSet = serde_json::from_str(AYU).unwrap();
+        let read = serde_json::to_value(read).unwrap();
+
+        for (index, theme) in written["themes"].as_array().unwrap().iter().enumerate() {
+            for (key, color) in theme["colors"].as_object().unwrap() {
+                assert_eq!(&read["themes"][index]["colors"][key], color, "{key}");
+            }
+        }
+    }
+
     #[test]
     fn only_the_system_choice_follows_the_os() {
         let os = WindowAppearance::Light;

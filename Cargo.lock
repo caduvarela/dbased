@@ -1704,6 +1704,7 @@ dependencies = [
  "rust-i18n",
  "rustix",
  "secrecy",
+ "serde_json",
  "sys-locale",
  "tempfile",
  "toml_edit 0.25.19+spec-1.1.0",

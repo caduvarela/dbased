@@ -35,6 +35,7 @@ scenarios = []
 perf = ["scenarios", "dep:rustix"]
 
 [dev-dependencies]
+serde_json.workspace = true
 tempfile.workspace = true
 dbased-commands = { workspace = true, features = ["fake"] }
 gpui = { workspace = true, features = ["test-support"] }

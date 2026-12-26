@@ -620,7 +620,7 @@ fn kind_icon(row: &SuggestionRow, index: usize, cx: &App) -> impl IntoElement + 
 
 fn label(row: &SuggestionRow, cx: &App) -> StyledText {
     let style = HighlightStyle {
-        color: Some(cx.theme().primary),
+        color: Some(cx.theme().link),
         font_weight: Some(FontWeight::BOLD),
         ..Default::default()
     };
