@@ -1,5 +1,5 @@
 #![cfg(feature = "integration")]
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! Giving up on a slow browse stops its query on the server (docs/PROJECT.md 13.1).
 
