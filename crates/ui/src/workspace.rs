@@ -283,9 +283,10 @@ impl Workspace {
                 result,
                 start,
                 rows,
+                whole,
             } = event
             {
-                self.route_rows(result, start, rows, window, cx);
+                self.route_rows(result, start, rows, whole, window, cx);
                 continue;
             }
             if let Event::ObjectNamesLoaded {
@@ -355,15 +356,16 @@ impl Workspace {
         result: ResultId,
         start: u64,
         rows: Vec<Vec<Value>>,
+        whole: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(panel) = self.result_panel(result, cx) {
-            panel.update(cx, |panel, cx| panel.apply_window(start, rows, cx));
+            panel.update(cx, |panel, cx| panel.apply_window(start, rows, whole, cx));
             return;
         }
         if let Some(panel) = self.browse_panel_of_result(result, cx) {
-            panel.update(cx, |panel, cx| panel.apply_window(start, rows, window, cx));
+            panel.update(cx, |panel, cx| panel.apply_window(start, rows, whole, window, cx));
         }
     }
 

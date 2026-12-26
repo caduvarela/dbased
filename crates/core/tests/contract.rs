@@ -648,6 +648,7 @@ async fn fetch_window(rig: &mut Harness) -> (u64, usize) {
         result,
         start: 1,
         count: 3,
+        whole: true,
     })
     .await;
     loop {
@@ -879,6 +880,7 @@ async fn read_only_query(rig: &mut Rig, connection: ConnectionId, sql: &str) -> 
         result: *result,
         start: 0,
         count: 1,
+        whole: true,
     })
     .await;
     loop {

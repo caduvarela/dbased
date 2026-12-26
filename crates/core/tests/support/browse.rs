@@ -183,6 +183,7 @@ impl Rig {
                 result,
                 start,
                 count,
+                whole: true,
             })
             .await
             .unwrap();

@@ -19,6 +19,7 @@ mod object_names;
 mod session;
 mod setting;
 mod value;
+mod viewer;
 
 #[cfg(feature = "fake")]
 pub mod fake;
@@ -67,6 +68,9 @@ pub use session::{
 };
 pub use setting::{SettingValue, SettingsTable};
 pub use value::{ColumnMeta, Value};
+pub use viewer::{
+    OpenAs, SaveSource, SaveTarget, ValuePart, file_stem, safe_file_stem, shortened, stored_bytes,
+};
 
 /// Channel capacities from docs/PROJECT.md 11.1.
 pub const COMMAND_CAPACITY: usize = 256;

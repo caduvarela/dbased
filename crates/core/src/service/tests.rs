@@ -602,6 +602,7 @@ async fn an_unreadable_config_is_reported_and_never_overwritten() {
         connector: Arc::new(ScriptedConnector::default()),
         session_store: None,
         history_directory: None,
+        opened_directory: None,
         limits: Default::default(),
     });
     let core = tokio::spawn(core.run(link));

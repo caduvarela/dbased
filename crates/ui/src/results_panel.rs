@@ -145,11 +145,18 @@ impl ResultPanel {
     }
 
     /// Stores a window the Core sent in answer to a `FetchRows`.
-    pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>, cx: &mut Context<Self>) {
+    pub fn apply_window(
+        &mut self,
+        start: u64,
+        rows: Vec<Vec<Value>>,
+        whole: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(table) = &self.table else {
             return;
         };
-        let copied = self.copy.take(start, &rows, cx);
+        // @NOTE: a copy asks for the whole row; the grid's windows come cut.
+        let copied = whole && self.copy.take(start, &rows, cx);
         // @NOTE: a one-row fetch of a window's first row would shrink that window in the cache.
         if copied && table.read(cx).delegate(cx).total_rows() > 1 {
             return;

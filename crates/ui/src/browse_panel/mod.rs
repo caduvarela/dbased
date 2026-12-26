@@ -203,11 +203,13 @@ impl BrowsePanel {
         &mut self,
         start: u64,
         rows: Vec<Vec<Value>>,
+        whole: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let copied = self.copy.take(start, &rows, cx);
-        let fetched = self.take_fetched_row(start, &rows, window, cx) || copied;
+        // @NOTE: a copy and an edit ask for the whole row; the grid's windows come cut.
+        let copied = whole && self.copy.take(start, &rows, cx);
+        let fetched = copied || (whole && self.take_fetched_row(start, &rows, window, cx));
         // @NOTE: a one-row fetch of the first window would shrink that window in the cache.
         let total_rows = self
             .state

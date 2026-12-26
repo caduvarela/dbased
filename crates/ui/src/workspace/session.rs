@@ -378,6 +378,7 @@ impl Workspace {
                 // @NOTE: nothing lets the user close it; a browse tab only hides it.
                 open: true,
             },
+            viewer: SavedPanel::CLOSED,
             closed_folders: state.explorer.closed_folders(),
             expanded: state.expanded_to_save(),
         }

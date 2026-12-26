@@ -4,6 +4,7 @@ mod copy;
 mod layout;
 mod limits;
 mod metadata;
+mod values;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -40,6 +41,7 @@ use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
 use crate::history::{HistoryStore, Retention};
+use crate::opened_files::OpenedFiles;
 use crate::session::SessionStore;
 use crate::{CoreError, Driver, SessionLimits};
 
@@ -181,6 +183,8 @@ pub(super) struct Dispatcher {
     tabs: HashMap<TabId, TabHandle>,
     exports: HashMap<RequestId, ExportEntry>,
     results: ResultStore,
+    /// The copies the system's applications were handed.
+    opened: Arc<OpenedFiles>,
     /// The copy that a newer one or `CancelCopy` stops.
     copying: Option<RunningCopy>,
     browses: HashMap<BrowseId, BrowseEntry>,
@@ -217,6 +221,7 @@ impl Dispatcher {
             tabs: HashMap::new(),
             exports: HashMap::new(),
             results: ResultStore::default(),
+            opened: Arc::new(OpenedFiles::new(dependencies.opened_directory)),
             copying: None,
             browses: HashMap::new(),
             opening: HashMap::new(),
@@ -232,6 +237,7 @@ impl Dispatcher {
         self.start_session_task();
         self.start_history_task();
         self.load_connections().await;
+        self.remove_leftover_copies();
         loop {
             tokio::select! {
                 command = commands.recv() => match command {
@@ -287,6 +293,20 @@ impl Dispatcher {
             let error = CoreError::Internal("the session task stopped".into());
             self.fail(request, &error).await;
         }
+    }
+
+    // @NOTE: not waited for; a slow cache directory must not delay the first command.
+    fn remove_leftover_copies(&mut self) {
+        let opened = self.opened.clone();
+        let task = async move {
+            let removed = blocking(move || {
+                opened.remove_leftovers(std::time::SystemTime::now());
+                Ok(())
+            });
+            removed.await.ok();
+            Completion::Done
+        };
+        self.spawn_task(TaskRole::Service, task);
     }
 
     async fn load_connections(&mut self) {
@@ -409,7 +429,23 @@ impl Dispatcher {
                 result,
                 start,
                 count,
-            } => self.fetch_rows(result, start, count).await,
+                whole,
+            } => self.fetch_rows(result, start, count, whole).await,
+            Command::FetchValue {
+                request,
+                result,
+                row,
+                column,
+                limit,
+            } => {
+                self.fetch_value(request, result, (row, column), limit)
+                    .await;
+            }
+            Command::SaveValue {
+                request,
+                source,
+                target,
+            } => self.save_value(request, source, target).await,
             Command::ReleaseResult { result } => self.results.release(result),
             Command::CopyRows {
                 request,
@@ -821,13 +857,15 @@ impl Dispatcher {
         }
     }
 
-    async fn fetch_rows(&self, result: ResultId, start: u64, count: u32) {
-        match self.results.window(result, start, count) {
+    async fn fetch_rows(&self, result: ResultId, start: u64, count: u32, whole: bool) {
+        let cut = (!whole).then(|| self.limits.cell_bytes());
+        match self.results.window(result, start, count, cut) {
             Ok(Some(rows)) => {
                 self.emit(Event::RowsWindow {
                     result,
                     start,
                     rows,
+                    whole,
                 })
                 .await;
             }
@@ -1298,6 +1336,7 @@ impl Dispatcher {
         while let Some(joined) = self.tasks.join_next_with_id().await {
             self.complete(joined).await;
         }
+        self.opened.remove_made();
         let drivers: Vec<Arc<dyn Driver>> = self
             .connections
             .values_mut()

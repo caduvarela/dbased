@@ -303,6 +303,7 @@ fn without_views(layout: &SessionLayout) -> SessionLayout {
         active: layout.active,
         closed: layout.closed.iter().map(still).collect(),
         closed_folders: layout.closed_folders.clone(),
+        viewer: layout.viewer,
         ..SessionLayout::default()
     }
 }

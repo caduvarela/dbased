@@ -111,6 +111,7 @@ impl Fixture {
                 result,
                 start,
                 count,
+                whole: true,
             })
             .await;
         loop {
@@ -119,6 +120,7 @@ impl Fixture {
                     result: found,
                     start: found_start,
                     rows,
+                    ..
                 } if found == result && found_start == start => return rows,
                 _ => {}
             }
@@ -401,6 +403,7 @@ async fn closing_a_tab_mid_run_drains_closes_the_session_and_releases_results() 
             },
             start: 0,
             count: 10,
+            whole: true,
         })
         .await;
     let events = fixture
@@ -651,6 +654,7 @@ async fn a_rerun_gets_new_results_and_the_old_ones_stay_until_released() {
             },
             start: 0,
             count: 10,
+            whole: true,
         })
         .await;
     assert_eq!(fixture.fetch(2, 0, 0, 10).await.len(), 3);
@@ -879,6 +883,7 @@ async fn releasing_a_result_before_it_exists_keeps_the_buffer_from_living() {
             },
             start: 0,
             count: 10,
+            whole: true,
         })
         .await;
     // A later reply proves the fetch was handled before it.
@@ -906,6 +911,7 @@ async fn a_tab_actor_that_panics_ends_its_request_and_closes_the_tab() {
             },
             start: 0,
             count: 10,
+            whole: true,
         })
         .await;
     let events = fixture.run_all(3, "rows 1").await;

@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use crate::{
     BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, DetailObject,
     DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery, LimitKey,
-    Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText,
-    SessionLayout, SettingValue, SettingsTable, TabId, TableName,
+    Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SaveSource,
+    SaveTarget, SavedText, SessionLayout, SettingValue, SettingsTable, TabId, TableName,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -61,6 +61,22 @@ pub enum Command {
         result: ResultId,
         start: u64,
         count: u32,
+        /// Without it each text and each run of bytes comes cut to what a cell draws.
+        whole: bool,
+    },
+    /// The terminal event is `ValueLoaded` or `RequestFailed` (docs/PROJECT.md 23.8).
+    FetchValue {
+        request: RequestId,
+        result: ResultId,
+        row: u64,
+        column: u32,
+        limit: u64,
+    },
+    /// The terminal event is `ValueSaved` or `RequestFailed`.
+    SaveValue {
+        request: RequestId,
+        source: SaveSource,
+        target: SaveTarget,
     },
     ReleaseResult {
         result: ResultId,

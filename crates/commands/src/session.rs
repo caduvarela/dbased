@@ -67,7 +67,14 @@ pub struct SavedPanel {
     pub open: bool,
 }
 
-/// What a panel is before anything was saved.
+impl SavedPanel {
+    pub const CLOSED: Self = Self {
+        size: 0.0,
+        open: false,
+    };
+}
+
+/// What the explorer and the results are before anything was saved.
 impl Default for SavedPanel {
     fn default() -> Self {
         Self {
@@ -85,7 +92,7 @@ pub struct SavedNode {
 }
 
 /// Everything that is saved but the texts.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SessionLayout {
     pub tabs: Vec<SavedTab>,
     pub active: Option<usize>,
@@ -94,8 +101,26 @@ pub struct SessionLayout {
     pub window: SavedWindow,
     pub explorer: SavedPanel,
     pub results: SavedPanel,
+    /// The value viewer beside the grids; closed unless the file says otherwise.
+    pub viewer: SavedPanel,
     pub closed_folders: Vec<FolderId>,
     pub expanded: Vec<SavedNode>,
+}
+
+impl Default for SessionLayout {
+    fn default() -> Self {
+        Self {
+            tabs: Vec::new(),
+            active: None,
+            closed: Vec::new(),
+            window: SavedWindow::default(),
+            explorer: SavedPanel::default(),
+            results: SavedPanel::default(),
+            viewer: SavedPanel::CLOSED,
+            closed_folders: Vec::new(),
+            expanded: Vec::new(),
+        }
+    }
 }
 
 pub const CLOSED_TAB_LIMIT: usize = 10;

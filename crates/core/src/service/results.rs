@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
-use dbased_commands::{ResultId, TabId, Value};
+use dbased_commands::{ResultId, TabId, Value, ValuePart, shortened, stored_bytes};
 use tokio_util::sync::CancellationToken;
 
 use super::copy::{Origin, ResultSource};
@@ -135,12 +135,23 @@ impl ResultStore {
         }
     }
 
+    /// The buffer of a result, to read one cell of.
+    pub(super) fn rows(&self, result: ResultId) -> Result<ResultRows, CoreError> {
+        let state = self.state.lock().map_err(|_| poisoned())?;
+        let stored = state.results.get(&result);
+        stored
+            .map(|stored| stored.rows.clone())
+            .ok_or(CoreError::UnknownResult)
+    }
+
     /// `None` when the result is unknown (released, or never started).
     pub(super) fn window(
         &self,
         result: ResultId,
         start: u64,
         count: u32,
+        // @NOTE: cut while copying, so a window of large values never copies them whole.
+        cut: Option<usize>,
     ) -> Result<Option<Vec<Vec<Value>>>, CoreError> {
         let rows = {
             let state = self.state.lock().map_err(|_| poisoned())?;
@@ -153,7 +164,11 @@ impl ResultStore {
         let first = usize::try_from(start).unwrap_or(usize::MAX).min(rows.len());
         let wanted = usize::try_from(count.min(FETCH_WINDOW_LIMIT)).unwrap_or(0);
         let last = first.saturating_add(wanted).min(rows.len());
-        Ok(Some(rows[first..last].to_vec()))
+        let copy = |row: &Vec<Value>| match cut {
+            Some(limit) => row.iter().map(|value| shortened(value, limit)).collect(),
+            None => row.clone(),
+        };
+        Ok(Some(rows[first..last].iter().map(copy).collect()))
     }
 
     pub(super) fn release(&self, result: ResultId) {
@@ -199,6 +214,30 @@ pub(super) fn append_rows(
     Ok(u64::try_from(rows.len()).unwrap_or(u64::MAX))
 }
 
+/// The first `limit` bytes of one cell.
+pub(super) fn value_part(
+    rows: &ResultRows,
+    cell: (u64, u32),
+    limit: u64,
+) -> Result<ValuePart, CoreError> {
+    let rows = rows.read().map_err(|_| poisoned())?;
+    Ok(ValuePart::of(cell_of(&rows, cell)?, limit))
+}
+
+/// The bytes one cell is saved as.
+pub(super) fn stored_cell(rows: &ResultRows, cell: (u64, u32)) -> Result<Arc<[u8]>, CoreError> {
+    let rows = rows.read().map_err(|_| poisoned())?;
+    let bytes = stored_bytes(cell_of(&rows, cell)?);
+    let bytes = bytes.ok_or(CoreError::InvalidSelection("NULL has nothing to save"))?;
+    Ok(Arc::from(bytes.as_ref()))
+}
+
+fn cell_of(rows: &[Vec<Value>], (row, column): (u64, u32)) -> Result<&Value, CoreError> {
+    let row = usize::try_from(row).ok().and_then(|row| rows.get(row));
+    row.and_then(|values| values.get(column as usize))
+        .ok_or(CoreError::InvalidSelection("no such cell"))
+}
+
 fn poisoned() -> CoreError {
     CoreError::Internal("a result buffer lock was poisoned".to_owned())
 }
@@ -223,7 +262,7 @@ mod tests {
         let store = ResultStore::default();
         store.release(result(0));
         assert!(store.create(TAB, 1, result(0)).unwrap().is_none());
-        assert!(store.window(result(0), 0, 10).unwrap().is_none());
+        assert!(store.window(result(0), 0, 10, None).unwrap().is_none());
         // The release is consumed: a later create for the same id works again.
         assert!(store.create(TAB, 1, result(0)).unwrap().is_some());
     }
@@ -280,9 +319,9 @@ mod tests {
         store.create(TAB, 1, result(0)).unwrap();
         store.create(TAB, 2, result(1)).unwrap();
         store.release_tab(TAB, 1);
-        assert!(store.window(result(0), 0, 10).unwrap().is_none());
-        assert!(store.window(result(1), 0, 10).unwrap().is_some());
+        assert!(store.window(result(0), 0, 10, None).unwrap().is_none());
+        assert!(store.window(result(1), 0, 10, None).unwrap().is_some());
         store.release_tab(TAB, 2);
-        assert!(store.window(result(1), 0, 10).unwrap().is_none());
+        assert!(store.window(result(1), 0, 10, None).unwrap().is_none());
     }
 }

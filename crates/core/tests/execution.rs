@@ -131,6 +131,7 @@ impl Service {
             result,
             start: 0,
             count,
+            whole: true,
         })
         .await;
         loop {

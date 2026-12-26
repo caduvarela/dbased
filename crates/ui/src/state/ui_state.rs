@@ -537,6 +537,8 @@ impl UiState {
                 rows_written,
                 bytes_written,
             } => self.exports.progress(request, rows_written, bytes_written),
+            // @NOTE: the value viewer's, which is not built yet.
+            Event::ValueLoaded { .. } | Event::ValueSaved { .. } => {}
             Event::ExportFinished {
                 request,
                 status,

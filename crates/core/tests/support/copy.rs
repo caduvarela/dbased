@@ -142,6 +142,7 @@ impl CopyTab {
                 result,
                 start: 0,
                 count: 1_000,
+                whole: true,
             })
             .await;
         let mut events = self
