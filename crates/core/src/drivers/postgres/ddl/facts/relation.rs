@@ -34,13 +34,16 @@ const PARENTS_SQL: &str = "\
     JOIN pg_namespace n ON n.oid = c.relnamespace \
     WHERE i.inhrelid = $1 ORDER BY i.inhseqno";
 
+// @NOTE: only a generated column names others; printing with the relation gathers the names of
+// all its columns on each call, which takes seconds on a very wide table.
 // @NOTE: options starting with `pg_` are the server's own bookkeeping and cannot be set.
 const COLUMNS_SQL: &str = "\
     SELECT a.attnum::int4 AS number, quote_ident(a.attname) AS name, \
         format_type(a.atttypid, a.atttypmod) AS type_name, \
         a.attislocal OR c.relispartition AS local, c.relispartition AS in_partition, \
         a.attnotnull, a.atthasdef, a.attgenerated::text AS generation, \
-        a.attidentity::text AS identity, pg_get_expr(d.adbin, d.adrelid) AS expression, \
+        a.attidentity::text AS identity, \
+        pg_get_expr(d.adbin, CASE a.attgenerated WHEN '' THEN 0 ELSE d.adrelid END) AS expression, \
         CASE WHEN a.attcollation <> t.typcollation THEN \
             (SELECT quote_ident(n.nspname) || '.' || quote_ident(o.collname) \
                 FROM pg_collation o JOIN pg_namespace n ON n.oid = o.collnamespace \
@@ -56,7 +59,9 @@ const COLUMNS_SQL: &str = "\
     JOIN pg_type t ON t.oid = a.atttypid \
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
     LEFT JOIN LATERAL ( \
-        SELECT (array_agg(pg_get_expr(pd.adbin, pd.adrelid) ORDER BY i.inhseqno) \
+        SELECT (array_agg(pg_get_expr(pd.adbin, \
+                        CASE pa.attgenerated WHEN '' THEN 0 ELSE pd.adrelid END) \
+                    ORDER BY i.inhseqno) \
                     FILTER (WHERE pd.adbin IS NOT NULL))[1] AS parent_default, \
             bool_or(pa.attnotnull) AS parent_not_null \
         FROM pg_inherits i \

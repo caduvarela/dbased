@@ -10,10 +10,12 @@ use super::details::{Relation, begin_read, column, letter};
 use super::errors::map_sqlx_error;
 use crate::CoreError;
 
+// @NOTE: a default names no column, so it is printed without the relation: with it the server
+// gathers the names of all columns on each call, which takes seconds on a very wide table.
 const COLUMNS_SQL: &str = "\
     SELECT row_number() OVER (ORDER BY a.attnum) AS position, a.attname::text AS name, \
         format_type(a.atttypid, a.atttypmod) AS type_name, NOT a.attnotnull AS nullable, \
-        CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, d.adrelid, true) END AS default, \
+        CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, 0, true) END AS default, \
         CASE WHEN a.attgenerated <> '' THEN pg_get_expr(d.adbin, d.adrelid, true) END AS generated, \
         a.attgenerated::text AS generation, a.attidentity::text AS identity, \
         EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = a.attrelid \

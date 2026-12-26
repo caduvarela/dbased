@@ -15,7 +15,7 @@ use support::TestDatabase;
 use support::details_corpus::run_script;
 
 const SETUP: &str = "\
-    CREATE TABLE parent (id integer DEFAULT 1); \
+    CREATE TABLE parent (id integer, twice integer GENERATED ALWAYS AS (id * 2) STORED); \
     CREATE TABLE child () INHERITS (parent); \
     CREATE TABLE measures (year integer) PARTITION BY LIST (year); \
     CREATE TABLE measures_1 PARTITION OF measures FOR VALUES IN (1);";
@@ -74,7 +74,7 @@ async fn an_alter_table_waits_for_the_read_and_works_after_it() {
     let mut holder = database.connection().await;
     let mut watcher = database.connection().await;
     let mut alterer = database.connection().await;
-    // @NOTE: the read of the child stops at the default of its parent, holding the child.
+    // @NOTE: the read of the child stops at the expression of its parent, holding the child.
     run_script(
         &mut holder,
         "BEGIN; LOCK TABLE ONLY parent IN ACCESS EXCLUSIVE MODE",
