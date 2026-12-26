@@ -175,6 +175,10 @@ reasoning kept, rather than deleted.
   profile of the grid's frames (cost grows with every visible cell, and the p95 is the frame
   after a present), then honest numbers, cached window bars and a body that paints its own
   cells, with a gate after each step. Two product calls are listed as OPEN-33 and OPEN-34.
+- **2026-12 — Value viewer.** For version 0.2. New Part 23 **(new 2026-12)**: a panel at the
+  right of the grid (`F7`) shows the active cell laid out, as an image or as hex, always says
+  how, and saves or opens it. The grid stops loading whole values (23.4). Five product calls
+  are listed as OPEN-45 to OPEN-49.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -222,7 +226,8 @@ Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
 Part 14, Global Search · Part 15, Autocomplete · Part 16, Connection
 Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
 Part 19, Table Details and DDL · Part 20, Query History · Part 21, Faster
-Result Grid · Open Decisions · Part 8, Constitution and Philosophy Alignment
+Result Grid · Part 23, Value Viewer · Open Decisions · Part 8, Constitution
+and Philosophy Alignment
 
 ---
 
@@ -3543,7 +3548,8 @@ expects an answer carries a `RequestId`, and **each request ends with exactly
 one terminal event**: its specific success event or `RequestFailed`.
 
 *(Revised 2026-12.)* Later additions are specified where they belong: settings in
-5.2, environments and `confirmed` in 16.6, folders in 17.3, the session in 18.7.
+5.2, environments and `confirmed` in 16.6, folders in 17.3, the session in 18.7,
+single values and the `whole` of `FetchRows` in 23.8.
 
 DTOs (connection settings never travel as a URL, 2.2; passwords only as
 `secrecy::SecretString`, 5.1):
@@ -7960,6 +7966,321 @@ GPU time, presenting, Windows and fractional scaling are unmeasured.
 
 ---
 
+## Part 23 — Value Viewer *(new 2026-12)*
+
+Product owner, for version 0.2: see what is inside a cell without leaving the grid: JSON and XML
+laid out, images as images, bytes as the file they are, also when they come as Base64. One
+panel beside the grid follows the active cell. It only reads: it never changes a value, runs no
+query, and always says what it did to show what it shows. Serves UX First, Hidden Power and No
+Magic. Not in this version: editing in the panel, drawing SVG, HTML or PDF, maps, zoom, a tree of
+keys, comparing two values.
+
+**What others do** (documentation read 2026-12-26). DBeaver: a panel at the right of the grid,
+`F7`, that also edits, with a menu for Binary, XML, Text and JSON, save and open outside.
+TablePlus: a popover per cell (`Cmd+Return`) with Raw and Tree, images and PDF. DataGrip: a value
+editor (`Shift+Enter`) that also edits, and "Save LOB". We take DBeaver's place and key, and
+TablePlus's one step back to the raw value.
+
+### 23.1 Where it lives
+
+**Decision.** One panel at the right of the grid, inside the grid's own tab, for query results
+and for Data of a table tab. Closed by default.
+
+```
+ orders.sql · Result 1        3 rows · 12 ms                        [autosize] [export] [value]
+┌────┬──────┬────────────────────────┬──────────┃ payload  jsonb · 4.2 KB                    [x]
+│    │ id   │ payload                │ created  ┃ JSON, formatted
+│  1 │ 41   │ {"user":{"id":90071992…│ 2026-12-…┃ [View as: Auto v] [Stored]   [copy] [save] [open]
+│  2 │ 42   │▐{"user":{"id":12,"tags"│ 2026-12-…┃  1 v {
+│  3 │ 43   │ NULL                   │ 2026-12-…┃  2 v   "user": {
+│    │      │                        │          ┃  3       "id": 12,
+```
+
+| Key | Does |
+|---|---|
+| `F7` | opens or closes it; the keyboard stays where it was |
+| `Shift+F7` | puts the keyboard in it, opening it if needed |
+| `Escape` in it | closes its find box if open, else back to the grid |
+
+- **`F7` is free** in our registry, gpui-component and gpui-base; `F4` edits a connection, and
+  `Space` types into a cell. Both are registry actions, "Show Value" and "Go to Value", bound in
+  the whole workspace: View menu, palette, the button in the strip; "Show Value" also in the
+  right-click menu of both grids. `Escape` must win over "cancel the query" while one runs.
+- **It follows the active cell** (22.1), by mouse or key, and never takes the focus. With several
+  cells selected it shows the active one; with none, "Select a cell".
+- **Open or closed, and the width, are one state for every grid**, kept in the saved session as
+  the explorer's are (18.1). Default 360 px; both sides keep at least 240 px. Upstream's
+  `h_resizable` with a `ResizableState`.
+- **Narrow:** if the tab is under 560 px wide, it goes below the grid, at 40% of the height. If the
+  tab is also under 260 px high, it takes the grid's place until closed; arrows still move the
+  active cell and the header names the row. No setting.
+- **Closed costs nothing:** no entity, no command, no work per move. A hidden tab, or another view
+  of a table tab, drops its content and asks again when shown.
+
+**Why.** Reading a JSON column means going down it: a panel shows each value by pressing one
+arrow, and a popover has to be opened and closed for each. At the right because the results pane is wide
+and short and formatted text is tall and narrow (OPEN-45).
+
+**Trade-off.** It takes width from the grid while open, and one very long line reads better below.
+
+### 23.2 What it says
+
+- **Line 1:** column, type, size of the stored value, and "edited, not applied" for a staged one.
+- **Line 2, always there:** what is on screen and every step taken: "JSON, formatted"; "Text, as
+  stored"; "PNG image, 640 × 480, decoded from Base64"; "XML, formatted, unpacked from gzip";
+  "Hex, 12 MB, first 8 MB loaded"; "PDF document, shown as hex".
+- **`Stored`** is one switch: the stored text exactly, or hex for bytes. Off again returns.
+- **View as:** Auto, Text, JSON, XML, Image, Hex, and "Decode Base64". A choice holds for that
+  column of that result until the tab closes, so going down a column keeps it, and the menu's
+  label shows it. What cannot be done says why in line 2 ("Not JSON: line 3, column 8") above the text.
+- **Copy names its text.** The button copies what is on screen, whole even if the view is cut:
+  tooltip "Copy Formatted JSON" or "Copy Stored Value"; its menu has both; after it, line 2 says
+  "Copied formatted JSON (4.2 KB)". Hex and Image copy the stored value. `Ctrl+C` in the grid
+  is always the stored value (22.4); in the panel, the selected text. The limit is the 10 MB of 22.6.
+
+### 23.3 What is shown
+
+**Type first, content second.** The whole decision runs in the background, over loaded bytes only.
+
+| Value | Auto shows |
+|---|---|
+| NULL, empty text, Default | that, in words |
+| number, boolean, date, time, UUID | its text, nothing guessed (no "this may be a Unix time") |
+| `Value::Json` | JSON |
+| column type `xml` | XML |
+| Postgres arrays (`…[]` or `_…`), ranges, composites | Text |
+| text that is a whole JSON object or array | JSON |
+| text starting with `<`, well formed | XML |
+| text starting with `<!doctype html` or `<html` | HTML source: colored, never laid out or rendered |
+| `data:` URL, or Base64 by the rule below | what is inside, by this table |
+| other text | Text, wrapped |
+| bytes of a known file type | by the next table |
+| bytes that are all valid UTF-8 without control characters | as text above, "text in a binary column" |
+| 16 bytes | Hex, and a line with the same bytes written as a UUID |
+| other bytes | Hex |
+
+| First bytes say | Shown | Open outside |
+|---|---|---|
+| PNG, JPEG, GIF, WebP, BMP | Image | yes |
+| gzip, zlib (only if it unpacks to the end) | what is inside | by what is inside |
+| PDF, TIFF | Hex with its name | yes |
+| ZIP and Office, audio, video, SQLite, programs, others | Hex with its name | no, only Save |
+
+- **Base64 is decoded alone only when it is surely that:** 64 characters or more, only its alphabet
+  (either one, line breaks allowed), a right length, **and** the result is a known file type,
+  JSON, XML or printable text. A hash or a token stays text. The menu decodes anything that can be.
+- **At most two steps** (Base64, then gzip). What comes after is shown as it is.
+- **SVG** is shown as its XML source (OPEN-47).
+
+**JSON.** One pass over the text, no tree and no recursion: strings and numbers are copied byte by
+byte, and only the spaces between them change. So big integers, `1.0`, escapes, key order and repeated keys
+stay. Two spaces; `{}` and `[]` on one line. Colors and folding are the editor's.
+
+**XML.** Same idea. A line break is added only inside an element that has no text of its own;
+mixed text, CDATA, comments, `xml:space="preserve"` and attributes are copied. Entities are never
+expanded and nothing is fetched, so a "billion laughs" file is only its source.
+
+**Text, JSON, XML, HTML** use a read-only `EditorState`, as the DDL view does: selection, find,
+folding, line numbers, wrap always on. **Hex** is a `uniform_list` (offset, 16 bytes, ASCII; 8 bytes
+when narrow). **Invalid UTF-8** seen as Text shows `�` with a count, and is never what gets copied.
+
+**Images** fit the panel, never enlarged. We decode them with the `image` crate instead of handing the
+bytes to GPUI, whose loader allows 512 MB and decodes every frame of an animation. The
+size is read first; then one frame ("animation, first frame"), turned as its EXIF says, reduced to
+2,048 px a side at most ("6000 × 4000, shown reduced"). Drawn with `RenderImage` and freed
+with `drop_image` when it leaves the screen.
+
+### 23.4 Large values, and moving fast
+
+**What happens today.** The Core keeps whole values and `FetchRows` returns them whole; the grid
+then keeps 512 characters. So scrolling a table with 1 MB images copies about 200 MB per window.
+The viewer would make such tables common, so it is fixed first: `FetchRows` says whether it wants
+whole values. The grid does not, and gets each text cut at 2,052 bytes, which is always more than
+512 characters, so the "…" still appears; bytes are cut there too. Editing and copying one row do.
+
+| Limit | Value | Past it |
+|---|---|---|
+| loaded by itself | 8 MB | the first 8 MB, and **Load All (12 MB)** |
+| Load All | 64 MB | only Save |
+| formatted, unpacked or decoded | 8 MB of output | the stored value, and why |
+| on screen as text | 5,000 rows, wraps counted | cut there: "First 5,000 lines"; Copy and Save are whole |
+| nesting, for layout and colors | 256 levels | stored text without colors: the library folds by recursion |
+| image | 50 megapixels, 16,384 px a side, 256 MB to decode | its size, Save and Open |
+
+A cut value is never formatted or drawn as an image: it is Text or Hex, and says so.
+
+- **The 5,000 is a starting figure.** Wrapping runs on the UI thread and measures every line, so
+  V4 measures it and sets the largest value that keeps filling the editor and its first frame under
+  50 ms, for short lines and for one single line. The estimate of rows is made in the background.
+- **Moving.** 60 ms after the last change of cell, one `FetchValue` goes out. At the first change
+  the header moves on and the old content is dimmed, once, so it is never taken for the new one; it
+  stays until the new one is ready, so nothing flashes. "Loading…" appears after 200 ms.
+- **One request and one background job at a time.** A newer cell replaces the one waiting. Answers
+  are matched by `RequestId`; formatting looks at a stop flag every 64 KB; an image being
+  decoded finishes and is thrown away.
+- **Decoders run inside `catch_unwind`:** a panic in one shows "Cannot be shown" and never takes the
+  application, and the text in its tabs, with it.
+- **Memory:** one value for the whole application, with its text or image: nothing is kept for
+  cells already left.
+- **A staged value** (13.4) comes from the staging, without a request, and updates when staged. A
+  reload or an apply asks again for the cell.
+
+### 23.5 Save, and Open with the System's App
+
+**Save Value As…** (panel, right-click menu, palette) writes the data, never the layout: the
+decoded file when line 2 says decoded, else the stored bytes, or the text as UTF-8. The name offered
+is `<table or result>_<column>_<row>.<ext>`, the extension by content, characters and names Windows
+refuses replaced. The Core writes it (`files::replace_atomically`).
+
+**Open** hands a copy to the system's app (`App::open_with_system`), OPEN-48:
+
+- **Only the types of 23.3, chosen by content.** The extension comes from our list, never from
+  the data or a column. JSON, XML, HTML, SVG and any text open as `.txt`, so no browser runs them.
+  Nothing executable or with macros can be opened, and no file has the execute permission.
+- The Core writes the copy, read-only for the user alone, in `<cache dir>/dbased/opened/<random>/`
+  (0700; on Windows under `%LOCALAPPDATA%`). It is deleted when DBased quits, and leftovers older
+  than a day at the next start. One still held open on Windows waits for that.
+- A notice says "Opened a copy. Changes made there do not come back." The system does not
+  report a failure to open; the notice has "Show in Folder".
+
+### 23.6 Safety of what comes from a database
+
+| Risk | Answer |
+|---|---|
+| Image or gzip bomb | size read first; output counted while unpacking; the limits of 23.4 |
+| Entities, external references | never expanded, never followed: XML is only text here |
+| SVG | not drawn. GPUI's SVG loader opens files named in an image reference, which on Windows can reach a network share, and we cannot turn that off from outside; time is not bounded either |
+| `data:` or `http:` links | nothing is ever fetched from the network |
+| Deep nesting | no recursion in ours; 256 levels before the library's |
+| Damaged files | `catch_unwind`, and the error in words |
+| Privacy | values are never logged; `Debug` of the new types prints only sizes; nothing is saved to disk except by Save and Open |
+
+### 23.7 Dependencies
+
+| Choice | Decision |
+|---|---|
+| JSON, XML layout, Base64, file types | ours, about 600 lines. `serde_json` drops repeated keys and can change numbers; XML crates stop at what is not well formed |
+| Where | plain modules in `ui/src/value_view/` that never import `gpui`. Not a new crate: only `ui` uses them, unlike the scanner (1.3). They become one if the Core ever needs them |
+| `image` 0.25 | `ui` declares it on every system with png, jpeg, gif, webp and bmp. GPUI already builds all of them in |
+| `flate2` 1.1 | already in both release builds, through `image` |
+| JSON colors | already built in with gpui-component's `tree-sitter` |
+| XML and HTML colors | feature `tree-sitter-html` of gpui-component: the only new crate (`tree-sitter-html` 0.23, MIT). There is no XML grammar in the library; the HTML one colors and folds XML well enough. Left out if the binary grows by more than 500 KB |
+
+All licences are in `about.toml` already.
+
+### 23.8 Contract additions (`commands`)
+
+```rust
+/// A cell, or its first `limit` bytes. Text is cut between characters.
+pub struct ValuePart { pub value: Value, pub total_bytes: u64 }
+pub enum SaveSource {
+    Cell { result: ResultId, row: u64, column: u32 },   // the stored value, whole
+    Bytes(Arc<[u8]>),                                    // decoded, or staged
+}
+pub enum OpenAs { Png, Jpeg, Gif, Webp, Bmp, Tiff, Pdf, Text }
+pub enum SaveTarget { File(PathBuf), Opened { name: String, kind: OpenAs } }  // name without extension
+
+// Commands
+FetchRows  { result: ResultId, start: u64, count: u32, whole: bool },         // `whole` is new
+FetchValue { request: RequestId, result: ResultId, row: u64, column: u32, limit: u64 },
+SaveValue  { request: RequestId, source: SaveSource, target: SaveTarget },
+// Events, terminal; or RequestFailed
+ValueLoaded { request: RequestId, part: ValuePart },
+ValueSaved  { request: RequestId, path: PathBuf, bytes: u64 },
+
+SessionLayout { …, viewer: SavedPanel }     // absent in the file: closed
+```
+
+- `UnknownResult` and `InvalidSelection` are those of 22.7; NULL cannot be saved (`InvalidSelection`).
+  A write that fails is `Storage`.
+- The Core copies the cell under the read lock and works on the copy in `spawn_blocking`, so a
+  running query keeps appending. A limit over 64 MB is cut to it. No connection is needed.
+- **FakeCore** answers from its computed rows. A new table `public.samples` has one row per line of
+  the tables of 23.3 (with a tiny file of each type) and one value of 12 MB. `saved_values()` returns
+  what was saved, and nothing is written. A value in row 77 waits until `release_values()`.
+
+### 23.9 Performance, accessibility, languages
+
+- **Budget.** While the active cell moves, or the grid scrolls, with the panel open: at most 0.3 ms
+  more per frame than closed, within the 6 ms of Part 21. The panel is a cached view, like the
+  explorer: a scroll does not redraw it. A 64 KB value is on screen within 100 ms of the key, wait
+  included, and takes at most 8 ms of the UI thread. Two new cases of `scripts/perf.sh`: holding
+  `Down` over 2 KB JSON, and scrolling with the panel open.
+- **Accessibility.** The panel is a named group ("Value of payload, row 2") and line 2 its
+  description; the editor and each hex row have their text, an image its line 2. Moving
+  announces nothing: the grid already does. `Tab` goes through the buttons, all with tooltips.
+- Every text exists in both languages (6.6), sizes and counts with the language's separators.
+- **Later, editing here** (OPEN-46): it would edit the *stored* text and stage it with
+  `EditValue::Text` (13.4), so preview, conflicts and apply do not change; the laid out text is never
+  what is staged. Bytes wait for "load from file" (OPEN-16). Until then `F2` edits in the grid.
+
+### 23.10 Implementation plan
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| V1 contract, fake, `whole` | C1 of 22.9 merged: same files | all G, S1, V2 |
+| V2 pure: detect, lay out, decode | nothing | everything |
+| V3 Core: fetch and save | V1 | all G, S1 to S3, V2, V4; not C2, C3: `results.rs`, `dispatcher.rs` |
+| V4 UI: the panel, text and hex | V1, V2, G3 | G4, G5, C2, C3; not S2, S3, D6, D7, H5: registry, menus, locales, both grid panels |
+| V5 UI: images | V4 | everything but V6 |
+| V6 UI: save and open | V3, V4 | everything but V5, S2, S3 |
+| V7 proof | all | |
+
+The panel only needs "the active cell changed" from the grid. Before S3 that is `SelectCell` and
+`selected_cell()`, which G3 keeps; after it, `GridSelection::active`.
+
+1. **V1.** `commands/src/{value,command,event,session}.rs`, `fake/{mod,rows,browse_tables,contract}.rs`,
+   `core/session/format.rs`; `whole` in `core/service/results.rs`, `ui/{grid,cell_copy}.rs` and
+   `browse_panel/editing.rs`. *Tests:* a shortened window shows the same cells as a whole one, also
+   with 4-byte characters at the cut; edit and copy still get everything.
+2. **V2.** `ui/src/value_view/{mod,detect,json,xml,base64,unpack,hex,rows}.rs`. *Tests:* each row of
+   23.3; removing the spaces between tokens gives the same JSON before and after; numbers past
+   2^53, repeated keys, lone surrogates, 100,000 levels, every truncation of a sample; XML with mixed
+   text, CDATA, a DOCTYPE with entities; hashes, UUIDs, JWTs and words that are not Base64; a gzip of
+   1 GB of zeros stops at the limit; random bytes never panic.
+3. **V3.** `core/service/value.rs`, `opened_files.rs`, `results.rs`, `dispatcher.rs`. *Tests:* cut inside
+   a character; a released result; saving over a file and into a full or read-only directory; the
+   copy's permissions; deletion on quit and at start; a name such as `../x` or `CON`.
+4. **V4.** `ui/src/value_panel/{mod,header,text,hex}.rs`, `state/value_follow.rs` (pure: waiting, one in
+   flight, stale), `results_panel.rs`, `browse_panel/{mod,context_menu}.rs`, `workspace.rs`,
+   `workspace/session.rs`, `registry.rs`, `actions.rs`, `menus.rs`, `locales/*.yml`, `Cargo.toml` (`flate2`
+   and `tree-sitter-html`), scenarios. Sets the 5,000 of 23.4.
+5. **V5.** `value_panel/image.rs`, `value_view/picture.rs`, `Cargo.toml`. *Tests:* one file per format, turned
+   JPEG, animated GIF and WebP, a header that claims 60,000 × 60,000, a cut file.
+6. **V6.** `value_panel/save.rs`, the menus.
+7. **V7.** The contract test (11.4) with SQLite, and Postgres and MySQL with `integration` (`bytea`, `BLOB`,
+   `jsonb`, `json`, `xml`); the two perf cases; the manual list.
+
+**Acceptance tests** (FakeCore, real keymap):
+
+- Closed: moving over ten cells sends no `FetchValue`. `F7`: one; the grid still has the keyboard
+  and the next arrow moves the cell.
+- Holding `Down` over 50 rows and stopping: one or two requests in all, and the last row is shown.
+- The answer for row 77, released after moving on, or after the tab closed, changes nothing.
+- `{"a":9007199254740993,"a":1.0}`: both keys and both numbers as typed; `Stored` shows the original;
+  each Copy gives its own text; `Ctrl+C` in the grid gives the stored one.
+- A Base64 PNG says "decoded from Base64" and shows an image; Save gives the PNG, and with
+  `Stored` on, the Base64 text.
+- "View as: Hex", then `Down`: still hex; another column: Auto.
+- Edit a cell with `F2`: the panel shows the new text as "edited, not applied"; Discard brings the
+  old one back.
+- `Shift+F7`, `Escape`: back on the same cell, also while a query runs.
+- The 12 MB value says how much is loaded; Load All loads it; Copy stays off past 10 MB.
+- Leaving an image frees it (`has_image_atlas_entry`). An idle grid with the panel open draws no frame.
+- Open on a program, a ZIP or an Office file is not offered; on JSON the copy ends in `.txt`.
+- A window narrowed to 500 px moves the panel below, and back.
+- Restart: open, with the same width.
+- Manual: Open and Save on Windows and Linux, with a sandboxed viewer (Snap, Flatpak), which may not
+  read the cache directory; Orca and NVDA.
+
+**Checked for this design,** in the pinned sources: free keys; image decoding and its limits;
+SVG references; folding; freeing images; opening files; the languages and crates built in. **Not
+verified:** every time and limit of 23.4 and 23.9, none of which was measured; the size of the HTML
+grammar and how well it colors XML; that Windows really contacts a share named in an SVG (read, not
+run); memory given back by the graphics driver.
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -8165,6 +8486,22 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-34, which grid must meet it.** The default pane of 8 rows, or also a tall one and a
     table tab. The first may need only G2 (21.4), the second needs the painted body.
     *Recommendation:* all of them: a table tab is where people scroll most.
+- **Value viewer (Part 23), product calls** *(new 2026-12)*: the recommendations are
+  implemented until the product owner decides.
+  - **OPEN-45, right or below.** At the right it takes width from the grid; below, height, which the
+    results pane has little of. *Recommendation:* right, and below by itself in a narrow window
+    (23.1), without a setting.
+  - **OPEN-46, editing in the panel.** DBeaver does. A comfortable place to edit long text, but it adds
+    a second editor for the same cell. *Recommendation:* not in 0.2; next, on the stored text
+    only and through the same staging (23.9).
+  - **OPEN-47, drawing SVG.** GPUI's own loader is not safe for files from a database (23.6). Drawing
+    them needs our own setup of `resvg`, already built in, and a limit on time. *Recommendation:*
+    show the source in 0.2; draw them later if missed.
+  - **OPEN-48, opening with the system's app.** It is the only way to see a PDF, and leaves a copy of
+    the value on disk until DBased quits. *Recommendation:* yes, on request and only for the listed
+    types (23.5).
+  - **OPEN-49, decoding Base64 by itself.** It is a guess, though a strict one. *Recommendation:*
+    yes: the panel always says so, and `Stored` is one click away (23.3).
 
 ---
 
