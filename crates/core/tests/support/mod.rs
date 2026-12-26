@@ -60,8 +60,17 @@ impl Drop for Server {
 }
 
 static SERVER: Mutex<Weak<Server>> = Mutex::new(Weak::new());
+static TLS_SERVER: Mutex<Weak<Server>> = Mutex::new(Weak::new());
 
-fn start_server() -> Arc<Server> {
+/// Serves TLS with a self-signed certificate made at start, as `compose.yaml` does. Plaintext
+/// clients are still accepted, which the helpers below rely on.
+const TLS_STARTUP: &str = "openssl req -new -x509 -days 1 -nodes -subj /CN=localhost \
+    -keyout /tmp/server.key -out /tmp/server.crt \
+    && chown postgres:postgres /tmp/server.key /tmp/server.crt && chmod 600 /tmp/server.key \
+    && exec docker-entrypoint.sh postgres -c ssl=on \
+    -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key";
+
+fn start_server(tls: bool) -> Arc<Server> {
     let (port_sender, port_receiver) = mpsc::channel();
     let (shutdown_sender, shutdown_receiver) = mpsc::channel::<()>();
     let thread = std::thread::spawn(move || {
@@ -71,12 +80,19 @@ fn start_server() -> Arc<Server> {
             .expect("runtime for the container");
         runtime.block_on(async move {
             let (name, tag) = postgres_image();
-            let container = GenericImage::new(name, tag)
+            let image = GenericImage::new(name, tag)
                 .with_exposed_port(5432.tcp())
                 .with_wait_for(WaitFor::message_on_stderr(
                     "database system is ready to accept connections",
                 ))
-                .with_env_var("POSTGRES_PASSWORD", PASSWORD)
+                .with_env_var("POSTGRES_PASSWORD", PASSWORD);
+            let command: &[&str] = if tls {
+                &["bash", "-c", TLS_STARTUP]
+            } else {
+                &["postgres"]
+            };
+            let container = image
+                .with_cmd(command.iter().copied())
                 .start()
                 .await
                 .expect("container starts");
@@ -98,12 +114,13 @@ fn start_server() -> Arc<Server> {
     })
 }
 
-fn acquire_server() -> Arc<Server> {
-    let mut slot = SERVER.lock().expect("server lock");
+fn acquire_server(tls: bool) -> Arc<Server> {
+    let shared = if tls { &TLS_SERVER } else { &SERVER };
+    let mut slot = shared.lock().expect("server lock");
     if let Some(server) = slot.upgrade() {
         return server;
     }
-    let server = start_server();
+    let server = start_server(tls);
     *slot = Arc::downgrade(&server);
     server
 }
@@ -111,13 +128,23 @@ fn acquire_server() -> Arc<Server> {
 pub struct TestDatabase {
     pub server: Arc<Server>,
     pub name: String,
+    pub tls: bool,
 }
 
 static DATABASE_COUNTER: AtomicU32 = AtomicU32::new(0);
 
 impl TestDatabase {
     pub async fn create() -> Self {
-        let server = acquire_server();
+        Self::create_on(false).await
+    }
+
+    /// A database on the server that speaks TLS; `config()` then requires it.
+    pub async fn create_tls() -> Self {
+        Self::create_on(true).await
+    }
+
+    async fn create_on(tls: bool) -> Self {
+        let server = acquire_server(tls);
         let name = format!(
             "test_{}_{}",
             std::process::id(),
@@ -129,10 +156,10 @@ impl TestDatabase {
             .await
             .expect("create database");
         admin.close().await.ok();
-        Self { server, name }
+        Self { server, name, tls }
     }
 
-    /// Plaintext on purpose: the test container has no TLS.
+    /// Plaintext on purpose on the default server, which has no TLS.
     pub fn config(&self) -> PostgresConfig {
         let mut config = PostgresConfig::new(
             "127.0.0.1",
@@ -141,8 +168,16 @@ impl TestDatabase {
             SecretString::from(PASSWORD),
             self.name.clone(),
         );
-        config.tls = TlsMode::Disable;
+        config.tls = self.tls_mode();
         config
+    }
+
+    pub fn tls_mode(&self) -> TlsMode {
+        if self.tls {
+            TlsMode::Require
+        } else {
+            TlsMode::Disable
+        }
     }
 
     pub async fn admin(&self) -> PgConnection {

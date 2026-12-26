@@ -22,7 +22,7 @@ use sqlx::{Connection, MySqlConnection};
 use self::canceller::MysqlCanceller;
 use self::errors::map_sqlx_error;
 use self::session::MysqlSession;
-use super::session_support::SessionSettings;
+use super::session_support::{SessionSettings, close_connection};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
@@ -46,12 +46,10 @@ impl DriverFactory for MysqlDriver {
     async fn connect(config: MysqlConfig) -> Result<Box<dyn Driver>, CoreError> {
         let options = config.connect_options();
         // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
-        MySqlConnection::connect_with(&options)
+        let probe = MySqlConnection::connect_with(&options)
             .await
-            .map_err(map_sqlx_error)?
-            .close()
-            .await
-            .ok();
+            .map_err(map_sqlx_error)?;
+        close_connection(probe).await;
         let pool = MySqlPoolOptions::new()
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))

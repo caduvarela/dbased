@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use sqlx::Connection;
 use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -16,6 +17,14 @@ use crate::{
 const CANCEL_RESEND_INTERVAL: Duration = Duration::from_millis(500);
 /// Bound for messages that must not block forever once the caller stopped listening.
 const FINAL_SEND_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How long a goodbye may take. Closing a TLS stream can wait on the server for ever.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Tells the server the connection is over. When that takes too long the socket is dropped.
+pub(super) async fn close_connection(connection: impl Connection) {
+    timeout(CLOSE_TIMEOUT, connection.close()).await.ok();
+}
 
 #[derive(Clone)]
 pub(super) struct SessionSettings {

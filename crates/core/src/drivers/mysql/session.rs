@@ -5,9 +5,7 @@ use dbased_commands::ColumnMeta;
 use dbased_sql::{Dialect, is_clearly_read_only};
 use futures_util::StreamExt as _;
 use sqlx::mysql::MySqlRow;
-use sqlx::{
-    Column as _, Connection as _, Executor as _, MySqlConnection, Row as _, Statement as _,
-};
+use sqlx::{Column as _, Executor as _, MySqlConnection, Row as _, Statement as _};
 use sqlx::{Either, TypeInfo as _};
 use tokio::time::{sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
@@ -19,16 +17,14 @@ use super::sql::{looks_row_returning, may_return_several_results};
 use super::transaction::{TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
-    CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
-    send_best_effort, send_or_cancel,
+    CancelContext, CancelState, Lifecycle, SessionSettings, close_connection,
+    finish_without_running, send_best_effort, send_or_cancel,
 };
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
     Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
 };
-
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct MysqlSession {
     id: SessionId,
@@ -62,23 +58,28 @@ impl MysqlSession {
     /// happens on the next call or on `close()`. A session dropped without `close()` leaves the
     /// abandoned statement running until the server notices the disconnect.
     async fn release_connection(&mut self, reason: CloseReason) {
+        let abandoned = self.lifecycle == Lifecycle::Busy;
         if matches!(self.lifecycle, Lifecycle::Open | Lifecycle::Busy) {
             self.lifecycle = Lifecycle::Closed(reason);
         }
         let Some(connection) = self.connection.take() else {
             return;
         };
-        if reason != CloseReason::ClosedByCaller {
+        let idle_and_wanted = reason == CloseReason::ClosedByCaller && !abandoned;
+        if !idle_and_wanted {
             // @NOTE: an abnormal close may leave a statement running; this is the last moment
             // the connection is held, so a late cancel cannot hit a stranger.
             self.cancel_handle.cancel_while_held().await.ok();
         }
         // @NOTE: after this no handle can send a cancel, so a reused backend id is never hit.
         self.cancel_handle.mark_released().await;
-        // @NOTE: closing a TLS stream waits for the peer, so a stuck server must not stall the
-        // caller; the socket is dropped when the timeout elapses.
-        let closing = connection.close_hard();
-        timeout(CLOSE_TIMEOUT, closing).await.ok();
+        if idle_and_wanted {
+            close_connection(connection).await;
+            return;
+        }
+        // @NOTE: a goodbye would first flush whatever an abandoned statement left unsent, so
+        // any other connection is only dropped.
+        drop(connection);
     }
 
     async fn ensure_open(&mut self) -> Result<(), CoreError> {

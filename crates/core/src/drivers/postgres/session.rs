@@ -7,7 +7,7 @@ use dbased_sql::{Dialect, is_clearly_read_only};
 use futures_util::StreamExt as _;
 use sqlx::postgres::types::Oid;
 use sqlx::postgres::{PgColumn, PgPool};
-use sqlx::{Column as _, Connection as _, Executor as _, PgConnection, Row as _, Statement as _};
+use sqlx::{Column as _, Executor as _, PgConnection, Row as _, Statement as _};
 use sqlx::{Either, TypeInfo as _};
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
@@ -22,8 +22,8 @@ use super::sql::looks_row_returning;
 use super::transaction::{TransactionState, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
-    CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
-    send_best_effort, send_or_cancel,
+    CancelContext, CancelState, Lifecycle, SessionSettings, close_connection,
+    finish_without_running, send_best_effort, send_or_cancel,
 };
 use crate::user_sql::assert_user_sql;
 use crate::{
@@ -71,20 +71,28 @@ impl PostgresSession {
     /// happens on the next call or on `close()`. A session dropped without `close()` leaves the
     /// abandoned statement running until the server notices the disconnect.
     async fn release_connection(&mut self, reason: CloseReason) {
+        let abandoned = self.lifecycle == Lifecycle::Busy;
         if matches!(self.lifecycle, Lifecycle::Open | Lifecycle::Busy) {
             self.lifecycle = Lifecycle::Closed(reason);
         }
         let Some(connection) = self.connection.take() else {
             return;
         };
-        if reason != CloseReason::ClosedByCaller {
+        let idle_and_wanted = reason == CloseReason::ClosedByCaller && !abandoned;
+        if !idle_and_wanted {
             // @NOTE: an abnormal close may leave a statement running; this is the last moment
             // the connection is held, so a late cancel cannot hit a stranger.
             self.cancel_handle.cancel_while_held().await.ok();
         }
         // @NOTE: after this no handle can send a cancel, so a reused backend id is never hit.
         self.cancel_handle.mark_released().await;
-        connection.close_hard().await.ok();
+        if idle_and_wanted {
+            close_connection(connection).await;
+            return;
+        }
+        // @NOTE: a goodbye would first flush whatever an abandoned statement left unsent, so
+        // any other connection is only dropped.
+        drop(connection);
     }
 
     async fn ensure_open(&mut self) -> Result<(), CoreError> {
@@ -562,7 +570,7 @@ async fn resolve_type_name(context: &RunContext<'_>, oid: u32) -> Option<String>
     };
     let Some(result) = finished else {
         // @NOTE: the lookup future was dropped mid-query, so this connection must not return to the pool.
-        connection.detach().close_hard().await.ok();
+        drop(connection.detach());
         return None;
     };
     let name = result.ok()?;

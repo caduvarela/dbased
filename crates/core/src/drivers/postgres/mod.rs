@@ -25,7 +25,7 @@ use sqlx::{Connection, postgres::PgConnectOptions};
 use self::canceller::PostgresCanceller;
 use self::errors::map_sqlx_error;
 use self::session::PostgresSession;
-use super::session_support::SessionSettings;
+use super::session_support::{SessionSettings, close_connection};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
@@ -69,12 +69,10 @@ impl DriverFactory for PostgresDriver {
     async fn connect(config: PostgresConfig) -> Result<Box<dyn Driver>, CoreError> {
         let options = config.connect_options();
         // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
-        PgConnection::connect_with(&options)
+        let probe = PgConnection::connect_with(&options)
             .await
-            .map_err(map_sqlx_error)?
-            .close()
-            .await
-            .ok();
+            .map_err(map_sqlx_error)?;
+        close_connection(probe).await;
         let pool = PgPoolOptions::new()
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))

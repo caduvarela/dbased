@@ -2,7 +2,7 @@
 
 use dbased_commands::{BrowseReadOnly, ChangeCounts, ChangeRejection, ColumnReadOnly};
 use sqlx::mysql::{MySqlDatabaseError, MySqlPool, MySqlRow};
-use sqlx::{Connection as _, MySql, MySqlConnection, Row as _};
+use sqlx::{MySql, MySqlConnection, Row as _};
 
 use super::dialect::DIALECT;
 use super::errors::{database_error_info, map_sqlx_error};
@@ -12,6 +12,7 @@ use crate::browse::{
     ShapeIdentity, TableKind, TableShape, choose_identity, finish_page, page_template,
 };
 use crate::drivers::binding::query_builder;
+use crate::drivers::session_support::close_connection;
 use crate::service::database_error;
 use crate::{CoreError, DatabaseErrorInfo, TableRef};
 
@@ -334,7 +335,7 @@ pub(super) async fn apply_edits(
 ) -> Result<ApplyReport, CoreError> {
     let mut connection = pool.acquire().await.map_err(map_sqlx_error)?.detach();
     let report = run_transaction(&mut connection, plan).await;
-    connection.close().await.ok();
+    close_connection(connection).await;
     report
 }
 

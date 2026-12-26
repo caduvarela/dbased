@@ -2,7 +2,7 @@
 
 use dbased_commands::{BrowseReadOnly, ChangeCounts, ChangeRejection, ColumnReadOnly, Value};
 use sqlx::postgres::{PgPool, PgRow};
-use sqlx::{Connection as _, Postgres, Row as _};
+use sqlx::{Postgres, Row as _};
 
 use super::dialect::DIALECT;
 use super::errors::{database_error_info, map_sqlx_error};
@@ -344,7 +344,7 @@ pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyR
                 });
             }
             Err(error) => {
-                connection.detach().close_hard().await.ok();
+                drop(connection.detach());
                 return Err(map_sqlx_error(error));
             }
         };
@@ -369,7 +369,7 @@ pub(super) async fn apply_edits(pool: &PgPool, plan: &EditPlan) -> Result<ApplyR
             })
         }
         Err(error) => {
-            connection.detach().close_hard().await.ok();
+            drop(connection.detach());
             Ok(ApplyReport::Unknown {
                 message: map_sqlx_error(error).to_string(),
             })
@@ -402,6 +402,6 @@ async fn rollback(mut connection: sqlx::pool::PoolConnection<Postgres>) {
         .await
         .is_err()
     {
-        connection.detach().close_hard().await.ok();
+        drop(connection.detach());
     }
 }
