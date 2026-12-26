@@ -147,10 +147,7 @@ impl Workspace {
             weak_workspace.update(cx, |_, cx| cx.notify()).ok();
         });
         let focus_handle = cx.focus_handle();
-        // @NOTE: shortcuts need a focused element inside the workspace.
-        let keep_focus = cx.on_focus_lost(window, |workspace, window, cx| {
-            workspace.focus_handle.focus(window, cx);
-        });
+        let keep_focus = cx.on_focus_lost(window, Self::recover_focus);
         let weak_workspace = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             weak_workspace

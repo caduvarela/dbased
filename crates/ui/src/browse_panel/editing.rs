@@ -293,8 +293,9 @@ impl BrowsePanel {
             &input,
             window,
             |panel, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { shift: false, .. } | InputEvent::Blur => {
-                    panel.commit_edit(window, cx);
+                InputEvent::PressEnter { shift: false, .. } => panel.commit_edit(window, cx),
+                InputEvent::Blur => {
+                    panel.stage_open_edit(cx);
                 }
                 InputEvent::Change => {
                     if let Some(editor) = panel.editor.as_mut() {
@@ -335,12 +336,23 @@ impl BrowsePanel {
         Some(editor)
     }
 
-    /// Enter or leaving the field: the text becomes a staged change, unless nothing was
-    /// typed.
+    /// Enter, or an action on the grid: stages the open field and gives the grid the
+    /// keyboard.
     pub fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stage_open_edit(cx) {
+            self.focus(window, cx);
+        }
+    }
+
+    /// The text of the open field becomes a staged change, unless nothing was typed. Says
+    /// whether a field was open.
+    ///
+    /// @NOTE: it leaves the keyboard alone, because whatever took it from the field, such as
+    /// the search box, is about to be typed in.
+    fn stage_open_edit(&mut self, cx: &mut Context<Self>) -> bool {
         self.drop_pending_fetch(cx);
         let Some(editor) = self.close_editor(cx) else {
-            return;
+            return false;
         };
         let text = editor.input.read(cx).value().to_string();
         if editor.touched || text != editor.initial {
@@ -353,7 +365,7 @@ impl BrowsePanel {
                 cx,
             );
         }
-        self.focus(window, cx);
+        true
     }
 
     /// Escape: the field goes away and the cell is as it was.
@@ -478,9 +490,7 @@ impl BrowsePanel {
         });
     }
 
-    /// Ctrl+S, without a confirmation (docs/PROJECT.md 13.9): the staged changes go to the
-    /// Core as one transaction.
-    /// Applies the staged changes. Where the connection confirms writes, the SQL preview
+    /// Ctrl+S: the staged changes go to the Core as one transaction (docs/PROJECT.md 13.9). Where the connection confirms writes, the SQL preview
     /// is the question, so this opens it (docs/PROJECT.md 16.3).
     pub fn apply_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.confirms_writes(cx) {

@@ -151,7 +151,10 @@ impl Workspace {
                     .update(cx, |explorer, cx| explorer.focus_tree(window, cx));
             }))
             .on_action(cx.listener(|workspace, _: &FocusEditor, window, cx| {
-                if let Some(editor) = workspace.active_editor(cx) {
+                // @NOTE: a browse tab hides the editor, which could not take the keyboard.
+                if let Some(browse) = workspace.active_browse(cx) {
+                    browse.update(cx, |browse, cx| browse.focus(window, cx));
+                } else if let Some(editor) = workspace.active_editor(cx) {
                     editor.update(cx, |editor, cx| editor.focus(window, cx));
                 }
             }))
