@@ -37,6 +37,7 @@ action:
   paste: "Paste"
   select_all: "Select all"
   suggest_names: "Suggest names"
+  format_sql: "Format SQL"
   export_csv: "Export CSV…"
   autosize_columns: "Autosize all columns"
   new_connection: "New connection…"
@@ -70,6 +71,10 @@ action:
   apply_changes: "Apply changes"
   about: "About DBased"
   quit: "Quit"
+
+format:
+  not_understood: "Not formatted: this SQL is not understood."
+  would_change: "Not formatted: the result would have changed the SQL."
 
 common:
   cancel: "Cancel"

@@ -30,6 +30,7 @@ use crate::{
 };
 
 mod error_underline;
+mod format_command;
 mod line_commands;
 mod line_edges;
 mod session_content;
