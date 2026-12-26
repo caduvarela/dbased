@@ -8,6 +8,10 @@ use crate::token::{Dialect, TokenKind};
 // the search linear.
 const ACCOUNT_TOKEN_LIMIT: usize = 3;
 
+// @NOTE: a `DO` block can hold one more quoted body (`EXECUTE $q$…$q$`); the bound keeps
+// hostile nesting from being read once per level.
+const BODY_DEPTH_LIMIT: usize = 2;
+
 /// A token that carries meaning: no whitespace and no comments.
 #[derive(Clone, Copy)]
 struct Lexeme<'a> {
@@ -44,6 +48,10 @@ impl Lexeme<'_> {
 
 /// True when any statement of `script` seems to hold a password. Comments do not count.
 pub fn may_hold_password(script: &str, dialect: Dialect) -> bool {
+    holds_password(script, dialect, BODY_DEPTH_LIMIT)
+}
+
+fn holds_password(script: &str, dialect: Dialect, body_depth: usize) -> bool {
     let lexemes = lexemes(script, dialect);
     (0..lexemes.len()).any(|index| {
         let lexeme = lexemes[index];
@@ -52,7 +60,10 @@ pub fn may_hold_password(script: &str, dialect: Dialect) -> bool {
             return true;
         }
         if lexeme.is_string() {
-            return string_holds_password(lexeme.text);
+            let in_body = body_depth > 0
+                && dollar_body(lexeme)
+                    .is_some_and(|body| holds_password(body, dialect, body_depth - 1));
+            return in_body || string_holds_password(lexeme.text);
         }
         if !lexeme.names_a_password() {
             return false;
@@ -143,6 +154,19 @@ fn starts_string(lexemes: &[Lexeme]) -> bool {
         }
         _ => false,
     }
+}
+
+/// The text between the tags of `$$…$$` or `$tag$…$tag$`, which is often SQL.
+fn dollar_body(lexeme: Lexeme<'_>) -> Option<&str> {
+    if lexeme.kind != TokenKind::DollarString {
+        return None;
+    }
+    let (_, after_tag) = lexeme.text.strip_prefix('$')?.split_once('$')?;
+    let body_end = after_tag
+        .strip_suffix('$')
+        .and_then(|text| text.rfind('$'))
+        .unwrap_or(after_tag.len());
+    after_tag.get(..body_end)
 }
 
 /// A connection string or URL that carries the password inside a literal.

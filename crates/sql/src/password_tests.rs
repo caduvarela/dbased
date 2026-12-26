@@ -229,3 +229,22 @@ fn hostile_text_takes_linear_time() {
     // @NOTE: generous for a slow runner; a quadratic pass would take many minutes.
     assert!(started.elapsed() < Duration::from_secs(60));
 }
+
+#[test]
+fn the_body_of_a_do_block_is_read_as_sql() {
+    let postgres = Dialect::Postgres;
+    for script in [
+        "do $$ begin alter role r password 'fake'; end $$",
+        "do $body$ begin execute $q$alter role r password 'fake'$q$; end $body$",
+        "do $$ begin alter role r password 'fake'; end",
+    ] {
+        assert!(may_hold_password(script, postgres), "{script}");
+    }
+    for script in [
+        "do $$ begin -- password 'fake'\n perform 1; end $$",
+        "select $$$$",
+        "select $a$",
+    ] {
+        assert!(!may_hold_password(script, postgres), "{script}");
+    }
+}
