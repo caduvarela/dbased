@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     actions::{
-        ApplyChanges, CloseActiveTab, EditSelectedConnection, ExportCsv, MoveToFolder,
+        ApplyChanges, CloseActiveTab, EditSelectedConnection, ExportResult, MoveToFolder,
         NewConnection, NewFolder, OpenCommandPalette, OpenSettings, Quit,
     },
     connection_dialog::{DialogTab, EnvironmentPick},
@@ -472,7 +472,7 @@ impl Scenario {
                 Connect,
                 Sql("select 3"),
                 RunAll,
-                Do(|window, cx| window.dispatch_action(ExportCsv.boxed_clone(), cx)),
+                Do(|window, cx| window.dispatch_action(ExportResult.boxed_clone(), cx)),
             ],
             Self::ConnectedIdle => vec![Connect, ExpandPublic, Sql("select * from users")],
             Self::ConnectionPicker => vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)],

@@ -222,7 +222,7 @@ fn the_palette_exports_the_result_on_screen(cx: &mut TestAppContext) {
     let palette = workspace
         .read_with(cx, |workspace, _| workspace.search_box())
         .expect("a palette");
-    assert!(palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportCsv)));
+    assert!(palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportResult)));
     cx.simulate_input("export");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
@@ -246,5 +246,5 @@ fn export_is_unavailable_without_rows(cx: &mut TestAppContext) {
     let palette = workspace
         .read_with(cx, |workspace, _| workspace.search_box())
         .expect("a palette");
-    assert!(!palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportCsv)));
+    assert!(!palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportResult)));
 }

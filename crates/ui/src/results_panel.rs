@@ -184,7 +184,7 @@ impl ResultPanel {
         let entries = [
             EntryState::new(ActionId::Copy, true),
             EntryState::new(ActionId::AutosizeColumns, true),
-            EntryState::new(ActionId::ExportCsv, self.can_export(cx)),
+            EntryState::new(ActionId::ExportResult, self.can_export(cx)),
         ];
         let target = focus.clone();
         let popup = Popup::open(

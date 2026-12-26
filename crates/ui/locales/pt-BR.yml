@@ -44,7 +44,7 @@ action:
   select_all: "Selecionar tudo"
   suggest_names: "Sugerir nomes"
   format_sql: "Formatar SQL"
-  export_csv: "Exportar CSV…"
+  export: "Exportar…"
   autosize_columns: "Ajustar largura das colunas"
   new_connection: "Nova conexão…"
   edit_connection: "Editar conexão…"
