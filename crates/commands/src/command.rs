@@ -119,6 +119,12 @@ pub enum Command {
     CancelExport {
         request: RequestId,
     },
+    /// The table all columns of a result come from, to fill in the name of an `INSERT`
+    /// (docs/PROJECT.md 22.5). The terminal event is `SourceTableLoaded` or `RequestFailed`.
+    LoadSourceTable {
+        request: RequestId,
+        result: ResultId,
+    },
     LoadChildren {
         request: RequestId,
         connection: ConnectionId,

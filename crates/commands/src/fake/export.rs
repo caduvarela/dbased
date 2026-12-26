@@ -7,13 +7,26 @@ use super::script::{Cue, dialect_of, parse_cue, resolve_statements};
 use super::{FakeCore, error_info, failed, guard, unknown_connection};
 use crate::{
     ConnectionId, ConnectionState, DatabaseError, EXCEL_MAX_COLUMNS, ErrorInfo, ErrorKind, Event,
-    ExecuteTarget, ExportFormat, ExportStatus, RequestId, table_name_parts,
+    ExecuteTarget, ExportFormat, ExportStatus, RequestId, ResultId, table_name_parts,
 };
 
 // @NOTE: an invented row width, only so the byte counts the UI shows are not zero.
 const FAKE_BYTES_PER_ROW: u64 = 16;
 
 impl FakeCore {
+    /// What `LoadSourceTable` answers for every result.
+    pub fn set_source_table(&mut self, table: Option<String>) {
+        self.source_table = table;
+    }
+
+    pub(super) fn load_source_table(&self, request: RequestId, result: ResultId) -> Vec<Event> {
+        if !self.results.contains_key(&result) {
+            return vec![failed(request, ErrorKind::UnknownResult, "unknown result")];
+        }
+        let table = self.source_table.clone();
+        vec![Event::SourceTableLoaded { request, table }]
+    }
+
     pub(super) fn export(
         &mut self,
         request: RequestId,

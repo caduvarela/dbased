@@ -1012,3 +1012,16 @@ fn a_format_that_cannot_be_written_is_refused() {
     let finished = export_as(&mut core, 4, insert);
     check_one_terminal(&finished, RequestId(4)).unwrap();
 }
+
+#[test]
+fn the_source_table_of_an_unknown_result_is_refused() {
+    let mut core = FakeCore::new();
+    let events = core.handle(Command::LoadSourceTable {
+        request: RequestId(1),
+        result: crate::ResultId {
+            request: RequestId(99),
+            statement: 0,
+        },
+    });
+    assert_eq!(shapes(&events), ["RequestFailed(UnknownResult)"]);
+}

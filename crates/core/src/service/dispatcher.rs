@@ -396,6 +396,9 @@ impl Dispatcher {
                     entry.token.cancel();
                 }
             }
+            Command::LoadSourceTable { request, result } => {
+                self.load_source_table(request, result).await;
+            }
             Command::FetchRows {
                 result,
                 start,
