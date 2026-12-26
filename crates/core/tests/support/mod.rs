@@ -13,6 +13,7 @@ pub mod details_server;
 pub mod mysql;
 pub mod mysql_details;
 pub mod names;
+pub mod portions;
 pub mod rig;
 pub mod sqlite;
 
