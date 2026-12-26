@@ -448,6 +448,8 @@ impl Scenario {
             }
             Self::ConfirmExport => vec![
                 Connect,
+                Sql("begin;\nselect 3"),
+                RunAll,
                 OpenExport("delete from users returning *"),
                 Key("enter"),
             ],
@@ -602,7 +604,7 @@ impl Workspace {
             Step::OpenExport(sql) => {
                 let origin = ResultOrigin {
                     connection: POSTGRES,
-                    tab: None,
+                    tab: self.state.read(cx).tabs.active().map(|tab| tab.id),
                     sql: (*sql).to_string(),
                 };
                 let (state, sink) = (self.state.clone(), self.sink.clone());

@@ -4,8 +4,8 @@
 use std::{sync::Arc, time::Instant};
 
 use dbased_commands::{
-    Command, ErrorKind, Event, FolderId, RequestId, SavedEditor, SavedPanel, SavedTab, SavedTabId,
-    SavedText, SavedWindow, SessionLayout,
+    Command, ErrorKind, Event, RequestId, SavedEditor, SavedPanel, SavedTab, SavedTabId, SavedText,
+    SavedWindow, SessionLayout,
 };
 use gpui::{AppContext as _, Context, Entity, Subscription, Task, Window, WindowBounds, px};
 use gpui_component::{
@@ -37,7 +37,6 @@ pub(super) struct Session {
     quitting: Option<quit::Quitting>,
     /// Tabs brought back from a text no list named, until the user dismisses the note.
     recovered: Vec<SavedTabId>,
-    closed_folders: Vec<FolderId>,
     pub explorer_size: Entity<ResizableState>,
     pub explorer_width: f32,
     results_height: f32,
@@ -53,7 +52,6 @@ impl Session {
             switching: None,
             quitting: None,
             recovered: Vec::new(),
-            closed_folders: Vec::new(),
             explorer_size: cx.new(|_| ResizableState::default()),
             explorer_width,
             results_height: RESULTS_HEIGHT,
@@ -380,7 +378,7 @@ impl Workspace {
                 // @NOTE: nothing lets the user close it; a browse tab only hides it.
                 open: true,
             },
-            closed_folders: self.session.closed_folders.clone(),
+            closed_folders: state.explorer.closed_folders(),
             expanded: state.expanded_to_save(),
         }
     }

@@ -229,3 +229,44 @@ fn enter_on_the_run_button_does_nothing(cx: &mut TestAppContext) {
     assert!(dialog_open(cx));
     assert!(executed(&sent).is_empty());
 }
+
+#[gpui::test]
+fn exporting_a_write_from_an_open_transaction_says_both_and_sends_the_tab(cx: &mut TestAppContext) {
+    let (workspace, sent, cx) = on_production(cx);
+    run_script(&workspace, "begin;\nselect 1", cx);
+    let result = workspace.read_with(cx, |workspace, cx| {
+        let tab = workspace.state().read(cx).tabs.active()?;
+        Some((tab.id, workspace.result_panel(*tab.results.first()?, cx)?))
+    });
+    let (tab, panel) = result.expect("a result panel");
+    let (state, sink) = panel.read_with(cx, |panel, _| panel.export_context());
+    let origin = ResultOrigin {
+        connection: ConnectionId(1),
+        tab: Some(tab),
+        sql: "delete from users returning *".to_string(),
+    };
+
+    let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, window, cx));
+    settle(cx);
+    click("start-export", cx);
+
+    let risks = dialog.read_with(cx, |dialog, _| dialog.risks().to_vec());
+    assert_eq!(
+        risks,
+        [
+            crate::i18n::text("export.open_transaction"),
+            crate::i18n::text("export.not_read_only"),
+        ]
+    );
+    assert!(cx.debug_bounds("statement-text").is_some());
+
+    click("confirm-export", cx);
+    let tabs: Vec<_> = commands(&sent)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::ExportCsv { tab, confirmed, .. } => Some((tab, confirmed)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tabs, [(Some(tab), true)]);
+}

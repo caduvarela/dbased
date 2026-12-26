@@ -297,6 +297,13 @@ impl ExplorerModel {
         !self.closed_folders.contains(&folder)
     }
 
+    /// In a stable order, so that the saved session only changes when a folder does.
+    pub fn closed_folders(&self) -> Vec<FolderId> {
+        let mut folders: Vec<FolderId> = self.closed_folders.iter().copied().collect();
+        folders.sort_by_key(|folder| folder.0);
+        folders
+    }
+
     pub fn set_folder_open(&mut self, folder: FolderId, open: bool) {
         if open {
             self.closed_folders.remove(&folder);

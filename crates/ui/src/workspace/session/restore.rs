@@ -39,6 +39,9 @@ impl Workspace {
         self.restore_tabs(&layout, &texts, window, cx);
         self.state.update(cx, |state, cx| {
             state.restore_expanded(layout.expanded.clone());
+            for folder in &layout.closed_folders {
+                state.explorer.set_folder_open(*folder, false);
+            }
             cx.notify();
         });
         self.report_session(&notices, cx);
@@ -76,7 +79,6 @@ impl Workspace {
                 dock.set_dock_size(DockPlacement::Bottom, height, window, cx);
             });
         }
-        self.session.closed_folders = layout.closed_folders.clone();
     }
 
     fn restore_closed(

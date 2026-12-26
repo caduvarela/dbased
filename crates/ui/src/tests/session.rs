@@ -660,3 +660,99 @@ fn expanded_nodes_open_again_only_once_the_user_connects(cx: &mut TestAppContext
 
     assert_eq!(super::labels(&restarted, cx), open);
 }
+
+#[gpui::test]
+fn a_restored_production_tab_is_marked_before_connecting_and_running_it_asks(
+    cx: &mut TestAppContext,
+) {
+    let session = session_of(
+        vec![(editor_tab(1, Some(postgres())), "delete from users")],
+        0,
+    );
+    let (workspace, recorded, cx) = start(FakeCore::with_production(), session, cx);
+    settle(cx);
+
+    workspace.update(cx, |workspace, cx| workspace.force_title_bar(cx));
+    settle(cx);
+
+    for mark in ["title-environment", "status-environment", "tab-environment"] {
+        assert!(cx.debug_bounds(mark).is_some(), "{mark}");
+    }
+    assert_eq!(recorded.sent(|c| matches!(c, Command::Connect { .. })), 0);
+    let editor = active_editor(&workspace, cx);
+    editor.update_in(cx, |editor, window, cx| editor.focus(window, cx));
+    cx.run_until_parked();
+
+    cx.simulate_keystrokes("ctrl-enter");
+    settle(cx);
+
+    assert!(dialog_open(cx));
+    assert_eq!(recorded.sent(|c| matches!(c, Command::Execute { .. })), 0);
+    assert_eq!(recorded.sent(|c| matches!(c, Command::Connect { .. })), 0);
+    click("write-run", cx);
+    let runs = |c: &Command| {
+        matches!(
+            c,
+            Command::Execute {
+                confirmed: true,
+                ..
+            }
+        )
+    };
+    assert!(recorded.sent(runs) >= 1);
+    let unconfirmed = |c: &Command| {
+        matches!(
+            c,
+            Command::Execute {
+                confirmed: false,
+                ..
+            }
+        )
+    };
+    assert_eq!(recorded.sent(unconfirmed), 0);
+}
+
+#[gpui::test]
+fn closing_a_folder_is_saved(cx: &mut TestAppContext) {
+    let (workspace, recorded, cx) = start(FakeCore::with_folders(), fresh(), cx);
+    wait(Duration::from_secs(1), cx);
+    let state = workspace.read_with(cx, |workspace, _| workspace.state().clone());
+    let folder = state.read_with(cx, |state, _| state.connections.folders()[0].id);
+
+    state.update(cx, |state, cx| {
+        state.explorer.set_folder_open(folder, false);
+        cx.notify();
+    });
+    wait(Duration::from_secs(6), cx);
+
+    assert_eq!(recorded.next_start().layout.closed_folders, [folder]);
+}
+
+#[gpui::test]
+fn a_folder_closed_last_time_starts_closed(cx: &mut TestAppContext) {
+    let folder = FakeCore::with_folders()
+        .initial_events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::ConnectionsChanged { folders, .. } => folders.first().map(|folder| folder.id),
+            _ => None,
+        })
+        .expect("a folder");
+    let mut session = fresh();
+    session.layout.closed_folders = vec![folder];
+
+    let (workspace, recorded, cx) = start(FakeCore::with_folders(), session, cx);
+    wait(Duration::from_secs(6), cx);
+
+    let is_open = workspace.read_with(cx, |workspace, cx| {
+        workspace.state().read(cx).explorer.is_folder_open(folder)
+    });
+    assert!(!is_open);
+    // @NOTE: opening as it was is not a change to save over the files.
+    let saved = recorded.saves();
+    assert!(
+        saved
+            .iter()
+            .all(|(layout, _)| layout.closed_folders == [folder])
+    );
+}
