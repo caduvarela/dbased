@@ -4,6 +4,9 @@ mod browse;
 mod config;
 mod context;
 mod create;
+mod details;
+mod details_keys;
+mod details_triggers;
 mod dialect;
 mod errors;
 mod interrupt;
@@ -18,7 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::ObjectNames;
+use dbased_commands::{DetailObject, DetailSection, Details, ObjectNames};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection as _, SqliteConnection};
 
@@ -135,6 +138,14 @@ impl Driver for SqliteDriver {
 
     async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
         metadata::object_names(&self.pool, limit).await
+    }
+
+    async fn details(
+        &self,
+        object: &DetailObject,
+        section: DetailSection,
+    ) -> Result<Details, CoreError> {
+        details::load(&self.pool, object, section).await
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {

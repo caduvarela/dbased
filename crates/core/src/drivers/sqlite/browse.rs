@@ -16,13 +16,13 @@ use crate::service::database_error;
 use crate::{CoreError, DatabaseErrorInfo, TableRef};
 
 /// One row of `table_xinfo`.
-struct ColumnRecord {
-    name: String,
-    declared_type: String,
+pub(super) struct ColumnRecord {
+    pub(super) name: String,
+    pub(super) declared_type: String,
     not_null: bool,
-    default: Option<String>,
-    primary_position: i64,
-    hidden: i64,
+    pub(super) default: Option<String>,
+    pub(super) primary_position: i64,
+    pub(super) hidden: i64,
 }
 
 pub(super) async fn describe_table(
@@ -57,10 +57,13 @@ pub(super) async fn describe_table(
 }
 
 /// The only schema of a pool connection that holds objects.
-const MAIN_SCHEMA: &str = "main";
+pub(super) const MAIN_SCHEMA: &str = "main";
 
 // @NOTE: not `pragma_table_list`, which is quadratic on first use (docs/PROJECT.md 14.3).
-async fn table_kind(pool: &SqlitePool, table: &TableRef) -> Result<TableKind, CoreError> {
+pub(super) async fn table_kind(
+    pool: &SqlitePool,
+    table: &TableRef,
+) -> Result<TableKind, CoreError> {
     if table.schema != MAIN_SCHEMA {
         return Err(missing_table(table));
     }
@@ -100,7 +103,10 @@ async fn primary_key_index(
 
 /// Every entry of an index of a rowid table carries the rowid, which `index_xinfo` lists as
 /// column -1. A `WITHOUT ROWID` table always has a primary key index, and it carries none.
-async fn is_without_rowid(pool: &SqlitePool, table: &TableRef) -> Result<bool, CoreError> {
+pub(super) async fn is_without_rowid(
+    pool: &SqlitePool,
+    table: &TableRef,
+) -> Result<bool, CoreError> {
     let Some(index) = primary_key_index(pool, table).await? else {
         return Ok(false);
     };
@@ -125,7 +131,7 @@ fn missing_table(table: &TableRef) -> CoreError {
     ))
 }
 
-async fn column_records(
+pub(super) async fn column_records(
     pool: &SqlitePool,
     table: &TableRef,
 ) -> Result<Vec<ColumnRecord>, CoreError> {
@@ -164,6 +170,19 @@ fn is_rowid_alias(records: &[ColumnRecord], record: &ColumnRecord, rowid_table: 
             == 1
 }
 
+/// A primary key column of a rowid table accepts NULL unless it is the alias of the rowid.
+pub(super) fn never_null(
+    records: &[ColumnRecord],
+    record: &ColumnRecord,
+    rowid_table: bool,
+    is_table: bool,
+) -> bool {
+    let in_key = record.primary_position > 0;
+    record.not_null
+        || is_rowid_alias(records, record, rowid_table)
+        || (in_key && !rowid_table && is_table)
+}
+
 /// The columns `SELECT *` returns: hidden virtual table columns (hidden = 1) are not among them.
 fn shape_columns(records: &[ColumnRecord], rowid_table: bool, is_table: bool) -> Vec<ShapeColumn> {
     records
@@ -171,9 +190,7 @@ fn shape_columns(records: &[ColumnRecord], rowid_table: bool, is_table: bool) ->
         .filter(|record| record.hidden != 1)
         .map(|record| {
             let alias = is_rowid_alias(records, record, rowid_table);
-            let in_key = record.primary_position > 0;
-            // @NOTE: a primary key column of a rowid table accepts NULL unless it is the alias.
-            let never_null = record.not_null || alias || (in_key && !rowid_table && is_table);
+            let never_null = never_null(records, record, rowid_table, is_table);
             let generated = matches!(record.hidden, 2 | 3);
             ShapeColumn {
                 name: record.name.clone(),
