@@ -29,26 +29,38 @@ const COLUMNS_SQL: &str = "\
     WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped \
     ORDER BY a.attnum";
 
+// @NOTE: not `pg_partition_tree`, which locks every partition and would wait for any of them.
+macro_rules! with_leaves {
+    ($query:literal) => {
+        concat!(
+            "WITH RECURSIVE tree AS (SELECT $1 AS oid \
+                 UNION ALL SELECT i.inhrelid FROM pg_inherits i \
+                     JOIN tree t ON t.oid = i.inhparent \
+                     JOIN pg_class p ON p.oid = t.oid AND p.relkind = 'p'), \
+             leaves AS (SELECT l.oid, l.reltuples FROM tree t \
+                 JOIN pg_class l ON l.oid = t.oid AND l.relkind <> 'p') ",
+            $query
+        )
+    };
+}
+
 // @NOTE: only a partitioned table is the sum of its leaves; `reltuples` is -1 until analyzed.
-const SUMMARY_SQL: &str = "\
-    SELECT obj_description(c.oid, 'pg_class') AS comment, \
+const SUMMARY_SQL: &str = with_leaves!(
+    "SELECT obj_description(c.oid, 'pg_class') AS comment, \
         pg_get_userbyid(c.relowner)::text AS owner, \
         (SELECT count(*) FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhrelid \
             WHERE i.inhparent = c.oid AND p.relispartition) AS partitions, \
         CASE WHEN c.relkind = 'p' THEN \
-            (SELECT CASE WHEN bool_or(l.reltuples < 0) THEN -1 \
-                    ELSE COALESCE(sum(l.reltuples), 0) END::float8 \
-                FROM pg_partition_tree(c.oid) t JOIN pg_class l ON l.oid = t.relid WHERE t.isleaf) \
+            (SELECT CASE WHEN bool_or(reltuples < 0) THEN -1 \
+                    ELSE COALESCE(sum(reltuples), 0) END::float8 FROM leaves) \
             ELSE c.reltuples::float8 END AS rows \
-    FROM pg_class c WHERE c.oid = $1";
+    FROM pg_class c WHERE c.oid = $1"
+);
 
-const SIZE_SQL: &str = "\
-    SELECT COALESCE(sum(pg_table_size(l.oid)), 0)::int8 AS table_bytes, \
-        COALESCE(sum(pg_indexes_size(l.oid)), 0)::int8 AS index_bytes \
-    FROM (SELECT t.relid AS oid FROM pg_class c, pg_partition_tree(c.oid) t \
-              WHERE c.oid = $1 AND c.relkind = 'p' AND t.isleaf \
-          UNION ALL \
-          SELECT c.oid FROM pg_class c WHERE c.oid = $1 AND c.relkind <> 'p') l";
+const SIZE_SQL: &str = with_leaves!(
+    "SELECT COALESCE(sum(pg_table_size(oid)), 0)::int8 AS table_bytes, \
+        COALESCE(sum(pg_indexes_size(oid)), 0)::int8 AS index_bytes FROM leaves"
+);
 
 pub(super) async fn load(pool: &PgPool, relation: &Relation) -> Result<Details, CoreError> {
     let mut transaction = begin_read(pool).await?;
