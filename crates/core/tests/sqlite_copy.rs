@@ -87,9 +87,10 @@ async fn an_insert_names_the_one_table_or_none() {
         ),
         case("SELECT name AS other FROM users", users, &["name"]),
         case("SELECT users.id FROM main.users", users, &["id"]),
+        // @NOTE: with a second source, a view on the same table could not be told apart.
         case(
             "SELECT o.* FROM orders o JOIN users u ON u.id = o.user_id",
-            "\"main\".\"orders\"",
+            none,
             &["id", "user_id"],
         ),
         case(
@@ -110,13 +111,18 @@ async fn an_insert_names_the_one_table_or_none() {
         case("SELECT * FROM everyone", none, &["id", "name"]),
         case("SELECT * FROM both_ids", none, &["id"]),
         case(
+            "SELECT * FROM both_ids WHERE id IN (SELECT id FROM users)",
+            none,
+            &["id"],
+        ),
+        case(
             "SELECT * FROM (SELECT id, name FROM users) s",
-            users,
+            none,
             &["id", "name"],
         ),
         case(
             "WITH c AS (SELECT id, name FROM users) SELECT * FROM c",
-            users,
+            none,
             &["id", "name"],
         ),
         case(

@@ -8166,7 +8166,12 @@ rows can differ in columns and a single huge statement hits server limits.
   result's column names, and "No single table: replace <table>" in the strip. `<table>` is a
   syntax error in all three databases, so it cannot run by mistake (OPEN-38).
 
-So `select o.* from orders o join customers c …` gives `orders`, and adding `c.name` gives
+- *SQLite, stricter (2026-12):* it reports the table behind a view, so any second source in the
+  statement (a join, a comma, a subquery, a `WITH`) gives `<table>`.
+- *Known gaps (2026-12):* MySQL and SQLite do not tell which columns are generated, so an INSERT of a
+  query result includes them and fails when run. A connection closed since gives `<table>` on Postgres.
+
+So `select o.* from orders o join customers c …` gives `orders` (not on SQLite), and adding `c.name` gives
 `<table>`.
 
 **Staged changes: what is on screen is what is copied.** Edited cells give their new value; rows
