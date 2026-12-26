@@ -109,6 +109,8 @@ startup() {
 idle() {
   local run label moment drawn percent rasterizer
   echo "Idle, two windows of 10 s (load $(load))"
+  # @NOTE: compiling shaders with no cache takes memory that later starts do not.
+  run_app "$workdir/warm.log" startup
   for run in idle-empty idle; do
     run_app "$workdir/$run.log" "$run"
     label="empty app"
