@@ -97,6 +97,7 @@ pub(super) fn browse_job(rows: Vec<Vec<Value>>, format: CopyFormat) -> CopyJob {
         identity: ShapeIdentity::PrimaryKey { columns: vec![0] },
         read_only: None,
         rows_from_children: false,
+        row_estimate: None,
     };
     let named: Vec<BrowseColumn> = shape
         .info(dbased_commands::ResultId {

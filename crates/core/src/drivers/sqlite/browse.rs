@@ -53,6 +53,7 @@ pub(super) async fn describe_table(
         identity,
         read_only,
         rows_from_children: false,
+        row_estimate: None,
     })
 }
 

@@ -604,6 +604,7 @@ mod tests {
             columns: vec![column("id"), column("email")],
             identity,
             read_only,
+            row_estimate: None,
         }
     }
 

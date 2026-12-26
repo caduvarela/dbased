@@ -37,6 +37,7 @@ pub(crate) fn items(identity: ShapeIdentity) -> TableShape {
         identity,
         read_only: None,
         rows_from_children: false,
+        row_estimate: None,
     }
 }
 

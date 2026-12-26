@@ -22,6 +22,9 @@ pub struct BrowseInfo {
     /// `None`: editable, or editable only by opting into `KeyMode::AllColumns` when
     /// `identity` is `RowIdentity::None`.
     pub read_only: Option<BrowseReadOnly>,
+    /// The server's statistics when the table was opened, never a count; `None` when it has
+    /// none (docs/PROJECT.md 26.2).
+    pub row_estimate: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

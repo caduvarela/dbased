@@ -141,6 +141,7 @@ impl FakeCore {
         let Some(table) = FakeTable::find(known.settings.kind(), &name) else {
             return vec![missing_table(request)];
         };
+        let kind = known.settings.kind();
         let mut events: Vec<Event> = self
             .browsing
             .close(id, "the browse was replaced")
@@ -179,6 +180,7 @@ impl FakeCore {
                 columns,
                 identity,
                 read_only,
+                row_estimate: table.row_estimate(kind),
             },
             rows: browse.loaded(),
         });
