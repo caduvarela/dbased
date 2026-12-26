@@ -45,10 +45,12 @@ pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
 pub use format::{copy_text, display_edit_value, format_count, is_numeric_type};
 pub use glide::Glide;
 #[cfg(not(feature = "table-grid"))]
-pub use grid_layout::{GridHit, GridLayout, RowAlign, fitted_width};
+pub use grid_layout::edge_speed;
 #[cfg(not(feature = "table-grid"))]
-pub use grid_selection::GridMove;
+pub use grid_layout::{GridHit, GridLayout, RowAlign, fitted_width};
 pub use grid_selection::{Extent, GridSelection};
+#[cfg(not(feature = "table-grid"))]
+pub use grid_selection::{GridMove, GridTarget, SelectModifiers, SelectionDrag};
 pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
 pub use name_index::{NameIndex, is_routine};
 pub use results::ResultModel;

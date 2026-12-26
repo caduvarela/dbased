@@ -1,6 +1,4 @@
-use dbased_commands::{
-    BrowseEnd, BrowseId, ConnectionId, CopyFormat, Environment, LimitKey, ResultId, Value,
-};
+use dbased_commands::{BrowseId, ConnectionId, Environment, LimitKey, ResultId, Value};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
@@ -20,7 +18,7 @@ use crate::{
     client::{self, CommandSink},
     discard_alert, environment,
     grid::{Grid, GridDelegate, GridEvent},
-    grid_copy::{self, GridCopy, StripTexts},
+    grid_copy::{self, GridCopy},
     modal,
     popup::Popup,
     smooth_scroll::SmoothScroll,
@@ -29,12 +27,14 @@ use crate::{
 };
 
 mod context_menu;
+mod copying;
 mod data_toolbar;
 mod details;
 mod details_list;
 mod details_text;
 mod editing;
 mod preview;
+mod rows;
 mod views;
 
 pub use details::{DetailsEvent, DetailsPane};
@@ -200,39 +200,6 @@ impl BrowsePanel {
         }
     }
 
-    pub fn copy_as(&mut self, format: CopyFormat, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, table)) = &self.table {
-            self.copy
-                .copy_as(table, format, &self.sink, &self.state, cx);
-        }
-    }
-
-    pub fn open_copy_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_editing() {
-            return;
-        }
-        let Some((_, table)) = &self.table else {
-            return;
-        };
-        let close = |panel: &mut Self, cx: &mut Context<Self>| {
-            panel.context_menu = None;
-            cx.notify();
-        };
-        self.context_menu = grid_copy::open_copy_menu(table, &self.state, close, window, cx);
-        cx.notify();
-    }
-
-    /// What the strip says about the selection of the grid.
-    pub fn strip_texts(&self, cx: &App) -> StripTexts {
-        let Some((_, table)) = &self.table else {
-            return StripTexts::default();
-        };
-        let model = self.state.read(cx).browse(self.browse);
-        let loaded = model.and_then(|model| model.loaded);
-        let has_more = loaded.is_some_and(|loaded| loaded.end != BrowseEnd::EndOfTable);
-        grid_copy::strip_texts(table, has_more, true, cx)
-    }
-
     /// Stores a window the Core sent in answer to a `FetchRows`.
     pub fn apply_window(
         &mut self,
@@ -366,9 +333,7 @@ impl BrowsePanel {
                 window,
                 |panel, _, event: &GridEvent, window, cx| match *event {
                     GridEvent::DoubleClickedCell(..) => panel.start_edit(None, window, cx),
-                    GridEvent::RightClickedCell(row, column) => {
-                        panel.open_context_menu(row, column, window, cx);
-                    }
+                    GridEvent::RightClickedCell(..) => panel.open_context_menu(window, cx),
                 },
             ));
             // @NOTE: the panel held the focus while there was no grid yet.
@@ -382,6 +347,8 @@ impl BrowsePanel {
             self.seen_reloads = model.reloads;
             if let Some((_, table)) = &self.table {
                 table.update(cx, |table, cx| {
+                    // @NOTE: the positions it held are of other rows now.
+                    table.clear_selection(cx);
                     table.update_delegate(cx, |delegate, cx| delegate.reload(total, cx));
                 });
             }

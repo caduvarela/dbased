@@ -127,6 +127,7 @@ pub const SUGGESTING_REASON_CONTEXT: &str = "SuggestingReason";
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(ACTIONS.iter().flat_map(|spec| spec.key_bindings()));
     bind_suggestion_keys(cx);
+    crate::grid_keys::bind(cx);
     // @NOTE: F2 is the registry's shortcut; Enter edits only with the grid focused, where
     // the cell editor's own Enter binding is deeper and wins.
     cx.bind_keys([KeyBinding::new(

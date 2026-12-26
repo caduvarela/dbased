@@ -43,22 +43,18 @@ impl PaintedGrid {
     }
 
     pub(super) fn selection(&self, cx: &App) -> GridSelection {
-        self.view.read(cx).selection.clone()
+        self.view.read(cx).current_selection(cx)
     }
 
     pub(super) fn select_rows(&self, cx: &mut App) {
         self.view.update(cx, |view, cx| {
-            let extent = view.delegate.extent(cx);
-            let rows = view.selection.whole_rows(extent);
-            view.apply_selection(rows, cx);
+            view.change_selection(GridSelection::whole_rows, cx);
         });
     }
 
     pub(super) fn select_columns(&self, cx: &mut App) {
         self.view.update(cx, |view, cx| {
-            let extent = view.delegate.extent(cx);
-            let columns = view.selection.whole_columns(extent);
-            view.apply_selection(columns, cx);
+            view.change_selection(GridSelection::whole_columns, cx);
         });
     }
 
@@ -121,6 +117,11 @@ impl PaintedGrid {
     pub(super) fn scroll_to_col(&self, column: usize, cx: &mut App) {
         self.view
             .update(cx, |view, cx| view.scroll_to_column(column, cx));
+    }
+
+    #[cfg(test)]
+    pub(super) fn gutter_width(&self, cx: &App) -> gpui::Pixels {
+        gpui::px(self.view.read(cx).layout().gutter())
     }
 
     #[cfg(test)]

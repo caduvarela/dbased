@@ -82,6 +82,8 @@ action:
   add_row: "Add row"
   delete_row: "Delete row"
   revert_row: "Revert row"
+  delete_rows: "Delete %{count} rows"
+  revert_rows: "Revert %{count} rows"
   discard_changes: "Discard all changes"
   preview_changes: "Preview changes"
   apply_changes: "Apply changes"
@@ -510,6 +512,8 @@ confirm:
     other: "%{count} staged changes in %{tables} have not been applied and will be lost."
 
 browse:
+  select_single_cell: "Select a single cell."
+  too_many_rows: "At most %{count} rows can be deleted or reverted at once."
   all_columns: "Edit using all columns as key…"
   not_loaded: "Not loaded"
   load: "Load"

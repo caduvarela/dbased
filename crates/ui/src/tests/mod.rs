@@ -31,6 +31,9 @@ mod metadata;
 mod palette;
 mod result_bar;
 mod search;
+// @NOTE: the library's table has neither ranges nor row numbers.
+#[cfg(not(feature = "table-grid"))]
+mod selection;
 mod session;
 mod settings;
 mod smooth_scroll;

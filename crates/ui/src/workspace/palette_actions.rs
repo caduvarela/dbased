@@ -385,12 +385,15 @@ impl Workspace {
             ActionId::CopyDdl | ActionId::OpenDdlInQuery => self
                 .active_details(cx)
                 .is_some_and(|details| details.read(cx).shown_ddl(cx).is_some()),
-            ActionId::EditCell
-            | ActionId::SetCellNull
-            | ActionId::SetCellDefault
-            | ActionId::AddRow
-            | ActionId::DeleteRow
-            | ActionId::RevertRow => self.browse_can_edit(cx),
+            ActionId::SetCellNull | ActionId::SetCellDefault => {
+                let several = self
+                    .browse_on_data(cx)
+                    .is_some_and(|panel| panel.read(cx).has_several_cells(cx));
+                self.browse_can_edit(cx) && !several
+            }
+            ActionId::EditCell | ActionId::AddRow | ActionId::DeleteRow | ActionId::RevertRow => {
+                self.browse_can_edit(cx)
+            }
             ActionId::DiscardChanges | ActionId::PreviewChanges | ActionId::ApplyChanges => {
                 let on_data = self.browse_on_data(cx).map(|_| ());
                 let Some(browse) = on_data.and(state.browses.active()) else {

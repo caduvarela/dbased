@@ -164,7 +164,7 @@ impl GridDelegate {
     }
 
     /// New rows pinned above the loaded ones (docs/PROJECT.md 13.4).
-    fn new_row_count(&self, cx: &App) -> usize {
+    pub(super) fn new_row_count(&self, cx: &App) -> usize {
         let Some(browse) = self.browse else {
             return 0;
         };

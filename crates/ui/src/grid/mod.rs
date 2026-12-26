@@ -5,6 +5,8 @@
 mod body;
 mod delegate;
 #[cfg(not(feature = "table-grid"))]
+mod gutter;
+#[cfg(not(feature = "table-grid"))]
 mod header;
 #[cfg(not(feature = "table-grid"))]
 mod input;
@@ -14,6 +16,8 @@ mod library;
 mod painted;
 #[cfg(not(feature = "table-grid"))]
 mod painter;
+#[cfg(not(feature = "table-grid"))]
+mod selecting;
 #[cfg(not(feature = "table-grid"))]
 mod view;
 
@@ -76,12 +80,9 @@ impl Grid {
         self.body.selection(cx)
     }
 
+    #[cfg(test)]
     pub fn selected_cell(&self, cx: &App) -> Option<(usize, usize)> {
         self.selection(cx).single_cell()
-    }
-
-    pub fn selected_row(&self, cx: &App) -> Option<usize> {
-        self.selection(cx).single_row()
     }
 
     /// Selects one cell and scrolls it into view.
@@ -179,6 +180,11 @@ mod test_support {
 
         pub fn scroll_to_col(&mut self, column_index: usize, cx: &mut App) {
             self.body.scroll_to_col(column_index, cx);
+        }
+
+        /// How wide the row numbers are.
+        pub fn gutter_width(&self, cx: &App) -> Pixels {
+            self.body.gutter_width(cx)
         }
 
         /// The painted cells as assistive technology is told of them.

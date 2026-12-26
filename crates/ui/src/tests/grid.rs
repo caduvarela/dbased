@@ -11,6 +11,8 @@ use gpui::{
 use gpui_component::Size;
 
 use super::{Sent, browse_ids, launch_on, open_public, open_with_enter, panel, run_script, settle};
+#[cfg(not(feature = "table-grid"))]
+use crate::state::GridSelection;
 use crate::{browse_panel::BrowsePanel, grid, workspace::Workspace};
 
 pub(super) type Grid = Entity<grid::Grid>;
@@ -42,10 +44,6 @@ pub(super) fn selected_cell(grid: &Grid, cx: &mut VisualTestContext) -> Option<(
     grid.read_with(cx, |grid, cx| grid.selected_cell(cx))
 }
 
-fn selected_row(grid: &Grid, cx: &mut VisualTestContext) -> Option<usize> {
-    grid.read_with(cx, |grid, cx| grid.selected_row(cx))
-}
-
 pub(super) fn column_width(grid: &Grid, column: usize, cx: &mut VisualTestContext) -> Pixels {
     grid.read_with(cx, |grid, cx| grid.col_width(column, cx).expect("a column"))
 }
@@ -74,7 +72,7 @@ pub(super) fn cell_origin(
         let origin = grid.viewport(cx).origin;
         let offset = grid.scroll_position(cx);
         point(
-            origin.x + left + offset.x,
+            origin.x + grid.gutter_width(cx) + left + offset.x,
             origin.y + row_height() * row as f32 + offset.y,
         )
     })
@@ -182,8 +180,9 @@ fn a_click_selects_the_cell_under_it_after_scrolling_both_ways(cx: &mut TestAppC
     assert!(is_focused(&panel, cx));
 }
 
+#[cfg(not(feature = "table-grid"))]
 #[gpui::test]
-fn a_second_click_on_a_cell_selects_its_row(cx: &mut TestAppContext) {
+fn a_second_click_on_a_cell_keeps_the_cell_selected(cx: &mut TestAppContext) {
     let (_workspace, panel, _, cx) = users(cx);
     let grid = grid(&panel, cx);
     let position = cell_center(&grid, 2, 1, cx);
@@ -191,23 +190,28 @@ fn a_second_click_on_a_cell_selects_its_row(cx: &mut TestAppContext) {
     click(position, cx);
     click(position, cx);
 
-    assert_eq!(selected_row(&grid, cx), Some(2));
-    assert_eq!(selected_cell(&grid, cx), None);
+    assert_eq!(selected_cell(&grid, cx), Some((2, 1)));
 }
 
+#[cfg(not(feature = "table-grid"))]
 #[gpui::test]
-fn a_press_in_one_cell_and_a_release_in_another_selects_nothing(cx: &mut TestAppContext) {
+fn a_drag_selects_from_the_pressed_cell_to_the_released_one(cx: &mut TestAppContext) {
     let (_workspace, panel, _, cx) = users(cx);
     let grid = grid(&panel, cx);
     let pressed = cell_center(&grid, 1, 0, cx);
     let released = cell_center(&grid, 4, 1, cx);
 
     cx.simulate_mouse_down(pressed, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(released, Some(MouseButton::Left), Modifiers::none());
     cx.simulate_mouse_up(released, MouseButton::Left, Modifiers::none());
     settle(cx);
 
-    assert_eq!(selected_cell(&grid, cx), None);
-    assert_eq!(selected_row(&grid, cx), None);
+    let selection = grid.read_with(cx, |grid, cx| grid.selection(cx));
+    let expected = GridSelection::Cells {
+        anchor: (1, 0),
+        active: (4, 1),
+    };
+    assert_eq!(selection, expected);
 }
 
 #[gpui::test]

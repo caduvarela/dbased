@@ -55,8 +55,8 @@ impl ResultPanel {
         let table = grid_for(result, &state, &sink, window, cx);
         let observe_table = table.as_ref().map(|table| {
             cx.subscribe_in(table, window, |panel, _, event: &GridEvent, window, cx| {
-                if let GridEvent::RightClickedCell(row, column) = *event {
-                    panel.open_context_menu(row, column, window, cx);
+                if let GridEvent::RightClickedCell(..) = *event {
+                    panel.open_context_menu(window, cx);
                 }
             })
         });
@@ -197,18 +197,11 @@ impl ResultPanel {
         grid_copy::strip_texts(table, truncated, false, cx)
     }
 
-    /// Selects the cell under the pointer and offers what can be done with the result.
-    fn open_context_menu(
-        &mut self,
-        row: usize,
-        column: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Offers what can be done with the selection and the result.
+    fn open_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(table) = &self.table else {
             return;
         };
-        table.update(cx, |table, cx| table.set_selected_cell(row, column, cx));
         let focus = table.focus_handle(cx);
         let others = [
             EntryState::new(ActionId::AutosizeColumns, true),

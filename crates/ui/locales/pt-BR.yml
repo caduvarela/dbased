@@ -82,6 +82,8 @@ action:
   add_row: "Adicionar linha"
   delete_row: "Excluir linha"
   revert_row: "Desfazer alterações da linha"
+  delete_rows: "Excluir %{count} linhas"
+  revert_rows: "Reverter %{count} linhas"
   discard_changes: "Descartar todas as alterações"
   preview_changes: "Pré-visualizar alterações"
   apply_changes: "Aplicar alterações"
@@ -510,6 +512,8 @@ confirm:
     other: "%{count} alterações pendentes em %{tables} não foram aplicadas e serão perdidas."
 
 browse:
+  select_single_cell: "Selecione uma única célula."
+  too_many_rows: "No máximo %{count} linhas podem ser excluídas ou revertidas de uma vez."
   all_columns: "Editar usando todas as colunas como chave…"
   not_loaded: "Não carregada"
   load: "Carregar"

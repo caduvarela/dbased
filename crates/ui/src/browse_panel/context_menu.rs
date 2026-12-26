@@ -11,21 +11,14 @@ use crate::{
 };
 
 impl BrowsePanel {
-    /// Selects the cell under the pointer and offers what can be done to it.
-    pub(super) fn open_context_menu(
-        &mut self,
-        row: usize,
-        column: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Offers what can be done to the selection.
+    pub(super) fn open_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_editing() {
             return;
         }
         let Some((_, table)) = &self.table else {
             return;
         };
-        table.update(cx, |table, cx| table.set_selected_cell(row, column, cx));
         let focus = table.focus_handle(cx);
         let groups = self.context_entries(cx);
         let target = focus.clone();
@@ -73,18 +66,24 @@ impl BrowsePanel {
             return vec![view];
         };
         let can_edit = state.browse_can_edit(self.browse);
+        let one_cell = !self.has_several_cells(cx);
+        let titled = |id: ActionId| {
+            let mut state = entry(id, can_edit);
+            state.title = self.rows_title(id, cx);
+            state
+        };
         let pending = state.staged_change_count(self.browse) > 0;
         let idle = !model.is_busy();
         vec![
             vec![
                 entry(ActionId::EditCell, can_edit),
-                entry(ActionId::SetCellNull, can_edit),
-                entry(ActionId::SetCellDefault, can_edit),
+                entry(ActionId::SetCellNull, can_edit && one_cell),
+                entry(ActionId::SetCellDefault, can_edit && one_cell),
             ],
             vec![
                 entry(ActionId::AddRow, can_edit),
-                entry(ActionId::DeleteRow, can_edit),
-                entry(ActionId::RevertRow, can_edit),
+                titled(ActionId::DeleteRow),
+                titled(ActionId::RevertRow),
             ],
             vec![
                 entry(ActionId::PreviewChanges, can_edit && pending),

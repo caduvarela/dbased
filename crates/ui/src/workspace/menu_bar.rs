@@ -146,6 +146,9 @@ impl Workspace {
 
     /// The connection entries name the connection they will act on.
     fn connection_entry_title(&self, id: ActionId, cx: &App) -> Option<SharedString> {
+        if matches!(id, ActionId::DeleteRow | ActionId::RevertRow) {
+            return self.browse_on_data(cx)?.read(cx).rows_title(id, cx);
+        }
         let key = match id {
             ActionId::DeleteFolder => {
                 let folder = self.selected_folder(cx)?;

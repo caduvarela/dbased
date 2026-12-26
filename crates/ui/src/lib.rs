@@ -17,6 +17,7 @@ mod export_dialog;
 mod folder_dialog;
 mod grid;
 mod grid_copy;
+mod grid_keys;
 mod history_dialog;
 mod icons;
 mod limits_page;

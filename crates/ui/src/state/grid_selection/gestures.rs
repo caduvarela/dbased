@@ -1,13 +1,11 @@
 //! What a press, a drag and a key make of a selection (docs/PROJECT.md 22.2), as pure steps.
 
-// @TODO: the grid presses, drags and extends with these (22.9, S3).
-#![allow(dead_code)]
-
 use std::ops::Range;
 
 use super::{Extent, GridSelection, holds, one, span};
 
 /// What the pointer is on.
+#[cfg_attr(feature = "table-grid", allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GridTarget {
     Cell(usize, usize),
@@ -56,6 +54,18 @@ pub enum DragKind {
     Cells,
     Rows,
     Columns,
+}
+
+#[cfg_attr(feature = "table-grid", allow(dead_code))]
+impl DragKind {
+    /// Whether dragging sideways changes the selection.
+    pub fn spans_columns(self) -> bool {
+        self != Self::Rows
+    }
+
+    pub fn spans_rows(self) -> bool {
+        self != Self::Columns
+    }
 }
 
 /// A press that may go on as a drag: what it started from.

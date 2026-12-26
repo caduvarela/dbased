@@ -1,9 +1,6 @@
 //! What is selected in a grid, as positions only (docs/PROJECT.md 22.1). Indexes are grid rows
 //! and columns.
 
-// @TODO: the strip and the painted ranges ask the rest (22.9, S2 and S3).
-#![allow(dead_code)]
-
 use std::ops::Range;
 
 mod gestures;
@@ -14,9 +11,10 @@ mod tests;
 
 #[cfg(any(test, not(feature = "table-grid")))]
 pub use gestures::GridMove;
-// @TODO: the grid presses and drags with these (22.9, S3).
-#[allow(unused_imports)]
-pub use gestures::{GridTarget, SelectModifiers, SelectionDrag};
+#[cfg(not(feature = "table-grid"))]
+pub use gestures::SelectionDrag;
+#[cfg(any(test, not(feature = "table-grid")))]
+pub use gestures::{GridTarget, SelectModifiers};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum GridSelection {
@@ -57,6 +55,7 @@ impl GridSelection {
         }
     }
 
+    #[cfg(any(test, feature = "table-grid"))]
     pub fn row(row: usize) -> Self {
         Self::Rows {
             ranges: one(row..row + 1),
@@ -65,6 +64,7 @@ impl GridSelection {
         }
     }
 
+    #[cfg(feature = "table-grid")]
     pub fn column(column: usize) -> Self {
         Self::Columns {
             ranges: one(column..column + 1),
@@ -85,31 +85,10 @@ impl GridSelection {
     }
 
     /// The cell, when exactly one is selected as a cell.
+    #[cfg(test)]
     pub fn single_cell(&self) -> Option<(usize, usize)> {
         match self {
             Self::Cells { anchor, active } if anchor == active => Some(*active),
-            _ => None,
-        }
-    }
-
-    /// The row, when exactly one whole row is selected.
-    pub fn single_row(&self) -> Option<usize> {
-        let Self::Rows { ranges, .. } = self else {
-            return None;
-        };
-        match ranges.as_slice() {
-            [rows] if rows.len() == 1 => Some(rows.start),
-            _ => None,
-        }
-    }
-
-    /// The column, when exactly one whole column is selected.
-    pub fn single_column(&self) -> Option<usize> {
-        let Self::Columns { ranges, .. } = self else {
-            return None;
-        };
-        match ranges.as_slice() {
-            [columns] if columns.len() == 1 => Some(columns.start),
             _ => None,
         }
     }
@@ -151,6 +130,7 @@ impl GridSelection {
             .saturating_mul(self.column_count(extent))
     }
 
+    #[cfg_attr(feature = "table-grid", allow(dead_code))]
     pub fn contains(&self, row: usize, column: usize) -> bool {
         match self {
             Self::None => false,

@@ -38,11 +38,18 @@ impl LibraryGrid {
                 .cell_selectable(true)
                 .row_header(false)
         });
-        let events = cx.subscribe(&table, |_, _, event: &TableEvent, cx| match *event {
+        let events = cx.subscribe(&table, |_, table, event: &TableEvent, cx| match *event {
             TableEvent::DoubleClickedCell(row, column) => {
                 cx.emit(GridEvent::DoubleClickedCell(row, column));
             }
             TableEvent::RightClickedCell(row, column) => {
+                // @NOTE: the menu acts on the selection, which must hold what was clicked.
+                table.update(cx, |table, cx| {
+                    if !matches!(table.selection(), TableSelection::Cell(at_row, at_column) if (at_row, at_column) == (row, column))
+                    {
+                        table.set_selected_cell(row, column, cx);
+                    }
+                });
                 cx.emit(GridEvent::RightClickedCell(row, column));
             }
             _ => {}
@@ -142,6 +149,12 @@ impl LibraryGrid {
     #[cfg(test)]
     pub(super) fn col_width(&self, column: usize, cx: &App) -> Option<Pixels> {
         self.table.read(cx).col_width(column)
+    }
+
+    // @NOTE: the library's table has no row numbers here.
+    #[cfg(test)]
+    pub(super) fn gutter_width(&self, _cx: &App) -> Pixels {
+        px(0.)
     }
 
     #[cfg(test)]

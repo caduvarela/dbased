@@ -27,7 +27,6 @@ pub enum GridHit {
 pub enum RowAlign {
     Top,
     Center,
-    Bottom,
 }
 
 impl GridLayout {
@@ -44,6 +43,11 @@ impl GridLayout {
             gutter,
             starts,
         }
+    }
+
+    /// How wide the row numbers are.
+    pub fn gutter(&self) -> f32 {
+        self.gutter
     }
 
     pub fn column_count(&self) -> usize {
@@ -97,6 +101,25 @@ impl GridLayout {
         }
     }
 
+    /// The cell nearest to a point of a viewport of `size`, for a drag that left it.
+    pub fn nearest(
+        &self,
+        point: (f32, f32),
+        offset: (f32, f32),
+        size: (f32, f32),
+        rows: usize,
+    ) -> Option<(usize, usize)> {
+        let columns = self.column_count();
+        if rows == 0 || columns == 0 {
+            return None;
+        }
+        let y = point.1.clamp(0.0, (size.1 - 1.0).max(0.0)) - offset.1;
+        let row = ((y.max(0.0) / self.row_height) as usize).min(rows - 1);
+        let x = point.0.clamp(self.gutter, (size.0 - 1.0).max(self.gutter)) - offset.0;
+        let column = self.column_at(x).unwrap_or(columns - 1);
+        Some((row, column))
+    }
+
     /// The rows that show in a viewport this high.
     pub fn visible_rows(&self, offset_y: f32, height: f32, rows: usize) -> Range<usize> {
         let top = (-offset_y).max(0.0);
@@ -134,7 +157,6 @@ impl GridLayout {
         let scrolled = match align {
             RowAlign::Top => top,
             RowAlign::Center => top + self.row_height / 2.0 - height / 2.0,
-            RowAlign::Bottom => bottom - height,
         };
         let hidden = (self.content_height(rows) - height).max(0.0);
         -scrolled.clamp(0.0, hidden)
@@ -160,6 +182,11 @@ impl GridLayout {
     pub fn page_rows(&self, height: f32) -> usize {
         ((height / self.row_height).floor() as usize).max(1)
     }
+}
+
+/// Pixels a second a drag scrolls, this far past an edge (docs/PROJECT.md 22.2).
+pub fn edge_speed(past: f32) -> f32 {
+    (past * 12.0).min(6000.0)
 }
 
 /// The column width that shows `content` whole: every part is rounded up to a whole device
@@ -238,7 +265,6 @@ mod tests {
 
         assert_eq!(reveal(5, RowAlign::Center, 0.0), 0.0);
         assert_eq!(reveal(50, RowAlign::Top, 0.0), -1600.0);
-        assert_eq!(reveal(50, RowAlign::Bottom, 0.0), -1312.0);
         assert_eq!(reveal(50, RowAlign::Center, 0.0), -1456.0);
         assert_eq!(reveal(99, RowAlign::Top, 0.0), -2880.0);
         assert_eq!(reveal(0, RowAlign::Center, -640.0), 0.0);
@@ -252,6 +278,22 @@ mod tests {
         assert_eq!(layout.reveal_column(0, -150.0, 200.0), 0.0);
         assert_eq!(layout.reveal_column(1, 0.0, 200.0), 0.0);
         assert_eq!(layout.reveal_column(9, -5.0, 200.0), -5.0);
+    }
+
+    #[test]
+    fn a_point_outside_the_viewport_leads_to_the_cell_nearest_to_it() {
+        let layout = GridLayout::new(32.0, 40.0, &[100.0, 50.0]);
+        let nearest = |point| layout.nearest(point, (0.0, -64.0), (400.0, 96.0), 10);
+
+        assert_eq!(nearest((0.0, -500.0)), Some((2, 0)));
+        assert_eq!(nearest((900.0, 900.0)), Some((4, 1)));
+        assert_eq!(nearest((145.0, 1.0)), Some((2, 1)));
+        assert_eq!(
+            layout.nearest((0.0, 0.0), (0.0, 0.0), (400.0, 96.0), 0),
+            None
+        );
+        assert_eq!(edge_speed(2.0), 24.0);
+        assert_eq!(edge_speed(10_000.0), 6000.0);
     }
 
     #[test]

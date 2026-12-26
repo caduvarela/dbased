@@ -4,13 +4,15 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Task,
-    Window, div, point, prelude::FluentBuilder as _, px,
+    App, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, div, point, px,
 };
 use gpui_component::{ActiveTheme as _, Size, h_flex, scroll::Scrollbar, v_flex};
 
-use super::{GridEvent, body::GridBody, delegate::GridDelegate, header};
+use super::{
+    GridEvent, body::GridBody, delegate::GridDelegate, gutter, header, selecting::Dragging,
+};
 use crate::{
     smooth_scroll::Scrolled,
     state::{Extent, GridLayout, GridMove, GridSelection, RowAlign, fitted_width},
@@ -30,20 +32,15 @@ pub(super) fn row_height() -> Pixels {
     Size::default().table_row_height()
 }
 
-/// What a right click marked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Outline {
-    Cell(usize, usize),
-    Row(usize),
-}
-
 pub(super) struct GridView {
     pub(super) delegate: GridDelegate,
     pub(super) widths: Vec<f32>,
     pub(super) selection: GridSelection,
-    /// The row selected last, which tells which way a row selection moves.
-    last_row: Option<usize>,
-    pub(super) outline: Option<Outline>,
+    /// The new rows there were when `selection` was made.
+    seen_new_rows: usize,
+    pub(super) dragging: Option<Dragging>,
+    /// How wide the row numbers are, as measured last.
+    gutter: f32,
     pub(super) hovered_row: Option<usize>,
     pub(super) scroll: ScrollHandle,
     // @NOTE: applied by the next frame, when the rows and the viewport are the new ones.
@@ -69,8 +66,9 @@ impl GridView {
             delegate,
             widths,
             selection: GridSelection::None,
-            last_row: None,
-            outline: None,
+            seen_new_rows: 0,
+            dragging: None,
+            gutter: 0.0,
             hovered_row: None,
             scroll: ScrollHandle::new(),
             pending_row: None,
@@ -84,9 +82,9 @@ impl GridView {
         }
     }
 
-    /// Where the columns are now. The gutter of the row numbers has no width yet.
+    /// Where the columns are now.
     pub(super) fn layout(&self) -> GridLayout {
-        GridLayout::new(f32::from(row_height()), 0.0, &self.widths)
+        GridLayout::new(f32::from(row_height()), self.gutter, &self.widths)
     }
 
     pub(super) fn scrolled(&self) -> Scrolled {
@@ -96,30 +94,23 @@ impl GridView {
         }
     }
 
+    /// The selection as it stands with the new rows there are now.
+    pub(super) fn current_selection(&self, cx: &App) -> GridSelection {
+        let new_rows = self.delegate.new_row_count(cx);
+        self.selection
+            .following_new_rows(self.seen_new_rows, new_rows)
+    }
+
+    /// Moves the selection along with rows added or removed above the loaded ones.
+    pub(super) fn follow_new_rows(&mut self, cx: &App) {
+        self.selection = self.current_selection(cx);
+        self.seen_new_rows = self.delegate.new_row_count(cx);
+    }
+
     pub(super) fn select_cell(&mut self, row: usize, column: usize, cx: &mut Context<Self>) {
+        self.follow_new_rows(cx);
         self.selection = GridSelection::cell(row, column);
-        self.outline = None;
         self.pending_row = Some((row, RowAlign::Center));
-        self.pending_column = Some(column);
-        cx.notify();
-    }
-
-    pub(super) fn select_row(&mut self, row: usize, cx: &mut Context<Self>) {
-        let downwards = self.last_row.is_none_or(|last| row > last);
-        let align = if downwards {
-            RowAlign::Bottom
-        } else {
-            RowAlign::Top
-        };
-        self.selection = GridSelection::row(row);
-        self.last_row = Some(row);
-        self.outline = None;
-        self.pending_row = Some((row, align));
-        cx.notify();
-    }
-
-    pub(super) fn select_column(&mut self, column: usize, cx: &mut Context<Self>) {
-        self.selection = GridSelection::column(column);
         self.pending_column = Some(column);
         cx.notify();
     }
@@ -134,7 +125,7 @@ impl GridView {
 
     pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selection = GridSelection::None;
-        self.last_row = None;
+        self.dragging = None;
         cx.notify();
     }
 
@@ -149,15 +140,35 @@ impl GridView {
         cx.notify();
     }
 
-    pub(super) fn move_selection(&mut self, step: GridMove, cx: &mut Context<Self>) {
-        let extent = Extent {
-            rows: self.delegate.rows_count(cx),
-            columns: self.delegate.columns_count(),
+    /// A key: the active cell moves, or with `extend` the selection grows to it.
+    pub(super) fn move_selection(&mut self, step: GridMove, extend: bool, cx: &mut Context<Self>) {
+        self.follow_new_rows(cx);
+        let extent = self.delegate.extent(cx);
+        let Some(next) = self.selection.moved(step, extend, extent) else {
+            return;
         };
-        let target = self.selection.moved(step, false, extent);
-        if let Some((row, column)) = target.and_then(|target| target.active()) {
-            self.select_cell(row, column, cx);
+        if let Some((row, column)) = next.active() {
+            // @NOTE: whole columns have no row to show, and whole rows no column.
+            if !matches!(next, GridSelection::Columns { .. }) {
+                self.pending_row = Some((row, RowAlign::Center));
+            }
+            if !matches!(next, GridSelection::Rows { .. }) {
+                self.pending_column = Some(column);
+            }
         }
+        self.selection = next;
+        cx.notify();
+    }
+
+    /// Replaces the selection by what `change` makes of it, without scrolling.
+    pub(super) fn change_selection(
+        &mut self,
+        change: fn(&GridSelection, Extent) -> GridSelection,
+        cx: &mut Context<Self>,
+    ) {
+        self.follow_new_rows(cx);
+        let selection = change(&self.selection, self.delegate.extent(cx));
+        self.apply_selection(selection, cx);
     }
 
     pub(super) fn cell_corner(&self, row: usize, column: usize) -> Option<Point<Pixels>> {
@@ -168,9 +179,10 @@ impl GridView {
         let viewport = self.scroll.bounds();
         let offset = self.scroll.offset();
         let left = px(layout.column_left(column)) + offset.x;
+        let first = px(layout.gutter());
         let bottom = px(layout.row_top(row + 1)) + offset.y;
         Some(point(
-            viewport.left() + left.max(px(0.)),
+            viewport.left() + left.max(first),
             viewport.top() + bottom.clamp(px(0.), viewport.size.height.max(px(0.))),
         ))
     }
@@ -331,6 +343,12 @@ impl Render for GridView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.delegate.rows_count(cx);
         let columns = self.delegate.columns_count();
+        self.follow_new_rows(cx);
+        self.gutter = if rows == 0 {
+            0.0
+        } else {
+            gutter::width(self.delegate.total_rows(), window)
+        };
         self.reveal(rows, window, cx);
         let trailing = window.rem_size() * TRAILING_REMS;
         let width = px(self.layout().content_width()) + trailing;
@@ -353,13 +371,7 @@ impl Render for GridView {
                     .child(header)
                     .child(body),
             )
-            .child(self.render_scrollbars(rows))
-            .when(self.outline.is_some(), |this| {
-                this.on_mouse_down_out(cx.listener(|view, _, _, cx| {
-                    view.outline = None;
-                    cx.notify();
-                }))
-            });
+            .child(self.render_scrollbars(rows));
         self.listen_to_keys(table, cx)
     }
 }
