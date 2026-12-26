@@ -54,5 +54,8 @@ expect_used = "deny"
 [profile.dev]
 debug = "line-tables-only"
 
+# @NOTE: unoptimized dependencies take several frame budgets to draw a grid; level 1 is
+# enough, and optimizing our own crates too showed no clear gain.
 [profile.dev.package."*"]
 debug = false
+opt-level = 1

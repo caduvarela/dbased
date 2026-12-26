@@ -2499,6 +2499,10 @@ that listens in the capture phase and moves the public scroll handles:
   back.
 - The system's reduced-motion setting turns it off.
 
+The dev profile builds dependencies with `opt-level = 1`: without it a grid of
+40 columns took about 58 ms to draw a frame, far over the budget, so no easing
+could look smooth in a dev build; with it about 9 ms, close to a release build.
+
 The SQL editor is not covered. Its offset can only be set for the next layout
 and its content height is not public, so it would need its own variant of this;
 it is revisited if the upstream input exposes a scroll handle.
