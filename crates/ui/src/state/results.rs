@@ -156,7 +156,7 @@ mod tests {
         result.rows_buffered = 1_500;
         assert!(result.outcome.is_none());
         assert_eq!(result.row_count(), 1_500);
-        assert_eq!(result.status_line(), "Running... 1,500 rows");
+        assert_eq!(result.status_line(), "1,500 rows...");
     }
 
     #[test]

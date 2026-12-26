@@ -409,6 +409,14 @@ impl Panel for ResultsPlaceholder {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         crate::i18n::text("result.panel")
     }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(result_bar::empty_bar())
+    }
 }
 
 impl Render for ResultsPlaceholder {

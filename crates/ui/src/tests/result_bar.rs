@@ -114,6 +114,12 @@ fn the_bar_keeps_its_place_however_many_result_tabs_there_are(cx: &mut TestAppCo
     let all_tabs = bounds("dock-tab-29", cx).right() - bounds("dock-tab-1", cx).left();
     assert!(all_tabs > px(DOCK_WIDTH), "the tabs overflow: {all_tabs:?}");
 
+    let last_tab = bounds("dock-tab-29", cx);
+    assert!(
+        last_tab.right() <= crowded.left(),
+        "the shown tab is whole: {last_tab:?} {crowded:?}"
+    );
+
     let panel = shown_panel(&workspace, cx);
     let before = first_column_width(&panel, cx);
     click("autosize-columns", cx);
@@ -126,7 +132,7 @@ fn the_bar_keeps_its_place_however_many_result_tabs_there_are(cx: &mut TestAppCo
 fn the_count_in_the_tab_row_follows_the_rows(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     run_script(&workspace, "sleep", cx);
-    assert!(shown("result-status:Running... 0 rows", cx));
+    assert!(shown("result-status:0 rows...", cx));
 
     let result = last_result(&workspace, cx);
     let progress = Event::ResultProgress {
@@ -134,7 +140,7 @@ fn the_count_in_the_tab_row_follows_the_rows(cx: &mut TestAppContext) {
         rows_buffered: 1_500,
     };
     arrive(&workspace, progress, cx);
-    assert!(shown("result-status:Running... 1,500 rows", cx));
+    assert!(shown("result-status:1,500 rows...", cx));
 
     let finished = Event::ResultFinished {
         result,

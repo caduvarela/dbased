@@ -244,8 +244,8 @@ result:
     one: "%{count} linha"
     other: "%{count} linhas"
   running:
-    one: "Executando... %{count} linha"
-    other: "Executando... %{count} linhas"
+    one: "%{count} linha..."
+    other: "%{count} linhas..."
   truncated_notice: "Cortado no limite de linhas: só as primeiras linhas foram carregadas."
   cancelled_after:
     one: "Cancelado após %{count} linha"

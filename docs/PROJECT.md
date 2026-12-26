@@ -8750,6 +8750,9 @@ columns, export) sit at the right end of the tab row, through `Panel::title_suff
   error, a truncated result, a rolled back transaction) is a band above the grid, present only
   while there is something to say.
 - The tab row is drawn by the dock, not by the panel: a change of the count must redraw it.
+- The bar has a minimum width, also over the empty tab: the dock scrolls to a new tab by the width of
+  the frame before, so a bar that grows with it would cover the tab. A running result says "1,500
+  rows..."; the run toolbar already says that it is running.
 - A table tab keeps its own toolbar: its buttons need the room, and it has no row of result tabs.
 
 **Rejected.** The bottom: it would be a second bar right above the status bar.
