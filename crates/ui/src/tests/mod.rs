@@ -4,7 +4,9 @@
 mod browse;
 mod browse_edit;
 mod connection;
+mod connection_target;
 mod data_loss;
+mod edit_menu;
 mod editor_keys;
 mod error_underline;
 mod export;
@@ -18,6 +20,7 @@ mod settings;
 mod smooth_scroll;
 mod sqlite;
 mod theme_choice;
+mod title_bar;
 mod transaction;
 mod workspace;
 

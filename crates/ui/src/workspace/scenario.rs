@@ -20,14 +20,14 @@ use crate::{
 };
 
 // @NOTE: positions in the fixed 1440x900 scenario window; update them with the layout.
-const RUN_BUTTON: (f32, f32) = (299.0, 79.0);
-const CONNECTION_SELECTOR: (f32, f32) = (465.0, 79.0);
-const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 172.0);
-const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 139.0);
+const RUN_BUTTON: (f32, f32) = (299.0, 83.0);
+const CONNECTION_SELECTOR: (f32, f32) = (465.0, 83.0);
+const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 176.0);
+const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 143.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
-const CONNECTION_ROW: (f32, f32) = (100.0, 84.0);
-const TABLE_ROW: (f32, f32) = (110.0, 142.0);
-const BROWSE_CELL: (f32, f32) = (520.0, 200.0);
+const CONNECTION_ROW: (f32, f32) = (100.0, 88.0);
+const TABLE_ROW: (f32, f32) = (110.0, 146.0);
+const BROWSE_CELL: (f32, f32) = (520.0, 204.0);
 const RESULT_CELL: (f32, f32) = (420.0, 700.0);
 
 const POSTGRES: ConnectionId = ConnectionId(1);
@@ -319,6 +319,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.force_title_bar(cx);
         let choice = if dark {
             ThemeChoice::Dark
         } else {

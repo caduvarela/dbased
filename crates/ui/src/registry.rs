@@ -4,7 +4,10 @@
 
 use crate::i18n;
 use gpui::{Action, KeyBinding, Keystroke};
-use gpui_component::kbd::Kbd;
+use gpui_component::{
+    input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
+    kbd::Kbd,
+};
 
 use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
@@ -32,6 +35,12 @@ pub enum ActionId {
     MoveLineDown,
     CopyLineUp,
     CopyLineDown,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
     ExportCsv,
     AutosizeColumns,
     NewConnection,
@@ -91,6 +100,11 @@ const MOVE_LINE_DOWN: &str = "ctrl-down";
 /// The search box's second way to act on a row (docs/PROJECT.md 14.5).
 pub const INSERT_NAME_KEYS: &str = secondary!("enter");
 
+#[cfg(target_os = "macos")]
+const REDO: &str = "cmd-shift-z";
+#[cfg(not(target_os = "macos"))]
+const REDO: &str = "ctrl-y";
+
 /// A default binding.
 #[derive(Debug, Clone, Copy)]
 pub struct Shortcut {
@@ -143,9 +157,20 @@ impl ActionSpec {
         Keystroke::parse(self.shortcut?.keys).ok()
     }
 
-    /// The box does not list the actions that open it.
+    /// The box lists neither the actions that open it nor the ones about the text or
+    /// cell that has the keyboard, which the box takes away.
     pub fn listed_in_search(&self) -> bool {
-        !matches!(self.id, ActionId::CommandPalette | ActionId::Search)
+        !matches!(
+            self.id,
+            ActionId::CommandPalette
+                | ActionId::Search
+                | ActionId::Undo
+                | ActionId::Redo
+                | ActionId::Cut
+                | ActionId::Copy
+                | ActionId::Paste
+                | ActionId::SelectAll
+        )
     }
 }
 
@@ -165,6 +190,10 @@ pub fn tooltip(id: ActionId) -> String {
 }
 
 const WORKSPACE: &[&str] = &[WORKSPACE_CONTEXT];
+// @NOTE: inputs bind these keys themselves; the shortcut is only shown next to the title.
+const BOUND_BY_INPUTS: &[&str] = &[];
+// @NOTE: the cell editor's own binding is deeper and wins while a cell is being edited.
+const IN_GRID: &[&str] = &["DataTable"];
 // @NOTE: the editor owns some keys in its "Input" context, so they are bound there too.
 const EDITOR_AND_WORKSPACE: &[&str] = &["Input", WORKSPACE_CONTEXT];
 // @NOTE: scoped to inputs inside the workspace, so dialog inputs keep their own keys.
@@ -287,6 +316,32 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::CopyLineDown,
         "action.copy_line_down",
         bound("shift-alt-down", IN_EDITOR),
+    ),
+    spec::<Undo>(
+        ActionId::Undo,
+        "action.undo",
+        bound(secondary!("z"), BOUND_BY_INPUTS),
+    ),
+    spec::<Redo>(ActionId::Redo, "action.redo", bound(REDO, BOUND_BY_INPUTS)),
+    spec::<Cut>(
+        ActionId::Cut,
+        "action.cut",
+        bound(secondary!("x"), BOUND_BY_INPUTS),
+    ),
+    spec::<Copy>(
+        ActionId::Copy,
+        "action.copy",
+        bound(secondary!("c"), IN_GRID),
+    ),
+    spec::<Paste>(
+        ActionId::Paste,
+        "action.paste",
+        bound(secondary!("v"), BOUND_BY_INPUTS),
+    ),
+    spec::<SelectAll>(
+        ActionId::SelectAll,
+        "action.select_all",
+        bound(secondary!("a"), BOUND_BY_INPUTS),
     ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,
@@ -463,12 +518,22 @@ mod tests {
     }
 
     #[test]
-    fn only_the_actions_that_open_the_box_are_left_out_of_it() {
+    fn the_box_leaves_out_what_opens_it_and_what_needs_the_keyboard() {
         let hidden: Vec<ActionId> = ACTIONS
             .iter()
             .filter(|spec| !spec.listed_in_search())
             .map(|spec| spec.id)
             .collect();
-        assert_eq!(hidden, vec![ActionId::CommandPalette, ActionId::Search]);
+        let expected = vec![
+            ActionId::CommandPalette,
+            ActionId::Search,
+            ActionId::Undo,
+            ActionId::Redo,
+            ActionId::Cut,
+            ActionId::Copy,
+            ActionId::Paste,
+            ActionId::SelectAll,
+        ];
+        assert_eq!(hidden, expected);
     }
 }

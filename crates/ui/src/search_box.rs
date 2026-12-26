@@ -6,7 +6,7 @@ use std::cell::Cell;
 
 use gpui::{
     Action as _, AnyElement, App, AppContext as _, Context, Entity, HighlightStyle,
-    InteractiveElement as _, IntoElement, Keystroke, ParentElement as _, Render, Role,
+    InteractiveElement as _, IntoElement, Keystroke, MouseButton, ParentElement as _, Render, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription,
     WeakEntity, Window, div, px,
 };
@@ -540,5 +540,13 @@ pub fn entry_button() -> impl IntoElement {
         .child(crate::i18n::text("search.entry"))
         .children(spec.and_then(|spec| spec.keystroke()).map(Kbd::new))
         .on_click(|_, window, cx| window.dispatch_action(OpenSearch.boxed_clone(), cx));
+    // @NOTE: the editor keeps the keyboard, so that closing the box gives it back, and the
+    // title bar under it takes no part.
     toolbar::tagged("search-entry", button)
+        .flex_shrink_0()
+        .px_1()
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
 }

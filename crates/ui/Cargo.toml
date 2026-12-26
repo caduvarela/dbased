@@ -25,6 +25,7 @@ gpui-platform.workspace = true
 # @NOTE: without a display backend feature GPUI silently starts headless and opens no window.
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-platform = { workspace = true, features = ["wayland", "x11"] }
+image.workspace = true
 
 # @NOTE: dev-only screenshot scenarios (dev/README.md); never enabled in release builds.
 [features]

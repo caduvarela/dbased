@@ -72,14 +72,6 @@ impl UiState {
             .collect()
     }
 
-    /// The connection of the tab on screen.
-    pub fn active_connection(&self) -> Option<ConnectionId> {
-        let browse = self.browses.active().and_then(|id| self.browses.get(id));
-        browse
-            .map(|browse| browse.connection)
-            .or_else(|| self.tabs.active().map(|tab| tab.connection))
-    }
-
     pub fn remember_recent(&mut self, object: RecentObject) {
         self.recents.retain(|known| *known != object);
         self.recents.insert(0, object);

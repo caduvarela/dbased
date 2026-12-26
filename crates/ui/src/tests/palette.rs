@@ -120,7 +120,7 @@ fn actions_that_do_not_apply_are_disabled(cx: &mut TestAppContext) {
     let enabled = |id| palette.read_with(cx, |palette, _| palette.is_enabled(id));
     assert!(enabled(ActionId::RunCurrent));
     assert!(!enabled(ActionId::Cancel));
-    assert!(!enabled(ActionId::EditConnection));
+    assert!(!enabled(ActionId::Disconnect));
     assert!(!enabled(ActionId::FocusResults));
 }
 

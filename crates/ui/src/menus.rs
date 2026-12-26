@@ -57,6 +57,14 @@ pub const MENUS: &[MenuSpec] = &[
         key: "menu.edit",
         selector: "menu-edit",
         entries: &[
+            Action(Id::Undo),
+            Action(Id::Redo),
+            Separator,
+            Action(Id::Cut),
+            Action(Id::Copy),
+            Action(Id::Paste),
+            Action(Id::SelectAll),
+            Separator,
             Action(Id::MoveLineUp),
             Action(Id::MoveLineDown),
             Action(Id::CopyLineUp),
@@ -92,7 +100,6 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::LightTheme),
             Action(Id::DarkTheme),
             Action(Id::SystemTheme),
-            Action(Id::ToggleTheme),
         ],
     },
     MenuSpec {
@@ -130,11 +137,24 @@ pub const MENUS: &[MenuSpec] = &[
 ];
 
 /// How one entry stands at the moment its menu opens.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct EntryState {
     pub id: ActionId,
     pub enabled: bool,
     pub checked: bool,
+    /// Replaces the action's title, to say what exactly it will act on.
+    pub title: Option<SharedString>,
+}
+
+impl EntryState {
+    pub fn new(id: ActionId, enabled: bool) -> Self {
+        Self {
+            id,
+            enabled,
+            checked: false,
+            title: None,
+        }
+    }
 }
 
 /// Adds the entry for an action: title, shortcut and, on click, the action sent to `target`.
@@ -142,7 +162,9 @@ pub fn entry(menu: PopupMenu, state: EntryState, target: &FocusHandle) -> PopupM
     let Some(spec) = registry::find(state.id) else {
         return menu;
     };
-    let title = SharedString::from(spec.title());
+    let title = state
+        .title
+        .unwrap_or_else(|| SharedString::from(spec.title()));
     let shortcut = spec
         .keystroke()
         .map(|keystroke| SharedString::from(Kbd::format(&keystroke)));
@@ -178,7 +200,7 @@ mod tests {
     use crate::registry::ACTIONS;
 
     #[test]
-    fn every_action_is_in_exactly_one_menu() {
+    fn every_action_but_the_theme_toggle_is_in_exactly_one_menu() {
         let mut listed = HashSet::new();
         for menu in MENUS {
             for item in menu.entries {
@@ -188,7 +210,9 @@ mod tests {
                 }
             }
         }
-        for spec in ACTIONS {
+        // @NOTE: the three theme entries are enough; the toggle is its shortcut, shown by the
+        // status bar's theme button and the palette.
+        for spec in ACTIONS.iter().filter(|spec| spec.id != Id::ToggleTheme) {
             assert!(
                 listed.contains(&Some(spec.title())),
                 "{} is in no menu",

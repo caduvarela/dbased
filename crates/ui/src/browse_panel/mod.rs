@@ -8,7 +8,7 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
-    input::Escape,
+    input::{Copy, Escape},
     table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
@@ -16,6 +16,7 @@ use gpui_kit_assets::IconName;
 
 use crate::{
     actions::BROWSE_GRID_CONTEXT,
+    cell_copy::CellCopy,
     client::{self, CommandSink},
     discard_alert,
     grid::GridDelegate,
@@ -45,6 +46,7 @@ pub struct BrowsePanel {
     editor: Option<CellEditor>,
     /// An edit waiting for the full row it starts from.
     pending_fetch: Option<PendingEdit>,
+    copy: CellCopy,
     /// How many reloads of the buffer the grid has taken in.
     seen_reloads: u64,
     preview_open: bool,
@@ -74,6 +76,7 @@ impl BrowsePanel {
             table: None,
             editor: None,
             pending_fetch: None,
+            copy: CellCopy::default(),
             seen_reloads: 0,
             preview_open: false,
             context_menu: None,
@@ -99,7 +102,6 @@ impl BrowsePanel {
         self.table.is_some()
     }
 
-    #[cfg(any(test, feature = "scenarios"))]
     pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
         self.table.as_ref().map(|(_, table)| table)
     }
@@ -133,6 +135,12 @@ impl BrowsePanel {
         }
     }
 
+    fn copy_cell(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, table)) = &self.table {
+            self.copy.copy_selected(table, &self.sink, &self.state, cx);
+        }
+    }
+
     /// Stores a window the Core sent in answer to a `FetchRows`.
     pub fn apply_window(
         &mut self,
@@ -141,7 +149,8 @@ impl BrowsePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let fetched = self.take_fetched_row(start, &rows, window, cx);
+        let copied = self.copy.take(start, &rows, cx);
+        let fetched = self.take_fetched_row(start, &rows, window, cx) || copied;
         // @NOTE: a one-row fetch of the first window would shrink that window in the cache.
         let total_rows = self
             .state
@@ -556,6 +565,7 @@ impl Render for BrowsePanel {
                         panel.start_edit(None, window, cx);
                     }),
                 )
+                .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
                 .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
                     panel.on_grid_key(event, window, cx);
                 }))

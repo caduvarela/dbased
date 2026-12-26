@@ -8,6 +8,7 @@ use crate::{
     i18n,
     settings::{Setting, Settings, SettingsStore},
     settings_dialog,
+    startup::StartupNotice,
     theme::{self, ThemeChoice},
 };
 
@@ -25,6 +26,22 @@ impl Workspace {
         if let Some(problem) = loaded.problem {
             self.notify_user(tr!("settings.not_loaded", problem = problem), cx);
         }
+    }
+
+    pub fn show_startup_notices(
+        &mut self,
+        notices: &[StartupNotice],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if notices.is_empty() {
+            return;
+        }
+        // @NOTE: without a config directory nothing has applied the language yet.
+        self.apply_settings(window.appearance(), cx);
+        let mut messages: Vec<String> = self.state.read(cx).notice.iter().cloned().collect();
+        messages.extend(notices.iter().map(StartupNotice::message));
+        self.notify_user(messages.join(" "), cx);
     }
 
     pub fn change_setting(

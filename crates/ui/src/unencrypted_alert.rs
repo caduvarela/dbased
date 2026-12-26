@@ -53,6 +53,6 @@ mod tests {
 
     #[test]
     fn an_unnamed_form_still_reads_naturally() {
-        assert!(description("  ").contains("Only this connection"));
+        assert!(description("  ").contains("off for this connection only"));
     }
 }

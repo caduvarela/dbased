@@ -9,12 +9,16 @@ use gpui::{
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
     px,
 };
+#[cfg(test)]
+use gpui_component::table::TableState;
 use gpui_component::{
     ActiveTheme as _,
     dock::{DockArea, DockPlacement, DockSkin, PanelStyle, panel_handle},
     h_resizable, resizable_panel, v_flex,
 };
 
+#[cfg(test)]
+use crate::grid::GridDelegate;
 use crate::{
     actions::{
         CancelExecution, CloseActiveTab, NewTab, RUNNING_CONTEXT, RunAll, RunCurrent,
@@ -34,6 +38,7 @@ use crate::{
 };
 
 mod chrome;
+mod edit_menu;
 mod export_strip;
 mod menu_bar;
 mod palette_actions;
@@ -43,6 +48,7 @@ mod search_targets;
 pub use menu_bar::install_native_menus;
 #[cfg(feature = "scenarios")]
 mod scenario;
+mod title_bar;
 #[cfg(feature = "scenarios")]
 pub use scenario::Scenario;
 
@@ -51,7 +57,7 @@ const EXPLORER_MIN_WIDTH: f32 = 180.0;
 const EXPLORER_MAX_WIDTH: f32 = 560.0;
 const RESULTS_HEIGHT: f32 = 300.0;
 
-/// The main window's view: menu bar, explorer beside the dock (editor tabs, result tabs) and
+/// The main window's view: title bar with its menu, explorer beside the dock (editor tabs, result tabs) and
 /// status bar.
 pub struct Workspace {
     state: Entity<UiState>,
@@ -61,6 +67,7 @@ pub struct Workspace {
     explorer: Entity<ExplorerPanel>,
     explorer_shown: bool,
     menu: Option<menu_bar::OpenMenu>,
+    title_bar: title_bar::TitleBar,
     placeholder: Entity<ResultsPlaceholder>,
     placeholder_shown: bool,
     editors: Vec<Entity<EditorPanel>>,
@@ -112,6 +119,10 @@ impl Workspace {
         let follow_system = cx.observe_window_appearance(window, |workspace, window, cx| {
             workspace.apply_settings(window.appearance(), cx);
         });
+        let weak_workspace = cx.weak_entity();
+        let follow_buttons = window.observe_button_layout_changed(move |_, cx| {
+            weak_workspace.update(cx, |_, cx| cx.notify()).ok();
+        });
         let focus_handle = cx.focus_handle();
         // @NOTE: shortcuts need a focused element inside the workspace.
         let keep_focus = cx.on_focus_lost(window, |workspace, window, cx| {
@@ -133,6 +144,7 @@ impl Workspace {
             explorer,
             explorer_shown: true,
             menu: None,
+            title_bar: Default::default(),
             placeholder,
             placeholder_shown: true,
             editors: Vec::new(),
@@ -145,7 +157,13 @@ impl Workspace {
             focus_handle,
             settings: Settings::default(),
             settings_store: None,
-            subscriptions: vec![observe_state, observe_explorer, keep_focus, follow_system],
+            subscriptions: vec![
+                observe_state,
+                observe_explorer,
+                keep_focus,
+                follow_system,
+                follow_buttons,
+            ],
         };
         workspace.pump_events(events, window, cx);
         workspace
@@ -545,6 +563,14 @@ impl Workspace {
         &self.explorer
     }
 
+    pub fn result_tables(&self, cx: &App) -> Vec<Entity<TableState<GridDelegate>>> {
+        let tables = self
+            .results
+            .iter()
+            .filter_map(|panel| panel.read(cx).table());
+        tables.cloned().collect()
+    }
+
     pub fn explorer_shown(&self) -> bool {
         self.explorer_shown
     }
@@ -636,7 +662,7 @@ impl Render for Workspace {
         } else {
             WORKSPACE_CONTEXT.to_string()
         };
-        let menu_bar = self.render_menu_bar(window, cx);
+        let top = self.render_top(window, cx);
         let body = self.render_body(cx);
         let export_strip = self.render_export_strip(cx);
         let status_bar = self.render_status_bar(cx);
@@ -662,7 +688,7 @@ impl Render for Workspace {
             }));
         let root = Self::register_menu_actions(root, cx);
         Self::register_palette_actions(root, cx)
-            .children(menu_bar)
+            .children(top)
             .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)
             .child(status_bar)

@@ -12,6 +12,7 @@ use super::{dialog_open, launch, settle};
 use crate::{
     i18n::{ENGLISH, PORTUGUESE, error_message},
     settings::{Language, Setting, SettingsStore},
+    startup::StartupNotice,
 };
 
 /// Key to text, as compiled into the crate.
@@ -182,7 +183,8 @@ fn no_text_is_written_into_the_code() {
         "PopupMenuItem::new(",
     ];
     // Names that are the same in every language, and messages for the log.
-    const ALLOWED: [&str; 6] = [
+    const ALLOWED: [&str; 7] = [
+        "DBased",
         "Ayu Light",
         "Ayu Dark",
         "Português (Brasil)",
@@ -345,4 +347,29 @@ fn an_error_of_the_core_is_translated_and_a_server_message_is_not() {
     assert_eq!(error_message(&server), "syntax error (SQLSTATE 42601)");
     crate::i18n::set_locale(ENGLISH);
     assert_eq!(error_message(&refused), "could not connect: refused");
+}
+
+#[gpui::test]
+fn startup_notices_are_told_in_the_chosen_language(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    switch_to(&workspace, Language::Portuguese, cx);
+    let notices = [
+        StartupNotice::KeychainUnavailable {
+            reason: "locked".to_string(),
+        },
+        StartupNotice::NoConfigDirectory {
+            reason: "no home".to_string(),
+        },
+    ];
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.show_startup_notices(&notices, window, cx);
+    });
+
+    let notice = workspace.read_with(cx, |workspace, cx| {
+        workspace.state().read(cx).notice.clone()
+    });
+    let notice = notice.expect("a notice");
+    assert!(notice.contains("chaveiro do sistema não está disponível (locked)"));
+    assert!(notice.contains("Não há pasta de configuração (no home)"));
 }
