@@ -266,11 +266,24 @@ async fn apply_and_reload(
 }
 
 impl Dispatcher {
-    fn driver_of(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
+    pub(super) fn driver_of(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
         self.connections
             .get(&connection)
             .ok_or(CoreError::UnknownConnection)?
             .open_driver()
+    }
+
+    /// The table an open browse shows, with a token that closing the browse cancels.
+    pub(super) fn browse_to_count(
+        &mut self,
+        browse: BrowseId,
+    ) -> Result<(ConnectionId, TableRef, CancellationToken), CoreError> {
+        let entry = self.browses.get(&browse).ok_or(CoreError::UnknownBrowse)?;
+        if entry.stale {
+            return Err(CoreError::StaleBrowse);
+        }
+        let token = self.browse_stops.entry(browse).or_default().child_token();
+        Ok((entry.connection, entry.shape.table.clone(), token))
     }
 
     pub(super) async fn open_browse(

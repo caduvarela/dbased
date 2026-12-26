@@ -1,6 +1,7 @@
 mod browse;
 mod connections;
 mod copy;
+mod count;
 mod layout;
 mod limits;
 mod metadata;
@@ -402,6 +403,8 @@ impl Dispatcher {
                     entry.token.cancel();
                 }
             }
+            Command::CountRows { request, target } => self.count_rows(request, target).await,
+            Command::CancelCount { request } => self.cancel_count(request),
             Command::LoadSourceTable { request, result } => {
                 self.load_source_table(request, result).await;
             }

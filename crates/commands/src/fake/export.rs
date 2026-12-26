@@ -98,10 +98,12 @@ impl FakeCore {
             .map(|(request, _)| *request)
             .collect();
         requests.sort_by_key(|request| request.0);
-        requests
+        let exports: Vec<Event> = requests
             .into_iter()
             .flat_map(|request| self.cancel_export(request))
-            .collect()
+            .collect();
+        let counts = self.cancel_counts_of(connection);
+        exports.into_iter().chain(counts).collect()
     }
 }
 

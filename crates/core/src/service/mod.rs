@@ -4,6 +4,7 @@
 
 mod connector;
 pub(crate) mod copy;
+mod count;
 mod csv;
 mod dispatcher;
 mod error_info;

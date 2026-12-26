@@ -7,6 +7,7 @@ mod catalog;
 mod columns;
 pub mod contract;
 mod copy;
+mod count;
 mod details;
 mod details_catalog;
 mod export;
@@ -27,6 +28,8 @@ mod browse_tests;
 mod columns_tests;
 #[cfg(test)]
 mod copy_tests;
+#[cfg(test)]
+mod count_tests;
 #[cfg(test)]
 mod details_tests;
 #[cfg(test)]
@@ -56,6 +59,8 @@ use crate::{
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
+pub use count::COUNTED_AT;
+use count::PendingCount;
 pub use rows::MAX_ROWS;
 
 /// A server at this host has no TLS: `require` against it fails with `TlsUnsupported`.
@@ -99,6 +104,8 @@ pub struct FakeCore {
     results: HashMap<ResultId, ResultState>,
     // @NOTE: exports that stay running until cancelled, with the connection they belong to.
     exports: HashMap<RequestId, ConnectionId>,
+    // @NOTE: counts that stay running until cancelled.
+    counts: HashMap<RequestId, PendingCount>,
     source_table: Option<String>,
     // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
     created_files: HashSet<PathBuf>,
@@ -136,6 +143,7 @@ impl FakeCore {
             tabs: HashMap::new(),
             results: HashMap::new(),
             exports: HashMap::new(),
+            counts: HashMap::new(),
             source_table: None,
             created_files: HashSet::new(),
             browsing: BrowseStore::default(),
@@ -268,6 +276,8 @@ impl FakeCore {
                 ..
             } => self.export(request, connection, &sql, &format, confirmed),
             Command::CancelExport { request } => self.cancel_export(request),
+            Command::CountRows { request, target } => self.count_rows(request, target),
+            Command::CancelCount { request } => self.cancel_count(request),
             Command::LoadSourceTable { request, result } => self.load_source_table(request, result),
             Command::LoadChildren {
                 request,

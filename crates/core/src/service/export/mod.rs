@@ -160,7 +160,9 @@ fn finished_from((status, counts): (ExportStatus, Counts)) -> Result<Finished, C
     })
 }
 
-async fn tab_context(pending: Option<PendingContext>) -> Result<SessionContext, CoreError> {
+pub(super) async fn tab_context(
+    pending: Option<PendingContext>,
+) -> Result<SessionContext, CoreError> {
     let Some(pending) = pending else {
         return Ok(SessionContext::default());
     };
@@ -170,7 +172,10 @@ async fn tab_context(pending: Option<PendingContext>) -> Result<SessionContext, 
 /// A temporary table is invisible to the export's session, where its name may even belong to a
 /// permanent one, so a statement that names it is refused.
 // @NOTE: by name only, so a string that happens to spell it is refused too.
-fn check_temporary_objects(context: &SessionContext, sql: &str) -> Result<(), CoreError> {
+pub(super) fn check_temporary_objects(
+    context: &SessionContext,
+    sql: &str,
+) -> Result<(), CoreError> {
     let sql = sql.to_lowercase();
     let is_name_character = |character: char| character.is_alphanumeric() || character == '_';
     let named = context.temporary_objects.iter().any(|object| {
@@ -197,7 +202,7 @@ fn check_temporary_objects(context: &SessionContext, sql: &str) -> Result<(), Co
     });
     if named {
         return Err(CoreError::Unsupported(
-            "the statement reads a temporary table, which the export's own session cannot see",
+            "the statement reads a temporary table, which only the tab's own session can see",
         ));
     }
     Ok(())

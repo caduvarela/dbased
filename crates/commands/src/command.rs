@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use crate::{
-    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, DetailObject,
-    DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery, LimitKey,
-    Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText,
+    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CountTarget,
+    DetailObject, DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery,
+    LimitKey, Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText,
     SessionLayout, SettingValue, SettingsTable, TabId, TableName,
 };
 
@@ -117,6 +117,16 @@ pub enum Command {
     },
     /// `request` is the `Export` request to stop; a no-op when it is not running.
     CancelExport {
+        request: RequestId,
+    },
+    /// An exact count, never run by itself (docs/PROJECT.md 26.2). The terminal event is
+    /// `RowsCounted` or `RequestFailed`.
+    CountRows {
+        request: RequestId,
+        target: CountTarget,
+    },
+    /// `request` is the `CountRows` request to stop; a no-op when it is not running.
+    CancelCount {
         request: RequestId,
     },
     /// The table all columns of a result come from, to fill in the name of an `INSERT`
