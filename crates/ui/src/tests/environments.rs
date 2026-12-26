@@ -124,3 +124,23 @@ fn a_connection_without_an_environment_has_no_marks(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds(selector).is_none(), "{selector}");
     }
 }
+
+#[gpui::test]
+fn a_narrow_row_cuts_the_detail_before_the_name(cx: &mut TestAppContext) {
+    let (workspace, _sent, cx) = launch_on(FakeCore::new(), cx);
+    let width = |selector: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(selector).expect("the row is on screen");
+        bounds.size.width
+    };
+    let name = width("explorer-name-2", cx);
+    let detail = width("explorer-detail-2", cx);
+
+    let sqlite = Some(dbased_commands::ConnectionId(3));
+    let dialog = open_dialog(&workspace, sqlite, cx);
+    choose(&dialog, EnvironmentChoice::Production, cx);
+    click("save-connection", cx);
+
+    assert!(width("explorer-detail-2", cx) < detail);
+    let lost = name - width("explorer-name-2", cx);
+    assert!(lost < gpui::px(1.0), "the name lost {lost:?}");
+}

@@ -67,6 +67,8 @@ pub enum ExplorerEvent {
 
 const UNENCRYPTED: &str = "unencrypted";
 const CONNECTION_NAME_WIDTH: f32 = 130.0;
+/// How much more than its neighbours a connection's detail shrinks.
+const DETAIL_SHRINK: f32 = 1000.0;
 
 type RowTable = Rc<RefCell<HashMap<SharedString, RowInfo>>>;
 
@@ -422,6 +424,7 @@ impl ExplorerPanel {
                 )
                 .child(
                     div()
+                        .debug_selector(move || format!("explorer-name-{index}"))
                         .truncate()
                         .text_color(label_color)
                         // @NOTE: a connection's detail gives way before its name; its
@@ -442,14 +445,16 @@ impl ExplorerPanel {
                 );
             }
             if let Some(detail) = info.detail {
-                line = line.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(muted_foreground)
-                        .child(SharedString::from(detail)),
-                );
+                let mut detail = div()
+                    .debug_selector(move || format!("explorer-detail-{index}"))
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted_foreground)
+                    .child(SharedString::from(detail));
+                // @NOTE: it takes practically all of the shrinking, so the name stays whole.
+                detail.style().flex_shrink = Some(DETAIL_SHRINK);
+                line = line.child(detail);
             }
             match info.activity {
                 NodeActivity::Idle => {}
