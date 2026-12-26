@@ -8,15 +8,19 @@ use gpui_component::{
     ActiveTheme as _, FocusableExt as _, Sizable as _,
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
-    table::{DataTable, TableDelegate as _, TableState},
+    input::Copy,
+    table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
 use gpui_kit_assets::IconName;
 
 use crate::{
+    cell_copy::CellCopy,
     client::{self, CommandSink},
     export_dialog::{self, ExportDialog},
     grid::GridDelegate,
+    menus::{self, EntryState},
+    popup::Popup,
     registry::{self, ActionId},
     smooth_scroll::{Scrolled, SmoothScroll},
     state::{ResultModel, UiState},
@@ -35,7 +39,10 @@ pub struct ResultPanel {
     /// Whether this is the displayed tab of its dock group.
     shown: bool,
     export_dialog: WeakEntity<ExportDialog>,
+    copy: CellCopy,
+    context_menu: Option<Popup>,
     _observe_state: Subscription,
+    _observe_table: Option<Subscription>,
 }
 
 impl ResultPanel {
@@ -48,6 +55,13 @@ impl ResultPanel {
     ) -> Self {
         let observe_state = cx.observe(&state, |panel, _, cx| panel.sync_from_state(cx));
         let table = grid_for(result, &state, &sink, window, cx);
+        let observe_table = table.as_ref().map(|table| {
+            cx.subscribe_in(table, window, |panel, _, event: &TableEvent, window, cx| {
+                if let TableEvent::RightClickedCell(row, column) = *event {
+                    panel.open_context_menu(row, column, window, cx);
+                }
+            })
+        });
         let mut panel = Self {
             result,
             state,
@@ -57,7 +71,10 @@ impl ResultPanel {
             smooth_scroll: SmoothScroll::new(cx),
             shown: false,
             export_dialog: WeakEntity::new_invalid(),
+            copy: CellCopy::default(),
+            context_menu: None,
             _observe_state: observe_state,
+            _observe_table: observe_table,
         };
         panel.sync_from_state(cx);
         panel
@@ -73,6 +90,10 @@ impl ResultPanel {
 
     pub fn has_grid(&self) -> bool {
         self.table.is_some()
+    }
+
+    pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
+        self.table.as_ref()
     }
 
     /// Fits every column to its content, as a double-click on each resize handle would.
@@ -130,20 +151,63 @@ impl ResultPanel {
         }
     }
 
-    #[cfg(test)]
-    pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
-        self.table.as_ref()
-    }
-
     /// Stores a window the Core sent in answer to a `FetchRows`.
     pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>, cx: &mut Context<Self>) {
         let Some(table) = &self.table else {
             return;
         };
+        let copied = self.copy.take(start, &rows, cx);
+        // @NOTE: a one-row fetch of a window's first row would shrink that window in the cache.
+        if copied && table.read(cx).delegate().total_rows() > 1 {
+            return;
+        }
         table.update(cx, |table, cx| {
             table.delegate_mut().apply_window(start, rows);
             cx.notify();
         });
+    }
+
+    fn copy_cell(&mut self, cx: &mut Context<Self>) {
+        if let Some(table) = &self.table {
+            self.copy.copy_selected(table, &self.sink, &self.state, cx);
+        }
+    }
+
+    /// Selects the cell under the pointer and offers what can be done with the result.
+    fn open_context_menu(
+        &mut self,
+        row: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(table) = &self.table else {
+            return;
+        };
+        table.update(cx, |table, cx| table.set_selected_cell(row, column, cx));
+        let focus = table.focus_handle(cx);
+        let entries = [
+            EntryState::new(ActionId::Copy, true),
+            EntryState::new(ActionId::AutosizeColumns, true),
+            EntryState::new(ActionId::ExportCsv, self.can_export(cx)),
+        ];
+        let target = focus.clone();
+        let popup = Popup::open(
+            focus,
+            move |menu| {
+                entries
+                    .into_iter()
+                    .fold(menu, |menu, state| menus::entry(menu, state, &target))
+            },
+            |panel: &mut Self, cx| {
+                panel.context_menu = None;
+                cx.notify();
+            },
+            window,
+            cx,
+        );
+        self.context_menu = Some(popup.at(window.mouse_position()));
+        cx.notify();
     }
 
     fn sync_from_state(&mut self, cx: &mut Context<Self>) {
@@ -170,7 +234,7 @@ impl ResultPanel {
     fn tab_title(&self, cx: &App) -> String {
         let state = self.state.read(cx);
         let Some(result) = state.result(self.result) else {
-            return "Result".to_string();
+            return tr!("result.panel");
         };
         let tab_title = state
             .tabs
@@ -224,6 +288,8 @@ fn grid_for(
             .sortable(false)
             .col_movable(false)
             .loop_selection(false)
+            .cell_selectable(true)
+            .row_header(false)
     }))
 }
 
@@ -291,6 +357,7 @@ impl Render for ResultPanel {
             Some(table) => div()
                 .flex_1()
                 .min_h_0()
+                .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
                 .child(
                     self.smooth_scroll.wrap(
                         Scrolled::table(table, cx),
@@ -325,9 +392,11 @@ impl Render for ResultPanel {
         if self.table.is_none() {
             root = root.track_focus(&self.focus_handle);
         }
+        let context_menu = self.context_menu.as_ref().map(|popup| popup.element(cx));
         root.child(strip)
             .children(rollback)
             .child(body)
+            .children(context_menu)
             .into_any_element()
     }
 }
@@ -341,7 +410,12 @@ fn message_body(model: &ResultModel, cx: &App) -> impl IntoElement {
     {
         lines.push(error.message.clone());
         lines.extend(error.detail.clone());
-        lines.extend(error.hint.clone().map(|hint| format!("Hint: {hint}")));
+        lines.extend(
+            error
+                .hint
+                .clone()
+                .map(|hint| tr!("common.hint", hint = hint)),
+        );
     }
     let mut body = v_flex()
         .flex_1()
@@ -392,11 +466,11 @@ impl BasePanel for ResultsPlaceholder {
 
 impl Panel for ResultsPlaceholder {
     fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        Some("Results".into())
+        Some(crate::i18n::text("result.panel").into())
     }
 
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        "Results"
+        crate::i18n::text("result.panel")
     }
 }
 
@@ -410,7 +484,7 @@ impl Render for ResultsPlaceholder {
             .bg(cx.theme().background)
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child("Run a statement to see its results here.")
+            .child(crate::i18n::text("result.empty"))
             .child(
                 div()
                     .text_xs()

@@ -539,3 +539,69 @@ fn deleting_the_only_new_row_twice_leaves_the_loaded_rows_alone(cx: &mut TestApp
 
     assert_eq!(pending(&workspace, browse, cx), 0);
 }
+
+fn grid_has_keyboard(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> bool {
+    panel.update_in(cx, |panel, window, cx| panel.is_focused(window, cx))
+}
+
+/// Opens the e-mail of the first user and types `!` in it.
+fn type_in_first_email(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) {
+    // @NOTE: only an active window reports that a field lost the keyboard.
+    cx.update(|window, _| window.activate_window());
+    select_cell(panel, 0, 1, cx);
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    cx.simulate_input("!");
+}
+
+#[gpui::test]
+fn opening_the_search_box_over_an_open_field_keeps_what_was_typed(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let (browse, panel) = users(&workspace, cx);
+    type_in_first_email(&panel, cx);
+
+    cx.simulate_keystrokes("ctrl-k");
+    cx.run_until_parked();
+    assert!(!grid_has_keyboard(&panel, cx));
+    cx.simulate_input("ord");
+    cx.run_until_parked();
+    assert_eq!(
+        staged(&workspace, browse, email(0), 1, cx),
+        Some(EditValue::Text("user1@example.com!".to_string()))
+    );
+    assert!(!is_editing(&panel, cx));
+
+    // The first one empties the box.
+    cx.simulate_keystrokes("escape escape");
+    super::settle(cx);
+    assert!(grid_has_keyboard(&panel, cx));
+}
+
+#[gpui::test]
+fn the_editor_shortcut_leaves_the_keyboard_on_the_browse_tab(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let (_, panel) = users(&workspace, cx);
+    type_in_first_email(&panel, cx);
+
+    cx.simulate_keystrokes("ctrl-1");
+    cx.run_until_parked();
+
+    assert!(!is_editing(&panel, cx));
+    assert!(grid_has_keyboard(&panel, cx));
+}
+
+#[gpui::test]
+fn the_menu_takes_the_keyboard_from_an_open_field(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let (browse, panel) = users(&workspace, cx);
+    type_in_first_email(&panel, cx);
+
+    cx.simulate_keystrokes("f10");
+    cx.run_until_parked();
+    assert!(!grid_has_keyboard(&panel, cx));
+    assert_eq!(pending(&workspace, browse, cx), 1);
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(grid_has_keyboard(&panel, cx));
+}

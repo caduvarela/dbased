@@ -5,6 +5,7 @@ use dbased_commands::{
 
 use super::UiState;
 use crate::state::browse::{BrowseModel, BrowseRequest, Stale};
+use crate::state::search::RecentObject;
 
 /// User intents and Core answers of the table browse (docs/PROJECT.md 13.1).
 impl UiState {
@@ -34,21 +35,28 @@ impl UiState {
         connection: ConnectionId,
         table: TableName,
     ) -> Option<(BrowseId, Vec<Command>)> {
+        let recent = RecentObject {
+            connection,
+            schema: table.schema.clone(),
+            name: table.name.clone(),
+            routine: false,
+        };
         if let Some(existing) = self.browses.find(connection, &table) {
+            self.remember_recent(recent);
             self.browses.set_active(existing);
-            let failed = self
-                .browses
-                .get(existing)
-                .is_some_and(|browse| browse.failure.is_some() && browse.info.is_none());
-            if !failed {
+            let has_no_rows = self.browses.get(existing).is_some_and(|browse| {
+                browse.not_loaded.is_some() || (browse.failure.is_some() && browse.info.is_none())
+            });
+            if !has_no_rows {
                 return Some((existing, Vec::new()));
             }
             return Some((existing, self.reopen(existing)));
         }
         if self.connections.state_of(Some(connection)) != Some(ConnectionState::Connected) {
-            self.notice = Some("Connect first to open a table.".to_string());
+            self.notice = Some(tr!("browse.connect_first"));
             return None;
         }
+        self.remember_recent(recent);
         let id = self.ids.browse();
         let request = self.ids.request();
         self.browses
@@ -71,7 +79,7 @@ impl UiState {
         self.reopen(id)
     }
 
-    fn reopen(&mut self, id: BrowseId) -> Vec<Command> {
+    pub(super) fn reopen(&mut self, id: BrowseId) -> Vec<Command> {
         let request = self.ids.request();
         let Some(browse) = self.browses.get_mut(id) else {
             return Vec::new();
@@ -166,10 +174,18 @@ impl UiState {
             .as_ref()
             .and_then(|database| database.hint.as_ref());
         match hint {
-            Some(hint) => browse.failed(&format!("{}. Hint: {hint}", error.message)),
-            None => browse.failed(&error.message),
+            Some(hint) => browse.failed(&format!(
+                "{}. {}",
+                error.message,
+                tr!("common.hint", hint = hint)
+            )),
+            None => browse.failed(&crate::i18n::error_message(error)),
         }
-        self.notice = Some(format!("{}: {}", browse.title(), error.message));
+        self.notice = Some(format!(
+            "{}: {}",
+            browse.title(),
+            crate::i18n::error_message(error)
+        ));
         true
     }
 }

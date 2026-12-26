@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use secrecy::SecretString;
 
-use crate::{ConnectionId, DatabaseError, ErrorInfo};
+use crate::{ConnectionId, DatabaseError, Environment, ErrorInfo, FolderId};
 
 /// Picks the SQL dialect and the labels of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,11 +40,35 @@ pub enum TlsMode {
 pub struct ConnectionSettings {
     pub name: String,
     pub endpoint: Endpoint,
+    pub environment: Option<Environment>,
+    /// Ask before running a statement that may write. Already resolved, never "default".
+    pub confirm_writes: bool,
 }
 
 impl ConnectionSettings {
+    /// A connection with no environment, which asks nothing.
+    pub fn new(name: impl Into<String>, endpoint: Endpoint) -> Self {
+        Self {
+            name: name.into(),
+            endpoint,
+            environment: None,
+            confirm_writes: false,
+        }
+    }
+
+    /// Whether a connection opened with these settings may go on serving `other`: the same
+    /// target, reached the same way. A change of TLS mode needs a new connection.
+    pub fn same_connection(&self, other: &ConnectionSettings) -> bool {
+        let tls = |settings: &ConnectionSettings| match &settings.endpoint {
+            Endpoint::Server(server) => Some(server.tls),
+            Endpoint::File(_) => None,
+        };
+        self.same_target(other) && tls(self) == tls(other)
+    }
+
     /// Whether both lead to the same data as the same user, so what was loaded through one
-    /// still belongs to the other. The name and the TLS mode do not change that.
+    /// still belongs to the other. The name, the TLS mode, the environment and the confirmation do not
+    /// change that.
     pub fn same_target(&self, other: &ConnectionSettings) -> bool {
         match (&self.endpoint, &other.endpoint) {
             (Endpoint::Server(left), Endpoint::Server(right)) => {
@@ -159,6 +183,8 @@ pub struct ConnectionSummary {
     pub settings: ConnectionSettings,
     pub password_saved: bool,
     pub state: ConnectionState,
+    /// `None` is the root of the explorer.
+    pub folder: Option<FolderId>,
 }
 
 /// Used by `SaveConnection`.

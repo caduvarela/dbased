@@ -41,10 +41,7 @@ impl UiState {
             return Ok(Vec::new());
         }
         if self.save_would_roll_back(form.editing(), &settings) {
-            self.show_notice(
-                "Commit or roll back the open transaction before pointing this connection elsewhere."
-                    .to_string(),
-            );
+            self.show_notice(tr!("form.switch_blocked"));
             return Ok(Vec::new());
         }
         let request = self.ids.request();
@@ -55,6 +52,7 @@ impl UiState {
             id: form.editing(),
             settings,
             password: form.password_update(),
+            folder: form.folder,
         }])
     }
 
@@ -69,7 +67,7 @@ impl UiState {
         let repointed = self
             .connections
             .get(connection)
-            .is_some_and(|summary| !summary.settings.same_target(settings));
+            .is_some_and(|summary| !summary.settings.same_connection(settings));
         repointed && self.transaction_count_of(connection) > 0
     }
 
@@ -132,6 +130,7 @@ impl UiState {
             id: Some(connection),
             settings,
             password: PasswordUpdate::Keep,
+            folder: None,
         }]
     }
 
@@ -139,6 +138,7 @@ impl UiState {
         if self.connections.get(connection).is_none() {
             return Vec::new();
         }
+        self.explorer.end_reveal();
         let request = self.ids.request();
         self.flow.track(request, Pending::Disconnect);
         vec![Command::Disconnect {
@@ -249,6 +249,7 @@ impl UiState {
                 id: Some(connection),
                 settings,
                 password: PasswordUpdate::Save(password),
+                folder: None,
             });
         }
         commands
@@ -256,12 +257,18 @@ impl UiState {
 
     pub fn cancel_password(&mut self) {
         self.flow.password_prompt = None;
+        self.explorer.end_reveal();
     }
 
     pub(super) fn connection_request_completed(&mut self, request: RequestId) -> Vec<Command> {
         match self.flow.completed(request) {
-            Outcome::Replay(execute) => self.execute(execute.tab, execute.script, execute.target),
-            Outcome::Expand(connection) => self.explorer.connected(connection, &mut self.ids),
+            Outcome::Replay(execute) => self.start_run(execute),
+            Outcome::Expand(connection) => {
+                let mut commands = self.explorer.connected(connection, &mut self.ids);
+                commands.extend(self.explorer.continue_reveal(&mut self.ids));
+                commands
+            }
+            Outcome::LoadBrowse(browse) => self.load_restored_browse(browse),
             Outcome::Notice(message) => {
                 self.show_notice(message);
                 Vec::new()

@@ -145,6 +145,30 @@ reasoning kept, rather than deleted.
   context finder joins `dbased-sql`, and the popup is ours, because the upstream
   one cannot keep a selection, show a status or accept with `Tab`. Three product
   calls are listed as OPEN-20 to OPEN-22.
+- **2026-12 — Menu bar, settings and two languages.** Product owner: options
+  were hard to find, the theme choice above all. A menu bar with words now
+  holds every action, a small settings dialog holds appearance and language,
+  the overflow menus gave way to right-click menus, and English and Brazilian
+  Portuguese join the MVP (6.4, 6.6, 5.2, 9.4, MVP Scope).
+- **2026-12 — Environments, folders and a saved session.** Product owner, for
+  version 0.1. New Part 16 (a connection can be Development, Staging, Production or
+  custom, shown everywhere, and Production confirms possible writes, also enforced by
+  the Core), Part 17 (one level of folders in the explorer) and Part 18 (tabs and
+  typed SQL survive a crash, in plain files), all **(new 2026-12)**. The Core becomes
+  the only writer of `config.toml` (5.2). Three product calls are listed as OPEN-23
+  to OPEN-25.
+- **2026-12 — Core side of Parts 16 to 18 (E1 to E4 of 18.8).** OPEN-23 to OPEN-25
+  follow their recommendations. A connection id is never reused (11.1), an empty
+  `config.toml` is damage (5.2), and `session::open` takes the restore setting
+  (18.7). Smaller refinements are marked where they apply.
+- **2026-12 — Table details and DDL.** Product owner, for version 0.2. New Part 19
+  **(new 2026-12)**: the browse tab gains Columns, Indexes, Keys, Triggers and DDL views,
+  loaded one by one. MySQL and SQLite return their own DDL; Postgres DDL is rebuilt from
+  the catalog, lists what it could not represent, and is proven by a round trip judged by
+  `pg_dump`. Three product calls are listed as OPEN-26 to OPEN-28.
+- **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
+  behind a button, as the Zed editor does. It replaces the system's title bar
+  and the menu row (6.4).
 
 ---
 
@@ -158,7 +182,7 @@ reasoning kept, rather than deleted.
 | **Async** | `tokio`, confined to `core` |
 | **Database access** | `sqlx` 0.9 (runtime API, `AssertSqlSafe` for user SQL), PostgreSQL + MySQL + SQLite for MVP *(revised 2026-12)* |
 | **SQL handling** | In-house tokenizer (split, parameters, cursor) + `sqlparser` (AST, DDL classification) |
-| **Config storage** | TOML (human-facing) + SQLite via sqlx (history) + OS keychain via `keyring-core` stores (credentials) |
+| **Config storage** | TOML (human-facing, written only by `core`) + plain files (saved session, Part 18) + SQLite via sqlx (history) + OS keychain via `keyring-core` stores (credentials) |
 | **Result loading** | Ad-hoc queries: bounded buffer in Core. Table browse: keyset pagination, continuous scroll. |
 | **Editing** | Table-browse only. Tiered key resolution (PK/unique → read-only → explicit all-columns opt-in). Staged in the UI, applied in one transaction (Part 13). |
 | **Docking / Grid / Editor** | gpui-component's Dock / virtualized Table / native code editor (multi-cursor exists upstream; Ctrl+D family built in-house, upstream-first) |
@@ -186,8 +210,10 @@ Jobs, Cancellation, Errors · Part 4, Metadata and Explorer · Part 5,
 Persistence and Security · Part 6, Frontend (GPUI) · Part 7, Testing ·
 Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
 Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
-Part 14, Global Search · Part 15, Autocomplete · Open Decisions ·
-Part 8, Constitution and Philosophy Alignment
+Part 14, Global Search · Part 15, Autocomplete · Part 16, Connection
+Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
+Part 19, Table Details and DDL · Open Decisions · Part 8, Constitution and
+Philosophy Alignment
 
 ---
 
@@ -424,6 +450,8 @@ Part 12.
 The MVP must provide:
 
 * Connection management
+* Connection environments, with a confirmation before writing to production *(added 2026-12)*
+* Folders for connections in the explorer *(added 2026-12)*
 * Schema explorer
 * Tables
 * Views
@@ -436,10 +464,13 @@ The MVP must provide:
 * Result visualization
 * Simple row editing
 * CSV export
+* A saved session: tabs and typed SQL survive a restart or a crash *(added 2026-12)*
+* The interface in English and in Brazilian Portuguese *(added 2026-12)*
 
 Anything beyond this belongs to future milestones. Detailed elaboration of the
 SQL editor and query execution items (tabs, multi-statement scripts, execution
-modes, parameters, keymaps) is in Part B, Part 9; autocomplete is Part 15.
+modes, parameters, keymaps) is in Part B, Part 9; autocomplete is Part 15;
+environments, folders and the saved session are Parts 16 to 18.
 
 ---
 
@@ -819,6 +850,60 @@ Measure before optimizing.
 Optimize architecture first.
 
 Micro-optimizations come last.
+
+## Measured *(2026-12-26)*
+
+`scripts/perf.sh` (dev/README.md) on an AMD Ryzen 7 5700U (16 threads, Linux
+6.12), release build, FakeCore, 1920x1080 in Xvfb with software rendering. A
+frame is one input plus the draw it causes, on the main thread's CPU; GPU time
+and presenting are **not** in it. Load average 0.6 to 1.9; "before" and "after"
+run alternately, twice each, and each cell is their mean. p50 / p95 in ms,
+against a budget of 6 ms:
+
+| Frame | Before | After |
+|---|---|---|
+| Result grid, 40 columns x 100,000 rows, vertical | 5.6 / 8.2 | 3.9 / 6.3 |
+| The same, horizontal | 5.6 / 7.7 | 3.8 / 6.2 |
+| Editor scroll, 5,000 lines | 4.9 / 7.2 | 3.7 / 6.4 |
+| Typing, small script, suggestions open | 3.5 / 5.4 | 2.5 / 4.3 |
+| Typing, 5,000-line script (330 KB) | 6.5 / 9.5 | 4.9 / 6.7 |
+| Search box: open (8 samples, p95 is the worst) | 5.8 / 11.2 | 4.7 / 9.6 |
+| Search box: type (24 samples) | 7.0 / 12.3 | 5.9 / 8.6 |
+| Explorer scroll, 10,000 tables | 7.8 / 10.2 | 4.3 / 6.8 |
+| Grid scroll with that tree open | 7.8 / 10.1 | 4.3 / 6.7 |
+| Explorer: expand 10,000 tables | 96 / 103 | 83 / 88 |
+| Running a query with them expanded (whole action) | 191 / 237 | 41 / 96 |
+
+| Other | Before | After |
+|---|---|---|
+| Start to first frame, median | 202 ms | 200 ms |
+| First start, no shader cache | 883 ms | 869 ms |
+| Resident after start, no connections | 165 MB (47 private) | the same |
+| With a query tab and a small result | 215 MB (68) | 208 MB (67) |
+| After a 100,000-row result (no rows held: FakeCore) | 236 MB (86) | 230 MB (85) |
+| Idle, query tab focused | 2 frames a second | none after 10 s |
+| Release binary | 82.5 MB | 59.7 MB |
+| Clean release build, `-j 4` | about 6 min | 8.5 min |
+
+Idle CPU once nothing is drawn is 0.5 to 0.6% of one core, all of it the
+toolkit's refresh timer on X11.
+
+What got it there: the explorer view is redrawn only when it changes and its
+tree rebuilt only when the connections or the explorer model change; a plain
+grid cell is its text alone; a long script is no longer split whole after every
+space; release builds are optimized as one unit (fat LTO, one codegen unit,
+panics still unwinding); and the caret **stops blinking, visible, after 10 s**
+without typing or moving, as GTK desktops do.
+
+**Still over budget.** p95 of the grid, the editor and the explorer sits at 6 to
+7 ms, mostly inside the toolkit (element building, layout, painting). Opening
+the search box takes up to 10 ms once. Expanding 10,000 tables stalls for about
+85 ms: the whole tree is built at once. A run of the query scenario still has
+one frame sequence near 95 ms. The `tsy` search takes 5.3 ms (14.4).
+
+**Not measured.** GPU time, presenting and input-to-screen latency need a person
+on real hardware (dev/README.md). Memory of a big result in the real Core, and
+its startup with a keychain and a configuration file, are not covered.
 
 ---
 
@@ -1700,7 +1785,10 @@ Known quirks: Postgres simple mode reports enum, composite and xml type names
 as `?`, so the Core resolves unknown type OIDs through a cached `pg_type`
 lookup on the pool; MySQL `SET` columns report `CHAR`. Session settings
 (`DateStyle`, `bytea_output`, `lc_monetary`) shape Postgres text; DBased shows
-what the server rendered and does not normalize it. The binary protocol
+what the server rendered and does not normalize it. The server's `TimeZone` and
+`DateStyle` apply to every connection, except that the pool (which reads
+browsed values) writes dates in ISO. sqlx would override both at startup, so
+the repository `sqlx-postgres-dbased` holds a copy patched not to (its README). The binary protocol
 (parameterized statements only) needs per-type decoders for numeric,
 interval, range, array and composite, strips the jsonb version byte, and must
 render MySQL zero-dates faithfully rather than as NULL.
@@ -1887,7 +1975,11 @@ read by a progress handler (12.4). Items 2 to 5 apply to it unchanged.
    browse) capture their own backend id at job start. A cancel is only ever
    issued while the Core still holds the target connection open, because
    MySQL reuses connection ids after close: a late `KILL` could hit a stranger.
-   A failed cancel is reported, not swallowed.
+   A failed cancel is reported, not swallowed. A session released after its
+   connection failed cancels nothing, since a restarted server may have given
+   the id to another client. Closing never waits on the server: only an idle
+   connection the caller closes says goodbye, bounded to 2 s, and any other is
+   dropped (sqlx's TLS flush would otherwise wait for data that never comes).
 2. **Drain, then decide.** After the cancel the Core keeps reading the stream
    (discarding rows) until the terminal result, bounded by a drain timeout. The
    job's `CancellationToken` stops buffering, not reading. The same path
@@ -2025,6 +2117,14 @@ NDJSON are cheap follow-ups through `serde_json`; Parquet is a later milestone.
 Export and large copy-to-clipboard are always Core jobs, never driven through
 the grid widget (its `dump` helpers call the delegate for every row, see 6.3).
 
+*(Revised 2026-12.)* The export's session first takes what the tab's session
+reads through: on Postgres `search_path`, `DateStyle`, `TimeZone` and the role;
+on MySQL the current database, `sql_mode` and `time_zone`; on SQLite the
+attached databases (`ExportCsv` carries the `tab`). What cannot be carried is
+never exported silently: an aborted transaction, or a statement naming a
+temporary table (Postgres and SQLite; MySQL cannot list them), is refused, and
+the UI warns that an open transaction's uncommitted changes are not included.
+
 *(Revised 2026-12.)* An export runs the statement again, so the UI **asks for
 confirmation** before exporting a statement that is not clearly read-only, or
 onto a file that already exists. The UI uses the same
@@ -2032,7 +2132,8 @@ onto a file that already exists. The UI uses the same
 a statement whose connection is gone counts as a possible write. If the file cannot be written, the Core
 cancels only a clearly read-only statement; any other one is read to the end
 with its rows discarded (3.2.4), and the export then fails with the storage
-error although the statement's changes were applied.
+error although the statement's changes were applied. On a connection that confirms
+writes, the Core also refuses an unconfirmed export of such a statement (16.5).
 
 **Why.** Export is the one operation that legitimately touches the full result
 set; it must not inherit the row cap. Streaming to disk keeps memory flat for
@@ -2218,19 +2319,12 @@ verified when those targets are first built.
 
 - **Human-facing config in a TOML file** (located via `etcetera`, XDG on Linux
   and macOS, no Tauri dependency; `directories` was dropped after 10 months
-  without a release): connection metadata, settings, and the workspace (open
-  tabs and their connections). Read and written with `toml` + `serde`; rewrites
-  of an existing user-edited file use `toml_edit` so comments survive. Written
-  with atomic replace (temp file, then rename) so a crash mid-write cannot
-  corrupt it.
-- **Dock layout in a separate JSON file per workspace** *(spike, 2026-11)*.
-  The Dock serializes to a deeply nested tree with arbitrary JSON panel state
-  (`DockAreaState`), which TOML represents badly, and nobody edits it by hand.
-  The UI serializes it with `serde_json` and hands it to the Core as an opaque
-  string through a `Command`; the Core writes it atomically without knowing its
-  shape, so `core` stays free of GPUI types. A layout that fails to load (for
-  example after a gpui-component upgrade changed the format) falls back to the
-  default layout, never blocks startup, and the old file is kept as a backup.
+  without a release): connection metadata, their folders and environments, and
+  settings. Changed with `toml_edit` so comments survive, and only by the Core
+  (below). Written with atomic replace (temp file, sync, then rename) so a crash
+  mid-write cannot corrupt it.
+- **The saved session in plain files** *(new 2026-12)*: open tabs, their text and
+  the layout, in the state directory, written only by the Core (Part 18).
 - **Machine-managed, append-heavy data in SQLite**: query history first (later,
   saved snippets and cached metadata snapshots if they earn it). SQLite is
   reused through sqlx's sqlite backend, so it is **not a new major dependency**
@@ -2244,35 +2338,103 @@ verified when those targets are first built.
   `Driver` trait or user SQL.
 - Credentials stay in the OS keychain (5.1), never in either store.
 
+**The settings in `<config dir>/dbased/config.toml`** *(2026-12)*, under
+`%APPDATA%\dbased` on Windows:
+
+```toml
+[general]
+language = "system"        # "system", "en" or "pt-BR"
+
+[appearance]
+theme = "dark"             # "light", "dark" or "system"
+editor_font_size = 13      # 10 to 24
+interface_size = "default" # "small", "default" or "large"
+```
+
+A missing or unknown value is its default. A file that is not valid TOML is
+reported and left as it is; it never blocks startup. Part 16 adds two keys to
+`[[connections]]`, Part 17 adds `[[folders]]`, `folder` and `position`, and Part 18
+adds `[session] restore`. Custom themes read from files and custom shortcuts would
+each be a further table or file here.
+
+**One writer: the Core** *(revised 2026-12)*. Until now `ui` saved the settings and
+`core` rewrote the whole file for connections, dropping comments, and both could
+write at once.
+
+- **`ui` only reads,** once, before the first frame: the theme and the sizes must be
+  known then, and waiting for an event would flash the wrong ones. It reads the file
+  itself, so it still does not depend on `core`.
+- **Every change is a command.** Connections and folders have theirs; settings use:
+
+  ```rust
+  pub enum SettingsTable { General, Appearance }
+  pub enum SettingValue { Text(String), Integer(i64), Boolean(bool) }
+
+  SaveSetting { request: RequestId, table: SettingsTable, key: String, value: SettingValue },
+  ```
+
+  It ends with `RequestCompleted` or `RequestFailed` (`Storage`). The UI applies a
+  setting at once and shows a notice if saving failed. The meaning of a value stays in
+  `ui`; the Core only writes it. The enum has no table for connections, so a setting
+  cannot damage them.
+- **A change is read, edit, write.** The Core reads the file again, changes only the
+  record or key concerned with `toml_edit`, and writes it. Comments, unknown keys and
+  edits made by hand meanwhile are kept. A new connection id is the highest of the
+  file and of memory, plus one.
+- **Two running instances** take turns: an exclusive lock on `config.lock` beside the
+  file (`File::try_lock`, retried for 2 s, then `Storage`) covers the three steps. The
+  other instance shows the change at its next start.
+- **An invalid file is never overwritten,** by any command. *(2026-12)* A file of zero
+  bytes counts as invalid: DBased never writes one, so it is a lost write, and reading
+  it as "no connections" would hide that.
+- *(2026-12)* The temporary file is synced before the rename, and on Unix the directory
+  after it. A replaced file keeps its permissions, and a symbolic link to the file is
+  followed, not replaced.
+- **A connection id is never used again** *(2026-12)*: `[ids] last_connection` records
+  the highest ever given, so a secret left in the keychain cannot pass to a new
+  connection. Existing ids do not change.
+- The earlier `<config dir>/dbased/theme` file is moved into `[appearance]` by the Core
+  at startup and removed once that is saved. `ui` reads that file *before*
+  `config.toml` and uses it when the key is absent, so it never falls between the two.
+- **FakeCore** remembers saved settings (`saved_settings()`) and can refuse them.
+
+*Acceptance tests:* comments, unknown keys and a hand edit made after startup survive a
+settings change and a connection change; two stores saving in turn keep both changes;
+an invalid file is byte for byte the same after a refused save; `ui` contains no call
+that writes the file. The step is E2 of 18.8, then E5.
+
 **Why.** Config is small, mostly static, and benefits from being readable and
 diffable, which a flat file gives and a database does not. History is unbounded
 and needs indexed search and cheap incremental writes, which a flat file handles
 badly and SQLite handles well. Serves Simplicity, Performance, and the
 Constitution's human-readable-config preference.
 
-**Trade-off.** Two stores plus a layout file instead of one store. The boundary
-is unambiguous: if a human edits it, it is the TOML file; if the app appends to
-it at runtime, it is SQLite; the Dock's own tree is an opaque JSON file. TOML
-is awkward for deeply nested structures; the workspace schema must stay
-reasonably flat. The layout format belongs to gpui-component and may break on
-upgrades; losing a layout is acceptable, losing tabs or connections is not.
+**Trade-off.** Three places instead of one store. The boundary is unambiguous: if
+a human edits it, it is the TOML file; if it is where the user left off, it is the
+session; if it grows without bound, it is SQLite. The file's format is known on both
+sides, `ui` for reading settings and `core` for writing. *(Revised 2026-12.)* The
+Dock's own serialized tree is no longer stored (18.1).
 
 ### 5.3 Transport security *(new 2026-11, revised after spike)*
 
 **Decision.** TLS uses rustls with the operating system trust store (the sqlx
 rustls-with-native-roots feature, and `rustls-platform-verifier` where a
 non-sqlx path needs it). Connection settings expose the standard modes
-(`disable`, `prefer`, `require`, `verify-ca`, `verify-full`), a custom CA file,
-and client certificates. **The default for a new connection is `require`.**
+`disable`, `prefer` and `require`. Certificate verification modes, a custom CA
+file and client certificates are **not implemented**: the traffic is encrypted
+but the server is not authenticated. **The default for a new connection is
+`require`.**
 sqlx's own default on Postgres is `prefer`, which silently falls back to
 plaintext, so DBased always sets the mode explicitly and never inherits the
 library default. Choosing `prefer` or `disable` is an explicit user choice shown
 with a visible warning in the connection form and on the connection itself
-(No Magic: an unencrypted connection is never an accident). *(Spike, 2026-11.)* `tls-rustls-ring-native-roots`
+(No Magic: an unencrypted connection is never an accident). The form names the
+modes in plain words (required, preferred, off) with one line saying what the
+chosen one does, including that none of them yet checks the server's identity. *(Spike, 2026-11.)* `tls-rustls-ring-native-roots`
 builds; `require` works on both databases and fails clearly against a server
 without TLS. Verification against native roots or a real CA bundle is
 **not yet tested** (the spike only had a self-signed certificate); this must
-be verified before the verify modes ship.
+be verified before verify modes are added.
 
 **A server without TLS (2026-12).** The default stays `require`; `prefer` and `disable`
 stay explicit opt-ins, never an automatic fallback. When a connect or test fails only
@@ -2299,7 +2461,8 @@ certificate generated inside the container on first start into the `postgres_tls
 volume (nothing committed; the entrypoint wrapper fixes the key's owner and mode 0600,
 which Postgres insists on). MySQL 8.4 generates its own certificates. Both accept
 `require` from the app; see `dev/README.md`. Integration tests keep their own
-no-TLS containers (a stock Postgres and MySQL started with `--tls-version=`).
+containers, with and without TLS (a stock Postgres, a Postgres with a
+certificate generated on start, and MySQL with its own or `--tls-version=`).
 
 SSH tunneling is a **post-MVP** feature. When built it uses `russh` (pure Rust,
 tokio-native, pre-1.0 so pinned) to open a local forwarded port that sqlx
@@ -2435,10 +2598,10 @@ primitives can replace either if a limit is hit.
 Dock rules: placements are left, right, bottom and center only (0.4). Panels
 are registered with `register_panel(name, builder)` keyed by `panel_name()`,
 wrapped with `panel_handle` and added with `panel_view` / `add_panel_view`
-(plain `add_panel` loses tab titles). Layout round-trips through
-`DockArea::dump` / `load` (sizes and per-panel state included) and persists as
-the opaque per-workspace JSON file in 5.2. Unknown panel names restore as
-placeholders that keep their state. The panel registry is a library-owned
+(plain `add_panel` loses tab titles). Layout can round-trip through
+`DockArea::dump` / `load` (sizes and per-panel state included; unknown panel
+names restore as placeholders that keep their state). *(Revised 2026-12.)* It is
+not used in 0.1: the saved session keeps the tabs and sizes instead (18.1). The panel registry is a library-owned
 global, accepted because it is confined to `ui`.
 
 **Why.** All three are provided and GPU-virtualized, and the spike confirmed the
@@ -2448,8 +2611,9 @@ virtualization mandate.
 
 **Trade-off.** Tied to gpui-component's component APIs, which are pre-1.0 and
 change on minor versions. Contained to `ui` and pinned per 0.1. The grid's
-fixed per-frame cost is the tightest performance margin in the UI; 120/144 Hz
-displays (6.9-8.3 ms per frame) are not reachable at today's cost.
+fixed per-frame cost is the tightest performance margin in the UI; the release
+build now draws it near the 6 ms of a 165 Hz frame on the CPU side
+(Performance Goals, Measured), with little to spare.
 
 ### 6.4 Theme and toolbars *(new 2026-12)*
 
@@ -2457,21 +2621,67 @@ displays (6.9-8.3 ms per frame) are not reachable at today's cost.
 `crates/ui/themes/ayu.json` after `ayu-theme/ayu-colors`. Text colours that
 fall short of WCAG AA in the upstream palette (mostly light syntax colours and
 muted text) are darkened or lightened with the hue kept. The choice (`light`,
-`dark` or `system`; dark when there is none) is made from an always visible
-button at the end of the status bar *(2026-12, product owner: it was not found
-in the overflow menu)*; Ctrl+Shift+D and the palette toggle light and dark.
-`system` follows the appearance the OS reports, which on Linux comes from the
-XDG desktop portal (without one it reads as light). The choice is stored in
-`<config dir>/dbased/theme` until the Core contract carries settings, when it
-moves into the TOML config (5.2).
+`dark` or `system`; dark when there is none) is made in the View menu, in the
+settings dialog or from the button at the end of the status bar, which stays as
+a shortcut; Ctrl+Shift+D and the palette toggle light and dark. `system`
+follows the appearance the OS reports, which on Linux comes from the XDG
+desktop portal (without one it reads as light). The choice is kept in the TOML
+config (5.2).
+
+**Title bar and menu** *(2026-12, product owner: the options were hard to find,
+then: one slim row that hides the menu)*. We draw the title bar. Folded, it is
+one row: the window's buttons, a menu button (tooltip "Menu (F10)"), the
+application name and the active tab's connection and engine, and room to drag.
+The button or F10 replaces the context with the words File, Edit, View,
+Connection, Query and Help, the first menu open; pointing at another word
+switches, and closing the menu folds them back. The connection's environment
+goes after its name and a search entry before the right-hand buttons.
+
+The window's buttons sit where the desktop's layout puts them (left on MATE,
+right on Windows); macOS keeps its traffic lights and native menu bar. Dragging,
+double-click to maximize, edge resizing and the right-click window menu work as
+in any window, and closing asks as Quit does. Where Linux only offers the
+system's title bar (X11 without a compositor or without `_GTK_FRAME_EXTENTS`,
+some Wayland compositors), it stays and the menu words get a row of their own,
+never two title bars. The library tells compositing apart loosely: an X11 window
+manager with compositing switched off can leave a dark margin around the window.
+While a dialog is open the bar is dimmed like the rest of the window.
+
+Its entries come from the action registry, as the palette and the
+tooltips do, with their shortcuts; every action is in exactly one menu (the theme toggle is in none: the three
+theme entries are enough), one
+that does not apply is disabled, and the current theme and the shown explorer
+are ticked. Connect, disconnect, edit and delete (menu, explorer toolbar and
+palette) act on the connection selected in the explorer, else on the one of the
+tab on screen; the menu entry names it and delete still asks. F10 opens the menu, arrows move, Esc closes. The menus are built on the upstream popup menu because upstream's `AppMenuBar`
+cannot be opened from the keyboard, and the bar is our own because upstream's
+`TitleBar` draws its buttons on the right only, whatever the desktop says.
+Alt alone does not open it. On macOS the same entries go to the
+native menu bar, which shows no ticks or disabled states.
+
+**Edit menu and copying.** The Edit menu starts with undo, redo, cut, copy,
+paste and select all. They are the input's own actions and go to whatever had
+the keyboard when the menu opened; on a grid only copy applies. Ctrl+C on a grid
+cell copies its whole value (asked from the Core, because the grid holds
+shortened text), NULL as empty text. For this the result grids select cells, as
+browse grids do. These six are not in the palette, which takes away the focus
+they act on.
+
+**Settings** (Ctrl+comma, File menu, palette): theme, interface size, editor
+font size and language, each applied and saved as it is picked. It is our own
+small dialog; upstream's `setting` page brings a sidebar and a search box.
 
 There is no window-wide toolbar. Each toolbar belongs to what it acts on: the
 editor tab (run, run all, cancel, connection selector, session status when it
 needs attention, new tab), the browse tab (reload, add and delete row, preview, apply), the result
 tab (autosize, export) and the explorer (new connection, connect or
 disconnect, refresh). Universal actions are icon buttons whose
-tooltip names the action and its shortcut; rarer ones sit in an overflow menu
-of the same toolbar. A tab cannot change connection while it runs or after a
+tooltip names the action and its shortcut. What concerns one row or cell is in
+its right-click menu, in the explorer tree and in both grids, and everything is
+also in the menu bar; toolbars have no overflow menu of their own. The explorer
+stands beside the dock, not in it, so the dock adds no menu to it (Ctrl+B hides
+it). The editor and result tab bars keep the dock's own "⋯" (zoom and close),
+which upstream always draws. A tab cannot change connection while it runs or after a
 failed transaction.
 
 **Why.** What a button affects is visible from where it sits, and the idle
@@ -2508,6 +2718,27 @@ could look smooth in a dev build; with it about 9 ms, close to a release build.
 The SQL editor is not covered. Its offset can only be set for the next layout
 and its content height is not public, so it would need its own variant of this;
 it is revisited if the upstream input exposes a scroll handle.
+
+### 6.6 Languages *(new 2026-12, product owner)*
+
+**Decision.** English and Brazilian Portuguese, with `rust-i18n`, the library
+gpui-component uses for its own texts, at the same version, so one switch
+changes both. One file per language in `crates/ui/locales`, keys grouped by
+area. The choice is `system` (what the OS reports, on Windows the display language;
+any `pt` is Portuguese, anything else English), `en` or `pt-BR`, and applies without a restart. Counts have
+`one` and `other` keys, and numbers take the language's separators. The palette
+finds a command by its English or its translated name.
+
+Not translated: SQL, object names, database server messages, logs, and the
+names of drivers. An error from the core is put into words from
+its `ErrorKind`, keeping the detail as sent; sentences `core` writes inside that
+detail stay in English until the contract gives them a structure. A notice
+already on screen keeps the language it was written in.
+
+Tests check that both files have the same keys and placeholders, that every key
+is used and exists, and that no text is written straight into the code.
+
+---
 
 ## Part 7 — Testing *(revised 2026-11)*
 
@@ -2577,6 +2808,57 @@ ending and linking differences.
 **Trade-off.** The hosted Windows runner has no GPU, so the smoke test shows
 that the app starts and paints through software rendering, not how it behaves on
 real graphics hardware, display scaling or keyboard layouts.
+
+### 7.3 Packages and releases *(new 2026-12)*
+
+**Decision.** Every CI run builds what a release would ship and tests it:
+
+- **Windows:** an Inno Setup installer (per user, no administrator rights) and a
+  portable zip. CI installs an older version number, upgrades it, starts the app,
+  uninstalls and checks that the settings stay, then installs again as an account
+  that is not an administrator.
+- **Linux:** a `.deb` and a portable `tar.gz`, built on `ubuntu-22.04`, so the
+  oldest supported releases are Ubuntu 22.04 and Debian 12 (glibc 2.35). CI
+  installs the `.deb` in clean containers and starts the app under Xvfb. No
+  AppImage: bundling the graphics stack is where it breaks, and the tarball
+  covers other distributions.
+- **Licenses:** `THIRD-PARTY-LICENSES.txt`, written by
+  `scripts/release/licenses.sh` (`cargo-about` plus the notice files it does not
+  collect, such as the Lucide icons'), ships in every package. `about.toml` lists
+  the accepted licenses; a new one fails the build until reviewed. The source
+  offer of the GPL is met by the source archive of the tag, on the same page as
+  the binaries.
+- **Version:** only `[workspace.package] version` in `Cargo.toml`.
+- **Icon:** `assets/icon/`; after changing a drawing run
+  `scripts/release/render-icons.py`.
+
+**Why Inno Setup and not WiX.** Inno Setup is free for any use, is on the Windows
+runner, installs per user naturally and is a first-class `winget` installer type.
+An MSI matters mainly for central deployment in companies; per-user MSI is
+awkward, the WiX 3 on the runner is past its end of life, and WiX 6 added a
+maintenance fee for its binaries.
+
+**Steps of a release.**
+
+1. Set the version in `Cargo.toml`, run `cargo metadata` to update `Cargo.lock`,
+   and merge to `master` with CI green.
+2. Tag the merge commit `v<version>` and push the tag. `release.yml` runs the
+   whole CI and creates a **draft** release with the installers, the portable
+   archives and `SHA256SUMS`. It fails if the tag and `Cargo.toml` differ.
+3. Try the files on a real Windows machine and a real Linux desktop (window,
+   icon, menu entry, connecting, a saved password after a restart, upgrade from
+   the previous release).
+4. Edit the notes and publish the draft. Nothing is published automatically.
+
+**Unsigned builds.** Windows SmartScreen warns about the installer and the exe,
+and the warning returns with each new file until it gains reputation. Signing
+needs a code signing certificate issued to a verified person or organization,
+with the key in a hardware token or a cloud signing service, then a signing step
+for the exe before packaging and for the installer after it, with the credential
+as a repository secret. Options to evaluate: a free programme for open source
+projects (SignPath Foundation), Microsoft's paid signing service (availability
+depends on the country and kind of account), or a commercial certificate.
+The `.deb` is not signed either; that only matters with an APT repository.
 
 ### 7.1 UI testing *(new 2026-11, revised 2026-11, human test)*
 
@@ -2696,6 +2978,9 @@ transactions to be rolled back, never one dialog after another. Text still
 being typed in a cell is staged first, so it is counted, and it stays staged
 if the user says no.
 
+**SQL text** *(new 2026-12)* is never asked about: the saved session keeps it (Part
+18), with the two exceptions of 18.3 (over 5 MB) and 18.6 (saving turned off).
+
 **Limits.**
 
 - Nothing can ask when the process is killed, crashes or loses the
@@ -2703,9 +2988,9 @@ if the user says no.
   macOS `cmd-q`) must go through the same guard.
 - A session the Core resets itself (drain timeout, lost connection) loses its
   transaction and only shows "Session reset".
-- MySQL: `autocommit=0` is seen once a statement's text has mentioned
-  `autocommit` and a table was then accessed. When the server default, an
-  `init_connect` script or a stored procedure turns it off without that word,
+- MySQL: `autocommit=0` is read when the session opens (the server default or
+  `init_connect`), and seen later once a statement's text mentions
+  `autocommit`. When a stored procedure turns it off without that word,
   later plain statements are not reported until a transaction statement or a
   `CALL` makes the driver probe again.
 
@@ -2825,7 +3110,12 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Open the selected table (explorer) | Enter |
 | Export CSV | Ctrl+Shift+X |
 | Toggle theme | Ctrl+Shift+D |
+| Open the menu | F10 |
+| Settings | Ctrl+, |
+| Show or hide the explorer | Ctrl+B |
+| Quit | Ctrl+Q |
 | Edit cell | F2 |
+| Copy the selected cell | Ctrl+C |
 | Set cell to NULL | Ctrl+Alt+N |
 | Add row / delete row | Alt+Insert / Alt+Delete |
 | Revert row | Ctrl+Alt+Z |
@@ -3229,7 +3519,7 @@ Ids. Who allocates an id is fixed so neither side waits for the other:
 
 | Id | Allocated by | Shape | Lifetime |
 |---|---|---|---|
-| `ConnectionId` | Core (next = max + 1 in the config file) | `u64` | persistent |
+| `ConnectionId` | Core (above every id ever given, 5.2) | `u64` | persistent |
 | `TabId` | UI (process-wide counter) | `u64` | process |
 | `RequestId` | UI (process-wide counter) | `u64` | process |
 | `ResultId` | derived | `{ request: RequestId, statement: u32 }` | until released |
@@ -3238,6 +3528,9 @@ Ids. Who allocates an id is fixed so neither side waits for the other:
 Core replies, so a reply is matched without a round trip. Every command that
 expects an answer carries a `RequestId`, and **each request ends with exactly
 one terminal event**: its specific success event or `RequestFailed`.
+
+*(Revised 2026-12.)* Later additions are specified where they belong: settings in
+5.2, environments and `confirmed` in 16.6, folders in 17.3, the session in 18.7.
 
 DTOs (connection settings never travel as a URL, 2.2; passwords only as
 `secrecy::SecretString`, 5.1):
@@ -3502,9 +3795,11 @@ releases the rest when it replaces them. Caps are per result (2.3); a total
 budget across results is not in this slice (see Open decisions).
 
 **Connections.** `Connect` with `PasswordSource::Saved` reads the keychain on
-`spawn_blocking` (5.1); no saved password, or a locked or unavailable store,
+`spawn_blocking` (5.1), and only for a connection whose `password_saved` is
+true: a leftover entry is never sent. No saved password, or a locked or unavailable store,
 ends the request with `PasswordRequired` so the UI can prompt and resend with
-`Typed`. `Execute` on a tab whose connection is disconnected **connects
+`Typed`; a store that could not be read is also reported as an `Error` event of
+kind `SecretStore`, so the prompt has its reason. `Execute` on a tab whose connection is disconnected **connects
 first** with the saved password: the execute waits in `waiting_executes`, the
 UI sees `ConnectionStateChanged { Connecting }`, and a connect failure ends
 the execute with that error (the state change is visible, so this is not
@@ -3585,7 +3880,10 @@ tests:
   dispatcher marks the connection disconnected and emits
   `ConnectionStateChanged { Disconnected }` immediately; `RequestCompleted`
   follows once every session and the pool are closed. A `Disconnect` while a
-  connect is still running fails with `Internal`.
+  connect is still running abandons it: the attempt and everything waiting for
+  it fail with `Connection`, then the `Disconnect` completes. Opening a
+  connection or a session gives up after 15 s with `Timeout`, and `Cancel`
+  ends the wait for a tab's session.
 - **MySQL `Selection` loses a `DELIMITER` above the selection.** The
   selected slice is split alone, so a `DELIMITER` directive earlier in the
   script does not apply to it; select the directive too, or run the whole
@@ -3976,8 +4274,9 @@ Uses:
    `COMMIT`, `END`, `ROLLBACK` or `RELEASE`, the outcome carries
    `transaction_rolled_back: true` (driver `StatementOutcome` and contract
    `ResultOutcome`), and the result tab says that SQLite rolled back the
-   open transaction. The Postgres driver always reports false (it aborts
-   instead, 25P02); MySQL may set it later for deadlock rollbacks.
+   open transaction. Postgres reports `TransactionAborted` after an error
+   inside a transaction and sets the flag when a `COMMIT` or `END` of it only
+   rolls back; MySQL sets it on a deadlock (1213).
 
 SQLite has no aborted-transaction state, so `TransactionAborted` never
 appears for it.
@@ -4242,7 +4541,8 @@ changes in one transaction with affected-row checks.
 a browse (2.4 point 2 already fixes the tiebreaker for when they land);
 editing views, virtual tables and binary values; a persisted virtual key
 (2.6); multi-row paste; a record (form) view; undo beyond reverting staged
-changes; cancelling a running apply; restoring browse tabs on restart.
+changes; cancelling a running apply. *(Restoring browse tabs joined the MVP,
+18.4.)*
 
 Everything not named here carries over: pool for stateless work (2.2), the
 caps of 2.3, the `Value` model (2.5), the error shape (3.4), one terminal
@@ -4258,7 +4558,8 @@ event per request (11.1), the dispatcher that never awaits database I/O
   tab** in the center dock, titled `schema.table`. A browse tab is not an
   editor tab: it has no session (2.2) and runs nothing typed by the user.
   Opening a table that already has a browse tab on that connection focuses
-  it. Browse tabs are not persisted in the workspace in the MVP.
+  it. *(Revised 2026-12.)* The saved session remembers its table, never its rows
+  or staged edits (18.4).
 - **MySQL `ENUM` and `SET` keys** sort by their number but compare with a
   string as text, so the keyset condition compares `column + 0` with the
   number of the last value. That condition cannot seek in the index.
@@ -4316,13 +4617,17 @@ event per request (11.1), the dispatcher that never awaits database I/O
   `BrowseMore` and `ApplyChanges` fail with the `Connection` error of
   `LoadChildren` ("the connection is not open") and the UI offers Connect.
   `Disconnect` waits for a running apply to finish (bounded by the lock
-  timeout of 13.6) before closing the pool; it never interrupts one.
+  timeout of 13.6) before closing the pool; it never interrupts one. A page
+  still being read is another matter: `CloseBrowse`, `Disconnect` and
+  `DeleteConnection` cancel its query on Postgres and MySQL (on SQLite it
+  reads to the end).
   `DeleteConnection` closes the connection's browses (`BrowseClosed`).
 - **A save that changes where the connection leads** (kind, host, port,
-  user, database, file path or read-only flag; not the name or the TLS
-  mode) closes the open connection exactly like `Disconnect`, so no tab,
+  user, database, file path or read-only flag; not the name) closes the open
+  connection exactly like `Disconnect`, so no tab,
   explorer node or export keeps running on the old target, and marks its
-  browses stale (`BrowseStale`). A stale browse keeps its rows readable;
+  browses stale (`BrowseStale`). A change of TLS mode closes it too, so
+  nothing goes on in plaintext, and leaves the browses as they are. A stale browse keeps its rows readable;
   `BrowseMore`, `PreviewChanges` and `ApplyChanges` fail with
   `StaleBrowse` until it is opened again. A connect attempt that was
   running with the replaced settings fails instead of being installed.
@@ -4570,6 +4875,9 @@ A MySQL preview with a backslash in a literal opens with a comment saying the
 literals assume default backslash escapes. SQLite page queries qualify every
 column, so a column renamed during the browse is an error rather than its old
 name read as a string. *(2026-12.)*
+
+*(Revised 2026-12.)* On a connection that confirms writes, Apply opens this preview
+first and only its button applies, not `Enter` (16.3, OPEN-24).
 
 **Execution order** is deletes, then updates, then inserts, each group in
 change-set order, so "delete the row with key 5, insert a new row with key
@@ -4962,7 +5270,7 @@ recents kept across restarts.
 
 | Key | Opens |
 |---|---|
-| `Ctrl+P`, `Ctrl+K` | The box, empty: everything is searched |
+| `Ctrl+K`, `Ctrl+P` | The box, empty: everything is searched |
 | `Ctrl+Shift+P` | The same box with `>` typed: commands only |
 
 - **`>` is the only prefix.** Deleting it turns the box into the full search;
@@ -4983,8 +5291,12 @@ recents kept across restarts.
   object whose connection is not connected is not listed.
 - **At most 50 rows** are shown for a query. The footer says "50 of 3,250" when
   there are more.
-- `Esc` clears the text, then closes (the `Command` component's behavior).
+- `Esc` clears the text, then closes (the `Command` component's behavior); a
+  `>` with nothing after it closes at once, since the user did not type it.
   Closing returns the focus to where it was.
+- A visible entry at the right end of the title bar, before the window buttons, or of
+  the menu row under a system title bar (icon, "Search", `Ctrl+K`)
+  opens the box, and the View menu lists it.
 
 *Keys, checked in the pinned sources (gpui-base and gpui-component 0.9.1,
 gpui-pre 0.3.12).* Neither crate binds `Ctrl+K`, `Ctrl+P` or their Cmd forms,
@@ -4999,8 +5311,8 @@ the default preset**, and skip occurrence gets a single-stroke default when it
 is built (OPEN-17).
 
 *Registry.* `Shortcut` gains `alternates: &'static [&'static str]`, bound like
-`keys` but never shown; `ActionId::Search` ("Search everything") has `Ctrl+P`
-with the alternate `Ctrl+K`. `ActionId::CommandPalette` stays. Neither is
+`keys` but never shown; `ActionId::Search` ("Search everything") has `Ctrl+K`,
+the keystroke the entry and the menu show, with the alternate `Ctrl+P`. `ActionId::CommandPalette` stays. Neither is
 listed in the box. The uniqueness test covers alternates.
 
 **Why.** VS Code users expect exactly this split, and one box means one thing to
@@ -5017,7 +5329,7 @@ table wins a tie (14.4), and `Ctrl+Shift+P` is the unambiguous way to a command.
 | Command | action registry | title |
 | Editor tab | UI state | tab title |
 | Browse tab | UI state | table name, `schema.table` |
-| Connection | UI state, connected or not | connection name |
+| Connection | UI state, connected or not | connection name; its environment and folder are shown, not searched (16.2, 17.2) |
 | Schema | name index | schema name |
 | Table, view (materialized too) | name index | name, `schema.name` |
 | Function, procedure | name index | name, `schema.name`; overloads are one row |
@@ -5215,6 +5527,12 @@ work (single p99 peaks reached 16 ms, so the budget test needs a quiet machine):
 | This matcher, p50 by query | 2.2-4.8 ms | 6-14 ms |
 | Today's `fuzzy.rs` | 45-111 ms | not measured |
 | Building the index (background) | 18 ms | 64-74 ms |
+
+*Measured on the implementation* (50,000 names, 16 threads, machine not fully
+idle): p50 0.9-4.7 ms and p99 under 8 ms for eleven of the benchmark's twelve
+queries; `tsy`, scattered over most names, is over the p50 budget at 7.3 ms
+(p99 7.6 ms). On an idle machine with the current release profile *(2026-12-26)*
+it takes 5.3 ms (p99 5.5) and the other eleven 0.7 to 3.8 ms; left as it is.
 
 *@TODO:* move the search to the background executor, dropping answers for old
 text, if real use passes 200,000 names over all connections.
@@ -5449,8 +5767,9 @@ multi-cursor edit). It is the one deliberate silence; `Ctrl+Space` works and lea
 cursor.
 
 `Ctrl+Space` is the convention, but input methods (fcitx) and macOS often take it, hence the
-alternate, which is VS Code's too. Neither is bound upstream in 0.9.1. Both are the
-registry action "Suggest names" (`Shortcut.alternates`, 14.1) in the editor context.
+alternate, which is VS Code's too. Neither is bound upstream in 0.9.1. `Ctrl+Space` is the
+registry action "Suggest names"; the alternate is bound beside the popup's keys, so it moves
+to `Shortcut.alternates` (14.1) when that exists.
 
 **Why.** An automatic popup is only trusted if the keys keep their usual meaning whenever the
 user did not ask for the list. One rule ("Enter takes what is highlighted") is explainable.
@@ -5536,11 +5855,12 @@ same: relations found anywhere in the statement stay usable through `x.`, unqual
 **Cost, measured** (release build, desktop CPU busy with other work): 0.13 ms for a statement of
 2.8 KB; `split_statements` 0.16 ms for 16 KB, 2.9 ms for 256 KB, 11.6 ms for 1 MB, 58 ms for 5 MB.
 So up to 256 KB the script is split on every edit. Above, the panel remembers where the current
-statement starts and calls the new `statement_from(script, start, cursor, dialect)`, which
+statement starts and calls `statement_from(script, start, cursor, dialect)`, which
 returns what `statement_at` answers over the whole split, reading only from `start` to that
-statement's end; the start is found once on the background executor, and again
-when an edit touches text before it, the cursor leaves the statement, or the script uses
-MySQL's `DELIMITER`.
+statement's end; the start is found by one whole split on the UI thread, and again
+when the cursor leaves the statement, or on every edit when the script uses MySQL's
+`DELIMITER`.
+*@TODO:* find the start on the background executor if scripts above 256 KB are common.
 
 **Why.** The same lexer as execution, so what is completed is what runs; pure, so it is testable
 as a table.
@@ -5585,7 +5905,8 @@ except MySQL (server time only). Postgres 17: 20,000 tables, 200,000 columns; My
 
 - **What is asked for:** every table named in the current statement whose name the cursor has left,
   resolved as below, that is neither held nor in flight. `from users |` already asks, so
-  `where u.` finds the answer waiting. Moving the cursor into another statement asks for its tables.
+  `where u.` finds the answer waiting. Moving the cursor into another statement asks nothing
+  until its first edit or `Ctrl+Space`: computing on every arrow key is not worth that round trip.
 - **Batching.** One `LoadColumns` per connection in flight, up to 50 tables; what is needed
   meanwhile goes in the next one, sent when the answer arrives. No debounce: typing inside a word
   names no new table.
@@ -5792,7 +6113,8 @@ Working around the first five would replace the menu anyway.
 - `InputEditsEvent` then `InputEvent::Change`, delivered in the same flush as the edit, before the
   next frame. The computation runs in that handler.
 - `range_to_bounds(word_start..word_start)`: window bounds of the word, from the last painted frame.
-  The start of the word was painted before its first letter was typed. `None` closes the popup.
+  Right after a `.` the word's start is not painted yet, so the closest painted character before
+  it on the line stands in. None at all closes the popup.
 - **Keys.** The panel wraps the editor in the key context `Suggesting` while the popup has rows (plus
   `SuggestingReason` when it has only a status) and binds `Suggesting > Input` for `tab`, `enter`,
   `up`, `down`, `escape`, and `SuggestingReason > Input` for `escape`. They match at the same depth as
@@ -5830,12 +6152,16 @@ list; the hard parts (context, ranking, data) are ours in either case.
 The worst case adds up measured parts: splitting (2.9 ms), context (0.13 ms) and the matcher
 on 50,000 names (2.2 to 4.8 ms, 14.4). If it is missed: when a word only grew, search only the previous matches.
 
+*Measured* (release, 16 threads, load average about 13), p50 / p99: typical 0.42 / 0.47 ms; worst
+6.5 / 9.6 ms as many statements and 7.6 / 11.5 ms as one; columns 0.68 / 1.2 ms. At a load average
+of 20 or more the p99 goals are missed.
+
 *Enforced by two tests.*
 
 - **By structure, in every run:** a `#[gpui::test]` types a character and asserts the popup's rows
   *before* `run_until_parked`, with no Core serving the channel. Any wait, task or debounce fails it.
 - **By time:** an ignored test like 14.8's, run in release on a quiet machine, asserts the table above
-  over 1,000 edits through the pure entry point `suggest(script, cursor, &Names) -> Suggestions`.
+  over 1,000 edits through the pure entry point `suggest(cursor, &mut statement_start, &Sources) -> Suggestions`.
 
 The scripts are not copied more than once per edit: `EditorState::value()` builds a new string, so the
 handler takes it once and passes it down.
@@ -5903,6 +6229,1155 @@ One pull request per step. File names are those of today; follow any later move.
 - `drop table`, disconnect and closing the tab leave no popup and ignore late answers.
 - Manual: `information_schema.` on real servers; a remote database with 200 ms latency; ibus and fcitx
   with `Ctrl+Space`; 50,000 tables without a dropped frame.
+
+---
+
+## Part 16 — Connection Environments *(new 2026-12)*
+
+Goal: always know which server a statement is about to reach, and never write to
+production by accident. Decided by the product owner: optional environments with a
+name and a color, shown wherever the user works, and a confirmation before a
+possible write on Production.
+
+### 16.1 The environment of a connection
+
+**Decision.** A connection has no environment, or one of Development, Staging,
+Production, or a custom one with its own name and color.
+
+- Existing connections have none until the user chooses.
+- A custom name is 1 to 24 characters after trimming. The three built-in names are
+  translated (6.6); a custom name is shown as typed.
+- The color of a custom environment comes from a fixed list of eight, not a free
+  value. Development is green, Staging yellow, Production red.
+- Custom environments belong to their connection; there is no shared list. The form
+  offers the custom ones already used by other connections, so they are typed once.
+- **"Ask before running a statement that may write"** is a checkbox on every
+  connection, with or without an environment. Choosing Production turns it on;
+  choosing anything else turns it off; the user can then change it.
+- Saving either field never reconnects and never resets an open session. It applies
+  from the next run.
+
+```toml
+[[connections]]
+name = "Orders"
+environment = "production"  # or { name = "QA", color = "purple" }; absent: none
+confirm_writes = false      # only written when it differs from the environment's default
+```
+
+**The file is read towards safety.** A text that is not one of the three names (a
+typo such as `"prod"`) becomes a custom environment with that name, gray, with the
+confirmation **on**. An unknown color is gray. Neither blocks loading.
+
+**Why.** A fixed palette is the only way to promise contrast in both themes.
+Serves UX and Simplicity.
+
+**Trade-off.** Renaming a custom environment used by three connections takes three
+edits.
+
+### 16.2 Where it shows
+
+**Decision.** One component, `environment_badge`: a small filled square and the
+**name in the same color**, never a color alone.
+
+| Place | How |
+|---|---|
+| Explorer | after the connection name, on its row only |
+| Editor tab and browse tab | before the title; the name is cut at 80 px, whole in the tooltip |
+| Connection selector | on the button and on every entry of its list |
+| Status bar | before the connection name; Production is filled, with the page background as text color |
+| Search box (Part 14) | on connection rows |
+| Confirmation, preview, export dialogs | beside the connection name |
+
+| Color | Dark | Light |
+|---|---|---|
+| red | `#F07178` | `#B3261E` |
+| orange | `#FF8F40` | `#A04400` |
+| yellow | `#E6B450` | `#7A5700` |
+| green | `#AAD94C` | `#4A6A00` |
+| teal | `#95E6CB` | `#00695C` |
+| blue | `#59C2FF` | `#1A5FA8` |
+| purple | `#D2A6FF` | `#7A3FB5` |
+| gray | `#9AA3B2` | `#565D69` |
+
+Computed against the page, sidebar, tab bar, popover, secondary, hover and selected
+row colors of both Ayu themes, the lowest contrast is 5.09:1 in dark and 5.23:1 in
+light. A unit test keeps every pair at 4.5:1 or more.
+
+*(Implemented.)* A Production tab, editor or browse, also has a 2 px rule in the
+environment's color across its top, so it cannot be taken for another even with the
+badge out of sight. A server connection's explorer row with a badge leaves the engine
+out (it stays in the icon's tooltip), so the name is not cut to make room for it.
+
+*Library fact (gpui-base 0.9.1).* The tab bar draws `tab_name()` as plain text when
+it is `Some`, and the panel's `title()` element otherwise. A tab with an environment
+returns `None` there and draws badge and title in `title()`.
+
+### 16.3 When it asks
+
+**Decision.** On a connection with the confirmation on:
+
+| Action | Asks |
+|---|---|
+| Statement for which `is_clearly_read_only` is true | no |
+| Plain transaction control: `BEGIN`, `START TRANSACTION`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE` | no |
+| Any other statement, inside a transaction or not | yes, each run |
+| Run all, or a selection of several statements | **once**, listing every statement that may write |
+| Row edits, Apply (13.6) | yes: the SQL preview is the question |
+| CSV export of a statement that may write | yes: the question the export already asks (3.3) |
+| Browse, explorer, search and autocomplete queries | no, they only read |
+
+- `dbased_sql::needs_write_confirmation(statement, dialect)` holds the first three
+  rows. Transaction control is a whitelist of whole statements: only those words with
+  their standard modifiers (`WORK`, `TRANSACTION`, isolation levels, `READ ONLY`,
+  `READ WRITE`, `DEFERRABLE`, MySQL's `WITH CONSISTENT SNAPSHOT` and `RELEASE`, SQLite's
+  `IMMEDIATE`, `DEFERRED` and `EXCLUSIVE`,
+  `AND CHAIN`, `TO`, a savepoint name). `COMMIT PREPARED` and anything else asks. It
+  is safe to skip because every write inside the transaction already asked.
+- A MariaDB `/*M! ... */` comment asks too: the server runs its body.
+- `SET`, `USE`, `CALL`, `EXPLAIN ANALYZE` of a write, and statements the scanner does
+  not understand all ask: doubt counts as a write.
+- A run that waited for a password is not asked about twice: the answer travels with
+  the command.
+
+**Honest limit.** `is_clearly_read_only` reads words. A `SELECT` that calls a
+function that writes passes without a question. The confirmation prevents accidents;
+it is not a permission. The checkbox's help text says so and recommends a read-only
+database user.
+
+**Against dialog fatigue.** Reads never ask, transaction control never asks, a script
+asks once, and an export or an Apply never adds a second dialog. There is no "do not
+ask again" in the dialog, and no "for the next minutes": the only switch is the
+connection's own checkbox, a deliberate act away from the moment of running.
+
+### 16.4 The dialog
+
+**Decision.**
+
+- Title: "Run on Production?" with the environment's name, or "Run on `<connection>`?"
+  without one. Then badge, connection name and database.
+- One statement: its text in the editor font, scrollable. Several: "3 of 12
+  statements may write", then those three in order, each with its line number. At most
+  10,000 characters per statement and 100 statements are drawn; past that the dialog
+  says how much more there is, never hiding it.
+- Buttons: **Cancel** and **Run** ("Run 12 statements"). Cancel has the focus.
+- **`Enter` never runs the statement while the dialog has its initial focus**; `Esc`
+  cancels. Running takes a click, or `Tab` to the Run button and `Space`. `Ctrl+Enter`
+  does nothing there, so running twice in a hurry confirms nothing.
+- Cancel changes nothing: the previous results, the cursor and the focus stay.
+
+*Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, and the
+binding takes the key before the focused button sees it: `Enter` on a focused button does
+nothing by itself. `Space` presses it. So this dialog's `on_ok` answers `true`, closing,
+only while Cancel has the focus, and `false` otherwise; `Enter` never runs anything, from
+any focus. The preview (13.5) does the same with its Close button on such a connection,
+and the export dialog moves the focus to Cancel when it shows what must be accepted,
+because "Export anyway" appears where "Export" was.
+
+### 16.5 Where it is enforced: both sides
+
+**Decision.** The UI asks; **the Core refuses** what was not confirmed.
+
+- The UI asks *before* `UiState::start_run`, because that call already drops the old
+  results. It uses the same functions as the Core. The answer is kept with the run, so
+  the replay after a password prompt carries it.
+- `Execute`, `ApplyChanges` and `ExportCsv` gain `confirmed: bool`. When the
+  connection asks, the statement needs it and `confirmed` is false, the Core answers
+  `RequestFailed` with `ErrorKind::WriteNotConfirmed`, before it claims the tab, opens
+  a session or connects. For `Execute`, one such statement refuses the whole run.
+- Both sides must choose the same statements. The selection now in the Core's
+  `plan_statements` moves to `dbased_sql::statements_in(script, scope, dialect)`.
+- The UI shows the refusal as an error of the run ("not run: confirm it first"). It can
+  only happen if the setting changed at that very moment; running again asks.
+
+**Why.** A check only in the UI is lost by the next feature that forgets it (a new
+menu entry, saved queries, a plugin). In the Core, forgetting it fails safely, and the
+rule is testable without a window. Serves Core Independence.
+
+**Trade-off.** The script is split twice on such a connection, about 3 ms for 256 KB,
+only when running. `confirmed` is a promise by the caller, not a proof.
+
+### 16.6 Contract additions (`commands`)
+
+```rust
+pub enum EnvironmentColor { Red, Orange, Yellow, Green, Teal, Blue, Purple, Gray }
+
+pub enum Environment {
+    Development,
+    Staging,
+    Production,
+    Custom { name: String, color: EnvironmentColor },
+}
+
+pub struct ConnectionSettings {
+    pub name: String,
+    pub endpoint: Endpoint,                // as today
+    pub environment: Option<Environment>,
+    pub confirm_writes: bool,              // already resolved, never "default"
+}
+
+// Execute, ApplyChanges and ExportCsv gain:
+    pub confirmed: bool,
+
+// ErrorKind gains:
+    WriteNotConfirmed,
+```
+
+`same_target` ignores both new fields. `ConnectionSettings::new(name, endpoint)` gives
+none and `false`, so the many constructions in tests change once. `SaveConnection`
+refuses an empty or too long custom name with `Configuration`.
+
+**FakeCore.** The same check with the same `dbased-sql` functions, and
+`FakeCore::with_production()`: one Production and one Staging connection.
+
+**Acceptance tests** (FakeCore, real keymap, unless marked):
+
+- An old `config.toml` loads with no environment and nothing asks.
+- Choosing Production ticks the checkbox; unticking it is kept after a restart; the
+  file then has `confirm_writes = false`.
+- `environment = "prod"` in the file shows "prod" in gray and asks.
+- On Production: `select 1` runs at once; `update` asks; `Enter`, `Ctrl+Enter` and
+  `Esc` send no `Execute`; the old results are still there after Cancel; `Tab`,
+  `Space` sends one with `confirmed: true`.
+- `begin; select 1; commit` does not ask; `begin; delete ...; commit` asks once and
+  lists only the `delete`; a `delete` run alone inside that transaction asks.
+- A run that needs a password asks for the confirmation once, then the password.
+- `Ctrl+S` on staged edits opens the preview; its button applies; `Enter` does not.
+- The badge is in the explorer, the tab, the selector and the status bar, in both
+  themes and languages; the contrast test passes.
+- Core, contract test: each of the three commands with `confirmed: false` fails with
+  `WriteNotConfirmed`, and SQLite shows that nothing ran.
+
+---
+
+## Part 17 — Explorer Folders *(new 2026-12)*
+
+Goal: keep many connections in order. Folders group connections; they mean nothing
+to the database.
+
+### 17.1 Model and order
+
+**Decision.** One level of folders, holding only connections.
+
+- The root lists **folders first, then the connections without a folder**. Both, and
+  the connections inside a folder, are in the user's own order. New ones go last.
+- A name is 1 to 60 characters after trimming, unique without regard to case.
+- Deleting a folder moves its connections to the end of the root, in their order. It
+  never deletes a connection. It asks nothing, except that a folder with connections
+  says in the menu entry what happens: "Delete folder (keeps connections)".
+- An empty folder stays, with one muted child row "No connections".
+
+```toml
+[[folders]]
+id = 1
+name = "Client A"
+position = 1
+
+[[connections]]
+folder = 1      # absent, or a folder that does not exist: the root
+position = 2
+```
+
+`position` orders siblings; entries without one come after, by id, which is today's
+order. A move rewrites the positions of the siblings in the destination.
+
+**Why explicit numbers and not the order of the file.** `toml_edit` prints each table
+at its remembered document position, so reordering tables means rewriting those
+positions, and comments between them end up beside the wrong connection.
+
+**Collapsed state** is not in `config.toml`: it is where the user left off, so it
+belongs to the saved session (Part 18). Without one, folders are open.
+
+### 17.2 Using it
+
+| Action | Mouse | Keyboard and menus |
+|---|---|---|
+| New folder | right-click on empty space, a folder or a connection | palette and Connection menu, "New Folder" |
+| New connection inside | right-click on the folder, "New connection here" | the same, `Shift+F10` or the menu key where it exists |
+| Rename | right-click | `F2` on the selected folder |
+| Delete | right-click | `Delete` on the selected folder |
+| Open, close | click | `Left` / `Right`, `Enter` |
+| Move a connection | drag; right-click, "Move to folder" with the list, "No folder" and "New folder…" | palette, "Move to Folder…" |
+| Reorder | drag | `Alt+Up` / `Alt+Down` on the selected row, within its siblings |
+
+- Every entry is an action of the registry (6.4), so it is in the palette and in one
+  menu. Name entry is a small dialog with one field, like the other dialogs; `Enter`
+  accepts it.
+- `Alt+Up` and `Alt+Down` are bound in the explorer's context only; in the editor they
+  still move lines.
+
+*(Implemented.)* Right-click "Move to folder…" opens the same dialog as the palette
+and the menu (arrows and `Enter`, or a click) rather than a submenu: the tree's menu
+builder cannot make one, and one list for mouse and keyboard reads the same. No
+`Shift+F10` or menu key is bound. A selected folder is no connection, so the
+connection actions are off while it is selected.
+
+**Drag and drop.** Only connection rows and folder rows can be dragged.
+
+- Dropping a connection on a folder puts it last in it, also when closed. Dropping on
+  the upper or lower half of a connection puts it before or after that one, taking its
+  folder. Dropping on empty space puts it last in the root.
+- A folder is dropped only before or after another folder.
+- The target shows a line between rows, or the folder highlighted. `Esc` cancels.
+- Nothing moves on screen until the Core answers, a few milliseconds later. A failure
+  shows the notice and leaves the order as it was.
+- Dragging a connected connection is safe: a move touches neither its session nor its
+  tabs.
+
+*Library facts (gpui-pre 0.3.12, gpui-base 0.9.1).* `on_drag`, `drag_over::<T>`,
+`can_drop`, `on_drag_move::<T>` and `on_drop::<T>` are matched by the type of the
+dragged value; `on_drag` needs an element with an id. The tree has no drag of its own;
+its documentation says to put `on_drag` on the row's content, and a press that starts a
+drag is not a click. `App::stop_active_drag` serves `Esc`. A `TreeItem` is a folder
+only when it has children, hence the "No connections" row. The list does not scroll by
+itself during a drag; the menu covers long lists.
+
+**Search (Part 14).** Folders are not results. A connection row shows its folder as
+muted detail, and the folder name is not searched. Revealing an object opens the
+folder first.
+
+**The connection selector** lists connections in explorer order, with the folder name
+as a muted heading.
+
+### 17.3 Contract additions (`commands`)
+
+```rust
+pub struct FolderId(pub u64);              // allocated by the Core, max + 1
+
+pub struct FolderSummary { pub id: FolderId, pub name: String }
+
+// ConnectionSummary gains:
+    pub folder: Option<FolderId>,
+
+// Command gains:
+SaveFolder { request: RequestId, id: Option<FolderId>, name: String },
+DeleteFolder { request: RequestId, id: FolderId },
+/// `before: None` means last.
+MoveFolder { request: RequestId, id: FolderId, before: Option<FolderId> },
+MoveConnection {
+    request: RequestId,
+    id: ConnectionId,
+    folder: Option<FolderId>,
+    before: Option<ConnectionId>,
+},
+// SaveConnection gains, used only for a new connection:
+    folder: Option<FolderId>,
+
+// Event::ConnectionsChanged becomes:
+ConnectionsChanged { folders: Vec<FolderSummary>, connections: Vec<ConnectionSummary> },
+```
+
+- Both lists arrive in display order: folders, and connections by folder, then the
+  root. The UI never sorts them. One event for both, so the tree is never drawn with a
+  folder missing.
+- Each command ends with `ConnectionsChanged`, then `RequestCompleted`; or with
+  `RequestFailed`. Unknown ids, a taken or invalid name, and a `before` that is not in
+  the destination are `Configuration`; a failed write is `Storage`, and nothing changes
+  in memory either.
+- **FakeCore** implements all four, and `FakeCore::with_folders()` has two folders (one
+  empty) and a root connection.
+
+**Acceptance tests** (FakeCore, real keymap, unless marked):
+
+- Create, rename, delete by menu and by keyboard; a repeated name shows the error in
+  the dialog, which stays open.
+- Deleting a folder puts its two connections last in the root, still connected.
+- Drag a connection into a closed folder, before another one, and to empty space; each
+  sends exactly one `MoveConnection`; a drag never toggles or connects.
+- `Alt+Down` in the explorer reorders; in the editor it moves the line.
+- Reveal opens a closed folder. An empty folder shows its row and can be closed.
+- Core: an old file keeps today's order; a move keeps every comment; a reference to a
+  missing folder is the root; delete is one write.
+
+---
+
+## Part 18 — Saved Session *(new 2026-12)*
+
+Goal: open DBased and be where you were. **The user must never lose typed SQL**, also
+after a crash or a power cut.
+
+### 18.1 What is saved
+
+| Saved | Not saved |
+|---|---|
+| Editor tabs: text, title, connection, cursor, selection, scroll | Results, messages, undo history |
+| Browse tabs: connection and table | Loaded rows and staged edits (13.4) |
+| Tab order and the active tab | Splits of the tab area: tabs return in one group |
+| Explorer width, results height, whether each is open | Sessions and open transactions |
+| Closed folders, expanded explorer nodes | Metadata, search index |
+| Window size, position and maximized state | Passwords, ever |
+| The last 10 closed editor tabs | |
+
+Closing the window still asks about open transactions and staged edits (9.1). It never
+asks about SQL text, because the text is kept.
+
+**The dock's own `dump` and `load` are not used in 0.1.** `DockArea::load` rebuilds
+panels through a global registry, and `dump` includes the result tabs, which are not
+restored. A list of tabs and two sizes is enough, and does not break when the library
+changes its format. The cost is the lost splits.
+
+### 18.2 Storage: plain files
+
+**Decision.** One text file per tab and one small JSON file, not SQLite.
+
+```
+<state dir>/dbased/session/     Linux: $XDG_STATE_HOME or ~/.local/state
+  1/                            Windows: %LOCALAPPDATA%
+    lock
+    session.json                everything but the text, with a version number
+    tabs/12.sql                 the exact text of one tab, UTF-8
+```
+
+| | Plain files (chosen) | SQLite |
+|---|---|---|
+| One damaged file | loses one tab at most | can lose all |
+| Getting text back by hand | any editor | a tool |
+| Saving one tab | rewrites that tab | a transaction |
+| Several values changed together | order of writes (below) | atomic |
+| Startup | reads files | opens and migrates a database |
+
+SQLite stays the plan for query history (5.2), which grows and is searched. A session
+is small, and is read whole once.
+
+**Atomic writes.** Write `<name>.tmp`, `sync_all`, rename over the old file; on Linux
+also sync the directory. The rename replaces the target on Windows too
+(`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`, in `std::fs::rename`). There, an
+antivirus may hold the file for a moment: retry three times, 50 ms apart. A power cut
+leaves the old text or the new one, never half of it.
+
+**Order.** Tab texts first, then `session.json`, then deleting files it no longer
+names. So a crash in between can leave a text that no list names, which is opened as a
+"Recovered" tab, but never a listed tab whose text was not written.
+
+**One module** in `core`, `session`, does all of this with `std`, `serde` and
+`serde_json`. The files are read and written only there.
+
+### 18.3 When it is saved
+
+**Decision.**
+
+- **Typing:** 500 ms after the last edit, and at least every 2 s while typing goes on.
+  For a text over 1 MB, at least every 10 s.
+- **Opening, closing, renaming, rebinding or moving a tab, and folders:** with the same
+  500 ms.
+- **Only cursor, scroll, sizes, expansion or window:** 5 s after the last change.
+- **Losing window focus, and quitting:** at once.
+
+So a crash or a power cut loses at most about 2 s of typing, plus the time of one
+write.
+
+**On the UI thread** an edit only marks the tab and starts one timer if none runs; it
+never copies the text. When the timer fires, the text is taken as a `Rope` clone
+(cheap, shared) and turned into a string on the background executor. The 165 fps goal
+is not touched by saving.
+
+**One save at a time.** A save carries every changed text and the layout. While it is
+in flight, new changes wait for its answer and then go together. If the channel is
+full, the changes stay marked and are retried.
+
+**In the Core,** the session has its own task: a slow `sync_all` must not delay a
+query or a cancel in the dispatcher, which awaits its file work inline.
+
+**Quitting.** After the questions of 9.1, the UI sends the last save and closes when it
+is answered, or after 1 s. It does not rely on code after GPUI's `run`, which may not
+return on every platform (11.3), nor on `on_app_quit`, which GPUI limits to 200 ms. A
+quit that skips this (the system shutting down) is covered by the 2 s rule.
+
+**When a save fails** (disk full, no permission) the status bar shows "SQL text is not
+being saved: `<reason>`" until a save works. It is retried at the next change and every
+30 s. No dialog.
+
+**Size.** A text over 5 MB (the editor's own limit, 6.1) is not saved. Its tab and the
+status bar say so at once, and quitting with such a tab asks first: this is the one
+case in which text would be lost. The last version under the limit is kept.
+
+### 18.4 Restoring
+
+**Decision.** `app` reads the session before the window opens and passes it to
+`dbased_ui::run`, so the first frame already has the tabs, at the right size.
+
+- **Nothing connects.** Restoring sends `OpenTab` for each tab once the connection list
+  arrives, which opens no session (11.2). Explorer nodes are remembered and opened when
+  the user connects; restore must not use `ExplorerModel::toggle`, which connects.
+- **Only the active tab fills its editor.** The others keep their text and fill it when
+  first shown, so highlighting twenty scripts does not delay the start. A tab not yet
+  filled is not "changed" and keeps its file.
+- **A browse tab returns as "Not loaded"** with a **Load** button; `Enter` does the
+  same. Load connects if needed, like opening a table.
+- The automatic first tab opens only when there is nothing to restore.
+- Cursor and scroll are limited to the text. The selection is set first, then the
+  scroll offset, which the editor applies at its next layout.
+- **A connection is matched by id and name.** DBased does not reuse ids (5.2), but a
+  file edited by hand or copied from another machine can,
+  and a tab must never return bound to another server. Without a match the tab keeps its
+  text and shows "unknown connection", until the user picks one.
+- **The window** returns if at least 100 x 100 of it is on a connected display,
+  otherwise the default applies. On Wayland only the size and state return: the
+  compositor places windows.
+
+**Budget.** Reading 20 tabs of 100 KB under 50 ms; start to first frame stays under
+1 s with them. Both are measured in release by an ignored test, like 14.8's.
+
+**Reopen closed tab, `Ctrl+Shift+T`.** The last 10 closed editor tabs that had text,
+with their connection and cursor, newest first, also after a restart. They are entries
+in the same list with their file kept, so this costs little. It is in the File menu and
+the palette, disabled when there are none.
+
+### 18.5 Two windows of DBased, and damaged files
+
+**Two running instances.** Each takes the first numbered directory whose `lock` it can
+lock (`File::try_lock`, in std since Rust 1.89), and keeps it locked while it runs. The
+system frees the lock when a process dies.
+
+- At startup, other directories that nobody has locked are left over from a second
+  instance: their tabs are added after ours, saved in ours, and only then removed there.
+  A crash in between duplicates a tab, never loses one. Empty directories and `lock`
+  files stay, so that no other process holds a deleted one.
+- A second instance started while the first runs therefore begins empty.
+- If the disk does not support locks, the first directory is used and it is logged; two
+  instances are not protected there.
+
+**Damaged or missing.** Never blocks startup, never deleted silently:
+
+| Found | Result |
+|---|---|
+| No files | Normal first start |
+| `session.json` unreadable | Renamed to `session.broken-<time>.json`; one tab per text file, without connection; a notice with the path |
+| A newer version number | Left untouched; this run uses the next free directory; a notice |
+| A text that is not UTF-8 | Kept as `<name>.broken`; the tab opens empty with a notice |
+| A listed text is missing | The tab opens empty with a notice |
+| A text no list names | Opened as "Recovered" |
+| Directory cannot be read or created | Starts empty; the "not being saved" status |
+| Directory can be read but not written | Tabs and texts are shown; the "not being saved" status. Nothing in it is renamed, rewritten or deleted, and quitting asks |
+
+`.broken` files are never removed by restoring or saving.
+
+### 18.6 Privacy
+
+**Decision.** SQL text can hold secrets, and it is saved in plain text.
+
+- Linux: directories `0700`, files `0600`, set when created. Windows: the user's own
+  profile directory, with its inherited permissions.
+- The text is never logged. The DTO that carries it has its own `Debug`, which prints
+  only the length.
+- **Settings, "Keep open tabs and their text between sessions"**, on by default
+  (`[session] restore`). Turning it off says what will be deleted, then deletes this
+  directory's files and those of directories nobody has locked, `.broken` ones
+  included. Open tabs stay open until the app quits, closed tabs are kept in memory
+  only, and quitting with text in a tab then asks first.
+- If the setting is turned off by editing the file, saved files are neither read nor
+  deleted.
+
+**Why not encrypted.** The key would sit in the keychain (5.1), which is missing on
+some Linux desktops, and the text would become unrecoverable by hand: the opposite of
+the goal.
+
+### 18.7 Contract additions (`commands`)
+
+```rust
+pub struct SavedTabId(pub u64);            // allocated by the UI, unique in the session
+
+/// `Debug` prints only the length.
+pub struct SavedText { pub tab: SavedTabId, pub text: Arc<str> }
+
+pub struct SavedConnection { pub id: ConnectionId, pub name: String }
+
+pub struct SavedEditor {
+    pub id: SavedTabId,
+    pub connection: Option<SavedConnection>,
+    pub number: u64,                       // "Query N"
+    pub anchor: usize,                     // bytes; equal to `cursor` without a selection
+    pub cursor: usize,
+    pub scroll: (f32, f32),
+}
+
+pub enum SavedTab {
+    Editor(SavedEditor),
+    Browse { connection: SavedConnection, table: TableName },
+}
+
+pub struct SavedWindow { pub bounds: Option<(f32, f32, f32, f32)>, pub maximized: bool }
+
+pub struct SessionLayout {
+    pub tabs: Vec<SavedTab>,
+    pub active: Option<usize>,
+    pub closed: Vec<SavedEditor>,          // newest first, at most 10
+    pub window: SavedWindow,
+    pub explorer: SavedPanel,              // { size: f32, open: bool }
+    pub results: SavedPanel,
+    pub closed_folders: Vec<FolderId>,
+    pub expanded: Vec<SavedNode>,          // connection, then the path of names
+}
+
+/// What `app` hands to `dbased_ui::run`.
+pub struct RestoredSession {
+    pub layout: SessionLayout,
+    pub texts: Vec<SavedText>,
+    pub notices: Vec<SessionNotice>,       // typed, translated by the UI
+    pub saving: bool,                      // the setting, resolved
+}
+
+// Command gains, each answered by RequestCompleted or RequestFailed (Storage):
+/// Only the changed texts, and always the whole layout.
+SaveSession { request: RequestId, layout: Box<SessionLayout>, texts: Vec<SavedText> },
+/// Off also deletes the saved files (18.6).
+SetSessionSaving { request: RequestId, enabled: bool },
+```
+
+- `SavedTabId` is not `TabId`: picking another connection gives a tab a new `TabId`
+  (9.1), and its file must stay the same.
+- *(2026-12, implemented)* `SavedNode` is a connection and a `MetadataNode`: a path of
+  names cannot tell a schema's functions folder from a table. A `SavedPanel` of size
+  zero means the default size, and a panel is open by default. `SessionNotice` is
+  `ListUnreadable`, `LeftUntouched`, `TextUnreadable`, `TextMissing`, `Recovered` or
+  `NotSaving`.
+- No serde in `commands`: `core` maps these to its own file types, which are versioned.
+- `SaveSession` while saving is off is `Configuration`. A layout that names a text
+  never sent is `Internal`: a bug, which the contract test looks for.
+- `dbased_core::session::open(directory, restore) -> (SessionStore, RestoredSession)`
+  never fails: every problem is a notice. `restore` is `[session] restore`, read with
+  `ConnectionStore::restores_session`. `app` gives the store to `CoreDependencies`,
+  where it is optional: until restoring exists (E10) `app` gives none and every save
+  fails, so no earlier session can be overwritten by a UI that has not read it.
+- **FakeCore** keeps the last session in memory, `saved_session()` returns it for a
+  second UI in the same test, and `FakeCore::with_failing_session()` refuses saves.
+
+**Acceptance tests** (FakeCore, UI, unless marked):
+
+- Type, wait 500 ms: one `SaveSession` with one text. Typing for 5 s without a pause
+  sends at least two; none while one is in flight.
+- Restart with three tabs, the second active, cursor and scroll set: all return; no
+  `Connect`, `Execute` or `OpenBrowse` was sent; only the active editor is filled.
+- Type and quit at once: the text is in the last save.
+- A tab whose connection was deleted, or whose id now has another name, returns as
+  "unknown connection" with its text.
+- Picking another connection keeps the same `SavedTabId`.
+- A browse tab returns "Not loaded"; Load connects and loads.
+- Close, `Ctrl+Shift+T`: text, connection and cursor return, also after a restart.
+- A failing save shows the status and clears after it works. A 6 MB text shows its
+  warning, and quitting asks.
+- Core, with temporary directories: every row of the table in 18.5; permissions on
+  Linux; stopping after each single step of a save and reopening never loses a text
+  that was saved before; two stores at once take two directories; a leftover one is
+  taken over; `Debug` of a command does not contain the text.
+- Manual, Linux and Windows: kill the process while typing; cut the power of a virtual
+  machine while typing; two instances; a display unplugged between runs.
+
+**As implemented in the UI** *(2026-12)*:
+
+- Quitting also asks, "Quit and lose the text", when the last save fails, cannot be
+  sent, or gets no answer while an earlier failure still stands.
+- The switch sends `SetSessionSaving`, not `SaveSetting`: only the former deletes the
+  files, and `SaveSetting` has no table for `[session]`.
+- The results dock is always saved as open, since nothing lets the user close it.
+- Two restored tabs with the same "Query N" number are renumbered. A tab saved without
+  a connection (a recovered one) shows "unknown connection".
+- A long notice or save warning is cut in the status bar and shown whole on hover.
+
+### 18.8 Implementation plan for Parts 16 to 18
+
+One pull request per step. File names are those of today.
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| E1 contract and fake | nothing | search U, autocomplete A5, A6 |
+| E2 Core: one writer | E1 | E3, E4, all UI work |
+| E3 write check | E1 | E2, E4, all UI work |
+| E4 Core: session store | E1 | E2, E3, all UI work |
+| E5 UI: settings through the Core | E2 | E6, E8 |
+| E6 UI: environments | E1 | E5, E8, A5 to A7 |
+| E7 UI: confirmation | E3, E6 | E8, E9 |
+| E8 UI: folders | E1; after search U3 | E5, E6, E7 |
+| E9 UI: session, saving | E1; after search U2 | E7, E8 |
+| E10 UI: session, restoring | E4, E9; after autocomplete A7 | E7, E8 |
+
+1. **E1, contract and FakeCore** (5.2, 16.6, 17.3, 18.7) for all three features at once,
+   so `command.rs`, `event.rs`, `dto.rs` and `fake/mod.rs` change once. The real Core
+   answers `NotImplemented` for new commands, fills defaults and ignores `confirmed`.
+   *Tests:* one terminal event per request; FakeCore's side of the lists above.
+2. **E2, Core, `config.toml`** (5.2, 16.1, 17.1): `service/store.rs` on `toml_edit`,
+   lock, folders, positions, environments, `SaveSetting`, the old `theme` file. *Tests:*
+   comments and unknown keys survive every command; two stores in turn lose nothing; an
+   invalid file is never written; the Core lists of 16.6 and 17.3.
+3. **E3, `dbased-sql` and Core guard** (16.3, 16.5): `needs_write_confirmation`,
+   `statements_in`, the check in `execute`, `apply_changes`, `export_csv`. *Tests:* one
+   row per rule of 16.3 and dialect; the contract test.
+4. **E4, Core, session store** (18.2, 18.5, 18.6) and its task. *Tests:* the Core list
+   of 18.7.
+5. **E5, UI settings:** `settings/store.rs` only reads; saves go through `SaveSetting`.
+6. **E6, UI environments:** `environment.rs` (badge, colors), form, explorer row, tabs,
+   selector, status bar.
+7. **E7, UI confirmation:** `confirm_write.rs`, and the preview and export dialogs.
+8. **E8, UI folders:** tree, dialog, actions, drag and drop.
+9. **E9, UI saving:** `state/session.rs` (pure: what changed, when it is due, building
+   the layout), timers, status, last save, closed tabs.
+10. **E10, UI restoring:** `app/main.rs`, `lib.rs`, "Not loaded" browse tabs, unfilled
+    editors, the setting. *Tests:* the timed start.
+
+E5 must ship in the same release as E2: until then two writers remain.
+
+**Files likely to conflict with the search (U1 to U3) and autocomplete (A5 to A7):**
+
+| File | Steps here | Others |
+|---|---|---|
+| `ui/src/registry.rs`, `menus.rs`, `locales/*.yml` | E6 to E10 | U2, U3, A7: add lines, easy to merge |
+| `ui/src/editor_panel.rs` | E6 (title, selector), E9, E10 | A5, A7 |
+| `ui/src/explorer_panel.rs`, `state/explorer.rs` | E6 (row), E8 | U3: the reason E8 waits |
+| `ui/src/workspace.rs`, `workspace/panels.rs` | E7, E9, E10 | U2, A7 |
+| `ui/src/workspace/palette_actions.rs` | E7 (run), E8, E9 | U2 |
+| `ui/src/state/ui_state.rs` | E1 (event shape), E7, E10 | U2, A7 |
+| `commands/src/*`, `fake/mod.rs` | E1 | none once 14.8 step 1 and A1 are merged |
+
+The search box gains the badge and the folder detail in U2 if E1 is merged by then, else
+in E6 and E8.
+
+---
+
+## Part 19 — Table Details and DDL *(new 2026-12)*
+
+Product owner, for version 0.2: see how a table is built, and its DDL, without leaving
+the tab that shows its rows. Read-only: nothing here changes the structure, and there is
+no "edit" affordance to suggest it. Serves UX First and No Magic. Not in the first
+version: opening from a name in the editor, comparing two tables, DDL of a whole schema,
+foreign tables, sequences and types as objects of their own, an exact row count.
+
+Everything not named here carries over: the pool for stateless work (2.2), one terminal
+event per request (11.1), the UI as holder of loaded metadata (4.2), browse tabs (13.1).
+The catalog queries were run on Postgres 17.12, MySQL 8.4.10 and SQLite 3.40.1.
+
+### 19.1 Layout and keys
+
+**Decision.** The browse tab of 13.1 gets six views, as plain words in the toolbar row
+it already has. No second row, no icons on them, no nested panels.
+
+```
+ public.orders  x
+ Data  Columns  Indexes  Keys  Triggers  DDL              [reload] [+] [x] [apply]
+```
+
+| Key | Does |
+|---|---|
+| `Alt+1` to `Alt+6` (`Ctrl+1` to `Ctrl+6` on macOS) | that view, with the browse tab active |
+| `Enter` or double-click in the explorer | Data, as today |
+| `Alt+Enter` in the explorer, right-click "Show Structure" | the same tab, on Columns |
+| `Ctrl+C` in a list | the selected cell |
+| `Enter` on a foreign key | the other table, on its Keys |
+
+- **The six views never change place and are never hidden**, so a key always means the
+  same view and nothing has to be known about the object before it is asked for. One
+  that cannot apply says so in a sentence ("A view has no keys of its own").
+- The right side shows the actions of the current view: today's buttons on Data, only
+  Reload on the lists, and Copy and **Open in New Query** on DDL.
+- Each view is an action of the registry (6.4): View menu, palette, tooltips with the
+  shortcut. "Keys" has the tooltip "Primary, unique and foreign keys, checks".
+- **Switching never loses anything.** Data keeps its scroll, selection and staged
+  changes; its label shows their count ("Data (3)"). The keys of row editing work only
+  in Data. Each view takes the focus when shown.
+- **Data stays lazy too.** A tab opened with `Alt+Enter` sends no `OpenBrowse` until
+  Data is shown: the structure of a slow view can be read without running it.
+- The lists are the virtualized table of 6.3 with a delegate of their own over rows held
+  in memory (not `FetchRows`). Text is selectable by cell, never cut without a tooltip.
+- **Routines.** `Enter`, double-click or `Alt+Enter` on a function or procedure opens a
+  center tab with only the DDL view, titled `schema.name(arguments)`; opening it again
+  focuses it. `Enter` in the search box still reveals (14.5), since a name there may stand
+  for several overloads.
+- The saved session is unchanged (18.7): a browse tab returns on Data, and a routine tab
+  does not return. Nothing typed is lost.
+
+**Why.** A developer looking at rows is one key away from "is there an index on this?".
+Fixed places are learned once.
+
+**Trade-off.** Views show two entries of little use to them. Six words need about
+420 px; in a narrower tab the action buttons shrink first (labels, then a menu).
+
+### 19.2 What each view shows
+
+| View | Columns of the list | Left out, on purpose |
+|---|---|---|
+| Columns | position, name, type, nullable, default, key mark (PK, FK), extra (identity, generated with its expression, auto increment, on update, invisible), collation when not the default, comment | storage, statistics target: in the DDL |
+| Indexes | name, columns or expressions in order with `DESC`, unique, method, condition, included columns, size (Postgres), state (invalid, invisible), comment; the one behind a key says which | usage counters: they start at an unknown reset |
+| Keys, first group "On this table" | kind, name, columns, target or condition, on update, on delete, state (not validated, not enforced) | Postgres 18 named `NOT NULL`: it is in Columns |
+| Keys, second group "Referenced by" | table, name, its columns, columns here, on update, on delete | clones on partitions |
+| Triggers | name, timing, events, function or body in one line, enabled | internal ones; clones show as "from `parent`" |
+| DDL | 19.4 to 19.6 | |
+
+- An empty list says what was looked for: "No indexes". When the database would not say,
+  it says that instead (19.7), never "No triggers".
+- **SQLite** reports neither `CHECK` constraints nor constraint names nor the expression
+  of a generated column through its pragmas. Keys ends with the line "Checks and
+  constraint names are only in the DDL". DBased does not parse the text to guess them.
+- The full definition of an index or trigger is its tooltip and what "Copy Definition"
+  in the right-click menu copies.
+
+**Summary line**, under the toolbar on Columns, where Data has its status line: kind,
+comment, owner, engine, partitions ("12 partitions") and, only where cheap:
+
+| | Size | Rows |
+|---|---|---|
+| Postgres | exact: `pg_table_size`, `pg_indexes_size`; partitioned: the sum of the leaves of `pg_partition_tree` | "about 1.2 M": `reltuples`; -1 on any leaf means never analyzed, shown as "not analyzed yet" |
+| MySQL | "about": `DATA_LENGTH`, `INDEX_LENGTH` | "about": `TABLE_ROWS`, a sample that can be far off |
+| SQLite | none: `dbstat` reads every page of the table | none: only `COUNT(*)` knows |
+
+An estimate always says "about". **MySQL caches these numbers for a day** and said 0 rows
+for a table with 4. The `SET_VAR` hint is refused for this variable (warning 3637), so the
+pool sets `information_schema_stats_expiry = 0` when it connects, next to `autocommit`
+(13.1). Tab sessions keep the server's value.
+
+**Why.** The lists answer the questions asked daily and the DDL holds the rest, so no
+list needs twenty columns. Serves Simplicity.
+
+**Trade-off.** A size without row count on SQLite, and no usage statistics, are asked for
+sometimes; both would be slow or misleading.
+
+### 19.3 Loading, refresh and invalidation
+
+**Decision.** One request per view, sent the first time it is shown, answered whole.
+
+- The UI keeps, per tab and view: not asked, loading, loaded, stale (old content kept),
+  failed. Nothing is loaded ahead and no count is shown on a label that was not opened.
+- **Reload** asks again for the current view only. **`F5`** (Refresh Metadata) and
+  `MetadataInvalidated` mark every loaded view of that connection's tabs stale: the
+  visible one reloads in place with the explorer's "refreshing…" marker, the others when
+  next shown. A newer request supersedes the one in flight, by request id. These are the
+  rules of 4.2 applied to one more holder.
+- Data is not reloaded by an invalidation: that would drop staged changes and the place
+  in the table. This is today's behavior.
+- A failed reload keeps the old content, marked "may be outdated".
+- After a disconnect the loaded views stay readable and Reload becomes Connect, as on
+  Data. After reconnecting they are stale. A stale browse (13.1) makes them stale too, and
+  they then load from the new target.
+- **No cancel.** Every request is bounded instead: `lock_timeout` 2 s on Postgres (19.7),
+  the busy timeout on SQLite (12.6), and on MySQL a 2 s `lock_wait_timeout` for the request,
+  restored after (not tried yet; D4 checks it against a waiting `ALTER`).
+
+**Measured** (server side, on a machine under heavy load, so upper bounds):
+
+| | Content | One view | DDL |
+|---|---|---|---|
+| Postgres | 10,000 tables, 30,000 constraints | 1-3 ms each; "Referenced by" 15 ms, since `pg_constraint` has no index on the target | 11 queries, 18 ms together, 71 ms the first time |
+| MySQL | about 2,200 tables with a foreign key each | 1-2 ms; Keys 13 + 16 ms | 0.5 ms |
+| SQLite | 5,000 tables, two foreign keys each | under 0.5 ms; "Referenced by" 110-280 ms, since every table is asked | 2-3 ms, after 230-290 ms once per connection to read the schema |
+
+Over a network the round trips dominate: the DDL of a Postgres table takes about 18 of
+them, 0.9 s at 50 ms. The independent queries of a view are therefore **not** merged into
+one statement now; *@TODO:* do it if a slow link shows the need.
+
+### 19.4 PostgreSQL DDL: rebuilt from the catalog
+
+**Decision.** The Core reads facts, and a **pure builder** turns them into text. The
+server prints every part it can print; DBased writes only the frame around it. Running
+`pg_dump` was rejected: it must be installed, be at least as new as the server, and
+receive the password.
+
+**One transaction per DDL**, on the pool, in this order:
+
+1. Find the object with a plain join on `pg_class` and `pg_namespace`, never
+   `'name'::regclass`, which fails without `USAGE` on the schema. A routine is found by
+   `pg_get_function_identity_arguments` under the connection's own `search_path`, the one
+   the explorer's text was made with.
+2. `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`, `SET LOCAL search_path = ''` (every
+   name then comes out qualified) and `SET LOCAL lock_timeout = '2s'`.
+3. `LOCK TABLE ONLY … IN ACCESS SHARE MODE`, before the first query, for tables when
+   `has_table_privilege(oid, 'SELECT')`. It is the lock of any `SELECT`: it makes an
+   `ALTER TABLE` wait for these milliseconds. Some `pg_get_*` functions read the current
+   catalog and not the transaction's snapshot, which is why `pg_dump` does the same.
+   Without the privilege, and for views, the read goes on unlocked. A `NULL` where a
+   definition was expected fails the request with "changed while it was read".
+
+**What is rebuilt**, in this order. Names arrive quoted by the server (`quote_ident`,
+`oid::regclass`), so DBased needs no word list here. Text is quoted by the builder, with
+`E'…'` when it holds a backslash.
+
+| Part | Source | Trap found |
+|---|---|---|
+| Sequences of `serial` columns, before the table; `OWNED BY` after it | `pg_sequence` through `pg_depend` type `a` | a sequence it does not own is only a default |
+| `CREATE [UNLOGGED] TABLE` and columns: type, compression, collation, default, `NOT NULL` | `format_type`, `pg_get_expr(adbin)` | collation and storage only when they differ from the type's |
+| Identity with sequence name and options; generated columns | `attidentity`, `attgenerated` | descending sequences have other default limits |
+| Constraints, inside the table | `pg_get_constraintdef` | **it leaves out index options and tablespace**: a primary key with `fillfactor` needs `ALTER INDEX … SET` |
+| Constraints `NOT VALID` | the same | must be an `ALTER TABLE` after the table |
+| `INHERITS`, `PARTITION BY`, `USING`, `WITH`, `TABLESPACE` | `pg_inherits`, `pg_get_partkeydef`, `reloptions` | the TOAST table has its own options (`toast.`) |
+| Inherited columns | `attislocal` | only what the child changed: default, dropped default, `NOT NULL` |
+| Column settings: statistics, options, storage | `pg_attribute` | **drop options starting with `pg_`**: the server keeps its own `pg_attver` there on every column, and DDL cannot set it |
+| Indexes not behind a constraint, their options, `CLUSTER`, replica identity | `pg_get_indexdef` | prints `ON ONLY` for partitioned tables, which is right |
+| A partition: a full table, then `ATTACH PARTITION` | `pg_get_expr(relpartbound)` | keeps column order and the names of indexes and keys, which `PARTITION OF` would not |
+| Extended statistics, rules, triggers | `pg_get_statisticsobjdef`, `pg_get_ruledef`, `pg_get_triggerdef` | enabled state is separate; a clone is not written, unless its state differs from its parent's |
+| Row security and policies | `relrowsecurity`, `pg_policy` | |
+| Comments on all of the above | `obj_description`, `col_description` | |
+| Owner and privileges, tables, columns and owned sequences (OPEN-26) | `aclexplode` of the ACL minus that of `acldefault` | last, under the line `-- Owner and privileges`; also what was **revoked** from the owner; `NULL` means the default |
+
+Views: `CREATE VIEW … WITH (options) AS` and `pg_get_viewdef(oid, true)`; materialized
+views add method, tablespace, `WITH NO DATA`, indexes. Triggers, rules, column defaults,
+comments and privileges as for tables. Functions and procedures: `pg_get_functiondef`,
+then comment, owner and privileges; the body is the original text.
+
+**What it does not include, because it is not part of the table:** the types, functions,
+schemas and roles it uses, and its partitions or child tables, which are tables with DDL
+of their own. A muted line says it: "Its 12 partitions are separate tables".
+
+### 19.5 Saying what is missing
+
+**Decision.** The answer carries a list of **gaps**: what the object has that the text
+does not. Any gap makes the text incomplete, in three places at once:
+
+- a warning band above it: "This DDL is not complete" and one line per gap;
+- the text itself, so that a copy or "Open in New Query" cannot lose it:
+
+  ```sql
+  -- INCOMPLETE: this does not recreate everything "public"."orders" has. Missing:
+  --   index public.orders_bad_idx is invalid in the database
+  ```
+
+- the label: "DDL (incomplete)", once loaded.
+
+Without gaps a muted line says where the text comes from: "Rebuilt by DBased from the
+catalog" (Postgres), "From SHOW CREATE TABLE" (MySQL), "As stored in the file" (SQLite).
+
+**Gaps are found in two ways**, so that something unknown is not silently skipped:
+
+1. *Known ones*, each with its own query: typed table (`OF type`, written as a plain
+   table), invalid index, foreign key checks switched off (`DISABLE TRIGGER ALL`, which
+   even `pg_dump` does not write), privileges granted by someone other than the owner,
+   security labels, a partition being detached, membership of an extension.
+2. *Everything else that belongs to the table.* Postgres records it in `pg_depend`. What
+   is left after removing the kinds the builder handles is a gap, named by the server:
+
+   ```sql
+   SELECT DISTINCT pg_describe_object(d.classid, d.objid, 0)
+   FROM pg_depend d
+   LEFT JOIN pg_class c ON d.classid = 'pg_class'::regclass AND c.oid = d.objid
+   WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid = $1 AND d.deptype <> 'n'
+     AND NOT (d.classid = 'pg_class'::regclass
+              AND (c.oid = $1 OR c.relkind IN ('i', 'I', 'S', 't', 'r', 'p', 'f')))
+     AND d.classid NOT IN ('pg_type'::regclass, 'pg_attrdef'::regclass,
+         'pg_constraint'::regclass, 'pg_trigger'::regclass, 'pg_rewrite'::regclass,
+         'pg_policy'::regclass, 'pg_statistic_ext'::regclass)
+   ```
+
+   Publications are found this way today, with no code about them.
+
+**Newer servers.** A new major version can add a property to an object the builder already
+handles, which `pg_depend` does not show. `NEWEST_PROVEN_MAJOR` is the highest version on
+which 19.9 passes, **17 today**. Above it every DDL has the gap "PostgreSQL 18 is newer
+than the versions this was checked on" (OPEN-27). Raising it is a test run, not an opinion.
+
+Line breaks in a name are replaced by spaces inside the comment: otherwise a hostile name
+would end the comment and become SQL.
+
+**Why.** Incomplete DDL that looks complete is worse than none: it is copied to another
+server and the missing part is noticed in production. Serves No Magic.
+
+**Trade-off.** Some warnings are about details a reader may not care for. They are rare
+and each names its reason.
+
+### 19.6 MySQL and SQLite DDL
+
+**MySQL.** `SHOW CREATE TABLE`, `VIEW`, `FUNCTION`, `PROCEDURE`: the server's own text,
+untouched, also when it does not name the schema. All of them work as prepared
+statements. Names cannot be bound, so they are quoted with backticks through
+`QueryBuilder` (13.8). `SHOW` output cannot be cast, and the catalog marks some of it as
+binary: read it as bytes, then UTF-8.
+
+- **`SHOW CREATE TABLE` does not include triggers.** Each follows with `SHOW CREATE
+  TRIGGER`, in `ACTION_ORDER`, which also preserves `FOLLOWS`: the statement prints
+  without it. No `DELIMITER` lines: DBased's splitter does not need them (2.7).
+- A trigger or routine created under another `sql_mode` than the connection's gets a
+  muted note with that mode, since it can behave differently when created again.
+- Account privileges are not part of a table in MySQL and are not shown.
+
+**SQLite.** `sqlite_schema`: the text as it was typed, comments included.
+
+```sql
+SELECT type, name, sql FROM main.sqlite_schema
+WHERE tbl_name = ? COLLATE NOCASE AND sql IS NOT NULL
+ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, rowid
+```
+
+Automatic indexes have no text and are left out: the table's text creates them. **The
+stored text of an index or view can end in a `--` comment**, so a `;` put right after it
+would be commented out; when the last token is a line comment the `;` goes on the next
+line. `ALTER TABLE` rewrites the stored text, so it is always current.
+
+### 19.7 Permissions and failures
+
+| Case | What happens | What is shown |
+|---|---|---|
+| Postgres, any user | the catalog is readable by everyone, even without rights on the table | the view, complete |
+| MySQL, no `TRIGGER` right | `information_schema.TRIGGERS` is **silently empty** | Triggers: "The database does not show triggers to this user"; DDL: a gap |
+| MySQL, view without `SHOW VIEW` or `SELECT` | error 1142; `VIEW_DEFINITION` is empty | the server's message |
+| MySQL, routine the user may only execute | `SHOW CREATE` answers `NULL` | "The database does not show the source to this user" |
+| MySQL, "Referenced by" | lists only tables the user can see | the muted line "Only tables you have access to are listed" |
+| Postgres aggregate | `pg_get_functiondef` fails | "An aggregate has no source"; its arguments and result |
+| Table locked by an `ALTER` elsewhere | sizes, index, trigger and default text **wait for the lock**; after 2 s, `55P03` | "Another session is changing this table", Retry |
+| Size alone fails | it is read last, outside the transaction | the rest, without a size |
+| Object gone | the undefined-table error of 13.1 | "no longer exists"; old content kept, marked |
+| Not connected | `Connection`, at once; never waits for a connect | Connect |
+
+**When MySQL triggers count as visible:** the list is not empty, or `SHOW GRANTS` (which
+includes active roles) has `TRIGGER` or `ALL PRIVILEGES` on `*.*`, on this schema or on
+this table, and no `REVOKE` line names the schema. A schema pattern counts only if, with
+`\_` and `\%` unescaped, it equals the name. Anything else is "not visible": a wrong
+warning is harmless, a wrong "No triggers" is not.
+
+### 19.8 Contract additions (`commands`)
+
+```rust
+pub enum DetailObject {
+    Relation(TableName),                    // table or view; the Core finds out which
+    Routine { schema: String, name: String, arguments: String, procedure: bool },
+}                                           // `arguments` as in MetadataItemKind
+pub enum DetailSection { Columns, Indexes, Keys, Triggers, Ddl }
+
+pub enum Details {
+    Columns { summary: ObjectSummary, columns: Vec<ColumnDetail> },
+    Indexes(Vec<IndexDetail>),
+    Keys { own: Vec<KeyDetail>, referenced_by: Vec<ReferenceDetail>, limits: Vec<DetailLimit> },
+    Triggers(Vec<TriggerDetail>),
+    Ddl(Ddl),
+    Unavailable(DetailUnavailable),         // an answer, not a failure
+}
+pub enum DetailLimit { ChecksOnlyInDdl, OnlyVisibleTables }
+pub enum DetailUnavailable { NotApplicable, TriggersHidden, SourceHidden, Aggregate }
+
+pub struct ObjectSummary {
+    pub kind: RelationKind,                 // Table, Partitioned, Partition, View,
+                                            // MaterializedView, Virtual
+    pub comment: Option<String>, pub owner: Option<String>, pub engine: Option<String>,
+    pub partitions: u64,
+    pub size: Option<ObjectSize>,           // { table_bytes, index_bytes, exact: bool }
+    pub rows: RowEstimate,                  // About(u64), NotAnalyzed, Unknown
+}
+
+pub struct Ddl {
+    pub sql: String,                        // starts with the INCOMPLETE comment if there are gaps
+    pub origin: DdlOrigin,                  // Rebuilt, Server, AsTyped
+    pub gaps: Vec<DdlGap>,
+    pub notes: Vec<DdlNote>,                // SeparatePartitions(u64), SeparateChildren(u64),
+}                                           // SqlMode { object, mode }
+pub enum DdlGap {
+    NewerServer { major: u32 }, TypedTable { type_name: String }, InvalidIndex { name: String },
+    ForeignKeyChecksOff, OtherGrantor, SecurityLabel, DetachPending { parent: String },
+    Extension { name: String }, TriggersHidden,
+    Other { description: String },          // named by the server
+}
+
+// Command
+LoadDetails { request: RequestId, connection: ConnectionId,
+              object: DetailObject, section: DetailSection },
+// Event: the terminal event of LoadDetails when it did not fail
+DetailsLoaded { request: RequestId, details: Details },
+```
+
+`ColumnDetail`, `IndexDetail`, `KeyDetail`, `ReferenceDetail` and `TriggerDetail` hold the
+fields of 19.2 as plain strings, flags and lists. What a sentence is made of (kinds,
+states, limits, gaps) is an enum, so the UI translates it (6.6). Text inside the SQL is
+English and comes from the Core.
+
+- **Core.** The dispatcher spawns it like `LoadColumns`. `Driver` gains
+  `details(&DetailObject, DetailSection) -> Result<Details, CoreError>`, by default
+  `NotImplemented`. A routine has only `Ddl`; other sections are `NotApplicable`.
+  The Postgres builder is `drivers/postgres/ddl/{facts,build,gaps}.rs`: `build` is pure.
+- No environment confirms it (16.3) and it never invalidates metadata: it only reads.
+- **FakeCore** answers from its catalog and overlay: `public.users` complete, with a
+  primary key, an index, a trigger and `Rebuilt` DDL; `public.orders` a foreign key to
+  `users`, so both directions exist; `sales.invoices` an invalid index, so its DDL has a
+  gap and the comment; `active_users` a view, Keys `NotApplicable`; the two `order_total`
+  overloads different sources; MySQL `TriggersHidden` on `sales.invoices`; SQLite `notes`
+  as typed, with `ChecksOnlyInDdl`. `create table x` then a reload finds `x`, and
+  `drop table` makes it fail. `public.sleep` never answers until the disconnect, for the
+  loading state. `with_failing_details(connection)` answers `RequestFailed`.
+
+### 19.9 The proof: a round trip
+
+**Decision.** The DDL is right if running it in an empty place gives the same object, as
+judged by someone else. Integration test, Postgres:
+
+1. Database A gets the shared base (schemas, roles, types, functions, referenced tables)
+   and the corpus. Database B gets only the base. Same schema names in both, so the text
+   can be compared.
+2. For each object, in dependency order: build its DDL in A, split it with `dbased-sql`
+   and run it in B, statement by statement.
+3. **Same text:** the DDL built in B equals the DDL built in A, byte by byte. This covers
+   order, but the builder is blind to what it does not read.
+4. **Same judge:** `pg_dump --schema-only -t` of both, from the server's own image, is
+   equal as sorted lines without comments and the `\restrict` lines. This is the
+   independent check; sorting hides order, which step 3 covers.
+5. **No silence:** if step 4 differs, the DDL must have a gap, and each gap of the corpus
+   must be reported. A difference without a gap fails the test.
+
+The corpus has, at least once, every row of the table in 19.4 and every gap of 19.5, with
+quoted, mixed-case and reserved names, quotes in names and in comments, and a backslash
+default. A new Postgres feature enters by adding a line to it.
+
+*Prototype run (2026-12, a script, Postgres 17.12).* 22 tables and views: 17 without gaps,
+all equal in steps 3 and 4; 5 with a gap, each reported (typed table, invalid index, other
+grantor, publication, foreign key checks off). Three of those five differed in `pg_dump`;
+it does not see the other two. The prototype first printed `pg_attver` and a wrong
+compression name: comparing the two texts found the first, running it the second.
+
+*Not exercised yet:* the splitting by `dbased-sql` (the script used `psql`), the lock of
+19.4 together with the builder, `lz4`, tablespaces, other table access methods, and the
+gaps for a newer server, security labels, extensions and a pending detach. D3 covers them;
+a rule with several commands in parentheses is the case to watch in the splitter.
+
+**MySQL and SQLite** use steps 1 to 3 and compare the text the server returns: 5 tables
+with 2 triggers, and 6 objects of a file with a virtual table, came out identical. MySQL
+compares triggers in `ACTION_ORDER`. SQLite runs in the default suite, without Docker.
+
+### 19.10 Implementation plan
+
+One pull request per step. After D1 everything but D7 and D8 can run in parallel.
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| D1 contract and fake | E1 of 18.8 merged, same files | |
+| D2 Postgres lists | D1 | D3 to D6 |
+| D3 Postgres DDL | D1 | D2, D4 to D6 |
+| D4 MySQL, all | D1 | D2, D3, D5, D6 |
+| D5 SQLite, all | D1 | D2 to D4, D6 |
+| D6 UI: views and lists | D1; after E10, which adds "Not loaded" browse tabs | D2 to D5 |
+| D7 UI: DDL view and routines | D6 | D2 to D5 |
+| D8 contract test, manual run | all | |
+
+1. **D1.** 19.8 types, command, event, fake; the drivers answer `NotImplemented`. *Tests:*
+   one terminal event per request; the fake's list above; unknown and closed connections.
+2. **D2.** `drivers/postgres/details.rs`. *Tests (integration):* each field of 19.2 on the
+   corpus of 19.9; composite keys keep their order; clones on partitions are left out of
+   "Referenced by"; a user without rights gets the same lists; a table locked by another
+   session fails after 2 s, and Columns loads without a size when only the size fails.
+3. **D3.** The builder and the gaps. *Tests:* unit, literal text per row of 19.4; the
+   comment with a line break in a name; the round trip; a role without `SELECT`; an
+   `ALTER TABLE` waits during the read and works after it; functions, overloads, a
+   procedure with `BEGIN ATOMIC`, an aggregate.
+4. **D4.** *Tests:* the round trip; the rights table of 19.7 with a user per row, one
+   through a role; an escaped schema pattern; a table filled just before shows a row
+   estimate that is not 0; functional, prefix, invisible, full-text and spatial indexes.
+5. **D5.** *Tests:* the round trip; trailing comments; a renamed table; composite foreign
+   keys and one without target columns (it means the primary key); a virtual table.
+6. **D6.** `browse_panel/{views,details}.rs`, `state/details.rs` (pure). The keys of 19.1.
+7. **D7.** `EditorState` with `Editor::readonly` (gpui-component 0.9.1 has it) and SQL
+   highlighting, the band, Copy, Open in New Query; `routine_panel.rs`. DDL over the size
+   limit of 6.1 is shown without highlighting.
+8. **D8.** The scenarios of the contract test (11.4), against FakeCore and SQLite in the
+   default suite and Postgres with `integration`; a manual run on the dev databases.
+
+**Acceptance tests** (FakeCore, real keymap, D6 unless marked):
+
+- Open `public.users`, `Alt+4`: one `LoadDetails` for Keys, no other. Back and forth
+  sends nothing more. `Alt+1` finds the same row selected and the same staged change.
+- `Alt+Enter` in the explorer opens Columns and sends no `OpenBrowse`; `Alt+1` sends one.
+- `Alt+Enter` on a table already open focuses its tab and shows Columns.
+- `create table audit (…)` in another tab: the visible view reloads once, a loaded hidden
+  one when shown, one never opened stays unasked. Data does not reload.
+- A failed reload keeps the list and shows "may be outdated"; Reload clears it.
+- Disconnect, then `Alt+3`: the loaded list is there, one never loaded offers Connect.
+- `Enter` on the foreign key of `orders` opens `users` on Keys.
+- A late answer after a newer request, or for a closed tab, is ignored.
+- Keys of `active_users` says why it is empty; `Alt+6` still opens DDL.
+- `Ctrl+S` on Columns applies nothing, with changes staged on Data.
+- D7: `sales.invoices` shows the band and "DDL (incomplete)"; Copy and Open in New Query
+  carry the comment, and the new tab runs nothing by itself. `public.users` shows neither.
+- D7: the two `order_total` overloads open two tabs with different text.
+- D7: typing in the DDL view changes nothing; selecting and `Ctrl+C` work.
+- Both languages: every gap, limit and unavailable reason has a text (6.6).
 
 ---
 
@@ -6061,6 +7536,32 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-22, typing in a disconnected tab.** Running there connects with the saved
     password; typing could do the same to have names ready. *Recommendation:* no, typing
     never opens a connection; the popup says "Not connected".
+- **Environments and saved session (Parts 16 and 18), product calls** *(new 2026-12)*:
+  - **OPEN-23, inside an open transaction.** On a connection that confirms writes, should
+    each statement ask, or only the first write until `COMMIT` or `ROLLBACK`? A
+    transaction can be undone, but only until `COMMIT`, which would then have to ask.
+    *Recommendation:* each one asks and `BEGIN`, `COMMIT` and `ROLLBACK` do not (16.3):
+    the question always shows the exact statement, and a script run whole asks once.
+  - **OPEN-24, row edits on such a connection.** OPEN-14 decided that Apply writes at
+    once. *Recommendation:* keep that everywhere else, but here `Ctrl+S` opens the SQL
+    preview and its button applies (16.3); otherwise the grid would be the one way to
+    write to production without a question.
+  - **OPEN-25, SQL text on disk by default.** Typed SQL is saved unencrypted, readable
+    only by the user's account, and can contain a password typed in a statement.
+    *Recommendation:* on by default, with the setting to turn it off and delete it
+    (18.6), since losing typed SQL is the more common harm.
+- **Table details and DDL (Part 19), product calls** *(new 2026-12)*:
+  - **OPEN-26, owner and privileges in Postgres DDL.** They are part of the table, but
+    fail on a server without the same roles. *Recommendation:* always include them, as
+    the last block under a comment line, easy to leave out when copying; hiding them would
+    be a silent gap (19.5).
+  - **OPEN-27, Postgres versions to prove.** Only 17 is proven; on 18 every DDL would show
+    the "newer than checked" warning (19.5). *Recommendation:* add 18 to the test images
+    before 0.2 ships, and 14 to 16 as Part 7 already plans, so that the warning appears
+    only on versions that do not exist yet.
+  - **OPEN-28, where a table opens.** Double-click could return to the view used last.
+    *Recommendation:* always Data, with `Alt+Enter` for the structure (19.1): the same
+    gesture then always does the same thing.
 
 ---
 

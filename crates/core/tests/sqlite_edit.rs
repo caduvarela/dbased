@@ -988,6 +988,8 @@ fn file_settings(database: &Database) -> ConnectionSettings {
             path: database.path.clone(),
             read_only: false,
         }),
+        environment: None,
+        confirm_writes: false,
     }
 }
 
@@ -997,6 +999,7 @@ async fn repoint(rig: &mut Rig, id: ConnectionId, settings: ConnectionSettings) 
         id: Some(id),
         settings,
         password: PasswordUpdate::Keep,
+        folder: None,
     })
     .await
 }
@@ -1082,6 +1085,7 @@ async fn saving_another_database_on_an_open_connection_closes_it() {
         tab,
         script: script.to_owned(),
         target: ExecuteTarget::All,
+        confirmed: false,
     };
     rig.ask(run).await;
 

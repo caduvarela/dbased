@@ -1,15 +1,17 @@
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
-    ConnectionSummary, ErrorInfo, ExecutionStatus, ExportStatus, LoadedRows, MetadataItem,
-    MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan,
-    TabId, TableColumns, Value,
+    ConnectionSummary, ErrorInfo, ExecutionStatus, ExportStatus, FolderSummary, LoadedRows,
+    MetadataItem, MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState,
+    StatementSpan, TabId, TableColumns, Value,
 };
 
 /// Notifications the Core sends back to the UI.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// Full list, after load and every change.
+    /// Both full lists in display order, after load and every change: the folders, and the
+    /// connections of each folder followed by those of the root.
     ConnectionsChanged {
+        folders: Vec<FolderSummary>,
         connections: Vec<ConnectionSummary>,
     },
     ConnectionStateChanged {

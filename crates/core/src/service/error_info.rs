@@ -45,11 +45,13 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::UnknownTab => ErrorKind::UnknownTab,
         CoreError::TabBusy => ErrorKind::TabBusy,
         CoreError::EmptyScript => ErrorKind::EmptyScript,
+        CoreError::WriteNotConfirmed => ErrorKind::WriteNotConfirmed,
         CoreError::UnknownBrowse => ErrorKind::UnknownBrowse,
         CoreError::BrowseBusy => ErrorKind::BrowseBusy,
         CoreError::StaleBrowse => ErrorKind::StaleBrowse,
         CoreError::InvalidChange(_) => ErrorKind::InvalidChange,
         CoreError::Storage(_) => ErrorKind::Storage,
+        CoreError::SessionStorage { problem, .. } => ErrorKind::SessionStorage(*problem),
         CoreError::SecretStore(_) => ErrorKind::SecretStore,
         CoreError::Internal(_) => ErrorKind::Internal,
     }

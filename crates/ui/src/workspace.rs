@@ -1,19 +1,24 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use dbased_commands::{
-    BrowseId, Command, ConnectionId, Event, ResultId, TabId, TableName, UiLink, Value,
+    BrowseId, Command, ConnectionId, Event, ObjectNames, RequestId, ResultId, TabId, TableName,
+    UiLink, Value,
 };
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
-    px,
+    AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _,
+    Subscription, WeakEntity, Window, div, px,
 };
+#[cfg(test)]
+use gpui_component::table::TableState;
 use gpui_component::{
     ActiveTheme as _,
-    dock::{DockArea, DockPlacement, DockSkin, PanelStyle, panel_handle},
-    v_flex,
+    dock::{DockArea, DockEvent, DockPlacement, DockSkin, PanelStyle, panel_handle},
+    h_resizable, resizable_panel, v_flex,
 };
 
+#[cfg(test)]
+use crate::grid::GridDelegate;
 use crate::{
     actions::{
         CancelExecution, CloseActiveTab, NewTab, RUNNING_CONTEXT, RunAll, RunCurrent,
@@ -21,50 +26,78 @@ use crate::{
     },
     browse_panel::BrowsePanel,
     client::{self, CommandSink},
-    command_palette::CommandPalette,
+    confirm_write,
     connection_dialog::ConnectionDialog,
     discard_alert,
     editor_panel::{EditorPanel, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
+    folder_dialog::FolderNameDialog,
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
-    state::{UiState, rollback_consequence},
-    theme::{ThemeChoice, ThemeChoiceFile},
+    search_box::SearchBox,
+    settings::Settings,
+    state::{NameIndex, PendingExecute, UiState, rollback_consequence},
 };
 
 mod chrome;
+mod edit_menu;
 mod export_strip;
+mod folder_actions;
+mod menu_bar;
 mod palette_actions;
 mod panels;
+mod preferences;
+mod search_targets;
+mod session;
+pub use menu_bar::install_native_menus;
+#[cfg(all(feature = "perf", target_os = "linux"))]
+mod perf;
 #[cfg(feature = "scenarios")]
 mod scenario;
+#[cfg(any(test, feature = "scenarios"))]
+// @NOTE: tests use only some of the sessions.
+#[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
+pub(crate) mod scenario_sessions;
+mod title_bar;
+#[cfg(all(feature = "perf", target_os = "linux"))]
+pub use perf::PerfRun;
 #[cfg(feature = "scenarios")]
 pub use scenario::Scenario;
 
 const EXPLORER_WIDTH: f32 = 280.0;
+const EXPLORER_MIN_WIDTH: f32 = 180.0;
+const EXPLORER_MAX_WIDTH: f32 = 560.0;
 const RESULTS_HEIGHT: f32 = 300.0;
 
-/// The main window's view: dock (explorer, editor tabs, result tabs) and status bar.
+/// The main window's view: title bar with its menu, explorer beside the dock (editor tabs, result tabs) and
+/// status bar.
 pub struct Workspace {
     state: Entity<UiState>,
     sink: CommandSink,
     dock: Entity<DockArea>,
     _dock_skin: Rc<DockSkin>,
     explorer: Entity<ExplorerPanel>,
+    explorer_shown: bool,
+    menu: Option<menu_bar::OpenMenu>,
+    title_bar: title_bar::TitleBar,
     placeholder: Entity<ResultsPlaceholder>,
     placeholder_shown: bool,
     editors: Vec<Entity<EditorPanel>>,
     results: Vec<Entity<ResultPanel>>,
     browses: Vec<Entity<BrowsePanel>>,
     connection_dialog: WeakEntity<ConnectionDialog>,
+    folder_dialog: WeakEntity<FolderNameDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
-    command_palette: WeakEntity<CommandPalette>,
+    search_box: WeakEntity<SearchBox>,
     /// The quit confirmation is on screen.
     asking_to_quit: bool,
     focus_handle: FocusHandle,
-    theme_choice: ThemeChoice,
-    theme_file: Option<ThemeChoiceFile>,
+    settings: Settings,
+    session: session::Session,
     subscriptions: Vec<Subscription>,
+    /// Frames drawn, for the benchmark: the root view renders on every one.
+    #[cfg(feature = "perf")]
+    draws: u64,
 }
 
 impl Workspace {
@@ -76,15 +109,6 @@ impl Workspace {
         skin.set_panel_style(PanelStyle::TabBar, cx);
         skin.set_close_button_visible(true, cx);
         let explorer = cx.new(|cx| ExplorerPanel::new(state.clone(), sink.clone(), cx));
-        dock.update(cx, |dock, cx| {
-            dock.add_panel_view(
-                panel_handle(explorer.clone()),
-                DockPlacement::Left,
-                Some(px(EXPLORER_WIDTH)),
-                window,
-                cx,
-            );
-        });
         let placeholder = cx.new(ResultsPlaceholder::new);
         dock.update(cx, |dock, cx| {
             dock.add_panel_view(
@@ -95,9 +119,24 @@ impl Workspace {
                 cx,
             );
         });
+        let session = session::Session::new(EXPLORER_WIDTH, cx);
+        let follow_session = session::subscriptions(&session, window, cx);
+        // @NOTE: tabs dragged to another place are saved in their new order.
+        let observe_dock = cx.subscribe_in(
+            &dock,
+            window,
+            |workspace, _, event: &DockEvent, window, cx| {
+                if matches!(event, DockEvent::LayoutChanged) {
+                    workspace.observe_session(window, cx);
+                }
+            },
+        );
         let observe_state = cx.observe_in(&state, window, |workspace, _, window, cx| {
             workspace.sync_panels(window, cx);
+            workspace.observe_session(window, cx);
             workspace.sync_dialogs(window, cx);
+            workspace.load_names_of_active_editor(cx);
+            workspace.finish_reveal(window, cx);
             cx.notify();
         });
         let observe_explorer = cx.subscribe_in(
@@ -108,13 +147,14 @@ impl Workspace {
             },
         );
         let follow_system = cx.observe_window_appearance(window, |workspace, window, cx| {
-            workspace.apply_theme(window.appearance(), cx);
+            workspace.apply_settings(window.appearance(), cx);
+        });
+        let weak_workspace = cx.weak_entity();
+        let follow_buttons = window.observe_button_layout_changed(move |_, cx| {
+            weak_workspace.update(cx, |_, cx| cx.notify()).ok();
         });
         let focus_handle = cx.focus_handle();
-        // @NOTE: shortcuts need a focused element inside the workspace.
-        let keep_focus = cx.on_focus_lost(window, |workspace, window, cx| {
-            workspace.focus_handle.focus(window, cx);
-        });
+        let keep_focus = cx.on_focus_lost(window, Self::recover_focus);
         let weak_workspace = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             weak_workspace
@@ -123,26 +163,40 @@ impl Workspace {
                 })
                 .unwrap_or(true)
         });
-        let workspace = Self {
+        let mut workspace = Self {
             state,
             sink,
             dock,
             _dock_skin: skin,
             explorer,
+            explorer_shown: true,
+            menu: None,
+            title_bar: Default::default(),
             placeholder,
             placeholder_shown: true,
             editors: Vec::new(),
             results: Vec::new(),
             browses: Vec::new(),
             connection_dialog: WeakEntity::new_invalid(),
+            folder_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
-            command_palette: WeakEntity::new_invalid(),
+            search_box: WeakEntity::new_invalid(),
             asking_to_quit: false,
             focus_handle,
-            theme_choice: ThemeChoice::default(),
-            theme_file: None,
-            subscriptions: vec![observe_state, observe_explorer, keep_focus, follow_system],
+            settings: Settings::default(),
+            session,
+            #[cfg(feature = "perf")]
+            draws: 0,
+            subscriptions: vec![
+                observe_state,
+                observe_explorer,
+                observe_dock,
+                keep_focus,
+                follow_system,
+                follow_buttons,
+            ],
         };
+        workspace.subscriptions.extend(follow_session);
         workspace.pump_events(events, window, cx);
         workspace
     }
@@ -192,6 +246,9 @@ impl Workspace {
     ) {
         let mut commands = Vec::new();
         for event in events {
+            if self.session_answered(&event, window, cx) {
+                continue;
+            }
             if let Event::RowsWindow {
                 result,
                 start,
@@ -199,6 +256,15 @@ impl Workspace {
             } = event
             {
                 self.route_rows(result, start, rows, window, cx);
+                continue;
+            }
+            if let Event::ObjectNamesLoaded {
+                request,
+                connection,
+                names,
+            } = event
+            {
+                self.build_name_index(request, connection, names, cx);
                 continue;
             }
             let produced = self.state.update(cx, |state, cx| {
@@ -210,6 +276,48 @@ impl Workspace {
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
         cx.notify();
+    }
+
+    /// An editor tab on a connected connection has its names before the first letter
+    /// (docs/PROJECT.md 15.3).
+    fn load_names_of_active_editor(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        if state.browses.active().is_some() {
+            return;
+        }
+        let Some(tab) = state.tabs.active_id() else {
+            return;
+        };
+        let command = self
+            .state
+            .update(cx, |state, _| state.load_missing_names_for(tab));
+        self.dispatch(command.into_iter().collect(), cx);
+    }
+
+    /// Indexes the names on the background executor, then swaps the index in.
+    fn build_name_index(
+        &mut self,
+        request: RequestId,
+        connection: ConnectionId,
+        names: ObjectNames,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.state.read(cx).names.answers(connection, request) {
+            return;
+        }
+        let build = cx.background_spawn(async move { Arc::new(NameIndex::build(names)) });
+        cx.spawn(async move |this, cx| {
+            let index = build.await;
+            this.update(cx, |workspace, cx| {
+                workspace.state.update(cx, |state, cx| {
+                    if state.install_name_index(connection, request, index) {
+                        cx.notify();
+                    }
+                });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn route_rows(
@@ -243,6 +351,7 @@ impl Workspace {
             ExplorerEvent::NewConnection => self.open_connection_dialog(None, window, cx),
             ExplorerEvent::Connect(connection) => self.connect(connection, cx),
             ExplorerEvent::Disconnect(connection) => self.disconnect(connection, window, cx),
+            ExplorerEvent::NewTab(connection) => self.new_tab_on(connection, cx),
         }
     }
 
@@ -268,9 +377,9 @@ impl Workspace {
         }
         let workspace = cx.entity();
         discard_alert::confirm(
-            "Disconnect?",
+            crate::i18n::text("confirm.disconnect_title"),
             rollback_consequence(transactions),
-            "Disconnect",
+            crate::i18n::text("common.disconnect"),
             move |_, cx| {
                 workspace.update(cx, |workspace, cx| {
                     workspace.disconnect_now(connection, cx);
@@ -315,21 +424,53 @@ impl Workspace {
         }
     }
 
-    pub fn run(&mut self, mode: RunMode, cx: &mut Context<Self>) {
+    /// Runs from the editor on screen, asking first where the connection confirms writes.
+    pub fn run(&mut self, mode: RunMode, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.read(cx).browses.active().is_some() {
             return;
         }
         let Some(editor) = self.active_editor(cx) else {
             return;
         };
-        let (tab, script, target) = {
+        let run = {
             let editor = editor.read(cx);
             let (script, target) = editor.run_request(mode, cx);
-            (editor.tab(), script, target)
+            PendingExecute {
+                tab: editor.tab(),
+                script,
+                target,
+                confirmed: false,
+            }
         };
+        let question = self
+            .state
+            .read(cx)
+            .write_question(run.tab, &run.script, run.target);
+        let Some(question) = question else {
+            self.start_run(run, cx);
+            return;
+        };
+        // @NOTE: asked before `start_run`, which already drops the old results.
+        let workspace = cx.entity();
+        confirm_write::open(
+            self.state.clone(),
+            question,
+            move |_, cx| {
+                let confirmed = PendingExecute {
+                    confirmed: true,
+                    ..run.clone()
+                };
+                workspace.update(cx, |workspace, cx| workspace.start_run(confirmed, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn start_run(&mut self, run: PendingExecute, cx: &mut Context<Self>) {
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.execute(tab, script, target)
+            state.start_run(run)
         });
         self.dispatch(commands, cx);
     }
@@ -356,6 +497,16 @@ impl Workspace {
         }
     }
 
+    fn new_tab_on(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+        let opened = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.open_tab(connection)
+        });
+        if let Some((_, commands)) = opened {
+            self.dispatch(commands, cx);
+        }
+    }
+
     pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(browse) = self.state.read(cx).browses.active() {
             self.close_browse_asking(browse, window, cx);
@@ -375,9 +526,9 @@ impl Workspace {
         }
         let workspace = cx.entity();
         discard_alert::confirm(
-            "Close the tab?",
+            crate::i18n::text("confirm.close_tab_title"),
             rollback_consequence(1),
-            "Roll back and close",
+            crate::i18n::text("confirm.close_tab_ok"),
             move |window, cx| {
                 workspace.update(cx, |workspace, cx| {
                     workspace.close_tab_now(tab, window, cx);
@@ -400,21 +551,32 @@ impl Workspace {
     /// Whether the window may close at once. When that would lose work it asks first and
     /// closes the window itself on a "yes".
     fn close_window_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.asking_to_quit {
+        if self.asking_to_quit || self.is_saving_to_quit() {
             return false;
         }
         self.commit_open_edits(None, window, cx);
-        let at_risk = self.state.read(cx).work_at_risk(None);
+        let mut at_risk = self.state.read(cx).work_at_risk(None);
+        at_risk.unsaved_texts = self.texts_lost_by_quitting(cx);
         if at_risk.is_empty() {
-            return true;
+            return self.save_before_closing(window, cx);
         }
         self.asking_to_quit = true;
         let workspace = cx.weak_entity();
+        let closing = cx.weak_entity();
         discard_alert::confirm_then(
-            "Quit DBased?",
+            crate::i18n::text("confirm.quit_title"),
             at_risk.consequence(),
             at_risk.quit_label(),
-            |window, _| window.remove_window(),
+            move |window, cx| {
+                let may_close = closing
+                    .update(cx, |workspace, cx| {
+                        workspace.save_before_closing(window, cx)
+                    })
+                    .unwrap_or(true);
+                if may_close {
+                    window.remove_window();
+                }
+            },
             move |cx| {
                 workspace
                     .update(cx, |workspace, _| workspace.asking_to_quit = false)
@@ -462,9 +624,9 @@ impl Workspace {
         }
         let workspace = cx.entity();
         discard_alert::open(
-            "Close the table and discard the changes?",
+            crate::i18n::text("confirm.close_table_title"),
             pending,
-            "Discard and close",
+            crate::i18n::text("confirm.close_table_ok"),
             move |window, cx| {
                 workspace.update(cx, |workspace, cx| {
                     workspace.close_browse_now(browse, window, cx);
@@ -485,6 +647,18 @@ impl Workspace {
     }
 }
 
+#[cfg(any(test, feature = "scenarios"))]
+impl Workspace {
+    #[cfg(test)]
+    pub fn folder_dialog(&self) -> Option<Entity<FolderNameDialog>> {
+        self.folder_dialog.upgrade()
+    }
+
+    pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
+        self.connection_dialog.upgrade()
+    }
+}
+
 #[cfg(test)]
 impl Workspace {
     pub fn state(&self) -> &Entity<UiState> {
@@ -495,16 +669,24 @@ impl Workspace {
         &self.explorer
     }
 
-    pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
-        self.connection_dialog.upgrade()
+    pub fn result_tables(&self, cx: &App) -> Vec<Entity<TableState<GridDelegate>>> {
+        let tables = self
+            .results
+            .iter()
+            .filter_map(|panel| panel.read(cx).table());
+        tables.cloned().collect()
+    }
+
+    pub fn explorer_shown(&self) -> bool {
+        self.explorer_shown
     }
 
     pub fn password_dialog(&self) -> Option<Entity<PasswordDialog>> {
         self.password_dialog.upgrade()
     }
 
-    pub fn command_palette(&self) -> Option<Entity<CommandPalette>> {
-        self.command_palette.upgrade()
+    pub fn search_box(&self) -> Option<Entity<SearchBox>> {
+        self.search_box.upgrade()
     }
 
     pub fn center_tab_count(&self, cx: &App) -> usize {
@@ -521,6 +703,59 @@ impl Workspace {
     pub fn placeholder_shown(&self) -> bool {
         self.placeholder_shown
     }
+
+    pub fn filled_editors(&self, cx: &App) -> usize {
+        self.editors
+            .iter()
+            .filter(|editor| editor.read(cx).is_filled())
+            .count()
+    }
+}
+
+impl Workspace {
+    /// The explorer beside the dock. It is not a dock panel: the dock would give it a tab bar
+    /// with its own overflow menu above the explorer's header.
+    fn render_body(&self, cx: &App) -> impl IntoElement + use<> {
+        let explorer = resizable_panel()
+            .size(px(self.session.explorer_width))
+            .size_range(px(EXPLORER_MIN_WIDTH)..px(EXPLORER_MAX_WIDTH))
+            .fixed()
+            .visible(self.explorer_shown)
+            .child(
+                div()
+                    .size_full()
+                    .border_r_1()
+                    .border_color(cx.theme().border)
+                    // @NOTE: cached, so that a grid or an editor redrawing does not build the
+                    // explorer again; it is drawn anew when it or its tree notifies.
+                    .child(
+                        AnyView::from(self.explorer.clone())
+                            .cached(StyleRefinement::default().size_full()),
+                    ),
+            );
+        h_resizable("workspace-body")
+            .with_state(&self.session.explorer_size)
+            .child(explorer)
+            .child(resizable_panel().child(self.dock.clone()))
+    }
+
+    pub fn toggle_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.explorer_shown = !self.explorer_shown;
+        self.observe_session(window, cx);
+        cx.notify();
+    }
+
+    fn show_explorer(&mut self, cx: &mut Context<Self>) {
+        self.explorer_shown = true;
+        cx.notify();
+    }
+
+    /// Closes the window, asking first when that would lose work.
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_window_asking(window, cx) {
+            window.remove_window();
+        }
+    }
 }
 
 impl Focusable for Workspace {
@@ -530,7 +765,11 @@ impl Focusable for Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "perf")]
+        {
+            self.draws += 1;
+        }
         let running = {
             let state = self.state.read(cx);
             state
@@ -543,6 +782,8 @@ impl Render for Workspace {
         } else {
             WORKSPACE_CONTEXT.to_string()
         };
+        let top = self.render_top(window, cx);
+        let body = self.render_body(cx);
         let export_strip = self.render_export_strip(cx);
         let status_bar = self.render_status_bar(cx);
         let root = v_flex()
@@ -552,11 +793,11 @@ impl Render for Workspace {
             .track_focus(&self.focus_handle)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .on_action(cx.listener(|workspace, _: &RunCurrent, _, cx| {
-                workspace.run(RunMode::Current, cx);
+            .on_action(cx.listener(|workspace, _: &RunCurrent, window, cx| {
+                workspace.run(RunMode::Current, window, cx);
             }))
-            .on_action(cx.listener(|workspace, _: &RunAll, _, cx| {
-                workspace.run(RunMode::All, cx);
+            .on_action(cx.listener(|workspace, _: &RunAll, window, cx| {
+                workspace.run(RunMode::All, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &CancelExecution, _, cx| {
                 workspace.cancel(cx);
@@ -565,8 +806,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &CloseActiveTab, window, cx| {
                 workspace.close_active_tab(window, cx);
             }));
+        let root = Self::register_menu_actions(root, cx);
+        let root = Self::register_folder_actions(root, cx);
         Self::register_palette_actions(root, cx)
-            .child(div().flex_1().min_h_0().child(self.dock.clone()))
+            .children(top)
+            .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)
             .child(status_bar)
     }

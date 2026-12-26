@@ -29,9 +29,12 @@ fn summary(password_saved: bool) -> ConnectionSummary {
                 database: "shop".to_string(),
                 tls: TlsMode::Prefer,
             }),
+            environment: None,
+            confirm_writes: false,
         },
         password_saved,
         state: ConnectionState::Disconnected,
+        folder: None,
     }
 }
 
@@ -164,9 +167,9 @@ fn debug_output_never_contains_the_password() {
 
 #[test]
 fn only_encrypted_modes_have_no_warning() {
-    assert!(tls_warning(TlsMode::Require).is_none());
-    assert!(tls_warning(TlsMode::Prefer).is_some());
-    assert!(tls_warning(TlsMode::Disable).is_some());
+    assert!(!may_be_unencrypted(TlsMode::Require));
+    assert!(may_be_unencrypted(TlsMode::Prefer));
+    assert!(may_be_unencrypted(TlsMode::Disable));
 }
 
 #[test]
@@ -231,4 +234,17 @@ fn the_port_keeps_following_the_driver_across_sqlite() {
     form.set_kind(DatabaseKind::Sqlite);
     form.set_kind(DatabaseKind::Postgres);
     assert_eq!(form.port, "6000");
+}
+
+#[test]
+fn saving_an_edit_keeps_the_environment_and_the_confirmation() {
+    let mut existing = summary(true);
+    existing.settings.environment = Some(dbased_commands::Environment::Production);
+    existing.settings.confirm_writes = true;
+
+    let settings = ConnectionForm::from_summary(&existing)
+        .settings()
+        .expect("valid");
+
+    assert_eq!(settings, existing.settings);
 }

@@ -77,6 +77,7 @@ fn run(core: &mut FakeCore, script: &str) -> Vec<String> {
         tab: TAB,
         script: script.to_owned(),
         target: ExecuteTarget::All,
+        confirmed: false,
     });
     events.iter().map(event_shape).collect()
 }

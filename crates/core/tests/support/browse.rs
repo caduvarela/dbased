@@ -59,6 +59,8 @@ impl Rig {
                 database: database.into(),
                 tls,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         self.connect(settings, password).await
     }
@@ -70,6 +72,8 @@ impl Rig {
                 path: path.to_path_buf(),
                 read_only,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         self.connect(settings, "").await
     }
@@ -155,6 +159,7 @@ impl Rig {
             request,
             browse: BrowseId(browse),
             changes,
+            confirmed: false,
         })
         .await
     }

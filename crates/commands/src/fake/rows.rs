@@ -19,12 +19,27 @@ const COLUMNS: [(&str, &str, bool); 13] = [
     ("other", "unknown", false),
 ];
 
-/// The fixed columns of every `select <n>` result; one per `Value` variant.
-pub fn select_columns() -> Vec<ColumnMeta> {
+/// `select <n> <columns>` asks for a wider or narrower result than the default one column per
+/// `Value` variant.
+pub fn column_count(statement: &str) -> usize {
+    let requested = statement.split_whitespace().nth(2);
+    requested
+        .and_then(|word| word.parse().ok())
+        .unwrap_or(COLUMNS.len())
+}
+
+/// The columns of a `select <n>` result: the fixed ones, repeated to fill `count`.
+pub fn select_columns(count: usize) -> Vec<ColumnMeta> {
     COLUMNS
         .iter()
-        .map(|(name, type_name, nullable)| ColumnMeta {
-            name: (*name).to_string(),
+        .cycle()
+        .take(count)
+        .enumerate()
+        .map(|(index, (name, type_name, nullable))| ColumnMeta {
+            name: match index / COLUMNS.len() {
+                0 => (*name).to_string(),
+                repeat => format!("{name}_{repeat}"),
+            },
             type_name: (*type_name).to_string(),
             nullable: Some(*nullable),
         })
@@ -32,7 +47,11 @@ pub fn select_columns() -> Vec<ColumnMeta> {
 }
 
 /// Computes one row from its index; nothing is stored, so 5M rows cost nothing.
-pub fn select_row(index: u64) -> Vec<Value> {
+pub fn select_row(index: u64, count: usize) -> Vec<Value> {
+    base_row(index).into_iter().cycle().take(count).collect()
+}
+
+fn base_row(index: u64) -> Vec<Value> {
     let month = index % 12 + 1;
     let day = index % 28 + 1;
     let hour = index % 24;

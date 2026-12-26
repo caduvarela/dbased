@@ -11,8 +11,7 @@ use dbased_commands::{
     StatementSpan, TabId, Value,
 };
 use dbased_sql::{
-    Dialect, SchemaChangeTracker, SearchPathChange, SearchPathTracker, Span, split_statements,
-    statement_at,
+    Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker, statements_in,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -21,8 +20,8 @@ use tokio_util::sync::CancellationToken;
 use super::error_info::{database_error, error_info};
 use super::results::{ResultRows, ResultStore, append_rows};
 use crate::{
-    CloseReason, CoreError, Driver, RowSink, RowSinkMessage, Session, SessionHealth,
-    StatementOutcome, StatementStatus, UserSql,
+    CloseReason, CoreError, Driver, RowSink, RowSinkMessage, Session, SessionContext,
+    SessionHealth, StatementOutcome, StatementStatus, UserSql,
 };
 
 const SINK_CAPACITY: usize = 1_024;
@@ -119,6 +118,10 @@ pub(super) enum TabMessage {
         job: PendingExecute,
         driver: Arc<dyn Driver>,
     },
+    /// Answers what the tab's session holds, once the running statement is over.
+    ReadContext {
+        done: oneshot::Sender<Result<SessionContext, CoreError>>,
+    },
     /// Closes the session and keeps the tab. The dispatcher cancels a running statement first.
     ReleaseSession { done: oneshot::Sender<()> },
     /// Same, then releases the tab's results, emits `TabClosed` and ends the actor.
@@ -196,6 +199,9 @@ impl TabActor {
         while let Some(message) = mailbox.recv().await {
             match message {
                 TabMessage::Execute { job, driver } => self.execute(job, driver).await,
+                TabMessage::ReadContext { done } => {
+                    done.send(self.read_context().await).ok();
+                }
                 TabMessage::ReleaseSession { done } => {
                     self.release_session().await;
                     done.send(()).ok();
@@ -282,6 +288,28 @@ impl TabActor {
         }
     }
 
+    async fn read_context(&mut self) -> Result<SessionContext, CoreError> {
+        // @NOTE: an aborted transaction refuses the queries that would tell.
+        if self.state == SessionState::TransactionAborted {
+            return Err(CoreError::Unsupported(
+                "the tab's transaction has failed; roll it back before exporting",
+            ));
+        }
+        let Some(mut session) = self.session.take() else {
+            return Ok(SessionContext::default());
+        };
+        match session.session_context().await {
+            Err(error) if !matches!(error, CoreError::Database(_)) => {
+                self.discard_session(session, &error).await;
+                Err(error)
+            }
+            answer => {
+                self.session = Some(session);
+                answer
+            }
+        }
+    }
+
     /// After a session-level error the protocol state is unknown, so it is not reused.
     async fn discard_session(&mut self, session: Box<dyn Session>, error: &CoreError) {
         session.close().await;
@@ -324,7 +352,10 @@ impl TabActor {
         // @NOTE: a cancelled request opens no session (it may sit behind a ReleaseSession);
         // `run_plan` then reports it cancelled before statement 0.
         if !job.token.is_cancelled() {
-            self.ensure_session(driver).await?;
+            tokio::select! {
+                () = job.token.cancelled() => {}
+                opened = self.ensure_session(driver) => opened?,
+            }
         }
         emit(
             &self.events,
@@ -582,30 +613,14 @@ pub(super) fn plan_statements(
     target: ExecuteTarget,
     dialect: Dialect,
 ) -> Result<Vec<StatementSpan>, CoreError> {
-    let spans: Vec<Span> = match target {
-        ExecuteTarget::All => split_statements(script, dialect)
-            .iter()
-            .map(|statement| statement.span)
-            .collect(),
-        ExecuteTarget::Current { cursor } => {
-            let statements = split_statements(script, dialect);
-            statement_at(&statements, cursor)
-                .map(|statement| vec![statement.span])
-                .unwrap_or_default()
-        }
-        ExecuteTarget::Selection { start, end } => {
-            let selected = script.get(start..end).ok_or_else(|| {
-                CoreError::Configuration("the selection is not a valid range of the script".into())
-            })?;
-            split_statements(selected, dialect)
-                .iter()
-                .map(|statement| Span {
-                    start: statement.span.start + start,
-                    end: statement.span.end + start,
-                })
-                .collect()
-        }
+    let scope = match target {
+        ExecuteTarget::All => RunScope::All,
+        ExecuteTarget::Current { cursor } => RunScope::Current { cursor },
+        ExecuteTarget::Selection { start, end } => RunScope::Selection { start, end },
     };
+    let spans = statements_in(script, scope, dialect).ok_or_else(|| {
+        CoreError::Configuration("the selection is not a valid range of the script".into())
+    })?;
     if spans.is_empty() {
         return Err(CoreError::EmptyScript);
     }

@@ -10,15 +10,16 @@ use crate::{
         AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, CopyLineDown, CopyLineUp,
         DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, MoveLineDown,
-        MoveLineUp, NewConnection, OpenCommandPalette, OpenSelectedTable, PreviewChanges,
-        RefreshMetadata, RevertRow, SelectNextStatement, SelectPreviousStatement, SetCellDefault,
-        SetCellNull, ToggleTheme,
+        MoveLineUp, NewConnection, OpenCommandPalette, OpenSearch, OpenSelectedTable, OpenSettings,
+        PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab, RevertRow, SelectNextStatement,
+        SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer,
+        ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
     },
     browse_panel::BrowsePanel,
-    command_palette,
     editor_panel::{EditorPanel, LineCommand, Step},
     registry::ActionId,
     results_panel::ResultPanel,
+    state::{COMMAND_PREFIX, Direction},
     theme::ThemeChoice,
 };
 
@@ -30,34 +31,37 @@ impl Workspace {
         element
             .on_action(
                 cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
-                    workspace.open_command_palette(window, cx);
+                    workspace.open_search(&COMMAND_PREFIX.to_string(), window, cx);
                 }),
             )
+            .on_action(cx.listener(|workspace, _: &OpenSearch, window, cx| {
+                workspace.open_search("", window, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &NewConnection, window, cx| {
                 workspace.open_connection_dialog(None, window, cx);
             }))
             .on_action(
                 cx.listener(|workspace, _: &EditSelectedConnection, window, cx| {
-                    if let Some(connection) = workspace.selected_connection(cx) {
+                    if let Some(connection) = workspace.connection_target(cx) {
                         workspace.open_connection_dialog(Some(connection), window, cx);
                     }
                 }),
             )
             .on_action(
                 cx.listener(|workspace, _: &DeleteSelectedConnection, window, cx| {
-                    if let Some(connection) = workspace.selected_connection(cx) {
+                    if let Some(connection) = workspace.connection_target(cx) {
                         workspace.confirm_delete(connection, window, cx);
                     }
                 }),
             )
             .on_action(cx.listener(|workspace, _: &ConnectSelected, _, cx| {
-                if let Some(connection) = workspace.selected_connection(cx) {
+                if let Some(connection) = workspace.connection_target(cx) {
                     workspace.connect(connection, cx);
                 }
             }))
             .on_action(
                 cx.listener(|workspace, _: &DisconnectSelected, window, cx| {
-                    if let Some(connection) = workspace.selected_connection(cx) {
+                    if let Some(connection) = workspace.connection_target(cx) {
                         workspace.disconnect(connection, window, cx);
                     }
                 }),
@@ -89,6 +93,30 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &ToggleTheme, window, cx| {
                 workspace.toggle_theme(window, cx);
             }))
+            .on_action(cx.listener(|workspace, _: &UseLightTheme, window, cx| {
+                workspace.choose_theme(ThemeChoice::Light, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &UseDarkTheme, window, cx| {
+                workspace.choose_theme(ThemeChoice::Dark, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &UseSystemTheme, window, cx| {
+                workspace.choose_theme(ThemeChoice::System, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &OpenSettings, window, cx| {
+                workspace.open_settings(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ShowAbout, window, cx| {
+                workspace.show_about(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &Quit, window, cx| {
+                workspace.quit(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ToggleExplorer, window, cx| {
+                workspace.toggle_explorer(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ReopenClosedTab, window, cx| {
+                workspace.reopen_closed_tab(window, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
                 workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));
             }))
@@ -117,12 +145,16 @@ impl Workspace {
                 workspace.on_browse(cx, |panel, cx| panel.apply_changes(window, cx));
             }))
             .on_action(cx.listener(|workspace, _: &FocusExplorer, window, cx| {
+                workspace.show_explorer(cx);
                 workspace
                     .explorer
                     .update(cx, |explorer, cx| explorer.focus_tree(window, cx));
             }))
             .on_action(cx.listener(|workspace, _: &FocusEditor, window, cx| {
-                if let Some(editor) = workspace.active_editor(cx) {
+                // @NOTE: a browse tab hides the editor, which could not take the keyboard.
+                if let Some(browse) = workspace.active_browse(cx) {
+                    browse.update(cx, |browse, cx| browse.focus(window, cx));
+                } else if let Some(editor) = workspace.active_editor(cx) {
                     editor.update(cx, |editor, cx| editor.focus(window, cx));
                 }
             }))
@@ -190,41 +222,50 @@ impl Workspace {
         self.choose_theme(next, window, cx);
     }
 
-    fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let enabled: Vec<ActionId> = crate::registry::ACTIONS
-            .iter()
-            .map(|spec| spec.id)
-            .filter(|id| self.is_available(*id, cx))
-            .collect();
-        let palette = command_palette::open(
-            self.focus_handle.clone(),
-            |id| enabled.contains(&id),
-            window,
-            cx,
-        );
-        self.command_palette = palette.downgrade();
-    }
-
-    fn is_available(&self, id: ActionId, cx: &App) -> bool {
+    pub(super) fn is_available(&self, id: ActionId, cx: &App) -> bool {
         let state = self.state.read(cx);
         let active = state.tabs.active_id();
         let editing = state.browses.active().is_none();
-        let selected = self.selected_connection(cx);
-        let selected_state = state.connections.state_of(selected);
+        let target = self.connection_target(cx);
+        let target_state = state.connections.state_of(target);
         match id {
             ActionId::CommandPalette
+            | ActionId::Search
+            | ActionId::NewFolder
             | ActionId::NewConnection
             | ActionId::ToggleTheme
-            | ActionId::FocusExplorer => true,
+            | ActionId::FocusExplorer
+            | ActionId::Settings
+            | ActionId::About
+            | ActionId::Quit
+            | ActionId::LightTheme
+            | ActionId::DarkTheme
+            | ActionId::SystemTheme
+            | ActionId::ToggleExplorer => true,
+            // @NOTE: these depend on what has the keyboard, which `EditTargets` answers.
+            ActionId::Undo
+            | ActionId::Redo
+            | ActionId::Cut
+            | ActionId::Copy
+            | ActionId::Paste
+            | ActionId::SelectAll => false,
+            ActionId::NewConnectionInFolder | ActionId::RenameFolder | ActionId::DeleteFolder => {
+                self.explorer.read(cx).selected_folder(cx).is_some()
+            }
+            ActionId::MoveToFolder => target_state.is_some(),
+            ActionId::MoveRowUp => self.can_move_row(Direction::Up, cx),
+            ActionId::MoveRowDown => self.can_move_row(Direction::Down, cx),
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
+            ActionId::ReopenTab => self.has_closed_tabs(),
             ActionId::FocusEditor => active.is_some(),
             ActionId::SelectPreviousStatement
             | ActionId::SelectNextStatement
             | ActionId::MoveLineUp
             | ActionId::MoveLineDown
             | ActionId::CopyLineUp
-            | ActionId::CopyLineDown => editing && active.is_some(),
+            | ActionId::CopyLineDown
+            | ActionId::SuggestNames => editing && active.is_some(),
             ActionId::RunCurrent | ActionId::RunAll => {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }
@@ -235,10 +276,10 @@ impl Workspace {
                     state.connections.state_of(Some(connection)) == Some(ConnectionState::Connected)
                 })
             }
-            ActionId::EditConnection | ActionId::DeleteConnection => selected.is_some(),
-            ActionId::Connect => selected_state == Some(ConnectionState::Disconnected),
+            ActionId::EditConnection | ActionId::DeleteConnection => target_state.is_some(),
+            ActionId::Connect => target_state == Some(ConnectionState::Disconnected),
             ActionId::Disconnect => {
-                selected_state.is_some_and(|state| state != ConnectionState::Disconnected)
+                target_state.is_some_and(|state| state != ConnectionState::Disconnected)
             }
             ActionId::RefreshMetadata => {
                 let target = self.metadata_target(cx);
@@ -290,13 +331,13 @@ impl Workspace {
             .is_some_and(|browse| state.browse_can_edit(browse))
     }
 
-    fn selected_connection(&self, cx: &App) -> Option<ConnectionId> {
-        self.explorer.read(cx).selected_connection(cx)
+    pub(super) fn connection_target(&self, cx: &App) -> Option<ConnectionId> {
+        self.explorer.read(cx).connection_target(cx)
     }
 
-    /// The connection selected in the explorer, else the active tab's.
+    /// Like the connection target, but a refresh also works before any tab is open.
     fn metadata_target(&self, cx: &App) -> Option<ConnectionId> {
-        self.selected_connection(cx)
+        self.connection_target(cx)
             .or_else(|| self.state.read(cx).default_connection())
     }
 

@@ -49,7 +49,8 @@ pub(crate) const RESERVED_WORDS: &[&str] = &[
     "where", "while", "window", "with", "without", "write", "xor", "year_month", "zerofill",
 ];
 
-pub(crate) fn is_reserved(word: &str) -> bool {
+/// Whether any of the three databases refuses `word` as a bare name, whatever its case.
+pub fn is_reserved(word: &str) -> bool {
     let lower = word.to_ascii_lowercase();
     RESERVED_WORDS.binary_search(&lower.as_str()).is_ok()
 }

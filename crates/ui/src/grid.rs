@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use dbased_commands::{BrowseId, ColumnMeta, Command, ResultId, Value};
+use dbased_commands::{BrowseId, ColumnMeta, Command, EditValue, ResultId, Value};
 use gpui::{
     App, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     SharedString, Stateful, Styled as _, TextRun, Window, div, px,
@@ -81,6 +81,16 @@ impl GridDelegate {
             column.name = format!("{KEY_MARK}{}", column.name).into();
         }
         self
+    }
+
+    pub fn result(&self) -> ResultId {
+        self.result
+    }
+
+    /// The value staged for a cell of a browse, if one is.
+    pub fn staged_value(&self, row: RowRef, column_index: usize, cx: &App) -> Option<EditValue> {
+        let model = self.state.read(cx).browse(self.browse?)?;
+        model.staging.value(row, column_index as u32).cloned()
     }
 
     /// Loaded rows only; the new rows pinned above them are counted by the grid.
@@ -367,7 +377,14 @@ impl TableDelegate for GridDelegate {
                 )
                 .into_any_element();
         };
-        let mut content = div().relative().child(SharedString::from(text));
+        let text = SharedString::from(text);
+        let bar_here = change == Some(RowChange::Rejected) && column_index == 0;
+        // @NOTE: nearly every cell is a plain one, and each wrapper costs layout on every
+        // frame, so those are the text alone.
+        if !muted && !edited && !bar_here && change != Some(RowChange::Deleted) {
+            return text.into_any_element();
+        }
+        let mut content = div().relative().child(text);
         if muted {
             content = content.italic().text_color(cx.theme().muted_foreground);
         }
@@ -385,7 +402,7 @@ impl TableDelegate for GridDelegate {
                 .right(-padding.right)
                 .bg(cx.theme().primary.opacity(0.28))
         });
-        let bar = (change == Some(RowChange::Rejected) && column_index == 0).then(|| {
+        let bar = bar_here.then(|| {
             div()
                 .absolute()
                 .top(-padding.top)
@@ -432,6 +449,6 @@ impl TableDelegate for GridDelegate {
             .items_center()
             .justify_center()
             .text_color(cx.theme().muted_foreground)
-            .child("No rows")
+            .child(crate::i18n::text("result.no_rows"))
     }
 }

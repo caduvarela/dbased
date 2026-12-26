@@ -100,9 +100,11 @@ impl Service {
         let command = Command::ExportCsv {
             request,
             connection: self.connection,
+            tab: None,
             sql: sql.to_owned(),
             path: path.to_owned(),
             options: CsvOptions::default(),
+            confirmed: false,
         };
         (request, command)
     }
@@ -128,6 +130,8 @@ fn file_settings(path: &Path) -> ConnectionSettings {
             path: path.to_owned(),
             read_only: false,
         }),
+        environment: None,
+        confirm_writes: false,
     }
 }
 
@@ -137,6 +141,7 @@ fn execute(request: RequestId, tab: TabId, script: &str) -> Command {
         tab,
         script: script.to_owned(),
         target: ExecuteTarget::All,
+        confirmed: false,
     }
 }
 

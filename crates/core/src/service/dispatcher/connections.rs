@@ -1,47 +1,26 @@
 //! Saving and deleting stored connections (docs/PROJECT.md 11.1), and the checks a save needs.
 
 use dbased_commands::{
-    ConnectionId, ConnectionSettings, Endpoint, Event, FileEndpoint, PasswordUpdate, RequestId,
+    ConnectionId, ConnectionSettings, Endpoint, Environment, Event, FileEndpoint, FolderId,
+    PasswordUpdate, RequestId,
 };
 
 use super::{ConnectionEntry, Dispatcher, blocking};
 use crate::CoreError;
+use crate::service::SecretStore;
 use crate::service::error_info::error_info;
-use crate::service::store::StoredConnection;
+use crate::service::store::{ConnectionChange, Snapshot};
 
 impl Dispatcher {
-    pub(super) fn stored_connections(&self) -> Vec<StoredConnection> {
-        self.connections
-            .iter()
-            .map(|(id, entry)| StoredConnection {
-                id: *id,
-                settings: entry.settings.clone(),
-                password_saved: entry.password_saved,
-            })
-            .collect()
-    }
-
-    pub(super) async fn persist(
-        &self,
-        connections: Vec<StoredConnection>,
-    ) -> Result<(), CoreError> {
-        if let Some(reason) = &self.storage_blocked {
-            return Err(CoreError::Storage(format!(
-                "the config file could not be read at startup: {reason}"
-            )));
-        }
-        let store = self.store.clone();
-        blocking(move || store.save(&connections)).await
-    }
-
     pub(super) async fn save_connection(
         &mut self,
         request: RequestId,
         id: Option<ConnectionId>,
         settings: ConnectionSettings,
         password: PasswordUpdate,
+        folder: Option<FolderId>,
     ) {
-        match self.try_save(id, settings, password).await {
+        match self.try_save(id, settings, password, folder).await {
             Ok(id) => self.emit(Event::ConnectionSaved { request, id }).await,
             Err(error) => self.fail(request, &error).await,
         }
@@ -50,50 +29,51 @@ impl Dispatcher {
     async fn try_save(
         &mut self,
         id: Option<ConnectionId>,
-        settings: ConnectionSettings,
+        mut settings: ConnectionSettings,
         password: PasswordUpdate,
+        folder: Option<FolderId>,
     ) -> Result<ConnectionId, CoreError> {
         validate_settings(&settings)?;
-        let (id, is_new) = match id {
-            Some(id) if self.connections.contains_key(&id) => (id, false),
-            Some(_) => return Err(CoreError::UnknownConnection),
-            None => (self.next_id(), true),
+        let existing = match id {
+            Some(id) => Some(
+                self.connections
+                    .get(&id)
+                    .ok_or(CoreError::UnknownConnection)?,
+            ),
+            None => None,
         };
-        let previously_saved = self
-            .connections
-            .get(&id)
-            .is_some_and(|entry| entry.password_saved);
+        // @NOTE: a name typed into the file by hand must not block saving anything else.
+        if existing.is_none_or(|entry| entry.settings.environment != settings.environment) {
+            settings.environment = settings
+                .environment
+                .map(Environment::checked)
+                .transpose()
+                .map_err(|problem| CoreError::Configuration(problem.to_owned()))?;
+        }
+        let previously_saved = existing.is_some_and(|entry| entry.password_saved);
         let password = effective_password_update(&settings, password, previously_saved)?;
         let password_saved = match &password {
             PasswordUpdate::Keep => previously_saved,
             PasswordUpdate::Save(_) => true,
             PasswordUpdate::Forget => false,
         };
-
-        // @NOTE: the secret is written first so a failure here leaves the file untouched.
-        self.apply_password_update(id, &password).await?;
-
-        let mut stored = self.stored_connections();
-        let record = StoredConnection {
+        let change = ConnectionChange {
             id,
             settings: settings.clone(),
             password_saved,
+            folder,
+            highest_known_id: self.connections.keys().next_back().map_or(0, |id| id.0),
         };
-        match stored.iter_mut().find(|existing| existing.id == id) {
-            Some(existing) => *existing = record,
-            None => stored.push(record),
-        }
-        if let Err(error) = self.persist(stored).await {
-            if is_new && matches!(password, PasswordUpdate::Save(_)) {
-                self.delete_secret(id).await.ok();
-            }
-            return Err(error);
-        }
+        let (id, snapshot) = self.write_connection(change, password).await?;
 
         let repointed = self
             .connections
             .get(&id)
             .is_some_and(|entry| !entry.settings.same_target(&settings));
+        let reopen = self
+            .connections
+            .get(&id)
+            .is_some_and(|entry| !entry.settings.same_connection(&settings));
         match self.connections.get_mut(&id) {
             Some(entry) => {
                 entry.settings = settings;
@@ -104,35 +84,46 @@ impl Dispatcher {
                     .insert(id, ConnectionEntry::new(settings, password_saved));
             }
         }
-        // @NOTE: the open driver still leads to the old target, which the settings no longer
-        // name; nothing may keep reading or writing there.
-        if repointed {
+        self.adopt(&snapshot);
+        // @NOTE: the open driver still leads to the old target, or in the old way, such as in
+        // plaintext; nothing may keep reading or writing through it.
+        if reopen {
             self.close_connection(id, None).await;
+        }
+        if repointed {
             self.invalidate_browses_of(id).await;
         }
         self.emit_connections_changed().await;
         Ok(id)
     }
 
-    fn next_id(&self) -> ConnectionId {
-        let highest = self.connections.keys().next_back().map_or(0, |id| id.0);
-        ConnectionId(highest + 1)
-    }
-
-    async fn apply_password_update(
+    // @NOTE: the secret is written before the file, so a failure there leaves the file untouched.
+    async fn write_connection(
         &self,
-        id: ConnectionId,
-        update: &PasswordUpdate,
-    ) -> Result<(), CoreError> {
-        match update {
-            PasswordUpdate::Keep => Ok(()),
-            PasswordUpdate::Save(password) => {
-                let secrets = self.secrets.clone();
-                let password = password.clone();
-                blocking(move || secrets.set(id, &password)).await
-            }
-            PasswordUpdate::Forget => self.delete_secret(id).await,
+        change: ConnectionChange,
+        password: PasswordUpdate,
+    ) -> Result<(ConnectionId, Snapshot), CoreError> {
+        let is_new = change.id.is_none();
+        let saves_secret = matches!(password, PasswordUpdate::Save(_));
+        let store = self.store.clone();
+        let secrets = self.secrets.clone();
+        let (saved, allocated) = blocking(move || {
+            let mut allocated = None;
+            let saved = store.save_connection(&change, |id| {
+                allocated = Some(id);
+                apply_password_update(secrets.as_ref(), id, &password)
+            });
+            Ok((saved, allocated))
+        })
+        .await?;
+        if saved.is_err()
+            && is_new
+            && saves_secret
+            && let Some(id) = allocated
+        {
+            self.delete_secret(id).await.ok();
         }
+        saved
     }
 
     pub(super) async fn delete_secret(&self, id: ConnectionId) -> Result<(), CoreError> {
@@ -145,10 +136,14 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownConnection).await;
             return;
         };
-        if let Err(error) = self.persist(self.stored_connections()).await {
-            self.connections.insert(id, entry);
-            self.fail(request, &error).await;
-            return;
+        let store = self.store.clone();
+        match blocking(move || store.delete_connection(id)).await {
+            Ok(snapshot) => self.adopt(&snapshot),
+            Err(error) => {
+                self.connections.insert(id, entry);
+                self.fail(request, &error).await;
+                return;
+            }
         }
         let has_secret_slot = entry.settings.needs_password();
         let ConnectionEntry {
@@ -156,8 +151,14 @@ impl Dispatcher {
             waiting_executes: waiting,
             joined_connects: joined,
             waiting_children: children,
+            attempt,
+            abandoning,
             ..
         } = entry;
+        attempt.cancel();
+        for request in abandoning {
+            self.emit(Event::RequestCompleted { request }).await;
+        }
         for pending in waiting {
             self.fail(pending.request, &CoreError::UnknownConnection)
                 .await;
@@ -187,6 +188,18 @@ impl Dispatcher {
         if let Err(error) = secret_result {
             self.fail(request, &error).await;
         }
+    }
+}
+
+fn apply_password_update(
+    secrets: &dyn SecretStore,
+    id: ConnectionId,
+    update: &PasswordUpdate,
+) -> Result<(), CoreError> {
+    match update {
+        PasswordUpdate::Keep => Ok(()),
+        PasswordUpdate::Save(password) => secrets.set(id, password),
+        PasswordUpdate::Forget => secrets.delete(id),
     }
 }
 

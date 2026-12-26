@@ -71,6 +71,7 @@ fn apply(core: &mut FakeCore, request: u64, changes: ChangeSet) -> Vec<Event> {
         request: RequestId(request),
         browse: BROWSE,
         changes,
+        confirmed: false,
     })
 }
 
@@ -581,6 +582,7 @@ fn browse_requests_keep_their_shape_over_the_bridge() {
                 request: RequestId(5),
                 browse: BROWSE,
                 changes,
+                confirmed: false,
             },
             "ChangesApplied(Applied)",
         ),
@@ -590,6 +592,7 @@ fn browse_requests_keep_their_shape_over_the_bridge() {
                 request: RequestId(6),
                 browse: BROWSE,
                 changes: by_identity(Vec::new()),
+                confirmed: false,
             },
             "RequestFailed(InvalidChange)",
         ),
@@ -629,6 +632,7 @@ fn browse_types_are_plain_comparable_data() {
         request: RequestId(1),
         browse: BROWSE,
         changes: by_identity(vec![update(0, 1, "x")]),
+        confirmed: false,
     };
     assert!(format!("{:?}", command.clone()).contains("ApplyChanges"));
 }
@@ -654,6 +658,7 @@ fn saving_another_database_marks_the_browse_stale() {
         id: Some(POSTGRES),
         settings,
         password: PasswordUpdate::Keep,
+        folder: None,
     });
 
     assert!(
@@ -703,6 +708,7 @@ fn a_delete_of_a_row_changed_elsewhere_is_a_conflict() {
         request: RequestId(5),
         browse: BrowseId(2),
         changes: by_identity(vec![RowChange::Delete { row: 0 }]),
+        confirmed: false,
     });
 
     assert_eq!(shapes(&events), ["ChangesApplied(Conflict(0))"]);

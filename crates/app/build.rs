@@ -1,4 +1,4 @@
-//! Windows-only link settings and version resource for the `dbased` binary.
+//! Windows-only link settings, icon and version resource for the `dbased` binary.
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -22,11 +22,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         std::env::var("CARGO_PKG_VERSION_PATCH")?,
     ]
     .join(",");
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")?;
+    let icon = format!("{manifest_dir}/../../assets/icon/dbased.ico");
+    println!("cargo:rerun-if-changed={icon}");
     let script = PathBuf::from(std::env::var("OUT_DIR")?).join("version.rc");
-    std::fs::write(&script, version_resource(&numbers, &version))?;
-    // @NOTE: GPUI already embeds the application manifest, so this one only adds the version.
+    let resources = icon_resource(&icon) + &version_resource(&numbers, &version);
+    std::fs::write(&script, resources)?;
+    // @NOTE: GPUI already embeds the application manifest, so this one adds only these two.
     embed_resource::compile(&script, embed_resource::NONE).manifest_optional()?;
     Ok(())
+}
+
+// @NOTE: GPUI loads the window and taskbar icon from resource id 1.
+fn icon_resource(path: &str) -> String {
+    // @NOTE: a backslash starts an escape in a resource script.
+    let path = path.replace('\\', "/");
+    format!("1 ICON \"{path}\"\n")
 }
 
 fn version_resource(numbers: &str, version: &str) -> String {

@@ -24,16 +24,16 @@ pub struct StagedCounts {
 impl StagedCounts {
     /// "3 updated, 1 deleted": the kinds of change there are any of.
     pub fn summary(&self) -> String {
-        let kinds = [
-            (self.updated, "updated"),
-            (self.inserted, "inserted"),
-            (self.deleted, "deleted"),
-        ];
-        let parts: Vec<String> = kinds
-            .iter()
-            .filter(|(count, _)| *count > 0)
-            .map(|(count, kind)| format!("{count} {kind}"))
-            .collect();
+        let mut parts = Vec::new();
+        if self.updated > 0 {
+            parts.push(tr_count!("browse.staged_updated", self.updated));
+        }
+        if self.inserted > 0 {
+            parts.push(tr_count!("browse.staged_inserted", self.inserted));
+        }
+        if self.deleted > 0 {
+            parts.push(tr_count!("browse.staged_deleted", self.deleted));
+        }
         parts.join(", ")
     }
 

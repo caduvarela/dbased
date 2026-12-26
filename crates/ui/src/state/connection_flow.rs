@@ -1,7 +1,9 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use super::WorkAtRisk;
-use dbased_commands::{ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId};
+use dbased_commands::{
+    BrowseId, ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId,
+};
 
 /// The dialog's "Test connection" result, straight from the request's terminal event.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -45,6 +47,8 @@ pub struct PendingExecute {
     pub tab: TabId,
     pub script: String,
     pub target: ExecuteTarget,
+    /// Whether the user agreed to what it writes; a replay after a password keeps it.
+    pub confirmed: bool,
 }
 
 /// What to carry on with once a connection that needed a password is open.
@@ -53,6 +57,8 @@ pub enum Resume {
     Execute(PendingExecute),
     /// The user expanded the connection in the explorer.
     Expand,
+    /// The user asked for the rows of a restored browse tab.
+    LoadBrowse(BrowseId),
 }
 
 /// The password prompt (docs/PROJECT.md 5.1): shown when a Connect or an Execute fails
@@ -74,11 +80,10 @@ pub struct DeleteConfirmation {
 
 impl DeleteConfirmation {
     pub fn message(&self) -> String {
-        let base = format!("Delete the connection \"{}\"?", self.name);
+        let base = tr!("confirm.delete_question", name = self.name);
         let tabs = match self.open_tabs {
             0 => base,
-            1 => format!("{base} Its 1 open tab will be closed."),
-            count => format!("{base} Its {count} open tabs will be closed."),
+            count => format!("{base} {}", tr_count!("confirm.delete_tabs", count)),
         };
         if self.at_risk.is_empty() {
             return tabs;
@@ -113,6 +118,7 @@ pub enum Outcome {
     Replay(PendingExecute),
     /// Load the children of the connection the user expanded.
     Expand(ConnectionId),
+    LoadBrowse(BrowseId),
     Notice(String),
     /// A connect failed only because the server has no TLS: notify, and offer the retry.
     UnencryptedOffer {
@@ -233,6 +239,10 @@ impl ConnectionFlow {
                 connection,
                 resume: Some(Resume::Expand),
             }) => Outcome::Expand(connection),
+            Some(Pending::Connect {
+                resume: Some(Resume::LoadBrowse(browse)),
+                ..
+            }) => Outcome::LoadBrowse(browse),
             _ => Outcome::None,
         }
     }
@@ -243,22 +253,22 @@ impl ConnectionFlow {
         let outcome = match pending {
             Pending::Test => {
                 self.test = if error.kind == ErrorKind::TlsUnsupported {
-                    TestStatus::TlsUnsupported(error.message.clone())
+                    TestStatus::TlsUnsupported(crate::i18n::error_message(error))
                 } else {
-                    TestStatus::Failed(error.message.clone())
+                    TestStatus::Failed(crate::i18n::error_message(error))
                 };
                 Outcome::None
             }
             Pending::Save => {
-                self.save = SaveStatus::Failed(error.message.clone());
+                self.save = SaveStatus::Failed(crate::i18n::error_message(error));
                 Outcome::None
             }
             Pending::CreateFile => {
                 // @NOTE: with its dialog gone, the failure still has to reach the user.
                 if self.creating(request).is_none() {
-                    return Some(Outcome::Notice(error.message.clone()));
+                    return Some(Outcome::Notice(crate::i18n::error_message(error)));
                 }
-                self.create_file = CreateFileStatus::Failed(error.message.clone());
+                self.create_file = CreateFileStatus::Failed(crate::i18n::error_message(error));
                 Outcome::None
             }
             Pending::Connect { connection, resume } => match error.kind {
@@ -268,14 +278,14 @@ impl ConnectionFlow {
                 }
                 ErrorKind::TlsUnsupported => Outcome::UnencryptedOffer {
                     connection,
-                    message: error.message.clone(),
+                    message: crate::i18n::error_message(error),
                 },
-                _ => Outcome::Notice(error.message.clone()),
+                _ => Outcome::Notice(crate::i18n::error_message(error)),
             },
             Pending::SilentSave
             | Pending::Delete
             | Pending::Disconnect
-            | Pending::AllowUnencrypted(_) => Outcome::Notice(error.message.clone()),
+            | Pending::AllowUnencrypted(_) => Outcome::Notice(crate::i18n::error_message(error)),
         };
         Some(outcome)
     }

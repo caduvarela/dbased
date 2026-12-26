@@ -2,7 +2,9 @@ use gpui::{App, Window};
 use gpui_component::{WindowExt as _, button::ButtonVariant};
 
 /// The label of every control that offers the unencrypted retry (docs/PROJECT.md 5.3).
-pub const ACTION_LABEL: &str = "Connect without encryption (this connection only)";
+pub fn action_label() -> &'static str {
+    crate::i18n::text("tls.action")
+}
 
 /// Asks the user to confirm switching one connection to unencrypted. The text says what
 /// travels in plaintext; `on_confirm` runs only on an explicit "yes".
@@ -16,10 +18,10 @@ pub fn open(
     window.open_alert_dialog(cx, move |alert, _, _| {
         let on_confirm = on_confirm.clone();
         alert
-            .title("Connect without encryption?")
+            .title(crate::i18n::text("tls.title"))
             .description(description.clone())
             .confirm()
-            .ok_text("Connect unencrypted")
+            .ok_text(crate::i18n::text("tls.confirm"))
             .ok_variant(ButtonVariant::Danger)
             .on_ok(move |_, window, cx| {
                 on_confirm(window, cx);
@@ -30,15 +32,11 @@ pub fn open(
 
 fn description(connection_name: &str) -> String {
     let target = if connection_name.trim().is_empty() {
-        "this connection".to_owned()
+        tr!("tls.this_connection")
     } else {
         format!("\"{connection_name}\"")
     };
-    format!(
-        "The server does not support TLS. Without encryption the password and all data \
-         travel unencrypted, readable by anyone on the network path. Only {target} is \
-         switched to TLS mode Disable; the default for new connections stays Require."
-    )
+    tr!("tls.description", target = target)
 }
 
 #[cfg(test)]
@@ -55,6 +53,6 @@ mod tests {
 
     #[test]
     fn an_unnamed_form_still_reads_naturally() {
-        assert!(description("  ").contains("Only this connection"));
+        assert!(description("  ").contains("off for this connection only"));
     }
 }

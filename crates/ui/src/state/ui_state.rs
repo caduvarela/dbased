@@ -2,20 +2,35 @@ mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
 mod export_intents;
+mod folder_intents;
+mod name_intents;
+mod restore_intents;
+mod reveal_intents;
+mod search_sources;
+mod setting_intents;
+mod suggest_intents;
+mod write_intents;
 
 #[cfg(test)]
 mod browse_edit_tests;
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
+mod name_tests;
+
+pub use restore_intents::TabClosing;
+pub use search_sources::SearchStatus;
+#[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+#[cfg(test)]
+use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
-    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus, MetadataItem,
-    MetadataNode, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId,
+    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, MetadataItem, MetadataNode,
+    RequestId, ResultId, ResultOutcome, SavedNode, SessionState, StatementSpan, TabId,
 };
 use dbased_sql::Dialect;
 
@@ -27,9 +42,15 @@ use super::{
     explorer::{ExplorerModel, LoadFailure, NodeKey},
     export::{ExportsModel, ResultOrigin},
     ids::IdAllocator,
+    name_indexes::NameIndexes,
     results::ResultModel,
-    tabs::{Activity, LastRun, TabModel, TabStatus, TabsModel},
+    search::RecentObject,
+    tabs::{Activity, LastRun, NO_CONNECTION, TabModel, TabStatus, TabsModel},
+    tracked::Tracked,
 };
+
+pub use folder_intents::{Direction, ExplorerItem, FolderRequests, FolderSaveStatus};
+pub use write_intents::{WriteQuestion, WriteStatement};
 
 /// Why a command could not be handed to the Core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,14 +64,18 @@ pub enum SendFailure {
 /// events go in; the `Command`s to send come out.
 #[derive(Debug, Default)]
 pub struct UiState {
-    pub connections: ConnectionsModel,
-    pub explorer: ExplorerModel,
+    pub connections: Tracked<ConnectionsModel>,
+    pub explorer: Tracked<ExplorerModel>,
     pub tabs: TabsModel,
     pub flow: ConnectionFlow,
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
     pub browses: BrowsesModel,
+    pub names: NameIndexes,
+    suggest: suggest_intents::SuggestData,
     results: HashMap<ResultId, ResultModel>,
+    /// Objects opened or picked during this session, newest first.
+    recents: Vec<RecentObject>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
     /// The connection whose TLS failure the notice reports: the notice offers to retry it
@@ -60,6 +85,13 @@ pub struct UiState {
     pub core_stopped: bool,
     ids: IdAllocator,
     first_tab_opened: bool,
+    /// Tabs closed and not yet taken into the saved session.
+    closing: Vec<TabClosing>,
+    /// Explorer nodes of the last session whose connection is not in the list.
+    unmatched_nodes: Vec<SavedNode>,
+    connections_listed: bool,
+    setting_saves: HashSet<RequestId>,
+    pub folder_requests: FolderRequests,
 }
 
 impl UiState {
@@ -97,18 +129,22 @@ impl UiState {
             .tabs
             .get(model.tab)
             .and_then(|tab| self.connections.get(tab.connection))
-            .map_or("The database", |connection| {
-                kind_label(connection.settings.kind())
-            });
-        Some(format!(
-            "{database} rolled back the open transaction: its uncommitted changes are gone."
-        ))
+            .map_or(
+                crate::i18n::text("transaction.the_database"),
+                |connection| kind_label(connection.settings.kind()),
+            );
+        Some(tr!("transaction.rolled_back", database = database))
     }
 
     pub fn tab_status(&self, tab: TabId) -> Option<TabStatus> {
         let tab = self.tabs.get(tab)?;
         let connection = self.connections.get(tab.connection).map(|item| item.state);
         Some(TabStatus::derive(tab.activity, tab.session, connection))
+    }
+
+    /// The connection whose state the status bar tells.
+    pub fn status_connection(&self) -> Option<&ConnectionSummary> {
+        self.connections.get(self.active_connection()?)
     }
 
     /// The connection and state of whatever tab is on screen, for the status bar.
@@ -119,23 +155,21 @@ impl UiState {
                 .get(browse.connection)
                 .map(|item| item.state);
             let status = TabStatus::derive(Activity::Idle, SessionState::NotOpen, connection);
-            return self.connection_status(browse.connection, status);
+            let name = self.browse_connection_name(browse);
+            return format!("{name} · {}", status.label());
         }
         let shown = self.tabs.active().and_then(|tab| {
             let status = self.tab_status(tab.id)?;
-            Some(self.connection_status(tab.connection, status))
+            let name = self.tab_connection_name(tab);
+            Some(format!("{name} · {}", status.label()))
         });
-        shown.unwrap_or_else(|| "No open tab".to_string())
-    }
-
-    fn connection_status(&self, connection: ConnectionId, status: TabStatus) -> String {
-        format!("{} · {}", self.connections.name(connection), status.label())
+        shown.unwrap_or_else(|| tr!("status.no_open_tab"))
     }
 
     pub fn can_run(&self, tab: TabId) -> bool {
         self.tabs
             .get(tab)
-            .is_some_and(|tab| !tab.activity.is_busy())
+            .is_some_and(|tab| !tab.activity.is_busy() && tab.unbound.is_none())
     }
 
     /// Why the tab cannot move to another connection right now. Moving closes its session.
@@ -143,14 +177,12 @@ impl UiState {
     pub fn connection_switch_block(&self, tab: TabId) -> Option<&'static str> {
         let tab = self.tabs.get(tab)?;
         if tab.activity.is_busy() {
-            return Some("Wait for the running statement, or cancel it, to change connection");
+            return Some(crate::i18n::text("transaction.wait"));
         }
         match tab.session {
-            SessionState::InTransaction => {
-                Some("Commit or roll back the transaction before changing connection")
-            }
+            SessionState::InTransaction => Some(crate::i18n::text("transaction.finish")),
             SessionState::TransactionAborted => {
-                Some("Roll back the failed transaction before changing connection")
+                Some(crate::i18n::text("transaction.roll_back_failed"))
             }
             SessionState::NotOpen | SessionState::Open | SessionState::Reset { .. } => None,
         }
@@ -192,23 +224,35 @@ impl UiState {
 
     pub fn send_failed(&mut self, failure: SendFailure) {
         self.show_notice(match failure {
-            SendFailure::Full => "The Core is not responding.".to_string(),
-            SendFailure::Closed => "The Core is not available.".to_string(),
+            SendFailure::Full => tr!("core.not_responding"),
+            SendFailure::Closed => tr!("core.unavailable"),
         });
     }
 
     pub fn core_stopped(&mut self) {
         self.core_stopped = true;
-        self.exports.fail_active("the Core stopped");
-        self.show_notice("The Core stopped.".to_string());
+        self.exports
+            .fail_active(crate::i18n::text("core.stopped_reason"));
+        self.show_notice(tr!("core.stopped"));
     }
 
     /// Opens a tab bound to `connection`.
     pub fn open_tab(&mut self, connection: ConnectionId) -> Option<(TabId, Vec<Command>)> {
         self.connections.get(connection)?;
         let tab = self.ids.tab();
-        self.tabs.open(tab, connection);
+        let saved = self.ids.saved_tab();
+        self.tabs.open(tab, connection, saved);
         Some((tab, vec![Command::OpenTab { tab, connection }]))
+    }
+
+    /// The connection of the tab on screen, query or table.
+    pub fn active_connection(&self) -> Option<ConnectionId> {
+        let browse = self.browses.active().and_then(|id| self.browses.get(id));
+        let connection = match browse {
+            Some(browse) => Some(browse.connection),
+            None => self.tabs.active().map(|tab| tab.connection),
+        };
+        connection.filter(|connection| *connection != NO_CONNECTION)
     }
 
     /// The connection a new tab should use: the active tab's, else the first one.
@@ -216,6 +260,7 @@ impl UiState {
         self.tabs
             .active()
             .map(|tab| tab.connection)
+            .filter(|connection| *connection != NO_CONNECTION)
             .or_else(|| self.connections.first_id())
     }
 
@@ -223,10 +268,16 @@ impl UiState {
         let Some(closed) = self.tabs.close(tab) else {
             return Vec::new();
         };
+        self.remember_closing(&closed);
         for result in closed.results {
             self.results.remove(&result);
         }
         self.markers.forget(tab);
+        self.forget_search_path(tab);
+        // @NOTE: the Core was never told about an unbound tab.
+        if closed.unbound.is_some() {
+            return Vec::new();
+        }
         vec![Command::CloseTab { tab }]
     }
 
@@ -245,20 +296,40 @@ impl UiState {
         let fresh = self.ids.tab();
         let old = self.tabs.rebind(tab, fresh, connection)?;
         self.markers.forget(tab);
+        self.forget_search_path(tab);
         for result in old.results {
             self.results.remove(&result);
         }
-        let commands = vec![
-            Command::CloseTab { tab },
-            Command::OpenTab {
-                tab: fresh,
-                connection,
-            },
-        ];
+        let mut commands = Vec::new();
+        if old.unbound.is_none() {
+            commands.push(Command::CloseTab { tab });
+        }
+        commands.push(Command::OpenTab {
+            tab: fresh,
+            connection,
+        });
         Some((fresh, commands))
     }
 
+    /// Runs what `target` selects, without the user's agreement to write.
+    #[cfg(test)]
     pub fn execute(&mut self, tab: TabId, script: String, target: ExecuteTarget) -> Vec<Command> {
+        self.start_run(PendingExecute {
+            tab,
+            script,
+            target,
+            confirmed: false,
+        })
+    }
+
+    pub fn start_run(&mut self, run: PendingExecute) -> Vec<Command> {
+        let PendingExecute {
+            tab,
+            ref script,
+            target,
+            confirmed,
+        } = run;
+        let script = script.clone();
         let request = self.ids.request();
         let Some(model) = self.tabs.get_mut(tab) else {
             return Vec::new();
@@ -266,14 +337,7 @@ impl UiState {
         if model.activity.is_busy() {
             return Vec::new();
         }
-        self.flow.track_execute(
-            request,
-            PendingExecute {
-                tab,
-                script: script.clone(),
-                target,
-            },
-        );
+        self.flow.track_execute(request, run);
         self.markers.submitted(request, tab, script.clone());
         let stale = std::mem::take(&mut model.results);
         model.statements.clear();
@@ -289,6 +353,7 @@ impl UiState {
             tab,
             script,
             target,
+            confirmed,
         });
         commands
     }
@@ -342,17 +407,29 @@ impl UiState {
         if state != Some(ConnectionState::Connected) {
             return Vec::new();
         }
+        self.names.mark_stale(connection);
+        self.mark_columns_stale(connection);
         self.explorer.invalidate(connection, &mut self.ids)
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
         // @NOTE: only the arms that answer with commands return early.
         match event {
-            Event::ConnectionsChanged { connections } => {
+            Event::ConnectionsChanged {
+                folders,
+                connections,
+            } => {
+                self.connections.set_folders(folders);
                 return self.connections_changed(connections);
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
             Event::RequestCompleted { request } => {
+                if self.end_setting_save(request) {
+                    return Vec::new();
+                }
+                if let Some(commands) = self.folder_request_completed(request) {
+                    return commands;
+                }
                 return self.connection_request_completed(request);
             }
             Event::ChildrenLoaded {
@@ -360,11 +437,18 @@ impl UiState {
                 connection,
                 node,
                 items,
-            } => return self.children_loaded(request, connection, &node, items),
+            } => {
+                if self.system_tables_loaded(request, connection, &items) {
+                    return Vec::new();
+                }
+                return self.children_loaded(request, connection, &node, items);
+            }
             Event::MetadataInvalidated { connection } => {
                 return self.refresh_metadata(connection);
             }
-            Event::ConnectionStateChanged { id, state } => self.connection_state_changed(id, state),
+            Event::ConnectionStateChanged { id, state } => {
+                return self.connection_state_changed(id, state);
+            }
             Event::RequestFailed { request, error } => self.request_failed(request, error),
             // @NOTE: a close the UI asked for was already applied when it was sent.
             Event::TabClosed { tab } => {
@@ -412,10 +496,14 @@ impl UiState {
             } => self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
-            // @TODO: the search box will keep these (docs/PROJECT.md 14.3).
+            // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
-            // @TODO: the editor's suggestions will keep these (docs/PROJECT.md 15.9).
-            Event::ColumnsLoaded { .. } | Event::SearchPathChanged { .. } => {}
+            Event::ColumnsLoaded {
+                request,
+                connection,
+                tables,
+            } => return self.columns_loaded(request, connection, tables),
+            Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
             Event::ExportProgress {
                 request,
                 rows_written,
@@ -429,7 +517,7 @@ impl UiState {
             } => self
                 .exports
                 .finished(request, status, rows_written, bytes_written),
-            Event::Error { error } => self.show_notice(error.message),
+            Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
         }
         Vec::new()
     }
@@ -441,11 +529,22 @@ impl UiState {
         }
     }
 
-    fn connection_state_changed(&mut self, id: ConnectionId, state: ConnectionState) {
+    fn connection_state_changed(
+        &mut self,
+        id: ConnectionId,
+        state: ConnectionState,
+    ) -> Vec<Command> {
         self.connections.set_state(id, state);
         if state == ConnectionState::Disconnected {
             self.explorer.forget_connection(id);
+            self.names.forget(id);
+            self.forget_columns(id);
+            self.suggestion_data_changed();
         }
+        if state != ConnectionState::Connected {
+            return Vec::new();
+        }
+        self.explorer.open_remembered(id, &mut self.ids)
     }
 
     fn children_loaded(
@@ -461,13 +560,23 @@ impl UiState {
         {
             return Vec::new();
         }
-        self.explorer
-            .open_default_schema(connection, node, &self.connections, &mut self.ids)
+        let mut commands =
+            self.explorer
+                .open_default_schema(connection, node, &self.connections, &mut self.ids);
+        commands.extend(
+            self.explorer
+                .load_expanded_under(connection, node, &mut self.ids),
+        );
+        commands.extend(self.explorer.continue_reveal(&mut self.ids));
+        commands
     }
 
     fn session_state_changed(&mut self, tab: TabId, state: SessionState) {
         if let Some(model) = self.tabs.get_mut(tab) {
             model.session = state;
+        }
+        if matches!(state, SessionState::NotOpen | SessionState::Reset { .. }) {
+            self.forget_search_path(tab);
         }
     }
 
@@ -498,8 +607,11 @@ impl UiState {
     fn connections_changed(&mut self, connections: Vec<ConnectionSummary>) -> Vec<Command> {
         self.connections.replace(connections);
         self.explorer.retain_connections(&self.connections);
+        self.names.retain(&self.connections);
+        self.retain_columns();
+        let restored = self.bind_restored();
         if self.first_tab_opened {
-            return Vec::new();
+            return restored;
         }
         let Some(first) = self.connections.first_id() else {
             return Vec::new();
@@ -511,16 +623,39 @@ impl UiState {
     }
 
     fn request_failed(&mut self, request: RequestId, error: ErrorInfo) {
-        if self.exports.failed(request, &error.message) {
+        if self.end_setting_save(request) {
+            let reason = crate::i18n::error_message(&error);
+            self.show_notice(tr!("settings.not_saved", error = reason));
+            return;
+        }
+        if self.folder_request_failed(request, &error) {
+            return;
+        }
+        if self
+            .exports
+            .failed(request, &crate::i18n::error_message(&error))
+        {
             return;
         }
         if self.browse_request_failed(request, &error) {
+            return;
+        }
+        // @NOTE: the search box says so itself; no notice.
+        if self.names.fail(request, &error) {
+            self.suggestion_data_changed();
+            return;
+        }
+        if self.suggestion_request_failed(request, &error) {
             return;
         }
         // @NOTE: an expansion that could not connect leaves its node closed, as the Core's
         // `Disconnected` does, so the next expand starts over.
         if let Some(connection) = self.flow.expanding(request) {
             self.explorer.forget_connection(connection);
+            // @NOTE: a password prompt follows, and the reveal goes on after it.
+            if error.kind != ErrorKind::PasswordRequired {
+                self.explorer.end_reveal();
+            }
         }
         match self.flow.failed(request, &error) {
             Some(Outcome::Notice(message)) => self.show_notice(message),
@@ -550,16 +685,19 @@ impl UiState {
             let connection = model.connection;
             model.last_run = Some(LastRun::from_error(&error));
             if error.kind == ErrorKind::TlsUnsupported {
-                self.offer_unencrypted(connection, error.message);
+                self.offer_unencrypted(connection, crate::i18n::error_message(&error));
             }
             return;
         }
         match self.explorer.apply_failure(request, &error) {
             Some(LoadFailure::RefreshFailed) => {
-                self.show_notice(format!("Could not refresh the explorer: {}", error.message));
+                self.show_notice(tr!(
+                    "error.explorer_refresh",
+                    message = crate::i18n::error_message(&error)
+                ));
             }
             Some(_) => {}
-            None => self.show_notice(error.message),
+            None => self.show_notice(crate::i18n::error_message(&error)),
         }
     }
 
@@ -615,6 +753,7 @@ fn result_origin(tab: &TabModel, flow: &ConnectionFlow, result: ResultId) -> Opt
     let sql = script.get(statement.start..statement.end)?;
     Some(ResultOrigin {
         connection: tab.connection,
+        tab: Some(tab.id),
         sql: sql.to_string(),
     })
 }

@@ -39,12 +39,14 @@ struct ScriptedDriver {
     panic_on_close: bool,
     closes: Arc<AtomicUsize>,
     sessions: Arc<SessionLog>,
+    session_delay: Duration,
 }
 
 #[async_trait]
 impl Driver for ScriptedDriver {
     async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
         self.sessions.opens.fetch_add(1, Ordering::SeqCst);
+        tokio::time::sleep(self.session_delay).await;
         self.sessions.order.lock().unwrap().push("session_open");
         Ok(Box::new(ScriptedSession {
             log: self.sessions.clone(),
@@ -137,6 +139,7 @@ pub(super) struct ScriptedConnector {
     pub(super) sessions: Arc<SessionLog>,
     pub(super) required_password: Option<&'static str>,
     pub(super) connect_delay: Duration,
+    pub(super) session_delay: Duration,
     pub(super) panic_on_connect: bool,
     pub(super) panic_on_close: bool,
     pub(super) names: ScriptedNames,
@@ -168,6 +171,7 @@ impl DriverConnector for ScriptedConnector {
             panic_on_close: self.panic_on_close,
             closes: self.closes.clone(),
             sessions: self.sessions.clone(),
+            session_delay: self.session_delay,
         }))
     }
 }
@@ -239,6 +243,7 @@ impl Harness {
             connection_store: ConnectionStore::new(config_path.clone()),
             secret_store,
             connector: connector.clone(),
+            session_store: None,
         });
         let core = tokio::spawn(core.run(link));
         let mut harness = Self {
@@ -251,7 +256,7 @@ impl Harness {
             initial: Vec::new(),
             _directory: None,
         };
-        let Event::ConnectionsChanged { connections } = harness.next_event().await else {
+        let Event::ConnectionsChanged { connections, .. } = harness.next_event().await else {
             panic!("the first event is the loaded connection list");
         };
         harness.initial = connections;
@@ -300,6 +305,7 @@ impl Harness {
                     id,
                     settings: settings(name),
                     password: PasswordUpdate::Keep,
+                    folder: None,
                 },
                 RequestId(request),
             )
@@ -355,6 +361,8 @@ pub(super) fn settings(name: &str) -> ConnectionSettings {
             database: "app".to_owned(),
             tls: TlsMode::Disable,
         }),
+        environment: None,
+        confirm_writes: false,
     }
 }
 

@@ -2,7 +2,7 @@
 //! cell, and the intents that stage what the user did.
 
 use dbased_commands::{BrowseId, Command, EditValue, Value};
-use gpui::{AppContext as _, Context, Entity, Subscription, Window};
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 
 use super::BrowsePanel;
@@ -131,7 +131,7 @@ impl BrowsePanel {
             return;
         }
         if action == EditAction::SetNull && model.column_nullable(column) == Some(false) {
-            self.notice("This column does not accept NULL.", cx);
+            self.notice(crate::i18n::text("browse.does_not_accept_null"), cx);
             return;
         }
         match row {
@@ -226,7 +226,7 @@ impl BrowsePanel {
         cx: &mut Context<Self>,
     ) {
         let Some(Some(original)) = originals.get(column as usize).cloned() else {
-            self.notice("Binary values cannot be edited yet.", cx);
+            self.notice(crate::i18n::text("browse.binary_edit"), cx);
             return;
         };
         let row_ref = RowRef::Loaded(row);
@@ -293,8 +293,9 @@ impl BrowsePanel {
             &input,
             window,
             |panel, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { shift: false, .. } | InputEvent::Blur => {
-                    panel.commit_edit(window, cx);
+                InputEvent::PressEnter { shift: false, .. } => panel.commit_edit(window, cx),
+                InputEvent::Blur => {
+                    panel.stage_open_edit(cx);
                 }
                 InputEvent::Change => {
                     if let Some(editor) = panel.editor.as_mut() {
@@ -335,12 +336,23 @@ impl BrowsePanel {
         Some(editor)
     }
 
-    /// Enter or leaving the field: the text becomes a staged change, unless nothing was
-    /// typed.
+    /// Enter, or an action on the grid: stages the open field and gives the grid the
+    /// keyboard.
     pub fn commit_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stage_open_edit(cx) {
+            self.focus(window, cx);
+        }
+    }
+
+    /// The text of the open field becomes a staged change, unless nothing was typed. Says
+    /// whether a field was open.
+    ///
+    /// @NOTE: it leaves the keyboard alone, because whatever took it from the field, such as
+    /// the search box, is about to be typed in.
+    fn stage_open_edit(&mut self, cx: &mut Context<Self>) -> bool {
         self.drop_pending_fetch(cx);
         let Some(editor) = self.close_editor(cx) else {
-            return;
+            return false;
         };
         let text = editor.input.read(cx).value().to_string();
         if editor.touched || text != editor.initial {
@@ -353,7 +365,7 @@ impl BrowsePanel {
                 cx,
             );
         }
-        self.focus(window, cx);
+        true
     }
 
     /// Escape: the field goes away and the cell is as it was.
@@ -398,7 +410,7 @@ impl BrowsePanel {
             return;
         };
         if !matches!(row, RowRef::New(_)) {
-            self.notice("Default applies to new rows only.", cx);
+            self.notice(crate::i18n::text("browse.default_new_rows"), cx);
             return;
         }
         self.stage(row, column, EditValue::Default, None, cx);
@@ -478,14 +490,39 @@ impl BrowsePanel {
         });
     }
 
-    /// Ctrl+S, without a confirmation (docs/PROJECT.md 13.9): the staged changes go to the
-    /// Core as one transaction.
+    /// Ctrl+S: the staged changes go to the Core as one transaction (docs/PROJECT.md 13.9). Where the connection confirms writes, the SQL preview
+    /// is the question, so this opens it (docs/PROJECT.md 16.3).
     pub fn apply_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirms_writes(cx) {
+            self.preview_changes(window, cx);
+            return;
+        }
         self.commit_edit(window, cx);
+        self.send_changes(false, cx);
+    }
+
+    /// The preview's own button, which is the agreement to write.
+    pub(super) fn apply_previewed(&mut self, cx: &mut Context<Self>) {
+        self.send_changes(true, cx);
+    }
+
+    pub(super) fn confirms_writes(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        state
+            .browse(self.browse)
+            .and_then(|model| state.connections.get(model.connection))
+            .is_some_and(|connection| connection.settings.confirm_writes)
+    }
+
+    fn send_changes(&mut self, confirmed: bool, cx: &mut Context<Self>) {
         let browse = self.browse;
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.apply_browse_changes(browse)
+            if confirmed {
+                state.apply_confirmed_browse_changes(browse)
+            } else {
+                state.apply_browse_changes(browse)
+            }
         });
         client::dispatch(&self.sink, &self.state, commands, cx);
     }

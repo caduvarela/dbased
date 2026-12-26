@@ -28,7 +28,7 @@ impl ConnectionDialog {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Open".into()),
+            prompt: Some(crate::i18n::text("form.open_prompt").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(answer) = selection.await else {
@@ -86,7 +86,7 @@ impl ConnectionDialog {
 
     pub(super) fn use_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = path.to_str().map(str::to_owned) else {
-            self.prompt_error = Some("The chosen path is not valid UTF-8.".to_string());
+            self.prompt_error = Some(tr!("form.chosen_not_utf8"));
             cx.notify();
             return;
         };
@@ -97,9 +97,7 @@ impl ConnectionDialog {
     }
 
     fn prompt_failed(&mut self, reason: &str, cx: &mut Context<Self>) {
-        self.prompt_error = Some(format!(
-            "The file chooser is not available ({reason}). Type the path instead."
-        ));
+        self.prompt_error = Some(tr!("form.no_file_chooser", reason = reason));
         cx.notify();
     }
 
@@ -142,7 +140,7 @@ impl ConnectionDialog {
                     .debug_selector(|| "browse-database".to_string())
                     .child(
                         Button::new("browse-database")
-                            .label("Browse…")
+                            .label(crate::i18n::text("form.browse"))
                             .outline()
                             .on_click(
                                 cx.listener(|dialog, _, window, cx| dialog.browse(window, cx)),
@@ -151,7 +149,7 @@ impl ConnectionDialog {
             )
             .into_any_element();
         let read_only = Checkbox::new("read-only")
-            .label("Read-only")
+            .label(crate::i18n::text("form.read_only"))
             .checked(self.form.read_only)
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_read_only(*checked, cx);
@@ -160,7 +158,7 @@ impl ConnectionDialog {
             .debug_selector(|| "create-database".to_string())
             .child(
                 Button::new("create-database")
-                    .label("Create new file…")
+                    .label(crate::i18n::text("form.create_file"))
                     .small()
                     .outline()
                     .disabled(creating)
@@ -170,7 +168,7 @@ impl ConnectionDialog {
             );
         v_flex()
             .gap_2()
-            .child(self.field("Path", path, path_error, cx))
+            .child(self.field(crate::i18n::text("form.path"), path, path_error, cx))
             .child(h_flex().pl(px(LABEL_WIDTH + 8.0)).child(read_only))
             .child(h_flex().pl(px(LABEL_WIDTH + 8.0)).child(create))
             .children(file_error.map(|message| {

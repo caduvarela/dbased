@@ -18,24 +18,25 @@ pub fn initial_connections() -> Vec<ConnectionSummary> {
 fn file_connection(id: u64, name: &str, path: &str) -> ConnectionSummary {
     ConnectionSummary {
         id: ConnectionId(id),
-        settings: ConnectionSettings {
-            name: name.to_string(),
-            endpoint: Endpoint::File(FileEndpoint {
+        settings: ConnectionSettings::new(
+            name,
+            Endpoint::File(FileEndpoint {
                 path: path.into(),
                 read_only: false,
             }),
-        },
+        ),
         password_saved: false,
         state: ConnectionState::Disconnected,
+        folder: None,
     }
 }
 
 fn connection(id: u64, name: &str, kind: ServerKind, port: u16) -> ConnectionSummary {
     ConnectionSummary {
         id: ConnectionId(id),
-        settings: ConnectionSettings {
-            name: name.to_string(),
-            endpoint: Endpoint::Server(ServerEndpoint {
+        settings: ConnectionSettings::new(
+            name,
+            Endpoint::Server(ServerEndpoint {
                 kind,
                 host: "127.0.0.1".to_string(),
                 port,
@@ -43,9 +44,10 @@ fn connection(id: u64, name: &str, kind: ServerKind, port: u16) -> ConnectionSum
                 database: "dbased".to_string(),
                 tls: TlsMode::Prefer,
             }),
-        },
+        ),
         password_saved: true,
         state: ConnectionState::Disconnected,
+        folder: None,
     }
 }
 

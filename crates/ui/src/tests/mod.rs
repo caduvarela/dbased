@@ -3,25 +3,40 @@
 
 mod browse;
 mod browse_edit;
+mod confirm_write;
 mod connection;
+mod connection_target;
 mod data_loss;
+mod edit_menu;
 mod editor_keys;
+mod environments;
 mod error_underline;
 mod export;
+mod folders;
 mod hints;
+mod i18n;
+mod menu;
 mod metadata;
 mod palette;
+mod search;
+mod session;
+mod settings;
 mod smooth_scroll;
 mod sqlite;
+mod suggestions;
 mod theme_choice;
+mod title_bar;
 mod transaction;
 mod workspace;
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use dbased_commands::{
-    BrowseId, COMMAND_CAPACITY, ConnectionId, ConnectionState, EVENT_CAPACITY, bridge,
-    fake::FakeCore,
+    BrowseId, COMMAND_CAPACITY, Command, ConnectionId, ConnectionState, CoreLink, EVENT_CAPACITY,
+    UiLink, bridge, fake::FakeCore,
 };
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
 use gpui_component::{Root, WindowExt as _};
@@ -34,13 +49,35 @@ use crate::{
     workspace::Workspace,
 };
 
+/// Every command the UI sent, in order.
+type Sent = Arc<Mutex<Vec<Command>>>;
+
 /// Opens a window on a fresh `FakeCore` and lets the first events through.
 fn launch(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-    cx.update(init);
+    let (workspace, _, cx) = launch_on(FakeCore::new(), cx);
+    (workspace, cx)
+}
+
+/// The same on a `FakeCore` of the test's choosing, keeping what is sent to it.
+fn launch_on(
+    core: FakeCore,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, Sent, &mut VisualTestContext) {
     let (ui_link, core_link) = bridge(COMMAND_CAPACITY, EVENT_CAPACITY);
+    let sent = Sent::default();
     cx.executor()
-        .spawn(FakeCore::new().serve(core_link))
+        .spawn(serve_recording(core, core_link, sent.clone()))
         .detach();
+    let (workspace, cx) = launch_over(ui_link, cx);
+    (workspace, sent, cx)
+}
+
+/// Opens a window on whatever answers the other end of `ui_link`.
+fn launch_over(
+    ui_link: UiLink,
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    cx.update(init);
     let (root, cx) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| Workspace::new(ui_link, window, cx));
         Root::new(workspace, window, cx)
@@ -51,6 +88,29 @@ fn launch(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext
         .downcast::<Workspace>()
         .unwrap_or_else(|_| panic!("the root view is the workspace"));
     (workspace, cx)
+}
+
+/// `FakeCore::serve`, writing down each command.
+async fn serve_recording(mut core: FakeCore, link: CoreLink, sent: Sent) {
+    for event in core.initial_events() {
+        if link.events.send(event).await.is_err() {
+            return;
+        }
+    }
+    while let Ok(command) = link.commands.recv().await {
+        if let Ok(mut sent) = sent.lock() {
+            sent.push(command.clone());
+        }
+        for event in core.handle(command) {
+            if link.events.send(event).await.is_err() {
+                return;
+            }
+        }
+    }
+}
+
+fn commands(sent: &Sent) -> Vec<Command> {
+    sent.lock().map(|sent| sent.clone()).unwrap_or_default()
 }
 
 /// Lets the events through and any timer they started run out.

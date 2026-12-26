@@ -4,12 +4,11 @@ use std::time::Duration;
 
 use dbased_commands::{
     Command, ConnectionId, ErrorKind, Event, ExecuteTarget, MetadataNode, PasswordSource,
-    RequestId, TabId,
+    PasswordUpdate, RequestId, TabId,
 };
 use secrecy::SecretString;
 
-use super::SecretStore;
-use super::test_support::{Harness, ScriptedConnector, failed_kind, terminal_request};
+use super::test_support::{Harness, ScriptedConnector, failed_kind, settings, terminal_request};
 
 const CONNECT_DELAY: Duration = Duration::from_millis(200);
 
@@ -118,15 +117,24 @@ async fn children_requested_while_an_execute_connects_wait_for_it() {
         .await;
     // @NOTE: the saved-password source of an auto-connect needs a stored secret.
     harness
-        .secrets
-        .set(id, &SecretString::from("secret"))
-        .unwrap();
+        .request(
+            Command::SaveConnection {
+                request: RequestId(4),
+                id: Some(id),
+                settings: settings("db"),
+                password: PasswordUpdate::Save(SecretString::from("secret")),
+                folder: None,
+            },
+            RequestId(4),
+        )
+        .await;
 
     let execute = Command::Execute {
         request: RequestId(2),
         tab: TabId(1),
         script: "select 1".into(),
         target: ExecuteTarget::All,
+        confirmed: false,
     };
     let events = run_to_end(harness, vec![execute, load(3, id)], &[2, 3]).await;
 

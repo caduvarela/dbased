@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use dbased_commands::{
-    ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, Endpoint, FileEndpoint,
-    PasswordSource, PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode,
+    ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, ENVIRONMENT_NAME_LIMIT,
+    Endpoint, Environment, EnvironmentColor, FileEndpoint, FolderId, PasswordSource,
+    PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 
@@ -20,20 +21,36 @@ pub fn default_port(kind: DatabaseKind) -> Option<u16> {
 
 pub fn tls_label(tls: TlsMode) -> &'static str {
     match tls {
-        TlsMode::Disable => "Disable",
-        TlsMode::Prefer => "Prefer",
-        TlsMode::Require => "Require",
+        TlsMode::Disable => crate::i18n::text("form.tls_off"),
+        TlsMode::Prefer => crate::i18n::text("form.tls_preferred"),
+        TlsMode::Require => crate::i18n::text("form.tls_required"),
     }
 }
 
-/// Shown next to the TLS choice when the connection may travel unencrypted
-/// (docs/PROJECT.md 5.3: an unencrypted connection is never an accident).
-pub fn tls_warning(tls: TlsMode) -> Option<&'static str> {
+/// What the chosen mode does, shown under the choice.
+pub fn tls_explanation(tls: TlsMode) -> &'static str {
     match tls {
-        TlsMode::Require => None,
-        TlsMode::Prefer => Some("Prefer falls back to plaintext when the server has no TLS."),
-        TlsMode::Disable => Some("Disable sends everything, including the password, unencrypted."),
+        TlsMode::Disable => crate::i18n::text("form.tls_off_explanation"),
+        TlsMode::Prefer => crate::i18n::text("form.tls_preferred_explanation"),
+        TlsMode::Require => crate::i18n::text("form.tls_required_explanation"),
     }
+}
+
+/// Whether the connection may travel unencrypted, which is then shown as a warning
+/// (docs/PROJECT.md 5.3: an unencrypted connection is never an accident).
+pub fn may_be_unencrypted(tls: TlsMode) -> bool {
+    tls != TlsMode::Require
+}
+
+/// Which environment the dialog has picked (docs/PROJECT.md 16.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EnvironmentChoice {
+    #[default]
+    None,
+    Development,
+    Staging,
+    Production,
+    Custom,
 }
 
 /// The connection dialog's fields as the user typed them. The password is a
@@ -56,7 +73,15 @@ pub struct ConnectionForm {
     /// The driver whose default the port may still be following.
     port_driver: DatabaseKind,
     editing: Option<ConnectionId>,
+    /// Where a new connection goes; an existing one is moved in the explorer.
+    pub folder: Option<FolderId>,
     password_was_saved: bool,
+    pub environment: EnvironmentChoice,
+    /// The name of a custom environment, as typed.
+    pub custom_name: String,
+    pub custom_color: EnvironmentColor,
+    pub confirm_writes: bool,
+    loaded_environment: Option<Environment>,
 }
 
 /// One message per invalid field.
@@ -67,6 +92,7 @@ pub struct FormErrors {
     pub port: Option<&'static str>,
     pub user: Option<&'static str>,
     pub path: Option<&'static str>,
+    pub environment: Option<&'static str>,
 }
 
 impl FormErrors {
@@ -99,7 +125,13 @@ impl ConnectionForm {
             read_only: false,
             port_driver: DatabaseKind::Postgres,
             editing: None,
+            folder: None,
             password_was_saved: false,
+            environment: EnvironmentChoice::None,
+            custom_name: String::new(),
+            custom_color: EnvironmentColor::Blue,
+            confirm_writes: false,
+            loaded_environment: None,
         }
     }
 
@@ -112,9 +144,13 @@ impl ConnectionForm {
             kind: settings.kind(),
             save_password: summary.password_saved,
             editing: Some(summary.id),
+            folder: summary.folder,
             password_was_saved: summary.password_saved,
+            confirm_writes: settings.confirm_writes,
+            loaded_environment: settings.environment.clone(),
             ..Self::new()
         };
+        form.fill_environment(settings.environment.as_ref());
         match &settings.endpoint {
             Endpoint::Server(server) => form.fill_server(server),
             Endpoint::File(file) => form.fill_file(file),
@@ -137,6 +173,67 @@ impl ConnectionForm {
         // @NOTE: a stored path is always valid UTF-8 (the Core refuses any other).
         self.path = file.path.to_string_lossy().into_owned();
         self.read_only = file.read_only;
+    }
+
+    fn fill_environment(&mut self, environment: Option<&Environment>) {
+        self.environment = match environment {
+            None => EnvironmentChoice::None,
+            Some(Environment::Development) => EnvironmentChoice::Development,
+            Some(Environment::Staging) => EnvironmentChoice::Staging,
+            Some(Environment::Production) => EnvironmentChoice::Production,
+            Some(Environment::Custom { name, color }) => {
+                self.custom_name = name.clone();
+                self.custom_color = *color;
+                EnvironmentChoice::Custom
+            }
+        };
+    }
+
+    /// Picks an environment. Another one brings its own answer to whether writes are
+    /// confirmed, which the user may then change.
+    pub fn set_environment(&mut self, choice: EnvironmentChoice) {
+        if self.environment == choice {
+            return;
+        }
+        self.environment = choice;
+        self.confirm_writes = choice == EnvironmentChoice::Production;
+    }
+
+    /// Picks a custom environment another connection already has.
+    pub fn use_custom(&mut self, name: &str, color: EnvironmentColor) {
+        self.set_environment(EnvironmentChoice::Custom);
+        self.custom_name = name.to_string();
+        self.custom_color = color;
+    }
+
+    /// The environment the form stands for.
+    pub fn chosen_environment(&self) -> Option<Environment> {
+        Some(match self.environment {
+            EnvironmentChoice::None => return None,
+            EnvironmentChoice::Development => Environment::Development,
+            EnvironmentChoice::Staging => Environment::Staging,
+            EnvironmentChoice::Production => Environment::Production,
+            EnvironmentChoice::Custom => Environment::Custom {
+                name: self.custom_name.trim().to_string(),
+                color: self.custom_color,
+            },
+        })
+    }
+
+    fn environment_error(&self) -> Option<&'static str> {
+        let chosen = self.chosen_environment();
+        // @NOTE: a name typed into the file by hand must not block saving anything else.
+        if chosen == self.loaded_environment {
+            return None;
+        }
+        let Some(Environment::Custom { name, .. }) = chosen else {
+            return None;
+        };
+        if name.is_empty() {
+            return Some(crate::i18n::text("environment.name_required"));
+        }
+        (name.chars().count() > ENVIRONMENT_NAME_LIMIT)
+            .then(|| crate::i18n::text("environment.name_too_long"))
     }
 
     pub fn editing(&self) -> Option<ConnectionId> {
@@ -168,20 +265,22 @@ impl ConnectionForm {
     }
 
     pub fn errors(&self) -> FormErrors {
-        let name = required(&self.name, "Name is required");
+        let name = required(&self.name, crate::i18n::text("form.name_required"));
         if self.server_kind().is_none() {
             return FormErrors {
                 name,
                 path: self.path_error(),
+                environment: self.environment_error(),
                 ..FormErrors::default()
             };
         }
         FormErrors {
             name,
-            host: required(&self.host, "Host is required"),
+            host: required(&self.host, crate::i18n::text("form.host_required")),
             port: self.port_error(),
-            user: required(&self.user, "User is required"),
+            user: required(&self.user, crate::i18n::text("form.user_required")),
             path: None,
+            environment: self.environment_error(),
         }
     }
 
@@ -208,11 +307,11 @@ impl ConnectionForm {
     fn port_error(&self) -> Option<&'static str> {
         let text = self.port.trim();
         if text.is_empty() {
-            return Some("Port is required");
+            return Some(crate::i18n::text("form.port_required"));
         }
         match text.parse::<u16>() {
             Ok(port) if port > 0 => None,
-            _ => Some("Port must be between 1 and 65535"),
+            _ => Some(crate::i18n::text("form.port_range")),
         }
     }
 
@@ -230,6 +329,8 @@ impl ConnectionForm {
         Ok(ConnectionSettings {
             name: self.name.trim().to_string(),
             endpoint,
+            environment: self.chosen_environment(),
+            confirm_writes: self.confirm_writes,
         })
     }
 
@@ -281,11 +382,11 @@ impl ConnectionForm {
 
 fn path_message(problem: PathProblem) -> &'static str {
     match problem {
-        PathProblem::Empty => "Path is required",
-        PathProblem::NotUtf8 => "Path must be valid UTF-8",
-        PathProblem::InMemory => "In-memory databases are not supported",
-        PathProblem::Uri => "Enter a file path, not a file: URI",
-        PathProblem::Relative => "Path must be absolute",
+        PathProblem::Empty => crate::i18n::text("form.path_required"),
+        PathProblem::NotUtf8 => crate::i18n::text("form.path_not_utf8"),
+        PathProblem::InMemory => crate::i18n::text("form.path_in_memory"),
+        PathProblem::Uri => crate::i18n::text("form.path_uri"),
+        PathProblem::Relative => crate::i18n::text("form.path_relative"),
     }
 }
 

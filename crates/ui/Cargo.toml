@@ -11,6 +11,9 @@ dbased-sql.workspace = true
 async-channel.workspace = true
 etcetera.workspace = true
 secrecy.workspace = true
+toml_edit.workspace = true
+rust-i18n.workspace = true
+sys-locale.workspace = true
 unicode-segmentation.workspace = true
 gpui.workspace = true
 gpui-base.workspace = true
@@ -22,12 +25,18 @@ gpui-platform.workspace = true
 # @NOTE: without a display backend feature GPUI silently starts headless and opens no window.
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-platform = { workspace = true, features = ["wayland", "x11"] }
+image.workspace = true
+rustix = { workspace = true, optional = true }
 
 # @NOTE: dev-only screenshot scenarios (dev/README.md); never enabled in release builds.
 [features]
 scenarios = []
+# @NOTE: the benchmark driver behind scripts/perf.sh; never enabled in release builds.
+perf = ["scenarios", "dep:rustix"]
 
 [dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
 dbased-commands = { workspace = true, features = ["fake"] }
 gpui = { workspace = true, features = ["test-support"] }
 gpui-component = { workspace = true, features = ["test-support"] }

@@ -7,28 +7,29 @@ use dbased_sql::{Dialect, is_clearly_read_only};
 use futures_util::StreamExt as _;
 use sqlx::postgres::types::Oid;
 use sqlx::postgres::{PgColumn, PgPool};
-use sqlx::{Column as _, Connection as _, Executor as _, PgConnection, Row as _, Statement as _};
+use sqlx::{Column as _, Executor as _, PgConnection, Row as _, Statement as _};
 use sqlx::{Either, TypeInfo as _};
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
 use super::TypeNameCache;
+use super::context;
 use super::errors::{
     QUERY_CANCELED, TRANSACTION_ABORTED, database_error_info, map_sqlx_error,
     sqlstate_means_session_lost,
 };
 use super::search_path;
 use super::sql::looks_row_returning;
-use super::transaction::{TransactionState, probe_transaction_state};
+use super::transaction::{TransactionState, is_commit, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
-    CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
-    send_best_effort, send_or_cancel,
+    CancelContext, CancelState, Lifecycle, SessionSettings, close_connection,
+    finish_without_running, may_still_be_running, send_best_effort, send_or_cancel,
 };
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
+    Session, SessionContext, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
 };
 
 const TYPE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -71,20 +72,28 @@ impl PostgresSession {
     /// happens on the next call or on `close()`. A session dropped without `close()` leaves the
     /// abandoned statement running until the server notices the disconnect.
     async fn release_connection(&mut self, reason: CloseReason) {
+        let abandoned = self.lifecycle == Lifecycle::Busy;
         if matches!(self.lifecycle, Lifecycle::Open | Lifecycle::Busy) {
             self.lifecycle = Lifecycle::Closed(reason);
         }
         let Some(connection) = self.connection.take() else {
             return;
         };
-        if reason != CloseReason::ClosedByCaller {
-            // @NOTE: an abnormal close may leave a statement running; this is the last moment
-            // the connection is held, so a late cancel cannot hit a stranger.
+        let idle_and_wanted = reason == CloseReason::ClosedByCaller && !abandoned;
+        if may_still_be_running(reason, abandoned) {
+            // @NOTE: this is the last moment the connection is held, so a late cancel cannot
+            // hit a stranger.
             self.cancel_handle.cancel_while_held().await.ok();
         }
         // @NOTE: after this no handle can send a cancel, so a reused backend id is never hit.
         self.cancel_handle.mark_released().await;
-        connection.close_hard().await.ok();
+        if idle_and_wanted {
+            close_connection(connection).await;
+            return;
+        }
+        // @NOTE: a goodbye would first flush whatever an abandoned statement left unsent, so
+        // any other connection is only dropped.
+        drop(connection);
     }
 
     async fn ensure_open(&mut self) -> Result<(), CoreError> {
@@ -127,6 +136,16 @@ impl PostgresSession {
         }
     }
 
+    /// `health` with what is known about the user's transaction.
+    fn reported_health(&self, health: SessionHealth) -> SessionHealth {
+        if self.transaction == TransactionState::Aborted
+            && !matches!(health, SessionHealth::Closed(_))
+        {
+            return SessionHealth::TransactionAborted;
+        }
+        health.within_transaction(self.transaction.protects_user_work())
+    }
+
     async fn probe(&mut self) -> SessionHealth {
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
@@ -162,8 +181,7 @@ impl Session for PostgresSession {
                 cancel: Some(CancelReason::User),
                 ..RunReport::default()
             };
-            let in_transaction = self.transaction.protects_user_work();
-            let health = SessionHealth::Healthy.within_transaction(in_transaction);
+            let health = self.reported_health(SessionHealth::Healthy);
             let outcome = report.into_outcome(health);
             return Ok(finish_without_running(&sink, outcome).await);
         }
@@ -172,6 +190,7 @@ impl Session for PostgresSession {
             self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
             return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
         };
+        let was_aborted = self.transaction == TransactionState::Aborted;
         let context = RunContext {
             cancellation: CancelContext {
                 cancel_handle: &self.cancel_handle,
@@ -221,7 +240,9 @@ impl Session for PostgresSession {
             }
         }
         self.finish_operation();
-        let health = health.within_transaction(self.transaction.protects_user_work());
+        let health = self.reported_health(health);
+        report.rolled_back =
+            was_aborted && report.server_error.is_none() && is_commit(sql.as_str());
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
@@ -252,6 +273,43 @@ impl Session for PostgresSession {
         Err(CoreError::SessionClosed(reason))
     }
 
+    async fn session_context(&mut self) -> Result<SessionContext, CoreError> {
+        self.ensure_open().await?;
+        self.lifecycle = Lifecycle::Busy;
+        let in_transaction = self.transaction.protects_user_work();
+        let Some(connection) = self.connection.as_mut() else {
+            self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let limit = self.settings.health_check_timeout;
+        let reason = match timeout(limit, context::read(connection, in_transaction)).await {
+            Ok(Ok(context)) => {
+                self.finish_operation();
+                return Ok(context);
+            }
+            Ok(Err(error @ sqlx::Error::Database(_))) => {
+                self.finish_operation();
+                return Err(map_sqlx_error(error));
+            }
+            Ok(Err(_)) => CloseReason::ConnectionError,
+            Err(_) => CloseReason::HealthCheckFailed,
+        };
+        self.release_connection(reason).await;
+        Err(CoreError::SessionClosed(reason))
+    }
+
+    async fn adopt_context(&mut self, context: &SessionContext) -> Result<(), CoreError> {
+        self.ensure_open().await?;
+        let Some(connection) = self.connection.as_mut() else {
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let limit = self.settings.health_check_timeout;
+        timeout(limit, context::adopt(connection, context))
+            .await
+            .map_err(|_| CoreError::Timeout("preparing the session"))?
+            .map_err(map_sqlx_error)
+    }
+
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError> {
         if self.lifecycle == Lifecycle::Busy {
             self.lifecycle = Lifecycle::Closed(CloseReason::FutureDropped);
@@ -263,7 +321,7 @@ impl Session for PostgresSession {
         self.lifecycle = Lifecycle::Busy;
         let health = self.probe().await;
         self.finish_operation();
-        Ok(health.within_transaction(self.transaction.protects_user_work()))
+        Ok(self.reported_health(health))
     }
 
     async fn close(mut self: Box<Self>) {
@@ -308,6 +366,7 @@ struct RunReport {
     server_error: Option<DatabaseErrorInfo>,
     extra_statements: bool,
     drain_timed_out: bool,
+    rolled_back: bool,
     describe_timed_out: bool,
     /// A failure of the session itself (not a server error); the session must close.
     fatal: Option<CoreError>,
@@ -356,7 +415,7 @@ impl RunReport {
             server_error: self.server_error,
             cancel_error: self.cancel_error,
             extra_statements_discarded: self.extra_statements,
-            transaction_rolled_back: false,
+            transaction_rolled_back: self.rolled_back,
             session,
         }
     }
@@ -562,7 +621,7 @@ async fn resolve_type_name(context: &RunContext<'_>, oid: u32) -> Option<String>
     };
     let Some(result) = finished else {
         // @NOTE: the lookup future was dropped mid-query, so this connection must not return to the pool.
-        connection.detach().close_hard().await.ok();
+        drop(connection.detach());
         return None;
     };
     let name = result.ok()?;

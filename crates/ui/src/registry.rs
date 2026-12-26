@@ -2,24 +2,32 @@
 //! carries it out and its default keystrokes (docs/PROJECT.md 9.4). The keymap and the
 //! command palette are both built from it.
 
+use crate::i18n;
 use gpui::{Action, KeyBinding, Keystroke};
-use gpui_component::kbd::Kbd;
+use gpui_component::{
+    input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
+    kbd::Kbd,
+};
 
 use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
-    CopyLineDown, CopyLineUp, DeleteRow, DeleteSelectedConnection, DiscardChanges,
+    CopyLineDown, CopyLineUp, DeleteFolder, DeleteRow, DeleteSelectedConnection, DiscardChanges,
     DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
-    FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette,
-    OpenSelectedTable, PreviewChanges, RUNNING_CONTEXT, RefreshMetadata, RevertRow, RunAll,
-    RunCurrent, SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull,
-    ToggleTheme, WORKSPACE_CONTEXT,
+    FocusResults, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder, NewConnection,
+    NewConnectionHere, NewFolder, NewTab, OpenCommandPalette, OpenSearch, OpenSelectedTable,
+    OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata, RenameFolder,
+    ReopenClosedTab, RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement,
+    SetCellDefault, SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme,
+    UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionId {
     CommandPalette,
+    Search,
     NewTab,
     CloseTab,
+    ReopenTab,
     RunCurrent,
     RunAll,
     Cancel,
@@ -29,6 +37,13 @@ pub enum ActionId {
     MoveLineDown,
     CopyLineUp,
     CopyLineDown,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    SuggestNames,
     ExportCsv,
     AutosizeColumns,
     NewConnection,
@@ -38,6 +53,13 @@ pub enum ActionId {
     Disconnect,
     RefreshMetadata,
     OpenTable,
+    NewFolder,
+    NewConnectionInFolder,
+    RenameFolder,
+    DeleteFolder,
+    MoveToFolder,
+    MoveRowUp,
+    MoveRowDown,
     ToggleTheme,
     FocusExplorer,
     FocusEditor,
@@ -51,6 +73,13 @@ pub enum ActionId {
     DiscardChanges,
     PreviewChanges,
     ApplyChanges,
+    Settings,
+    About,
+    Quit,
+    LightTheme,
+    DarkTheme,
+    SystemTheme,
+    ToggleExplorer,
 }
 
 /// The platform's main modifier in front of `keys`: Cmd on macOS, Ctrl elsewhere.
@@ -78,23 +107,47 @@ const MOVE_LINE_UP: &str = "ctrl-up";
 #[cfg(not(target_os = "macos"))]
 const MOVE_LINE_DOWN: &str = "ctrl-down";
 
+/// The second binding of "Suggest names": input methods often take Ctrl+Space.
+pub const SUGGEST_NAMES_ALTERNATE: &str = secondary!("i");
+
+/// The search box's second way to act on a row (docs/PROJECT.md 14.5).
+pub const INSERT_NAME_KEYS: &str = secondary!("enter");
+
+#[cfg(target_os = "macos")]
+const REDO: &str = "cmd-shift-z";
+#[cfg(not(target_os = "macos"))]
+const REDO: &str = "ctrl-y";
+
 /// A default binding.
 #[derive(Debug, Clone, Copy)]
 pub struct Shortcut {
     pub keys: &'static str,
+    /// Also bound, never shown.
+    pub alternates: &'static [&'static str],
     /// Key context predicates the keystrokes are bound in.
     pub contexts: &'static [&'static str],
 }
 
 pub struct ActionSpec {
     pub id: ActionId,
-    pub title: &'static str,
+    /// Where the title is in the locale files.
+    pub key: &'static str,
     pub shortcut: Option<Shortcut>,
     action: fn() -> Box<dyn Action>,
     binding: fn(&'static str, &'static str) -> KeyBinding,
 }
 
 impl ActionSpec {
+    /// The title in the current language.
+    pub fn title(&self) -> &'static str {
+        i18n::text(self.key)
+    }
+
+    /// The title the palette also searches by, whatever the language.
+    pub fn english_title(&self) -> &'static str {
+        i18n::text_in(i18n::ENGLISH, self.key)
+    }
+
     pub fn action(&self) -> Box<dyn Action> {
         (self.action)()
     }
@@ -104,9 +157,11 @@ impl ActionSpec {
             return Vec::new();
         };
         shortcut
-            .contexts
-            .iter()
-            .map(|context| (self.binding)(shortcut.keys, context))
+            .all_keys()
+            .flat_map(|keys| {
+                let bind = move |context: &&'static str| (self.binding)(keys, context);
+                shortcut.contexts.iter().map(bind)
+            })
             .collect()
     }
 
@@ -115,9 +170,20 @@ impl ActionSpec {
         Keystroke::parse(self.shortcut?.keys).ok()
     }
 
-    /// The palette does not list the action that opens it.
-    pub fn listed_in_palette(&self) -> bool {
-        self.id != ActionId::CommandPalette
+    /// The box lists neither the actions that open it nor the ones about the text or
+    /// cell that has the keyboard, which the box takes away.
+    pub fn listed_in_search(&self) -> bool {
+        !matches!(
+            self.id,
+            ActionId::CommandPalette
+                | ActionId::Search
+                | ActionId::Undo
+                | ActionId::Redo
+                | ActionId::Cut
+                | ActionId::Copy
+                | ActionId::Paste
+                | ActionId::SelectAll
+        )
     }
 }
 
@@ -131,12 +197,16 @@ pub fn tooltip(id: ActionId) -> String {
         return String::new();
     };
     match spec.keystroke() {
-        Some(keystroke) => format!("{}  {}", spec.title, Kbd::format(&keystroke)),
-        None => spec.title.to_string(),
+        Some(keystroke) => format!("{}  {}", spec.title(), Kbd::format(&keystroke)),
+        None => spec.title().to_string(),
     }
 }
 
 const WORKSPACE: &[&str] = &[WORKSPACE_CONTEXT];
+// @NOTE: inputs bind these keys themselves; the shortcut is only shown next to the title.
+const BOUND_BY_INPUTS: &[&str] = &[];
+// @NOTE: the cell editor's own binding is deeper and wins while a cell is being edited.
+const IN_GRID: &[&str] = &["DataTable"];
 // @NOTE: the editor owns some keys in its "Input" context, so they are bound there too.
 const EDITOR_AND_WORKSPACE: &[&str] = &["Input", WORKSPACE_CONTEXT];
 // @NOTE: scoped to inputs inside the workspace, so dialog inputs keep their own keys.
@@ -147,8 +217,27 @@ const IN_EDITOR: &[&str] = &["Workspace > Input"];
 const IN_EXPLORER_TREE: &[&str] = &["Explorer > Tree"];
 const WHILE_RUNNING: &[&str] = &["Running > Input", RUNNING_CONTEXT];
 
+impl Shortcut {
+    /// The shown keystroke, then the others.
+    fn all_keys(self) -> impl Iterator<Item = &'static str> {
+        std::iter::once(self.keys).chain(self.alternates.iter().copied())
+    }
+}
+
 const fn bound(keys: &'static str, contexts: &'static [&'static str]) -> Option<Shortcut> {
-    Some(Shortcut { keys, contexts })
+    bound_also(keys, &[], contexts)
+}
+
+const fn bound_also(
+    keys: &'static str,
+    alternates: &'static [&'static str],
+    contexts: &'static [&'static str],
+) -> Option<Shortcut> {
+    Some(Shortcut {
+        keys,
+        alternates,
+        contexts,
+    })
 }
 
 fn boxed<A: Action + Default>() -> Box<dyn Action> {
@@ -161,12 +250,12 @@ fn binding<A: Action + Default>(keys: &'static str, context: &'static str) -> Ke
 
 const fn spec<A: Action + Default>(
     id: ActionId,
-    title: &'static str,
+    key: &'static str,
     shortcut: Option<Shortcut>,
 ) -> ActionSpec {
     ActionSpec {
         id,
-        title,
+        key,
         shortcut,
         action: boxed::<A>,
         binding: binding::<A>,
@@ -178,157 +267,252 @@ const fn spec<A: Action + Default>(
 pub const ACTIONS: &[ActionSpec] = &[
     spec::<OpenCommandPalette>(
         ActionId::CommandPalette,
-        "Command palette",
+        "action.command_palette",
         bound(secondary!("shift-p"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<OpenSearch>(
+        ActionId::Search,
+        "action.search",
+        bound_also(secondary!("k"), &[secondary!("p")], ANYWHERE_IN_WORKSPACE),
     ),
     spec::<NewTab>(
         ActionId::NewTab,
-        "New tab",
+        "action.new_tab",
         bound(secondary!("t"), WORKSPACE),
     ),
     spec::<CloseActiveTab>(
         ActionId::CloseTab,
-        "Close tab",
+        "action.close_tab",
         bound(secondary!("w"), WORKSPACE),
+    ),
+    spec::<ReopenClosedTab>(
+        ActionId::ReopenTab,
+        "action.reopen_tab",
+        bound(secondary!("shift-t"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<RunCurrent>(
         ActionId::RunCurrent,
-        "Run current statement",
+        "action.run_current",
         bound(secondary!("enter"), EDITOR_AND_WORKSPACE),
     ),
     spec::<RunAll>(
         ActionId::RunAll,
-        "Run all",
+        "action.run_all",
         bound(secondary!("shift-enter"), EDITOR_AND_WORKSPACE),
     ),
-    spec::<CancelExecution>(ActionId::Cancel, "Cancel", bound("escape", WHILE_RUNNING)),
+    spec::<CancelExecution>(
+        ActionId::Cancel,
+        "action.cancel",
+        bound("escape", WHILE_RUNNING),
+    ),
     spec::<SelectPreviousStatement>(
         ActionId::SelectPreviousStatement,
-        "Select previous statement",
+        "action.select_previous_statement",
         bound("alt-up", IN_EDITOR),
     ),
     spec::<SelectNextStatement>(
         ActionId::SelectNextStatement,
-        "Select next statement",
+        "action.select_next_statement",
         bound("alt-down", IN_EDITOR),
     ),
     spec::<MoveLineUp>(
         ActionId::MoveLineUp,
-        "Move line up",
+        "action.move_line_up",
         bound(MOVE_LINE_UP, IN_EDITOR),
     ),
     spec::<MoveLineDown>(
         ActionId::MoveLineDown,
-        "Move line down",
+        "action.move_line_down",
         bound(MOVE_LINE_DOWN, IN_EDITOR),
     ),
     spec::<CopyLineUp>(
         ActionId::CopyLineUp,
-        "Copy line up",
+        "action.copy_line_up",
         bound("shift-alt-up", IN_EDITOR),
     ),
     spec::<CopyLineDown>(
         ActionId::CopyLineDown,
-        "Copy line down",
+        "action.copy_line_down",
         bound("shift-alt-down", IN_EDITOR),
+    ),
+    spec::<Undo>(
+        ActionId::Undo,
+        "action.undo",
+        bound(secondary!("z"), BOUND_BY_INPUTS),
+    ),
+    spec::<Redo>(ActionId::Redo, "action.redo", bound(REDO, BOUND_BY_INPUTS)),
+    spec::<Cut>(
+        ActionId::Cut,
+        "action.cut",
+        bound(secondary!("x"), BOUND_BY_INPUTS),
+    ),
+    spec::<Copy>(
+        ActionId::Copy,
+        "action.copy",
+        bound(secondary!("c"), IN_GRID),
+    ),
+    spec::<Paste>(
+        ActionId::Paste,
+        "action.paste",
+        bound(secondary!("v"), BOUND_BY_INPUTS),
+    ),
+    spec::<SelectAll>(
+        ActionId::SelectAll,
+        "action.select_all",
+        bound(secondary!("a"), BOUND_BY_INPUTS),
+    ),
+    spec::<SuggestNames>(
+        ActionId::SuggestNames,
+        "action.suggest_names",
+        bound("ctrl-space", IN_EDITOR),
     ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,
-        "Export CSV",
+        "action.export_csv",
         bound(secondary!("shift-x"), WORKSPACE),
     ),
-    spec::<AutosizeColumns>(ActionId::AutosizeColumns, "Autosize all columns", None),
+    spec::<AutosizeColumns>(ActionId::AutosizeColumns, "action.autosize_columns", None),
     spec::<NewConnection>(
         ActionId::NewConnection,
-        "New connection",
+        "action.new_connection",
         bound(secondary!("shift-n"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<EditSelectedConnection>(
         ActionId::EditConnection,
-        "Edit selected connection",
+        "action.edit_connection",
         bound("f4", WORKSPACE),
     ),
     spec::<DeleteSelectedConnection>(
         ActionId::DeleteConnection,
-        "Delete selected connection",
+        "action.delete_connection",
         bound("shift-delete", IN_EXPLORER_TREE),
     ),
     spec::<ConnectSelected>(
         ActionId::Connect,
-        "Connect selected connection",
+        "action.connect",
         bound(secondary!("shift-o"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<DisconnectSelected>(
         ActionId::Disconnect,
-        "Disconnect selected connection",
+        "action.disconnect",
         bound(secondary!("alt-o"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<RefreshMetadata>(
         ActionId::RefreshMetadata,
-        "Refresh metadata",
+        "action.refresh_metadata",
         bound("f5", ANYWHERE_IN_WORKSPACE),
     ),
     spec::<OpenSelectedTable>(
         ActionId::OpenTable,
-        "Open Table…",
+        "action.open_table",
         bound("enter", IN_EXPLORER_TREE),
     ),
+    spec::<NewFolder>(ActionId::NewFolder, "action.new_folder", None),
+    spec::<NewConnectionHere>(
+        ActionId::NewConnectionInFolder,
+        "action.new_connection_here",
+        None,
+    ),
+    spec::<RenameFolder>(
+        ActionId::RenameFolder,
+        "action.rename_folder",
+        bound("f2", IN_EXPLORER_TREE),
+    ),
+    spec::<DeleteFolder>(
+        ActionId::DeleteFolder,
+        "action.delete_folder",
+        bound("delete", IN_EXPLORER_TREE),
+    ),
+    spec::<MoveToFolder>(ActionId::MoveToFolder, "action.move_to_folder", None),
+    spec::<MoveRowUp>(
+        ActionId::MoveRowUp,
+        "action.move_up",
+        bound("alt-up", IN_EXPLORER_TREE),
+    ),
+    spec::<MoveRowDown>(
+        ActionId::MoveRowDown,
+        "action.move_down",
+        bound("alt-down", IN_EXPLORER_TREE),
+    ),
+    spec::<OpenSettings>(
+        ActionId::Settings,
+        "action.settings",
+        bound(secondary!(","), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<UseLightTheme>(ActionId::LightTheme, "action.light_theme", None),
+    spec::<UseDarkTheme>(ActionId::DarkTheme, "action.dark_theme", None),
+    spec::<UseSystemTheme>(ActionId::SystemTheme, "action.system_theme", None),
     spec::<ToggleTheme>(
         ActionId::ToggleTheme,
-        "Toggle theme",
+        "action.toggle_theme",
         bound(secondary!("shift-d"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<FocusExplorer>(
         ActionId::FocusExplorer,
-        "Focus explorer",
+        "action.focus_explorer",
         bound(secondary!("shift-e"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<FocusEditor>(
         ActionId::FocusEditor,
-        "Focus editor",
+        "action.focus_editor",
         bound(secondary!("1"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<FocusResults>(
         ActionId::FocusResults,
-        "Focus results",
+        "action.focus_results",
         bound(secondary!("2"), ANYWHERE_IN_WORKSPACE),
     ),
-    spec::<EditCell>(ActionId::EditCell, "Edit cell", bound("f2", WORKSPACE)),
+    spec::<ToggleExplorer>(
+        ActionId::ToggleExplorer,
+        "action.toggle_explorer",
+        bound(secondary!("b"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<EditCell>(
+        ActionId::EditCell,
+        "action.edit_cell",
+        bound("f2", WORKSPACE),
+    ),
     spec::<SetCellNull>(
         ActionId::SetCellNull,
-        "Set cell to NULL",
+        "action.set_cell_null",
         bound(secondary!("alt-n"), WORKSPACE),
     ),
-    spec::<SetCellDefault>(
-        ActionId::SetCellDefault,
-        "Set cell to its default (new row)",
-        None,
+    spec::<SetCellDefault>(ActionId::SetCellDefault, "action.set_cell_default", None),
+    spec::<AddRow>(
+        ActionId::AddRow,
+        "action.add_row",
+        bound("alt-insert", WORKSPACE),
     ),
-    spec::<AddRow>(ActionId::AddRow, "Add row", bound("alt-insert", WORKSPACE)),
     spec::<DeleteRow>(
         ActionId::DeleteRow,
-        "Delete row",
+        "action.delete_row",
         bound("alt-delete", WORKSPACE),
     ),
     spec::<RevertRow>(
         ActionId::RevertRow,
-        "Revert row",
+        "action.revert_row",
         bound(secondary!("alt-z"), WORKSPACE),
     ),
     spec::<DiscardChanges>(
         ActionId::DiscardChanges,
-        "Discard all changes",
+        "action.discard_changes",
         bound(secondary!("alt-backspace"), WORKSPACE),
     ),
     spec::<PreviewChanges>(
         ActionId::PreviewChanges,
-        "Preview changes",
+        "action.preview_changes",
         bound(secondary!("shift-s"), WORKSPACE),
     ),
     spec::<ApplyChanges>(
         ActionId::ApplyChanges,
-        "Apply changes",
+        "action.apply_changes",
         bound(secondary!("s"), WORKSPACE),
+    ),
+    spec::<ShowAbout>(ActionId::About, "action.about", None),
+    spec::<Quit>(
+        ActionId::Quit,
+        "action.quit",
+        bound(secondary!("q"), ANYWHERE_IN_WORKSPACE),
     ),
 ];
 
@@ -340,14 +524,14 @@ mod tests {
 
     #[test]
     fn titles_and_actions_are_unique() {
-        let titles: HashSet<&str> = ACTIONS.iter().map(|spec| spec.title).collect();
+        let titles: HashSet<&str> = ACTIONS.iter().map(|spec| spec.title()).collect();
         assert_eq!(titles.len(), ACTIONS.len());
         for (index, spec) in ACTIONS.iter().enumerate() {
             let action = spec.action();
             let duplicate = ACTIONS[index + 1..]
                 .iter()
                 .any(|other| other.id == spec.id || other.action().partial_eq(action.as_ref()));
-            assert!(!duplicate, "{} is registered twice", spec.title);
+            assert!(!duplicate, "{} is registered twice", spec.title());
         }
     }
 
@@ -360,12 +544,14 @@ mod tests {
                 continue;
             };
             assert!(spec.keystroke().is_some(), "{}", shortcut.keys);
-            for context in shortcut.contexts {
-                assert!(
-                    taken.insert((shortcut.keys, *context)),
-                    "{} is bound twice in {context}",
-                    shortcut.keys
-                );
+            for keys in shortcut.all_keys() {
+                assert!(Keystroke::parse(keys).is_ok(), "{keys}");
+                for context in shortcut.contexts {
+                    assert!(
+                        taken.insert((keys, *context)),
+                        "{keys} is bound twice in {context}"
+                    );
+                }
             }
         }
     }
@@ -382,12 +568,22 @@ mod tests {
     }
 
     #[test]
-    fn only_the_palette_itself_is_left_out_of_the_palette() {
+    fn the_box_leaves_out_what_opens_it_and_what_needs_the_keyboard() {
         let hidden: Vec<ActionId> = ACTIONS
             .iter()
-            .filter(|spec| !spec.listed_in_palette())
+            .filter(|spec| !spec.listed_in_search())
             .map(|spec| spec.id)
             .collect();
-        assert_eq!(hidden, vec![ActionId::CommandPalette]);
+        let expected = vec![
+            ActionId::CommandPalette,
+            ActionId::Search,
+            ActionId::Undo,
+            ActionId::Redo,
+            ActionId::Cut,
+            ActionId::Copy,
+            ActionId::Paste,
+            ActionId::SelectAll,
+        ];
+        assert_eq!(hidden, expected);
     }
 }

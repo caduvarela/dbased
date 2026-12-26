@@ -1678,6 +1678,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml 1.2.1+spec-1.1.0",
+ "toml_edit 0.25.19+spec-1.1.0",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
 ]
@@ -1699,7 +1700,14 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
+ "rust-i18n",
+ "rustix",
  "secrecy",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+ "toml_edit 0.25.19+spec-1.1.0",
  "unicode-segmentation",
 ]
 
@@ -7276,8 +7284,7 @@ dependencies = [
 [[package]]
 name = "sqlx-postgres"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87a2bdd6e83f6b3ea525ca9fee568030508b58355a43d0b2c1674d5f79dcd65e"
+source = "git+https://github.com/caduvarela/sqlx-postgres-dbased?rev=e36e0c60b3526a0e64f68c7d49028c8946fb3a2d#e36e0c60b3526a0e64f68c7d49028c8946fb3a2d"
 dependencies = [
  "atoi",
  "base64 0.22.1",
@@ -7973,6 +7980,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 

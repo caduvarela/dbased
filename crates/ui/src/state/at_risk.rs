@@ -5,11 +5,13 @@ pub struct WorkAtRisk {
     pub staged_changes: usize,
     /// The tables with staged changes.
     pub staged_tables: Vec<String>,
+    /// Editor tabs whose text is not saved and would not come back.
+    pub unsaved_texts: usize,
 }
 
 impl WorkAtRisk {
     pub fn is_empty(&self) -> bool {
-        self.open_transactions == 0 && self.staged_changes == 0
+        self.open_transactions == 0 && self.staged_changes == 0 && self.unsaved_texts == 0
     }
 
     /// One sentence for each kind of loss, empty when there is none.
@@ -18,39 +20,40 @@ impl WorkAtRisk {
             .then(|| staged_consequence(self.staged_changes, &self.staged_tables));
         let rolled_back =
             (self.open_transactions > 0).then(|| rollback_consequence(self.open_transactions));
-        let sentences: Vec<String> = staged.into_iter().chain(rolled_back).collect();
+        let unsaved = (self.unsaved_texts > 0)
+            .then(|| tr_count!("confirm.unsaved_texts", self.unsaved_texts));
+        let sentences: Vec<String> = staged
+            .into_iter()
+            .chain(rolled_back)
+            .chain(unsaved)
+            .collect();
         sentences.join(" ")
     }
 
     /// The button that quits and loses it.
     pub fn quit_label(&self) -> &'static str {
+        if self.unsaved_texts > 0 {
+            return crate::i18n::text("session.quit_anyway");
+        }
         match (self.staged_changes > 0, self.open_transactions > 0) {
-            (true, true) => "Discard, roll back and quit",
-            (true, false) => "Discard and quit",
-            _ => "Roll back and quit",
+            (true, true) => crate::i18n::text("confirm.quit_both"),
+            (true, false) => crate::i18n::text("confirm.quit_discard"),
+            _ => crate::i18n::text("confirm.quit_rollback"),
         }
     }
 }
 
 /// What every confirmation that releases sessions says about their transactions.
 pub fn rollback_consequence(transactions: usize) -> String {
-    if transactions == 1 {
-        return "The open transaction will be rolled back.".to_string();
-    }
-    format!("{transactions} open transactions will be rolled back.")
+    tr_count!("confirm.rollback", transactions)
 }
 
 /// What every confirmation that drops staged row changes says about them.
 pub fn staged_consequence(changes: usize, tables: &[String]) -> String {
-    let place = if tables.is_empty() {
-        String::new()
-    } else {
-        format!(" in {}", tables.join(", "))
-    };
-    if changes == 1 {
-        return format!("1 staged change{place} has not been applied and will be lost.");
+    if tables.is_empty() {
+        return tr_count!("confirm.staged", changes);
     }
-    format!("{changes} staged changes{place} have not been applied and will be lost.")
+    tr_count!("confirm.staged_in", changes, tables = tables.join(", "))
 }
 
 #[cfg(test)]
@@ -63,6 +66,7 @@ mod tests {
             open_transactions,
             staged_changes,
             staged_tables: tables.map(String::from).into(),
+            unsaved_texts: 0,
         }
     }
 

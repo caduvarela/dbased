@@ -7,17 +7,27 @@ mod catalog;
 mod columns;
 pub mod contract;
 mod export;
+mod folders;
+mod guard;
 mod object_names;
 mod rows;
 mod script;
 mod search_path;
+mod session;
+mod setting;
 
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]
+mod environment_tests;
+#[cfg(test)]
+mod folder_tests;
+#[cfg(test)]
 mod object_names_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod tests;
 
@@ -29,9 +39,9 @@ use dbased_sql::{SchemaChangeTracker, first_keyword};
 use crate::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
     DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
-    ExecutionStatus, FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, PathProblem,
-    RequestId, ResultId, ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, TlsMode,
-    Value,
+    ExecutionStatus, FileEndpoint, FolderId, FolderSummary, MetadataNode, PasswordSource,
+    PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
+    StatementSpan, TabId, TlsMode, Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
@@ -39,7 +49,7 @@ pub use rows::MAX_ROWS;
 
 /// A server at this host has no TLS: `require` against it fails with `TlsUnsupported`.
 pub const NO_TLS_HOST: &str = "no-tls.test";
-use rows::{select_columns, select_row};
+use rows::{column_count, select_columns, select_row};
 use script::{Cue, ScriptStatement, dialect_of, parse_cue, resolve_statements};
 use search_path::TabSearchPath;
 
@@ -53,6 +63,8 @@ struct TabState {
     connection: ConnectionId,
     session_open: bool,
     in_transaction: bool,
+    /// Postgres only: a failed statement left the transaction able to do nothing but end.
+    aborted: bool,
     running: Option<Running>,
     schema_changes: SchemaChangeTracker,
     // @NOTE: a script still running when it changed the schema; reported when it ends.
@@ -65,6 +77,7 @@ struct TabState {
 struct ResultState {
     tab: TabId,
     rows: u64,
+    columns: usize,
 }
 
 pub struct FakeCore {
@@ -81,6 +94,11 @@ pub struct FakeCore {
     generated_tables: usize,
     failing_object_names: Option<ConnectionId>,
     failing_columns: Option<ConnectionId>,
+    folders: Vec<FolderSummary>,
+    // @NOTE: ids are never reused, like the real Core's.
+    last_connection_id: u64,
+    settings: setting::SettingStore,
+    session: session::SessionState,
 }
 
 impl Default for FakeCore {
@@ -102,6 +120,10 @@ impl FakeCore {
             generated_tables: 0,
             failing_object_names: None,
             failing_columns: None,
+            folders: Vec::new(),
+            last_connection_id: 0,
+            settings: setting::SettingStore::default(),
+            session: session::SessionState::default(),
         }
     }
 
@@ -141,7 +163,8 @@ impl FakeCore {
                 id,
                 settings,
                 password,
-            } => self.save_connection(request, id, settings, password),
+                folder,
+            } => self.save_connection(request, id, settings, password, folder),
             Command::DeleteConnection { request, id } => self.delete_connection(request, id),
             Command::TestConnection {
                 request,
@@ -162,7 +185,8 @@ impl FakeCore {
                 tab,
                 script,
                 target,
-            } => self.execute(request, tab, &script, target),
+                confirmed,
+            } => self.execute(request, tab, &script, target, confirmed),
             Command::Cancel { tab, request } => self.cancel(tab, request),
             Command::FetchRows {
                 result,
@@ -190,14 +214,17 @@ impl FakeCore {
                 request,
                 browse,
                 changes,
-            } => self.apply_changes(request, browse, &changes),
+                confirmed,
+            } => self.apply_changes(request, browse, &changes, confirmed),
             Command::ExportCsv {
                 request,
                 connection,
+                tab: _,
                 sql,
                 options,
+                confirmed,
                 ..
-            } => self.export_csv(request, connection, &sql, options),
+            } => self.export_csv(request, connection, &sql, options, confirmed),
             Command::CancelExport { request } => self.cancel_export(request),
             Command::LoadChildren {
                 request,
@@ -215,6 +242,33 @@ impl FakeCore {
             } => self.load_columns(request, connection, tables),
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database_file(request, path)
+            }
+            Command::SaveFolder { request, id, name } => self.save_folder(request, id, &name),
+            Command::DeleteFolder { request, id } => self.delete_folder(request, id),
+            Command::MoveFolder {
+                request,
+                id,
+                before,
+            } => self.move_folder(request, id, before),
+            Command::MoveConnection {
+                request,
+                id,
+                folder,
+                before,
+            } => self.move_connection(request, id, folder, before),
+            Command::SaveSetting {
+                request,
+                table,
+                key,
+                value,
+            } => self.save_setting(request, table, key, value),
+            Command::SaveSession {
+                request,
+                layout,
+                texts,
+            } => self.save_session(request, *layout, texts),
+            Command::SetSessionSaving { request, enabled } => {
+                self.set_session_saving(request, enabled)
             }
         }
     }
@@ -239,10 +293,9 @@ impl FakeCore {
         vec![Event::RequestCompleted { request }]
     }
 
-    fn connections_changed(&self) -> Event {
-        Event::ConnectionsChanged {
-            connections: self.connections.clone(),
-        }
+    fn highest_connection_id(&self) -> u64 {
+        let listed = self.connections.iter().map(|connection| connection.id.0);
+        listed.max().unwrap_or(0).max(self.last_connection_id)
     }
 
     fn connection_mut(&mut self, id: ConnectionId) -> Option<&mut ConnectionSummary> {
@@ -257,6 +310,7 @@ impl FakeCore {
         id: Option<ConnectionId>,
         settings: ConnectionSettings,
         password: PasswordUpdate,
+        folder: Option<FolderId>,
     ) -> Vec<Event> {
         if let Some(message) = file_problem(&settings) {
             return vec![failed(request, ErrorKind::Configuration, message)];
@@ -264,6 +318,13 @@ impl FakeCore {
         if !settings.needs_password() && matches!(password, PasswordUpdate::Save(_)) {
             let message = "a database file has no password to save";
             return vec![failed(request, ErrorKind::Configuration, message)];
+        }
+        let settings = match guard::checked_environment(settings) {
+            Ok(settings) => settings,
+            Err(message) => return vec![failed(request, ErrorKind::Configuration, message)],
+        };
+        if id.is_none() && !self.has_folder_or_root(folder) {
+            return vec![failed(request, ErrorKind::Configuration, "unknown folder")];
         }
         let mut invalidated = Vec::new();
         let saved_id = match id {
@@ -276,30 +337,27 @@ impl FakeCore {
                     )];
                 };
                 let repointed = !existing.settings.same_target(&settings);
+                let reopen = !existing.settings.same_connection(&settings);
                 let connected = existing.state == ConnectionState::Connected;
                 existing.settings = settings;
                 apply_password_update(existing, &password);
+                if reopen && connected {
+                    invalidated = self.close_connection(id);
+                }
                 if repointed {
-                    if connected {
-                        invalidated = self.close_connection(id);
-                    }
                     invalidated.extend(self.invalidate_browses_of(id));
                 }
                 id
             }
             None => {
-                let next = self
-                    .connections
-                    .iter()
-                    .map(|connection| connection.id.0)
-                    .max()
-                    .unwrap_or(0)
-                    + 1;
+                let next = self.highest_connection_id() + 1;
+                self.last_connection_id = next;
                 let mut created = ConnectionSummary {
                     id: ConnectionId(next),
                     settings,
                     password_saved: false,
                     state: ConnectionState::Disconnected,
+                    folder,
                 };
                 apply_password_update(&mut created, &password);
                 self.connections.push(created);
@@ -318,6 +376,7 @@ impl FakeCore {
 
     fn delete_connection(&mut self, request: RequestId, id: ConnectionId) -> Vec<Event> {
         let before = self.connections.len();
+        self.last_connection_id = self.highest_connection_id();
         self.connections.retain(|connection| connection.id != id);
         if self.connections.len() == before {
             return vec![unknown_connection(request)];
@@ -411,6 +470,7 @@ impl FakeCore {
             }
             state.session_open = false;
             state.in_transaction = false;
+            state.aborted = false;
             state.search_path.session_ended();
             released.push(Event::SessionStateChanged {
                 tab: *tab,
@@ -439,6 +499,7 @@ impl FakeCore {
                 connection,
                 session_open: false,
                 in_transaction: false,
+                aborted: false,
                 running: None,
                 schema_changes: SchemaChangeTracker::default(),
                 invalidates: false,
@@ -512,6 +573,7 @@ impl FakeCore {
         tab: TabId,
         script: &str,
         target: ExecuteTarget,
+        confirmed: bool,
     ) -> Vec<Event> {
         let Some(state) = self.tabs.get(&tab) else {
             return vec![failed(request, ErrorKind::UnknownTab, "unknown tab")];
@@ -540,6 +602,10 @@ impl FakeCore {
                 "nothing to execute",
             )];
         }
+        let texts = statements.iter().map(|statement| statement.text.as_str());
+        if let Some(refusal) = guard::refusal(&connection.settings, confirmed, texts) {
+            return vec![refusal.into_event(request)];
+        }
         let needs_connect = connection.state != ConnectionState::Connected;
 
         let mut events = Vec::new();
@@ -557,7 +623,9 @@ impl FakeCore {
             });
         }
         let was_in_transaction = state_in_transaction(&self.tabs, tab);
-        let mut run = run_statements(request, tab, kind, &statements, was_in_transaction);
+        let was_aborted = self.tabs.get(&tab).is_some_and(|state| state.aborted);
+        let transaction = (was_in_transaction, was_aborted);
+        let mut run = run_statements(request, tab, kind, &statements, transaction);
         let invalidated = self.observe_schema(connection_id, tab, kind, &statements, run.attempted);
         if invalidated && run.running.is_none() {
             insert_invalidation(&mut run.events, connection_id);
@@ -570,14 +638,16 @@ impl FakeCore {
             insert_before_the_end(&mut run.events, state.search_path.changed(tab, kind));
         }
         events.extend(run.events);
-        for (result, rows) in run.results {
-            self.results.insert(result, ResultState { tab, rows });
+        for (result, rows, columns) in run.results {
+            self.results
+                .insert(result, ResultState { tab, rows, columns });
         }
         if let Some(state) = self.tabs.get_mut(&tab) {
             state.invalidates = invalidated && run.running.is_some();
             state.path_changed = path_changed && run.running.is_some();
             state.running = run.running;
             state.in_transaction = run.in_transaction;
+            state.aborted = run.aborted;
         }
         events
     }
@@ -643,7 +713,9 @@ impl FakeCore {
         };
         let first = start.min(state.rows);
         let end = start.saturating_add(u64::from(count)).min(state.rows);
-        let rows: Vec<Vec<Value>> = (first..end).map(select_row).collect();
+        let rows: Vec<Vec<Value>> = (first..end)
+            .map(|index| select_row(index, state.columns))
+            .collect();
         vec![Event::RowsWindow {
             result,
             start,
@@ -694,12 +766,18 @@ fn transaction_after(open: bool, statement: &str, kind: DatabaseKind) -> bool {
     }
 }
 
+fn is_commit(statement: &str, kind: DatabaseKind) -> bool {
+    let keyword = first_keyword(statement, dialect_of(kind));
+    matches!(keyword.as_str(), "commit" | "end")
+}
+
 struct Run {
     in_transaction: bool,
+    aborted: bool,
     events: Vec<Event>,
     /// How many statements were started, the failing or sleeping one included.
     attempted: usize,
-    results: Vec<(ResultId, u64)>,
+    results: Vec<(ResultId, u64, usize)>,
     running: Option<Running>,
 }
 
@@ -709,7 +787,7 @@ fn run_statements(
     tab: TabId,
     kind: DatabaseKind,
     statements: &[ScriptStatement],
-    in_transaction: bool,
+    (in_transaction, aborted): (bool, bool),
 ) -> Run {
     let spans = statements
         .iter()
@@ -730,6 +808,7 @@ fn run_statements(
         running: None,
         attempted: 0,
         in_transaction,
+        aborted,
     };
     for (index, statement) in statements.iter().enumerate() {
         run.attempted = index + 1;
@@ -745,10 +824,11 @@ fn run_statements(
                 } else {
                     (ResultStatus::Completed, rows)
                 };
-                run.results.push((result, count));
+                let width = column_count(&statement.text);
+                run.results.push((result, count, width));
                 run.events.push(Event::ResultStarted {
                     result,
-                    columns: select_columns(),
+                    columns: select_columns(width),
                 });
                 run.events.push(Event::ResultProgress {
                     result,
@@ -778,11 +858,13 @@ fn run_statements(
                         partial: false,
                         error: None,
                         cancel_error: None,
-                        transaction_rolled_back: false,
+                        transaction_rolled_back: run.aborted && is_commit(&statement.text, kind),
                     },
                 });
                 let open = transaction_after(run.in_transaction, &statement.text, kind);
-                if open != run.in_transaction {
+                // @NOTE: succeeding at all means the statement recovered or ended the block.
+                let recovered = std::mem::take(&mut run.aborted);
+                if open != run.in_transaction || recovered {
                     run.in_transaction = open;
                     let state = if open {
                         SessionState::InTransaction
@@ -812,6 +894,11 @@ fn run_statements(
                         transaction_rolled_back: false,
                     },
                 });
+                if run.in_transaction && kind == DatabaseKind::Postgres && !run.aborted {
+                    run.aborted = true;
+                    let state = SessionState::TransactionAborted;
+                    run.events.push(Event::SessionStateChanged { tab, state });
+                }
                 run.events.push(Event::ExecutionFinished {
                     request,
                     status: ExecutionStatus::StoppedOnError { statement: index },

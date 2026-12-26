@@ -18,6 +18,7 @@ async-channel = "2"
 async-trait = "0.1"
 etcetera = "0.11"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 keyring-core = "1.0"
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
@@ -29,6 +30,10 @@ thiserror = "2"
 tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time", "macros"] }
 tokio-util = { version = "0.7", default-features = false }
 toml = "1"
+toml_edit = "0.25"
+rust-i18n = "4.2"
+rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
+sys-locale = "0.3"
 unicode-segmentation = "1.13"
 
 # @NOTE: platform credential stores for keyring-core; each is used only on its own OS (docs/PROJECT.md, 5.1).
@@ -44,12 +49,24 @@ gpui-base = "=0.9.1"
 gpui-kit-assets = "=0.9.1"
 gpui-platform = { version = "=0.3.12", package = "gpui-pre-platform" }
 
+# @NOTE: stops sqlx from forcing `DateStyle` and `TimeZone` on every session. Upgrading sqlx
+# needs that repository updated first: see its README.
+[patch.crates-io]
+sqlx-postgres = { git = "https://github.com/caduvarela/sqlx-postgres-dbased", rev = "e36e0c60b3526a0e64f68c7d49028c8946fb3a2d" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+
+# @NOTE: the whole program optimized as one unit draws a frame about a tenth faster and makes the
+# binary a quarter smaller, for a slower release build. Panics still unwind, so that one in a
+# Core task does not take the editor's text with it.
+[profile.release]
+lto = "fat"
+codegen-units = 1
 
 # @NOTE: keep debug info for our crates only; dependency debug info dominates target/ size.
 [profile.dev]

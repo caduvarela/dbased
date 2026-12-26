@@ -7,8 +7,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _, WindowExt as _,
@@ -21,6 +22,7 @@ use gpui_component::{
 
 use crate::{
     client::CommandSink,
+    confirm_write, environment,
     state::{Delimiter, ExportForm, ResultOrigin, UiState},
 };
 
@@ -28,6 +30,7 @@ const DIALOG_WIDTH: f32 = 520.0;
 const LABEL_WIDTH: f32 = 84.0;
 const DEFAULT_FILE_NAME: &str = "export.csv";
 const PREVIEW_CHARS: usize = 300;
+const STATEMENT_HEIGHT: f32 = 200.0;
 
 pub struct ExportDialog {
     state: Entity<UiState>,
@@ -40,6 +43,8 @@ pub struct ExportDialog {
     error: Option<String>,
     /// Non-empty while waiting for the user to accept these.
     risks: Vec<&'static str>,
+    /// Where the focus goes when a connection that confirms writes is asked about.
+    cancel_focus: FocusHandle,
     _path_changes: Subscription,
 }
 
@@ -60,13 +65,31 @@ pub fn open(
         }
         let on_ok = on_ok.clone();
         shell
-            .title("Export CSV")
+            .title(crate::i18n::text("export.title"))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            .on_ok(move |_, _, cx| on_ok.update(cx, |dialog, cx| dialog.submit(cx)))
+            .on_ok(move |_, window, cx| on_ok.update(cx, |dialog, cx| dialog.submit(window, cx)))
             .child(content.clone())
     });
     dialog
+}
+
+/// The start of the statement, enough to recognize it.
+fn short_statement(sql: &str, cx: &App) -> AnyElement {
+    let mut preview: String = sql.chars().take(PREVIEW_CHARS).collect();
+    if preview.len() < sql.len() {
+        preview.push('…');
+    }
+    div()
+        .p_2()
+        .text_xs()
+        .font_family(cx.theme().mono_font_family.clone())
+        .rounded(cx.theme().radius)
+        .bg(cx.theme().muted)
+        .max_h(px(96.0))
+        .overflow_hidden()
+        .child(SharedString::from(preview))
+        .into_any_element()
 }
 
 fn default_directory() -> PathBuf {
@@ -100,6 +123,7 @@ impl ExportDialog {
             picked: None,
             error: None,
             risks: Vec::new(),
+            cancel_focus: cx.focus_handle(),
             _path_changes: path_changes,
         }
     }
@@ -157,9 +181,7 @@ impl ExportDialog {
                 Ok(Some(path)) => dialog.pick(path, window, cx),
                 Ok(None) => {}
                 Err(error) => {
-                    dialog.error = Some(format!(
-                        "The file chooser is not available ({error}). Type the path instead."
-                    ));
+                    dialog.error = Some(tr!("export.no_file_chooser", reason = error));
                     cx.notify();
                 }
             })
@@ -177,10 +199,11 @@ impl ExportDialog {
     }
 
     /// Starts the export, or asks for confirmation first. True once the dialog can close.
-    pub fn submit(&mut self, cx: &mut Context<Self>) -> bool {
-        // @NOTE: a pending confirmation is accepted only by its own button, not by Enter.
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // @NOTE: a pending confirmation is accepted only by its own button, not by Enter,
+        // which closes the dialog from the focused Cancel.
         if !self.risks.is_empty() {
-            return false;
+            return self.cancel_focus.is_focused(window);
         }
         let target = match self.collect(cx).target() {
             Ok(target) => target,
@@ -191,7 +214,7 @@ impl ExportDialog {
             }
         };
         if target.is_dir() {
-            self.error = Some("The path is a directory.".to_string());
+            self.error = Some(tr!("export.is_directory"));
             cx.notify();
             return false;
         }
@@ -202,10 +225,15 @@ impl ExportDialog {
             .export_risks(&self.origin, replaces_file);
         if !self.risks.is_empty() {
             self.error = None;
+            // @NOTE: the button that accepts appears where Export was, so the focus goes to
+            // Cancel and a second Enter or Space cannot accept.
+            if self.asks_to_write(cx) {
+                self.cancel_focus.focus(window, cx);
+            }
             cx.notify();
             return false;
         }
-        self.start(target, cx);
+        self.start(target, false, cx);
         true
     }
 
@@ -217,20 +245,28 @@ impl ExportDialog {
         let Ok(target) = self.collect(cx).target() else {
             return false;
         };
-        self.start(target, cx);
+        let confirmed = self.asks_to_write(cx);
+        self.start(target, confirmed, cx);
         true
     }
 
-    fn start(&mut self, target: PathBuf, cx: &mut Context<Self>) {
+    /// Whether running the statement again needs the user's agreement to write.
+    fn asks_to_write(&self, cx: &App) -> bool {
+        self.state
+            .read(cx)
+            .write_needs_confirmation(self.origin.connection, &self.origin.sql)
+    }
+
+    fn start(&mut self, target: PathBuf, confirmed: bool, cx: &mut Context<Self>) {
         let origin = self.origin.clone();
         let options = self.form.options();
         let sink = self.sink.clone();
         self.state.update(cx, |state, cx| {
-            let (request, command) = state.start_export(origin, target, options);
+            let (request, command) = state.start_export(origin, target, options, confirmed);
             if let Err(failure) = sink.send(command) {
                 state
                     .exports
-                    .failed(request, "the request could not be sent");
+                    .failed(request, crate::i18n::text("export.not_sent"));
                 state.send_failed(failure);
             }
             cx.notify();
@@ -274,7 +310,7 @@ impl ExportDialog {
             .child(
                 div().debug_selector(|| "browse-export".to_string()).child(
                     Button::new("browse-export")
-                        .label("Browse...")
+                        .label(crate::i18n::text("export.browse"))
                         .small()
                         .outline()
                         .on_click(cx.listener(|dialog, _, window, cx| dialog.browse(window, cx))),
@@ -304,13 +340,13 @@ impl ExportDialog {
 
     fn render_checkboxes(&self, cx: &mut Context<Self>) -> AnyElement {
         let header = Checkbox::new("export-header")
-            .label("Header row")
+            .label(crate::i18n::text("export.header"))
             .checked(self.form.header)
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_header(*checked, cx);
             }));
         let bom = Checkbox::new("export-bom")
-            .label("UTF-8 byte order mark")
+            .label(crate::i18n::text("export.bom"))
             .checked(self.form.bom)
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_bom(*checked, cx);
@@ -319,29 +355,32 @@ impl ExportDialog {
     }
 
     fn render_statement(&self, cx: &App) -> AnyElement {
-        let connection = self.state.read(cx).connections.name(self.origin.connection);
-        let mut preview: String = self.origin.sql.chars().take(PREVIEW_CHARS).collect();
-        if preview.len() < self.origin.sql.len() {
-            preview.push('…');
-        }
+        let connections = &self.state.read(cx).connections;
+        let heading = connections
+            .get(self.origin.connection)
+            .map(|connection| environment::connection_heading(connection, cx));
+        let connection = connections.name(self.origin.connection);
+        // @NOTE: where this is the question before a write, the whole text is shown.
+        let text = if self.asks_to_write(cx) {
+            div()
+                .id("export-statement")
+                .max_h(px(STATEMENT_HEIGHT))
+                .overflow_y_scroll()
+                .child(confirm_write::statement_text(&self.origin.sql, cx))
+                .into_any_element()
+        } else {
+            short_statement(&self.origin.sql, cx)
+        };
         v_flex()
             .gap_1()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(SharedString::from(format!(
-                "Export runs this statement again on \"{connection}\" and saves every row, so \
-                 the file may differ from the result shown."
+            .children(heading.map(|heading| heading.text_color(cx.theme().foreground)))
+            .child(SharedString::from(tr!(
+                "export.statement",
+                connection = connection
             )))
-            .child(
-                div()
-                    .p_2()
-                    .text_xs()
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().muted)
-                    .max_h(px(96.0))
-                    .overflow_hidden()
-                    .child(SharedString::from(preview)),
-            )
+            .child(text)
             .into_any_element()
     }
 
@@ -349,11 +388,11 @@ impl ExportDialog {
         let accept = if self.risks.is_empty() {
             div().debug_selector(|| "start-export".to_string()).child(
                 Button::new("start-export")
-                    .label("Export")
+                    .label(crate::i18n::text("common.export"))
                     .primary()
                     .small()
                     .on_click(cx.listener(|dialog, _, window, cx| {
-                        if dialog.submit(cx) {
+                        if dialog.submit(window, cx) {
                             window.close_dialog(cx);
                         }
                     })),
@@ -361,7 +400,7 @@ impl ExportDialog {
         } else {
             div().debug_selector(|| "confirm-export".to_string()).child(
                 Button::new("confirm-export")
-                    .label("Export anyway")
+                    .label(crate::i18n::text("export.anyway"))
                     .danger()
                     .small()
                     .on_click(cx.listener(|dialog, _, window, cx| {
@@ -377,9 +416,10 @@ impl ExportDialog {
             .pt_2()
             .child(
                 Button::new("close-export")
-                    .label("Cancel")
+                    .label(crate::i18n::text("common.cancel"))
                     .outline()
                     .small()
+                    .track_focus(&self.cancel_focus)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(accept)
@@ -399,9 +439,9 @@ impl Render for ExportDialog {
         v_flex()
             .gap_2()
             .child(statement)
-            .child(self.render_row("File", destination))
-            .child(self.render_row("Delimiter", delimiters))
-            .child(self.render_row("Options", checkboxes))
+            .child(self.render_row(crate::i18n::text("export.file"), destination))
+            .child(self.render_row(crate::i18n::text("export.delimiter"), delimiters))
+            .child(self.render_row(crate::i18n::text("export.options"), checkboxes))
             .children(self.error.clone().map(|message| {
                 div()
                     .text_sm()

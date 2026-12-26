@@ -20,6 +20,7 @@ async fn stops_the_statement(cancel_on_failure: bool) -> bool {
         path,
         options: CsvOptions::default(),
         dialect: Dialect::Postgres,
+        context: None,
         token: CancellationToken::new(),
         events,
     };

@@ -19,11 +19,15 @@ pub enum ErrorKind {
     UnknownTab,
     TabBusy,
     EmptyScript,
+    /// The connection asks before writing and the command was not confirmed (16.5).
+    WriteNotConfirmed,
     UnknownBrowse,
     BrowseBusy,
     StaleBrowse,
     InvalidChange,
     Storage,
+    /// The saved session could not be written (18.3).
+    SessionStorage(crate::StorageProblem),
     SecretStore,
     Internal,
 }

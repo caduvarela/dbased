@@ -4,7 +4,7 @@ use dbased_commands::{BrowseId, ConnectionId, ResultId, TabId};
 use gpui::{App, AppContext as _, Context, Entity, Window, px};
 use gpui_component::dock::{DockPlacement, PanelId, panel_handle};
 
-use super::{RESULTS_HEIGHT, Workspace};
+use super::Workspace;
 use crate::{
     browse_panel::BrowsePanel,
     editor_panel::{EditorPanel, EditorPanelEvent},
@@ -53,6 +53,17 @@ impl Workspace {
     pub fn active_editor(&self, cx: &App) -> Option<Entity<EditorPanel>> {
         let tab = self.state.read(cx).tabs.active_id()?;
         self.editor_for(tab, cx)
+    }
+
+    /// Whatever had the keyboard is gone: the table on screen takes it, as when a dialog
+    /// opened over a cell closes, or else the workspace.
+    ///
+    /// @NOTE: shortcuts need a focused element inside the workspace.
+    pub(super) fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_browse(cx) {
+            Some(browse) => browse.update(cx, |browse, cx| browse.focus(window, cx)),
+            None => self.focus_handle.focus(window, cx),
+        }
     }
 
     /// Makes the panels match the state: one editor panel per tab, one result panel per
@@ -139,6 +150,7 @@ impl Workspace {
             .cloned()
             .collect();
         for panel in stale {
+            self.keep_closed(&panel, cx);
             self.editors.retain(|known| known != &panel);
             self.dock
                 .update(cx, |dock, cx| dock.remove_panel(panel, window, cx));
@@ -155,7 +167,7 @@ impl Workspace {
         let state = self.state.clone();
         let sink = self.sink.clone();
         let panel = cx.new(|cx| EditorPanel::new(tab, state, sink, window, cx));
-        let subscription = cx.subscribe_in(
+        cx.subscribe_in(
             &panel,
             window,
             |workspace, panel, event: &EditorPanelEvent, window, cx| match event {
@@ -166,9 +178,13 @@ impl Workspace {
                     let tab = panel.read(cx).tab();
                     workspace.close_tab_asking(tab, window, cx);
                 }
+                EditorPanelEvent::Edited => {
+                    workspace.session_text_edited(panel, window, cx);
+                }
+                EditorPanelEvent::Moved => workspace.observe_session(window, cx),
             },
-        );
-        self.subscriptions.push(subscription);
+        )
+        .detach();
         self.editors.push(panel.clone());
         self.dock.update(cx, |dock, cx| {
             dock.add_panel_view(
@@ -241,7 +257,7 @@ impl Workspace {
                 dock.add_panel_view(
                     panel_handle(panel),
                     DockPlacement::Bottom,
-                    Some(px(RESULTS_HEIGHT)),
+                    Some(px(self.session.results_height())),
                     window,
                     cx,
                 );
@@ -268,7 +284,7 @@ impl Workspace {
                 dock.add_panel_view(
                     panel_handle(placeholder),
                     DockPlacement::Bottom,
-                    Some(px(RESULTS_HEIGHT)),
+                    Some(px(self.session.results_height())),
                     window,
                     cx,
                 );

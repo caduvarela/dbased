@@ -6,17 +6,14 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{ActiveTheme as _, table::TableDelegate as _};
 
 use super::{active_editor, connection_state, dialog_open, launch, run_script, settle, tab_count};
-use crate::{command_palette::CommandPalette, registry::ActionId, workspace::Workspace};
+use crate::{registry::ActionId, search_box::SearchBox, workspace::Workspace};
 
-fn open_palette(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Entity<CommandPalette> {
+fn open_palette(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<SearchBox> {
     cx.simulate_keystrokes("ctrl-shift-p");
     cx.run_until_parked();
     assert!(dialog_open(cx), "the palette opens");
     workspace
-        .read_with(cx, |workspace, _| workspace.command_palette())
+        .read_with(cx, |workspace, _| workspace.search_box())
         .expect("a palette")
 }
 
@@ -28,7 +25,7 @@ fn run_from_palette(workspace: &Entity<Workspace>, query: &str, cx: &mut VisualT
     settle(cx);
 }
 
-fn visible(palette: &Entity<CommandPalette>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+fn visible(palette: &Entity<SearchBox>, cx: &mut VisualTestContext) -> Vec<String> {
     palette.read_with(cx, |palette, _| palette.visible_titles())
 }
 
@@ -61,9 +58,10 @@ fn the_shortcut_opens_the_palette_listing_every_action(cx: &mut TestAppContext) 
     let (workspace, cx) = launch(cx);
     let palette = open_palette(&workspace, cx);
     let titles = visible(&palette, cx);
-    assert_eq!(titles.len(), 33);
-    assert_eq!(titles.first(), Some(&"New tab"));
-    assert!(!titles.contains(&"Command palette"));
+    assert_eq!(titles.len(), 49);
+    assert_eq!(titles.first().map(String::as_str), Some("New tab"));
+    assert!(!titles.iter().any(|title| title == "Command palette"));
+    assert!(!titles.iter().any(|title| title == "Search everything"));
 }
 
 #[gpui::test]
@@ -122,7 +120,7 @@ fn actions_that_do_not_apply_are_disabled(cx: &mut TestAppContext) {
     let enabled = |id| palette.read_with(cx, |palette, _| palette.is_enabled(id));
     assert!(enabled(ActionId::RunCurrent));
     assert!(!enabled(ActionId::Cancel));
-    assert!(!enabled(ActionId::EditConnection));
+    assert!(!enabled(ActionId::Disconnect));
     assert!(!enabled(ActionId::FocusResults));
 }
 
@@ -144,7 +142,7 @@ fn run_all_from_the_palette_executes_the_script(cx: &mut TestAppContext) {
 fn connect_and_disconnect_act_on_the_selected_connection(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     select_connection(&workspace, 1, cx);
-    run_from_palette(&workspace, "connect selected", cx);
+    run_from_palette(&workspace, "connect", cx);
     assert_eq!(
         connection_state(&workspace, 2, cx),
         Some(ConnectionState::Connected)
@@ -225,9 +223,9 @@ fn refresh_metadata_reloads_the_expanded_nodes(cx: &mut TestAppContext) {
 fn toggle_theme_switches_between_light_and_dark(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let before = cx.update(|_, cx| cx.theme().is_dark());
-    run_from_palette(&workspace, "theme", cx);
+    run_from_palette(&workspace, "toggle theme", cx);
     assert_ne!(cx.update(|_, cx| cx.theme().is_dark()), before);
-    run_from_palette(&workspace, "theme", cx);
+    run_from_palette(&workspace, "toggle theme", cx);
     assert_eq!(cx.update(|_, cx| cx.theme().is_dark()), before);
 }
 

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use dbased_commands::{Command, CsvOptions, RequestId, ResultId};
+use dbased_commands::{Command, CsvOptions, RequestId, ResultId, SessionState};
 use dbased_sql::is_clearly_read_only;
 
 use super::UiState;
@@ -18,13 +18,22 @@ impl UiState {
         let read_only = self
             .connection_dialect(origin.connection)
             .is_some_and(|dialect| is_clearly_read_only(&origin.sql, dialect));
+        // @NOTE: the write check also catches what reads as a comment, so the Core never
+        // refuses an export that was not asked about.
+        let unconfirmed = self.write_needs_confirmation(origin.connection, &origin.sql);
         let mut risks = Vec::new();
-        if !read_only {
-            risks
-                .push("This statement is not clearly read-only. Running it again may change data.");
+        let in_transaction = origin
+            .tab
+            .and_then(|tab| self.tabs.get(tab))
+            .is_some_and(|tab| tab.session == SessionState::InTransaction);
+        if in_transaction {
+            risks.push(crate::i18n::text("export.open_transaction"));
+        }
+        if !read_only || unconfirmed {
+            risks.push(crate::i18n::text("export.not_read_only"));
         }
         if replaces_file {
-            risks.push("The file already exists and will be replaced.");
+            risks.push(crate::i18n::text("export.replaces"));
         }
         risks
     }
@@ -34,15 +43,18 @@ impl UiState {
         origin: ResultOrigin,
         path: PathBuf,
         options: CsvOptions,
+        confirmed: bool,
     ) -> (RequestId, Command) {
         let request = self.ids.request();
         self.exports.start(request, path.clone());
         let command = Command::ExportCsv {
             request,
             connection: origin.connection,
+            tab: origin.tab,
             sql: origin.sql,
             path,
             options,
+            confirmed,
         };
         (request, command)
     }

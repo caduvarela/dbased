@@ -1,6 +1,6 @@
-use dbased_commands::{BrowseId, ConnectionId, ResultId, Value};
+use dbased_commands::{BrowseId, ConnectionId, Environment, ResultId, Value};
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -8,8 +8,8 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
-    input::Escape,
-    menu::DropdownMenu as _,
+    h_flex,
+    input::{Copy, Escape},
     table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
@@ -17,15 +17,18 @@ use gpui_kit_assets::IconName;
 
 use crate::{
     actions::BROWSE_GRID_CONTEXT,
+    cell_copy::CellCopy,
     client::{self, CommandSink},
-    discard_alert,
+    discard_alert, environment,
     grid::GridDelegate,
+    popup::Popup,
     registry::ActionId,
     smooth_scroll::{Scrolled, SmoothScroll},
     state::UiState,
     toolbar,
 };
 
+mod context_menu;
 mod editing;
 mod preview;
 
@@ -44,9 +47,12 @@ pub struct BrowsePanel {
     editor: Option<CellEditor>,
     /// An edit waiting for the full row it starts from.
     pending_fetch: Option<PendingEdit>,
+    copy: CellCopy,
     /// How many reloads of the buffer the grid has taken in.
     seen_reloads: u64,
     preview_open: bool,
+    /// The right-click menu of the grid, while it is up.
+    context_menu: Option<Popup>,
     focus_handle: FocusHandle,
     smooth_scroll: SmoothScroll,
     _observe_state: Subscription,
@@ -71,8 +77,10 @@ impl BrowsePanel {
             table: None,
             editor: None,
             pending_fetch: None,
+            copy: CellCopy::default(),
             seen_reloads: 0,
             preview_open: false,
+            context_menu: None,
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
             _observe_state: observe_state,
@@ -86,6 +94,18 @@ impl BrowsePanel {
         self.browse
     }
 
+    /// The environment of the connection the table is read from.
+    fn environment(&self, cx: &App) -> Option<Environment> {
+        let state = self.state.read(cx);
+        let connection = state.browse(self.browse)?.connection;
+        state
+            .connections
+            .get(connection)?
+            .settings
+            .environment
+            .clone()
+    }
+
     /// The result the grid reads, once the browse is open.
     pub fn result(&self) -> Option<ResultId> {
         self.table.as_ref().map(|(result, _)| *result)
@@ -95,7 +115,6 @@ impl BrowsePanel {
         self.table.is_some()
     }
 
-    #[cfg(any(test, feature = "scenarios"))]
     pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
         self.table.as_ref().map(|(_, table)| table)
     }
@@ -111,6 +130,19 @@ impl BrowsePanel {
                 table.fit_col(column_index, window, cx);
             }
         });
+    }
+
+    /// The table's name, with how many changes wait to be applied.
+    fn tab_title(&self, cx: &App) -> SharedString {
+        let state = self.state.read(cx);
+        let title = state
+            .browse(self.browse)
+            .map(|model| model.title())
+            .unwrap_or_default();
+        match state.staged_change_count(self.browse) {
+            0 => title.into(),
+            pending => format!("{title} ({pending})").into(),
+        }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -129,6 +161,12 @@ impl BrowsePanel {
         }
     }
 
+    fn copy_cell(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, table)) = &self.table {
+            self.copy.copy_selected(table, &self.sink, &self.state, cx);
+        }
+    }
+
     /// Stores a window the Core sent in answer to a `FetchRows`.
     pub fn apply_window(
         &mut self,
@@ -137,7 +175,8 @@ impl BrowsePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let fetched = self.take_fetched_row(start, &rows, window, cx);
+        let copied = self.copy.take(start, &rows, cx);
+        let fetched = self.take_fetched_row(start, &rows, window, cx) || copied;
         // @NOTE: a one-row fetch of the first window would shrink that window in the cache.
         let total_rows = self
             .state
@@ -156,6 +195,41 @@ impl BrowsePanel {
         });
     }
 
+    /// The "Load" of a restored tab, and `Enter` on it (docs/PROJECT.md 18.4).
+    pub fn load(&mut self, cx: &mut Context<Self>) {
+        let browse = self.browse;
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.load_restored_browse(browse)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+
+    fn is_not_loaded(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        state
+            .browse(self.browse)
+            .is_some_and(|model| model.not_loaded.is_some())
+    }
+
+    fn render_load_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.state.read(cx);
+        let known = state
+            .browse(self.browse)
+            .is_some_and(|model| state.connections.get(model.connection).is_some());
+        toolbar::tagged(
+            "browse-load",
+            Button::new("browse-load")
+                .label(crate::i18n::text("browse.load"))
+                .tooltip(crate::i18n::text("browse.load_tooltip"))
+                .small()
+                .primary()
+                .disabled(!known)
+                .on_click(cx.listener(|panel, _, _, cx| panel.load(cx))),
+        )
+        .into_any_element()
+    }
+
     /// Reloads the table. A reload moves rows, so staged changes are discarded first, after
     /// asking.
     pub fn refresh_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -167,9 +241,9 @@ impl BrowsePanel {
         }
         let panel = cx.entity();
         discard_alert::open(
-            "Discard the changes and reload?",
+            crate::i18n::text("confirm.reload_title"),
             pending,
-            "Discard and reload",
+            crate::i18n::text("confirm.reload_ok"),
             move |_, cx| panel.update(cx, |panel, cx| panel.refresh(cx)),
             window,
             cx,
@@ -229,10 +303,12 @@ impl BrowsePanel {
             self._observe_table = Some(cx.subscribe_in(
                 &table,
                 window,
-                |panel, _, event: &TableEvent, window, cx| {
-                    if matches!(event, TableEvent::DoubleClickedCell(..)) {
-                        panel.start_edit(None, window, cx);
+                |panel, _, event: &TableEvent, window, cx| match *event {
+                    TableEvent::DoubleClickedCell(..) => panel.start_edit(None, window, cx),
+                    TableEvent::RightClickedCell(row, column) => {
+                        panel.open_context_menu(row, column, window, cx);
                     }
+                    _ => {}
                 },
             ));
             // @NOTE: the panel held the focus while there was no grid yet.
@@ -277,6 +353,10 @@ impl BrowsePanel {
             cx.theme().muted_foreground
         };
         let key_label = model.key_label();
+        let unknown_connection = model
+            .not_loaded
+            .as_ref()
+            .map(|_| state.browse_connection_name(model));
         let key_missing = model.info.is_some() && model.key_columns().is_empty();
         let read_only = model.read_only_reason();
         let status = model.status_line();
@@ -293,6 +373,12 @@ impl BrowsePanel {
                     .text_color(status_color)
                     .child(SharedString::from(status)),
             )
+            .children(unknown_connection.map(|name| {
+                div()
+                    .debug_selector(|| "browse-saved-connection".to_string())
+                    .text_color(muted)
+                    .child(SharedString::from(name))
+            }))
             .children(read_only.map(|reason| {
                 div()
                     .debug_selector(|| "browse-read-only".to_string())
@@ -310,8 +396,8 @@ impl BrowsePanel {
                 toolbar::tagged(
                     "browse-all-columns",
                     Button::new("browse-all-columns")
-                        .label("Edit using all columns as key…")
-                        .tooltip("Match rows by every column; edits that match several rows are rolled back")
+                        .label(crate::i18n::text("browse.all_columns"))
+                        .tooltip(crate::i18n::text("browse.all_columns_tooltip"))
                         .xsmall()
                         .ghost()
                         .on_click(cx.listener(|panel, _, window, cx| {
@@ -330,14 +416,10 @@ impl BrowsePanel {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let state = state.clone();
             alert
-                .title("Edit using all columns as key?")
-                .description(
-                    "This table has no primary key or unique index, so a row is found by \
-                     matching every column. If several rows are identical the edit matches \
-                     all of them and is rolled back. This applies to this tab only.",
-                )
+                .title(crate::i18n::text("browse.all_columns_title"))
+                .description(crate::i18n::text("browse.all_columns_explanation"))
                 .confirm()
-                .ok_text("Edit using all columns")
+                .ok_text(crate::i18n::text("browse.all_columns_ok"))
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
                     state.update(cx, |state, cx| {
@@ -349,14 +431,17 @@ impl BrowsePanel {
         });
     }
 
-    /// Reload and the editing actions as icons, the rarer ones in the overflow menu, and
-    /// the count of staged changes (docs/PROJECT.md 13.9).
+    /// Reload and the editing actions as icons, and the count of staged changes
+    /// (docs/PROJECT.md 13.9). The rarer actions are on the grid's right-click menu.
     fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
         let state = self.state.read(cx);
         let bar = toolbar::bar(cx);
         let Some(model) = state.browse(self.browse) else {
             return bar;
         };
+        if model.not_loaded.is_some() {
+            return bar.child(self.render_load_button(cx));
+        }
         let connection = model.connection;
         let busy = model.is_busy();
         let editable = model.can_edit();
@@ -373,7 +458,7 @@ impl BrowsePanel {
                     .icon(IconName::RefreshCw)
                     .small()
                     .ghost()
-                    .tooltip("Load the table again from the start")
+                    .tooltip(crate::i18n::text("browse.reload_tooltip"))
                     .disabled(busy)
                     .on_click(cx.listener(|panel, _, window, cx| panel.refresh_asking(window, cx))),
             )
@@ -382,33 +467,23 @@ impl BrowsePanel {
                 "browse-connect",
                 Button::new("browse-connect")
                     .icon(IconName::Plug)
-                    .label("Connect")
+                    .label(crate::i18n::text("common.connect"))
                     .small()
                     .outline()
-                    .tooltip("The connection is closed: loaded rows stay readable")
+                    .tooltip(crate::i18n::text("browse.closed_tooltip"))
                     .on_click(cx.listener(move |panel, _, _, cx| panel.connect(connection, cx))),
             )
         };
-        let focus = match &self.table {
-            Some((_, table)) => table.focus_handle(cx),
-            None => self.focus_handle.clone(),
-        };
-        let overflow = toolbar::overflow_button("browse-more").dropdown_menu(move |menu, _, _| {
-            let menu = menu.action_context(focus.clone());
-            let menu = if editable {
-                let menu = toolbar::menu_entry(menu, ActionId::SetCellNull, can_edit);
-                let menu = toolbar::menu_entry(menu, ActionId::SetCellDefault, can_edit);
-                let menu = toolbar::menu_entry(menu, ActionId::RevertRow, can_edit);
-                let menu = toolbar::menu_entry(menu, ActionId::DiscardChanges, can_discard);
-                menu.separator()
-            } else {
-                menu
-            };
-            toolbar::menu_entry(menu, ActionId::AutosizeColumns, has_grid)
-        });
+        let autosize = toolbar::icon_button(
+            "browse-autosize",
+            IconName::MoveHorizontal,
+            ActionId::AutosizeColumns,
+        )
+        .disabled(!has_grid)
+        .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx)));
         let bar = bar.child(reload);
         if !editable {
-            return bar.child(div().flex_1()).child(overflow);
+            return bar.child(div().flex_1()).child(autosize);
         }
         let summary = (pending > 0).then(|| counts.summary());
         bar.child(toolbar::divider(cx))
@@ -433,10 +508,18 @@ impl BrowsePanel {
             .child(toolbar::tagged(
                 "browse-apply",
                 toolbar::icon_button("browse-apply", IconName::Check, ActionId::ApplyChanges)
-                    .label("Apply")
+                    .label(crate::i18n::text("common.apply"))
                     .when(can_send, |button| button.primary())
                     .disabled(!can_send)
                     .on_click(cx.listener(|panel, _, window, cx| panel.apply_changes(window, cx))),
+            ))
+            .child(toolbar::tagged(
+                "browse-discard",
+                toolbar::icon_button("browse-discard", IconName::Undo2, ActionId::DiscardChanges)
+                    .disabled(!can_discard)
+                    .on_click(
+                        cx.listener(|panel, _, window, cx| panel.discard_changes(window, cx)),
+                    ),
             ))
             .child(div().flex_1())
             .children(summary.map(|summary| {
@@ -446,7 +529,7 @@ impl BrowsePanel {
                     .text_color(cx.theme().warning)
                     .child(SharedString::from(summary))
             }))
-            .child(overflow)
+            .child(autosize)
     }
 
     /// Typing on a selected cell starts an edit with what was typed.
@@ -515,23 +598,22 @@ impl BasePanel for BrowsePanel {
 
 impl Panel for BrowsePanel {
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
-        let state = self.state.read(cx);
-        let title = state.browse(self.browse)?.title();
-        let pending = state.staged_change_count(self.browse);
-        if pending == 0 {
-            return Some(title.into());
+        // @NOTE: the dock draws a name as plain text, so a tab with a badge has none.
+        if self.environment(cx).is_some() {
+            return None;
         }
-        Some(format!("{title} ({pending})").into())
+        Some(self.tab_title(cx))
     }
 
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self
-            .state
-            .read(cx)
-            .browse(self.browse)
-            .map(|model| model.title())
-            .unwrap_or_default();
-        SharedString::from(title)
+        let badge = self
+            .environment(cx)
+            .map(|environment| environment::tab_badge(&environment, self.browse.0, cx));
+        h_flex()
+            .gap_1()
+            .items_center()
+            .children(badge)
+            .child(self.tab_title(cx))
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -556,6 +638,7 @@ impl Render for BrowsePanel {
                         panel.start_edit(None, window, cx);
                     }),
                 )
+                .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
                 .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
                     panel.on_grid_key(event, window, cx);
                 }))
@@ -591,6 +674,21 @@ impl Render for BrowsePanel {
         if self.table.is_none() {
             root = root.track_focus(&self.focus_handle);
         }
-        root.child(toolbar).child(strip).child(body)
+        if self.is_not_loaded(cx) {
+            root = root.on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter" {
+                    panel.load(cx);
+                }
+            }));
+        }
+        let context_menu = self.context_menu.as_ref().map(|popup| popup.element(cx));
+        root.children(environment::production_rule(
+            self.environment(cx).as_ref(),
+            cx,
+        ))
+        .child(toolbar)
+        .child(strip)
+        .child(body)
+        .children(context_menu)
     }
 }

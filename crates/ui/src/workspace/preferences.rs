@@ -1,0 +1,115 @@
+//! Applying and keeping the settings, and the dialogs about the application.
+
+use gpui::{Context, Window, WindowAppearance};
+use gpui_component::WindowExt as _;
+
+use super::Workspace;
+use crate::{
+    i18n,
+    settings::{Setting, Settings, SettingsStore},
+    settings_dialog,
+    startup::StartupNotice,
+    theme::{self, ThemeChoice},
+};
+
+impl Workspace {
+    pub fn settings(&self) -> Settings {
+        self.settings
+    }
+
+    /// Applies what the config file holds.
+    pub fn load_settings(
+        &mut self,
+        store: &SettingsStore,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let loaded = store.load();
+        self.settings = loaded.settings;
+        self.apply_settings(window.appearance(), cx);
+        if let Some(problem) = loaded.problem {
+            self.notify_user(tr!("settings.not_loaded", problem = problem), cx);
+        }
+    }
+
+    pub fn show_startup_notices(
+        &mut self,
+        notices: &[StartupNotice],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if notices.is_empty() {
+            return;
+        }
+        // @NOTE: without a config directory nothing has applied the language yet.
+        self.apply_settings(window.appearance(), cx);
+        let mut messages: Vec<String> = self.state.read(cx).notice.iter().cloned().collect();
+        messages.extend(notices.iter().map(StartupNotice::message));
+        self.notify_user(messages.join(" "), cx);
+    }
+
+    pub fn change_setting(
+        &mut self,
+        setting: Setting,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.apply(setting);
+        self.apply_settings(window.appearance(), cx);
+        let command = self
+            .state
+            .update(cx, |state, _| state.save_setting(setting));
+        self.dispatch(vec![command], cx);
+    }
+
+    pub fn choose_theme(
+        &mut self,
+        choice: ThemeChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_setting(Setting::Theme(choice), window, cx);
+    }
+
+    pub(crate) fn apply_settings(&mut self, system: WindowAppearance, cx: &mut Context<Self>) {
+        self.apply_language(cx);
+        theme::apply(self.settings, system, cx);
+        cx.notify();
+    }
+
+    /// Switches the texts, and writes again the ones that are kept rather than drawn.
+    fn apply_language(&mut self, cx: &mut Context<Self>) {
+        let locale = self.settings.language.locale();
+        if locale == i18n::current() {
+            return;
+        }
+        i18n::set_locale(locale);
+        self.state.update(cx, |state, cx| {
+            state.tabs.retitle();
+            cx.notify();
+        });
+        super::install_native_menus(cx);
+    }
+
+    fn notify_user(&mut self, message: String, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.notice = Some(message);
+            cx.notify();
+        });
+    }
+
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        settings_dialog::open(cx.entity(), window, cx);
+    }
+
+    pub(super) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.open_alert_dialog(cx, |alert, _, _| {
+            alert
+                .title(crate::i18n::text("action.about"))
+                .description(tr!("about.text", version = env!("CARGO_PKG_VERSION")))
+        });
+    }
+}

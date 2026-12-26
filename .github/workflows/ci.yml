@@ -5,6 +5,8 @@ on:
     branches: [master, "ci/**"]
   pull_request:
   workflow_dispatch:
+  # release.yml runs all of this and publishes what it built.
+  workflow_call:
 
 permissions:
   contents: read
@@ -48,6 +50,9 @@ jobs:
           restore-keys: linux-checks-${{ steps.toolchain.outputs.version }}-
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --features dbased-core/integration --locked -- -D warnings
+        if: ${{ !cancelled() }}
+      # The benchmark driver exists only with this feature (dev/README.md).
+      - run: cargo clippy -p dbased-app --all-targets --features perf --locked -- -D warnings
         if: ${{ !cancelled() }}
       - run: cargo test --workspace --all-targets --locked --no-fail-fast
         if: ${{ !cancelled() }}
@@ -106,8 +111,34 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  licenses:
+    name: Third-party licenses
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      CARGO_ABOUT: cargo-about-0.9.3-x86_64-unknown-linux-musl
+      CARGO_ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Install cargo-about
+        run: |
+          curl -sSfLO "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/$CARGO_ABOUT.tar.gz"
+          echo "$CARGO_ABOUT_SHA256  $CARGO_ABOUT.tar.gz" | sha256sum -c
+          tar -xzf "$CARGO_ABOUT.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$CARGO_ABOUT" >> "$GITHUB_PATH"
+      - run: ./scripts/release/licenses.sh THIRD-PARTY-LICENSES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: third-party-licenses
+          path: THIRD-PARTY-LICENSES.txt
+          retention-days: 14
+          if-no-files-found: error
+
   linux-build:
-    name: Linux release build
+    name: Linux release build and packages
+    needs: licenses
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -129,15 +160,16 @@ jobs:
           key: linux-release-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: linux-release-${{ steps.toolchain.outputs.version }}-
       - run: cargo build --release --locked -p dbased-app
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: third-party-licenses
+          path: ${{ runner.temp }}/licenses
       - name: Package
-        run: |
-          mkdir -p package/dbased-linux-x64
-          cp target/release/dbased LICENSE README.md package/dbased-linux-x64/
-          tar -czf dbased-linux-x64.tar.gz -C package dbased-linux-x64
+        run: ./scripts/release/package-linux.sh target/release/dbased "$RUNNER_TEMP/licenses/THIRD-PARTY-LICENSES.txt" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dbased-linux-x64
-          path: dbased-linux-x64.tar.gz
+          path: dist/
           retention-days: 14
           if-no-files-found: error
       - name: Save the cargo cache
@@ -149,6 +181,43 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  linux-package-test:
+    name: Install the .deb (${{ matrix.image }})
+    needs: linux-build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest releases the .deb supports, then the next ones, whose software Vulkan can
+        # also prove that the window paints.
+        include:
+          - { image: "ubuntu:22.04", paint: false }
+          - { image: "debian:12", paint: false }
+          - { image: "ubuntu:24.04", paint: true }
+          - { image: "debian:13", paint: true }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dbased-linux-x64
+          path: dist
+      - name: Install, start and remove in a clean container
+        env:
+          IMAGE: ${{ matrix.image }}
+          PAINT: ${{ matrix.paint }}
+        run: |
+          mkdir -p out
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts/ci:/scripts:ro" \
+            -v "$PWD/out:/out" "$IMAGE" bash /scripts/test-deb.sh /dist /out/result "$PAINT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-package-test-${{ strategy.job-index }}
+          path: out/
+          retention-days: 7
+          if-no-files-found: warn
 
   windows:
     name: Windows checks
@@ -189,7 +258,8 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
   windows-build:
-    name: Windows release build and smoke test
+    name: Windows release build, installer and smoke test
+    needs: licenses
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -222,19 +292,22 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Check that the exe needs no extra DLLs
         run: ./scripts/ci/check-windows-exe.ps1 target/release/dbased.exe
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: third-party-licenses
+          path: ${{ runner.temp }}/licenses
       - name: Package
-        shell: bash
-        run: |
-          mkdir -p package
-          cp target/release/dbased.exe LICENSE README.md package/
+        run: ./scripts/release/package-windows.ps1 -Exe target/release/dbased.exe -Licenses "$env:RUNNER_TEMP/licenses/THIRD-PARTY-LICENSES.txt" -Output package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dbased-windows-x64
-          path: package/
+          path: package/dist/
           retention-days: 14
           if-no-files-found: error
       - name: Smoke test
-        run: ./scripts/ci/smoke-windows.ps1 package/dbased.exe smoke
+        run: ./scripts/ci/smoke-windows.ps1 target/release/dbased.exe smoke/portable
+      - name: Install, upgrade and uninstall
+        run: ./scripts/ci/test-windows-installer.ps1 -Package package -Output smoke
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -242,3 +315,30 @@ jobs:
           path: smoke/
           retention-days: 7
           if-no-files-found: warn
+
+  release-files:
+    name: Release files and checksums
+    needs: [linux-build, linux-package-test, windows-build]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dbased-linux-x64
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dbased-windows-x64
+          path: release
+      - name: Checksums
+        working-directory: release
+        run: |
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" .
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dbased-release-files
+          path: release/
+          retention-days: 14
+          if-no-files-found: error

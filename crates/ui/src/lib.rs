@@ -1,20 +1,34 @@
 //! The only crate allowed to use GPUI. Talks to the core exclusively via `dbased-commands`.
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+#[macro_use]
+mod i18n;
 mod actions;
 mod browse_panel;
+mod cell_copy;
 mod client;
-mod command_palette;
+mod confirm_write;
 mod connection_dialog;
 mod discard_alert;
 mod editor_panel;
+mod environment;
 mod explorer_panel;
 mod export_dialog;
+mod folder_dialog;
 mod grid;
 mod icons;
+mod menus;
 mod password_dialog;
+mod popup;
 mod registry;
 mod results_panel;
+mod search_box;
+mod settings;
+mod settings_dialog;
 mod smooth_scroll;
+mod sql_highlight;
+mod startup;
 mod state;
 mod theme;
 mod toolbar;
@@ -24,10 +38,14 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
-use dbased_commands::UiLink;
+pub use startup::StartupNotice;
+
+use dbased_commands::{RestoredSession, UiLink};
 use gpui::{AppContext as _, TitlebarOptions, WindowOptions};
 use gpui_component::Root;
 
+#[cfg(all(feature = "perf", target_os = "linux"))]
+pub use workspace::PerfRun;
 #[cfg(feature = "scenarios")]
 pub use workspace::Scenario;
 use workspace::Workspace;
@@ -35,21 +53,35 @@ use workspace::Workspace;
 /// Registers what the UI needs at app level: components, key bindings.
 fn init(cx: &mut gpui::App) {
     gpui_component::init(cx);
+    sql_highlight::install();
     theme::install(cx);
     actions::bind_keys(cx);
+    workspace::install_native_menus(cx);
 }
 
-/// Opens the main window on `link` and runs until it closes.
-pub fn run(link: UiLink) {
+/// Opens the main window on `link`, showing the `restored` session, and runs until it
+/// closes.
+pub fn run(link: UiLink, notices: Vec<StartupNotice>, restored: RestoredSession) {
+    let saved_window = restored.layout.window;
     run_with(
         link,
-        |_| {},
-        |workspace, window, cx| {
-            let Some(file) = theme::ThemeChoiceFile::in_config_dir() else {
-                return;
-            };
+        move |options, cx| {
+            let displays: Vec<_> = cx
+                .displays()
+                .iter()
+                .map(|display| display.bounds())
+                .collect();
+            if let Some(bounds) = startup::restored_window_bounds(saved_window, &displays) {
+                options.window_bounds = Some(bounds);
+            }
+        },
+        move |workspace, window, cx| {
             workspace.update(cx, |workspace, cx| {
-                workspace.remember_theme(file, window, cx)
+                if let Some(store) = settings::SettingsStore::in_config_dir() {
+                    workspace.load_settings(&store, window, cx);
+                }
+                workspace.restore_session(restored, window, cx);
+                workspace.show_startup_notices(&notices, window, cx);
             });
         },
     );
@@ -57,10 +89,10 @@ pub fn run(link: UiLink) {
 
 /// Runs a screenshot scenario at a fixed window size (docs: dev/README.md).
 #[cfg(feature = "scenarios")]
-pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool) {
+pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool, portuguese: bool) {
     run_with(
         link,
-        |options| {
+        |options, _| {
             let origin = gpui::point(gpui::px(0.0), gpui::px(0.0));
             let size = gpui::size(gpui::px(1440.0), gpui::px(900.0));
             options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
@@ -69,15 +101,40 @@ pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool) {
         },
         move |workspace, window, cx| {
             workspace.update(cx, |workspace, cx| {
-                workspace.run_scenario(scenario, dark, window, cx);
+                workspace.run_scenario(scenario, dark, portuguese, window, cx);
             });
         },
     );
 }
 
+/// Runs one benchmark at a fixed window size and quits (docs: dev/README.md).
+#[cfg(all(feature = "perf", target_os = "linux"))]
+pub fn run_perf(link: UiLink, run: PerfRun) {
+    run_with(
+        link,
+        |options, _| {
+            let origin = gpui::point(gpui::px(0.0), gpui::px(0.0));
+            let size = gpui::size(gpui::px(1920.0), gpui::px(1080.0));
+            options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                origin, size,
+            )));
+        },
+        move |workspace, window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.run_perf(run, window, cx));
+        },
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    let bytes = include_bytes!("../../../assets/icon/png/dbased-128.png");
+    let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+    Some(std::sync::Arc::new(decoded.into_rgba8()))
+}
+
 fn run_with(
     link: UiLink,
-    customize: impl FnOnce(&mut WindowOptions) + 'static,
+    customize: impl FnOnce(&mut WindowOptions, &gpui::App) + 'static,
     after_open: impl FnOnce(&gpui::Entity<Workspace>, &mut gpui::Window, &mut gpui::App) + 'static,
 ) {
     gpui_platform::application()
@@ -93,10 +150,23 @@ fn run_with(
             let mut options = WindowOptions {
                 titlebar: Some(TitlebarOptions {
                     title: Some("DBased".into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(gpui::px(9.0), gpui::px(9.0))),
                 }),
+                // @NOTE: Linux desktops match the window to dbased.desktop by this name.
+                app_id: Some("dbased".into()),
+                // @NOTE: we draw the title bar. Where the display cannot do that, it keeps
+                // its own and the workspace shows a menu row instead.
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                app_owns_titlebar_drag: true,
                 ..Default::default()
             };
+            // @NOTE: X11 takes the icon from the window; Wayland takes it from the desktop file
+            // and Windows from the exe resources.
+            #[cfg(target_os = "linux")]
+            {
+                options.icon = window_icon();
+            }
             // @NOTE: GPUI's default size ignores the title bar on Windows, which leaves part of
             // the window off a 1080p or smaller screen.
             #[cfg(target_os = "windows")]
@@ -105,7 +175,7 @@ fn run_with(
                     gpui::Bounds::centered(None, gpui::size(gpui::px(1100.0), gpui::px(640.0)), cx);
                 options.window_bounds = Some(gpui::WindowBounds::Maximized(restored));
             }
-            customize(&mut options);
+            customize(&mut options, cx);
             let opened = cx.open_window(options, |window, cx| {
                 let view = cx.new(|cx| Workspace::new(link, window, cx));
                 after_open(&view, window, cx);

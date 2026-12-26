@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Renders UI scenarios on FakeCore inside a private Xvfb display and saves PNGs to
-# target/ui-shots/<scenario>-<theme>.png. Never touches the real desktop: DISPLAY and
+# target/ui-shots/<scenario>-<theme>-<language>.png. Never touches the real desktop: DISPLAY and
 # WAYLAND_DISPLAY are discarded and only the virtual display's root window is captured.
 #
 # Usage: scripts/ui-shots.sh [scenario...]        (default: every scenario)
-# Env:   THEMES="dark light"  SHOT_TIMEOUT=40  SKIP_BUILD=1
+# Env:   THEMES="dark light"  LANGUAGES="en pt-BR"  SHOT_TIMEOUT=40  SKIP_BUILD=1
 set -euo pipefail
 
-ALL_SCENARIOS="empty connected editor-result browse browse-editing dialog-connection palette error-underline export-dialog connected-idle connection-picker in-transaction close-in-transaction run-tooltip browse-menu explorer-menu tree-columns icon-tooltip key-tooltip theme-menu"
+ALL_SCENARIOS="empty connected editor-result browse browse-editing dialog-connection palette error-underline export-dialog connected-idle connection-picker in-transaction close-in-transaction run-tooltip browse-context result-context connection-context table-context menu-file menu-edit menu-view menu-connection menu-query menu-help settings tree-columns icon-tooltip key-tooltip theme-menu search search-query search-disconnected search-reveal suggest-tables suggest-columns suggest-missing production production-picker production-browse environment-form environment-menu confirm-write confirm-script confirm-preview confirm-export folders folder-menu foldered-connection-menu folder-name move-to-folder folder-drag folder-search folder-picker session-restored session-unknown session-not-loaded session-not-saving session-too-large session-quit session-turn-off session-production"
 THEMES="${THEMES:-dark light}"
+LANGUAGES="${LANGUAGES:-en pt-BR}"
 SHOT_TIMEOUT="${SHOT_TIMEOUT:-40}"
 READY_MARKER="DBASED_SHOT_READY"
 
@@ -56,9 +57,10 @@ free_display() {
 }
 
 shoot() {
-  local scenario="$1" theme="$2" number log
+  local scenario="$1" theme="$2" language="$3" number log name
+  name="$scenario-$theme-$language"
   number="$(free_display)" || fail "no free X display number"
-  log="$workdir/$scenario-$theme.log"
+  log="$workdir/$name.log"
   Xvfb ":$number" -screen 0 1440x900x24 -nolisten tcp >"$workdir/xvfb.log" 2>&1 &
   xvfb_pid=$!
   for _ in $(seq 50); do
@@ -70,21 +72,21 @@ shoot() {
 
   env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE DISPLAY=":$number" \
     VK_ICD_FILENAMES="$vulkan_icd" \
-    "$binary" --scenario "$scenario" --theme "$theme" >"$log" 2>&1 &
+    "$binary" --scenario "$scenario" --theme "$theme" --language "$language" >"$log" 2>&1 &
   app_pid=$!
 
   local waited=0
   until grep -q "$READY_MARKER" "$log" 2>/dev/null; do
-    kill -0 "$app_pid" 2>/dev/null || fail "app exited early for $scenario/$theme: $(tail -n 5 "$log")"
-    [ "$waited" -lt $((SHOT_TIMEOUT * 10)) ] || fail "timeout waiting for $scenario/$theme: $(tail -n 5 "$log")"
+    kill -0 "$app_pid" 2>/dev/null || fail "app exited early for $name: $(tail -n 5 "$log")"
+    [ "$waited" -lt $((SHOT_TIMEOUT * 10)) ] || fail "timeout waiting for $name: $(tail -n 5 "$log")"
     sleep 0.1
     waited=$((waited + 1))
   done
   sleep 0.3
 
-  DISPLAY=":$number" import -window root "$output_dir/$scenario-$theme.png" \
-    || fail "capture failed for $scenario/$theme"
-  echo "ui-shots: $output_dir/$scenario-$theme.png"
+  DISPLAY=":$number" import -window root "$output_dir/$name.png" \
+    || fail "capture failed for $name"
+  echo "ui-shots: $output_dir/$name.png"
 
   kill "$app_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
@@ -96,6 +98,8 @@ shoot() {
 
 for scenario in "${scenarios[@]}"; do
   for theme in $THEMES; do
-    shoot "$scenario" "$theme"
+    for language in $LANGUAGES; do
+      shoot "$scenario" "$theme" "$language"
+    done
   done
 done
