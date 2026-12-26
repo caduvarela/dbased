@@ -6,6 +6,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 pub mod browse;
+pub mod details_corpus;
+pub mod details_corpus_more;
+pub mod details_server;
 pub mod mysql;
 pub mod mysql_details;
 pub mod names;
