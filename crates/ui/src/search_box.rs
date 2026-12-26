@@ -6,9 +6,9 @@ use std::cell::Cell;
 
 use gpui::{
     Action as _, AnyElement, App, AppContext as _, Context, Entity, HighlightStyle,
-    InteractiveElement as _, IntoElement, Keystroke, MouseButton, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription,
-    WeakEntity, Window, div, px,
+    InteractiveElement as _, IntoElement, Keystroke, MouseButton, MouseMoveEvent,
+    ParentElement as _, Pixels, Point, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledText, Subscription, WeakEntity, Window, div, px,
 };
 use gpui_base::actions::Cancel;
 use gpui_component::{
@@ -49,6 +49,8 @@ pub struct SearchBox {
     /// The row the user moved to, kept while names arrive; `None` leaves the first one.
     moved_to: Option<Target>,
     restore_highlight: bool,
+    /// Where the pointer was when the rows last changed under it; `None` once it moved.
+    resting_pointer: Option<Point<Pixels>>,
     _observe_state: Subscription,
 }
 
@@ -85,6 +87,7 @@ pub fn open(
             results: SearchResults::default(),
             moved_to: None,
             restore_highlight: false,
+            resting_pointer: Some(window.mouse_position()),
             _observe_state: observe_state,
         };
         search_box.load_names(true, cx);
@@ -465,9 +468,12 @@ impl Render for SearchBox {
             .filterable(false)
             .max_h(px(LIST_HEIGHT))
             .placeholder(crate::i18n::text("search.placeholder"))
-            .on_query(move |query, _, cx| {
+            .on_query(move |query, window, cx| {
                 on_query
-                    .update(cx, |search_box, cx| search_box.query_changed(query, cx))
+                    .update(cx, |search_box, cx| {
+                        search_box.resting_pointer = Some(window.mouse_position());
+                        search_box.query_changed(query, cx);
+                    })
                     .ok();
             })
             .on_select(move |path, _, cx| {
@@ -525,8 +531,31 @@ impl Render for SearchBox {
                     cx.stop_propagation();
                 }
             }))
+            .relative()
             .child(command)
+            .children(
+                self.resting_pointer
+                    .map(|resting| resting_pointer_shield(resting, cx)),
+            )
     }
+}
+
+/// Covers the rows until the pointer really moves.
+// @NOTE: the list highlights the row that appears under a pointer at rest, and Enter would
+// then open something the user did not choose.
+fn resting_pointer_shield(resting: Point<Pixels>, cx: &mut Context<SearchBox>) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .block_mouse_except_scroll()
+        .on_mouse_move(
+            cx.listener(move |search_box, event: &MouseMoveEvent, _, cx| {
+                if event.position != resting {
+                    search_box.resting_pointer = None;
+                    cx.notify();
+                }
+            }),
+        )
 }
 
 /// The visible way into the box: it says what it does and by which keys.
