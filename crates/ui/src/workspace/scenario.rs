@@ -68,6 +68,9 @@ pub enum Scenario {
     IconTooltip,
     KeyTooltip,
     ThemeMenu,
+    SuggestTables,
+    SuggestColumns,
+    SuggestMissing,
 }
 
 impl Scenario {
@@ -101,6 +104,9 @@ impl Scenario {
         "icon-tooltip",
         "key-tooltip",
         "theme-menu",
+        "suggest-tables",
+        "suggest-columns",
+        "suggest-missing",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -134,6 +140,9 @@ impl Scenario {
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
             "theme-menu" => Self::ThemeMenu,
+            "suggest-tables" => Self::SuggestTables,
+            "suggest-columns" => Self::SuggestColumns,
+            "suggest-missing" => Self::SuggestMissing,
             _ => return None,
         };
         Some(scenario)
@@ -240,8 +249,17 @@ impl Scenario {
             }
             Self::ThemeMenu => vec![Connect, Click(THEME_BUTTON)],
             Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
+            Self::SuggestTables => typing("select * from u"),
+            Self::SuggestColumns => typing("select * from users u where u."),
+            Self::SuggestMissing => typing("select * from tmp_x t where t."),
         }
     }
+}
+
+// @NOTE: typed key by key, since only typing opens the suggestions.
+fn typing(script: &'static str) -> Vec<Step> {
+    use Step::*;
+    vec![Connect, Sql(""), Type(script)]
 }
 
 // @NOTE: F10 opens the first menu and each arrow moves one to the right.
@@ -279,6 +297,7 @@ enum Step {
     RightClick((f32, f32)),
     Hover((f32, f32)),
     Key(&'static str),
+    Type(&'static str),
 }
 
 impl Workspace {
@@ -346,7 +365,12 @@ impl Workspace {
                     panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
                 }
             }
-            Step::Do(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Key(_) => {}
+            Step::Do(_)
+            | Step::Click(_)
+            | Step::RightClick(_)
+            | Step::Hover(_)
+            | Step::Key(_)
+            | Step::Type(_) => {}
         }
     }
 
@@ -394,6 +418,7 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
             }
         }
         Step::Key(key) => press(key, window, cx),
+        Step::Type(script) => type_text(script, window, cx),
         Step::Do(action) => action(window, cx),
         Step::Click(target) => click(*target, MouseButton::Left, window, cx),
         Step::RightClick(target) => click(*target, MouseButton::Right, window, cx),
@@ -405,6 +430,19 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
 fn press(key: &'static str, window: &mut Window, cx: &mut gpui::App) {
     if let Ok(keystroke) = Keystroke::parse(key) {
         window.dispatch_keystroke(keystroke, cx);
+    }
+}
+
+fn type_text(script: &str, window: &mut Window, cx: &mut gpui::App) {
+    for character in script.chars() {
+        let key = if character == ' ' {
+            "space".to_string()
+        } else {
+            character.to_string()
+        };
+        if let Ok(keystroke) = Keystroke::parse(&key) {
+            window.dispatch_keystroke(keystroke.with_simulated_ime(), cx);
+        }
     }
 }
 

@@ -1,10 +1,8 @@
 //! What the popup is told to show.
 
-// @TODO: drop with the wiring that fills the popup.
-#![allow(dead_code)]
-
 use std::ops::Range;
 
+use dbased_commands::TableName;
 use dbased_sql::Silence;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,4 +92,12 @@ pub struct Suggestions {
     /// The row `Enter` takes without the user having moved to it.
     pub highlighted: Option<usize>,
     pub status: Option<Status>,
+    /// Whether this is reason enough to open a popup the user did not ask for.
+    pub opens: bool,
+    /// The tables of the statement whose columns are to be had.
+    pub wanted: Vec<TableName>,
+    /// The system schema whose tables the cursor asks for.
+    pub wanted_system_schema: Option<String>,
+    /// Where the statement starts, in bytes of the script.
+    pub statement: usize,
 }

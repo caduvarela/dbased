@@ -10,8 +10,6 @@ impl UiState {
     /// The load to send for `connection`, if it is connected and has no fresh index nor one
     /// on the way. A failed load is sent again, so call this on a user's action, not on every
     /// change of state.
-    // @TODO: drop the attribute once the search box calls it.
-    #[allow(dead_code)]
     pub fn load_object_names(&mut self, connection: ConnectionId) -> Option<Command> {
         let connected =
             self.connections.state_of(Some(connection)) == Some(ConnectionState::Connected);
@@ -33,6 +31,10 @@ impl UiState {
         request: RequestId,
         index: Arc<NameIndex>,
     ) -> bool {
-        self.names.install(connection, request, index)
+        let installed = self.names.install(connection, request, index);
+        if installed {
+            self.suggestion_data_changed();
+        }
+        installed
     }
 }

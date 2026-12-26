@@ -5528,8 +5528,9 @@ multi-cursor edit). It is the one deliberate silence; `Ctrl+Space` works and lea
 cursor.
 
 `Ctrl+Space` is the convention, but input methods (fcitx) and macOS often take it, hence the
-alternate, which is VS Code's too. Neither is bound upstream in 0.9.1. Both are the
-registry action "Suggest names" (`Shortcut.alternates`, 14.1) in the editor context.
+alternate, which is VS Code's too. Neither is bound upstream in 0.9.1. `Ctrl+Space` is the
+registry action "Suggest names"; the alternate is bound beside the popup's keys, so it moves
+to `Shortcut.alternates` (14.1) when that exists.
 
 **Why.** An automatic popup is only trusted if the keys keep their usual meaning whenever the
 user did not ask for the list. One rule ("Enter takes what is highlighted") is explainable.
@@ -5615,11 +5616,12 @@ same: relations found anywhere in the statement stay usable through `x.`, unqual
 **Cost, measured** (release build, desktop CPU busy with other work): 0.13 ms for a statement of
 2.8 KB; `split_statements` 0.16 ms for 16 KB, 2.9 ms for 256 KB, 11.6 ms for 1 MB, 58 ms for 5 MB.
 So up to 256 KB the script is split on every edit. Above, the panel remembers where the current
-statement starts and calls the new `statement_from(script, start, cursor, dialect)`, which
+statement starts and calls `statement_from(script, start, cursor, dialect)`, which
 returns what `statement_at` answers over the whole split, reading only from `start` to that
-statement's end; the start is found once on the background executor, and again
-when an edit touches text before it, the cursor leaves the statement, or the script uses
-MySQL's `DELIMITER`.
+statement's end; the start is found by one whole split on the UI thread, and again
+when the cursor leaves the statement, or on every edit when the script uses MySQL's
+`DELIMITER`.
+*@TODO:* find the start on the background executor if scripts above 256 KB are common.
 
 **Why.** The same lexer as execution, so what is completed is what runs; pure, so it is testable
 as a table.
@@ -5664,7 +5666,8 @@ except MySQL (server time only). Postgres 17: 20,000 tables, 200,000 columns; My
 
 - **What is asked for:** every table named in the current statement whose name the cursor has left,
   resolved as below, that is neither held nor in flight. `from users |` already asks, so
-  `where u.` finds the answer waiting. Moving the cursor into another statement asks for its tables.
+  `where u.` finds the answer waiting. Moving the cursor into another statement asks nothing
+  until its first edit or `Ctrl+Space`: computing on every arrow key is not worth that round trip.
 - **Batching.** One `LoadColumns` per connection in flight, up to 50 tables; what is needed
   meanwhile goes in the next one, sent when the answer arrives. No debounce: typing inside a word
   names no new table.
@@ -5871,7 +5874,8 @@ Working around the first five would replace the menu anyway.
 - `InputEditsEvent` then `InputEvent::Change`, delivered in the same flush as the edit, before the
   next frame. The computation runs in that handler.
 - `range_to_bounds(word_start..word_start)`: window bounds of the word, from the last painted frame.
-  The start of the word was painted before its first letter was typed. `None` closes the popup.
+  Right after a `.` the word's start is not painted yet, so the closest painted character before
+  it on the line stands in. None at all closes the popup.
 - **Keys.** The panel wraps the editor in the key context `Suggesting` while the popup has rows (plus
   `SuggestingReason` when it has only a status) and binds `Suggesting > Input` for `tab`, `enter`,
   `up`, `down`, `escape`, and `SuggestingReason > Input` for `escape`. They match at the same depth as

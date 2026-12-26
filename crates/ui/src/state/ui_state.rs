@@ -3,6 +3,7 @@ mod browse_intents;
 mod connection_intents;
 mod export_intents;
 mod name_intents;
+mod suggest_intents;
 
 #[cfg(test)]
 mod browse_edit_tests;
@@ -55,6 +56,7 @@ pub struct UiState {
     pub exports: ExportsModel,
     pub browses: BrowsesModel,
     pub names: NameIndexes,
+    suggest: suggest_intents::SuggestData,
     results: HashMap<ResultId, ResultModel>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
@@ -230,6 +232,7 @@ impl UiState {
             self.results.remove(&result);
         }
         self.markers.forget(tab);
+        self.forget_search_path(tab);
         vec![Command::CloseTab { tab }]
     }
 
@@ -248,6 +251,7 @@ impl UiState {
         let fresh = self.ids.tab();
         let old = self.tabs.rebind(tab, fresh, connection)?;
         self.markers.forget(tab);
+        self.forget_search_path(tab);
         for result in old.results {
             self.results.remove(&result);
         }
@@ -346,6 +350,7 @@ impl UiState {
             return Vec::new();
         }
         self.names.mark_stale(connection);
+        self.mark_columns_stale(connection);
         self.explorer.invalidate(connection, &mut self.ids)
     }
 
@@ -364,7 +369,12 @@ impl UiState {
                 connection,
                 node,
                 items,
-            } => return self.children_loaded(request, connection, &node, items),
+            } => {
+                if self.system_tables_loaded(request, connection, &items) {
+                    return Vec::new();
+                }
+                return self.children_loaded(request, connection, &node, items);
+            }
             Event::MetadataInvalidated { connection } => {
                 return self.refresh_metadata(connection);
             }
@@ -418,8 +428,12 @@ impl UiState {
             Event::RowsWindow { .. } => {}
             // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
-            // @TODO: the editor's suggestions will keep these (docs/PROJECT.md 15.9).
-            Event::ColumnsLoaded { .. } | Event::SearchPathChanged { .. } => {}
+            Event::ColumnsLoaded {
+                request,
+                connection,
+                tables,
+            } => return self.columns_loaded(request, connection, tables),
+            Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
             Event::ExportProgress {
                 request,
                 rows_written,
@@ -450,6 +464,8 @@ impl UiState {
         if state == ConnectionState::Disconnected {
             self.explorer.forget_connection(id);
             self.names.forget(id);
+            self.forget_columns(id);
+            self.suggestion_data_changed();
         }
     }
 
@@ -473,6 +489,9 @@ impl UiState {
     fn session_state_changed(&mut self, tab: TabId, state: SessionState) {
         if let Some(model) = self.tabs.get_mut(tab) {
             model.session = state;
+        }
+        if matches!(state, SessionState::NotOpen | SessionState::Reset { .. }) {
+            self.forget_search_path(tab);
         }
     }
 
@@ -504,6 +523,7 @@ impl UiState {
         self.connections.replace(connections);
         self.explorer.retain_connections(&self.connections);
         self.names.retain(&self.connections);
+        self.retain_columns();
         if self.first_tab_opened {
             return Vec::new();
         }
@@ -528,6 +548,10 @@ impl UiState {
         }
         // @NOTE: the search box says so itself; no notice.
         if self.names.fail(request, &error) {
+            self.suggestion_data_changed();
+            return;
+        }
+        if self.suggestion_request_failed(request, &error) {
             return;
         }
         // @NOTE: an expansion that could not connect leaves its node closed, as the Core's

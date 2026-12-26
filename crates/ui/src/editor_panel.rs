@@ -111,7 +111,14 @@ pub struct EditorPanel {
     side_is_chosen: bool,
     /// Where the word `Esc` closed the popup for starts.
     dismissed_word: Option<usize>,
-    _subscriptions: [Subscription; 5],
+    /// The next edit is a paste, an undo or an accept, not typing.
+    quiet_edit: bool,
+    open_after_accept: bool,
+    /// Where the statement being written starts, in a script too long to split every time.
+    statement_start: Option<usize>,
+    /// The state of the suggestions' data when it was last looked at.
+    seen_revision: u64,
+    _subscriptions: [Subscription; 6],
 }
 
 impl EditorPanel {
@@ -127,7 +134,13 @@ impl EditorPanel {
                 .language("sql")
                 .line_number(true)
         });
-        let observe_state = cx.observe(&state, |panel, _, cx| panel.sync_error_underline(cx));
+        let observe_state = cx.observe(&state, |panel, _, cx| {
+            panel.sync_error_underline(cx);
+            panel.refresh_late_suggestions(cx);
+        });
+        let observe_typing = cx.subscribe_in(&editor, window, |panel, _, event, window, cx| {
+            panel.on_edits(event, window, cx);
+        });
         let observe_edits = cx.subscribe(&editor, |panel, _, event, cx| {
             panel.on_editor_event(event, cx);
         });
@@ -151,7 +164,12 @@ impl EditorPanel {
             popup: None,
             side_is_chosen: false,
             dismissed_word: None,
+            quiet_edit: false,
+            open_after_accept: false,
+            statement_start: None,
+            seen_revision: 0,
             _subscriptions: [
+                observe_typing,
                 observe_state,
                 observe_edits,
                 observe_cursor,

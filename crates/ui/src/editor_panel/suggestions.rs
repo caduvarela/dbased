@@ -2,9 +2,6 @@
 //! the upstream menu, so that it opens in the frame of the edit and only takes keys the user
 //! can predict. Focus never leaves the editor.
 
-// @TODO: drop with the wiring that fills the popup.
-#![allow(dead_code)]
-
 use std::ops::Range;
 
 use gpui::{
@@ -16,7 +13,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Icon, Sizable as _, h_flex,
-    input::{EditorState, Redo, RopeExt as _, Undo},
+    input::{EditorState, InputEditsEvent, Paste, Redo, RopeExt as _, Undo},
     v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -25,10 +22,11 @@ use super::EditorPanel;
 use crate::{
     actions::{
         AcceptHighlightedSuggestion, AcceptSuggestion, CloseSuggestions, NextSuggestion,
-        PreviousSuggestion, SUGGESTING_CONTEXT, SUGGESTING_REASON_CONTEXT,
+        PreviousSuggestion, SUGGESTING_CONTEXT, SUGGESTING_REASON_CONTEXT, SuggestNames,
     },
+    client,
     icons::with_hint,
-    state::suggest::{RowKind, SuggestionRow, Suggestions},
+    state::suggest::{Cursor, RowKind, SuggestionRow, Suggestions},
 };
 
 const WIDTH: f32 = 420.0;
@@ -49,6 +47,10 @@ pub(super) struct Popup {
     scroll_at_open: Point<Pixels>,
     above: bool,
     scroll: UniformListScrollHandle,
+    /// Opened by `Ctrl+Space`, so it keeps offering what only a request gets.
+    asked: bool,
+    /// An input method is composing, and the keys are its own.
+    composing: bool,
 }
 
 impl Popup {
@@ -82,6 +84,7 @@ impl EditorPanel {
     /// Shows `suggestions` for the editor as it is now, replacing what the popup shows. The
     /// popup keeps its place while it is about the same word.
     pub fn present(&mut self, suggestions: Suggestions, cx: &mut Context<Self>) {
+        let asked = self.popup.as_ref().is_some_and(|popup| popup.asked);
         if suggestions.rows.is_empty() && suggestions.status.is_none() {
             self.close_suggestions(cx);
             return;
@@ -111,6 +114,8 @@ impl EditorPanel {
             scroll_at_open,
             above: above.unwrap_or(false),
             scroll: UniformListScrollHandle::new(),
+            asked,
+            composing: false,
         };
         if let Some(row) = highlighted {
             popup.highlight(row);
@@ -145,6 +150,122 @@ impl EditorPanel {
         cx.notify();
     }
 
+    /// Computes the suggestions for the editor as it is, asking for what they turn out to
+    /// need. `None` when the tab has no connection. `retry` is for the user's own request only:
+    /// a failure that asked again by itself would loop.
+    fn compute(&mut self, asked: bool, retry: bool, cx: &mut Context<Self>) -> Option<Suggestions> {
+        let tab = self.tab;
+        let mut commands: Vec<_> = self
+            .state
+            .update(cx, |state, _| state.load_names_for(tab, retry))
+            .into_iter()
+            .collect();
+        let editor = self.editor.read(cx);
+        let script = editor.value();
+        let cursor = Cursor {
+            script: &script,
+            offset: editor.cursor(),
+            asked,
+        };
+        let found = self
+            .state
+            .read(cx)
+            .suggestions(tab, cursor, &mut self.statement_start);
+        if let Some(found) = &found {
+            commands.extend(self.state.update(cx, |state, _| {
+                state.fetch_for_suggestions(tab, found, retry)
+            }));
+        }
+        client::dispatch(&self.sink, &self.state, commands, cx);
+        found
+    }
+
+    /// Brings the popup up to date with the text, opening it if `may_open`.
+    fn refresh_suggestions(&mut self, may_open: bool, cx: &mut Context<Self>) {
+        let asked = self.popup.as_ref().is_some_and(|popup| popup.asked);
+        let Some(found) = self.compute(asked, false, cx) else {
+            self.close_suggestions(cx);
+            return;
+        };
+        if self.dismissed_word != Some(found.word.start) {
+            self.dismissed_word = None;
+        }
+        let dismissed = self.dismissed_word.is_some();
+        if self.popup.is_some() {
+            // @NOTE: an open one stays for as long as it has something to say.
+            if found.rows.is_empty() && !found.opens {
+                self.close_suggestions(cx);
+            } else {
+                self.present(found, cx);
+            }
+        } else if may_open && found.opens && !dismissed {
+            self.present(found, cx);
+        }
+    }
+
+    /// Runs on every edit, in the same flush, so the popup is drawn with the text.
+    pub(super) fn on_edits(
+        &mut self,
+        event: &InputEditsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let quiet = std::mem::take(&mut self.quiet_edit);
+        // @NOTE: a schema or an alias was accepted: the popup goes on with its content.
+        let continued = std::mem::take(&mut self.open_after_accept);
+        let typed = match event.edits() {
+            [(edit, text)] => {
+                let inserted = text.slice(edit.start_byte..edit.new_end_byte);
+                inserted.chars().count() == 1
+            }
+            _ => false,
+        };
+        let composing = self.editor.update(cx, |editor, cx| {
+            editor.marked_text_range(window, cx).is_some()
+        });
+        let may_open = continued || (typed && !quiet && !self.may_have_cursors);
+        self.refresh_suggestions(may_open, cx);
+        if let Some(popup) = self.popup.as_mut() {
+            popup.composing = composing;
+        }
+    }
+
+    /// `Ctrl+Space`: opens for the word at the cursor, even an empty one.
+    pub(super) fn ask_for_suggestions(&mut self, cx: &mut Context<Self>) {
+        if self.popup.as_ref().is_some_and(Popup::has_rows) {
+            return;
+        }
+        // @NOTE: accepting replaces one word, so several cursors become one.
+        self.editor.update(cx, |editor, cx| {
+            let cursor = editor.cursor();
+            editor.set_selected_range(cursor..cursor, cx);
+        });
+        self.may_have_cursors = false;
+        self.dismissed_word = None;
+        self.popup = None;
+        let Some(found) = self.compute(true, true, cx) else {
+            return;
+        };
+        self.present(found, cx);
+        if let Some(popup) = self.popup.as_mut() {
+            popup.asked = true;
+        }
+    }
+
+    /// Adds what has arrived since the popup was computed.
+    pub(super) fn refresh_late_suggestions(&mut self, cx: &mut Context<Self>) {
+        let revision = self.state.read(cx).suggestion_revision();
+        if std::mem::replace(&mut self.seen_revision, revision) == revision {
+            return;
+        }
+        let Some(asked) = self.popup.as_ref().map(|popup| popup.asked) else {
+            return;
+        };
+        if let Some(found) = self.compute(asked, false, cx) {
+            self.present_late(found, cx);
+        }
+    }
+
     pub(super) fn close_suggestions(&mut self, cx: &mut Context<Self>) {
         if self.popup.take().is_some() {
             cx.notify();
@@ -165,6 +286,9 @@ impl EditorPanel {
         let left = moved && !(word.start..=word.end).contains(&cursor);
         if selected || left {
             self.close_suggestions(cx);
+        } else if moved {
+            // @NOTE: only what is before the cursor is matched.
+            self.refresh_suggestions(false, cx);
         }
     }
 
@@ -178,6 +302,8 @@ impl EditorPanel {
         if !self.editor.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
+        // @NOTE: a new keystroke: whatever edit follows is its own.
+        self.quiet_edit = false;
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         let shortcut = modifiers.control || modifiers.alt || modifiers.platform;
@@ -203,6 +329,8 @@ impl EditorPanel {
         if self.editor.read(cx).text().len() != popup.length {
             return;
         }
+        let continues = row.insert.ends_with('.');
+        self.quiet_edit = true;
         self.editor.update(cx, |editor, cx| {
             let text = editor.text();
             let utf16 =
@@ -215,6 +343,9 @@ impl EditorPanel {
             let end = word.start + row.insert.len();
             editor.set_selected_range(end..end, cx);
         });
+        if continues {
+            self.open_after_accept = true;
+        }
     }
 
     fn accept_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -267,13 +398,17 @@ impl EditorPanel {
 
     /// The key context and the handlers around the editor.
     pub(super) fn capture_suggestion_keys(&self, element: Div, cx: &mut Context<Self>) -> Div {
-        let context = self.popup.as_ref().map(|popup| {
-            if popup.has_rows() {
-                SUGGESTING_CONTEXT
-            } else {
-                SUGGESTING_REASON_CONTEXT
-            }
-        });
+        let context = self
+            .popup
+            .as_ref()
+            .filter(|popup| !popup.composing)
+            .map(|popup| {
+                if popup.has_rows() {
+                    SUGGESTING_CONTEXT
+                } else {
+                    SUGGESTING_REASON_CONTEXT
+                }
+            });
         element
             .when_some(context, |element, context| element.key_context(context))
             .on_action(cx.listener(|panel, _: &AcceptSuggestion, window, cx| {
@@ -291,8 +426,19 @@ impl EditorPanel {
                 panel.move_highlight(1, cx);
             }))
             .on_action(cx.listener(|panel, _: &CloseSuggestions, _, cx| panel.dismiss(cx)))
-            .capture_action(cx.listener(|panel, _: &Undo, _, cx| panel.close_suggestions(cx)))
-            .capture_action(cx.listener(|panel, _: &Redo, _, cx| panel.close_suggestions(cx)))
+            .on_action(cx.listener(|panel, _: &SuggestNames, _, cx| {
+                panel.ask_for_suggestions(cx);
+            }))
+            // @NOTE: pasting, undoing and redoing are not typing, and never open the popup.
+            .capture_action(cx.listener(|panel, _: &Paste, _, _| panel.quiet_edit = true))
+            .capture_action(cx.listener(|panel, _: &Undo, _, cx| {
+                panel.quiet_edit = true;
+                panel.close_suggestions(cx);
+            }))
+            .capture_action(cx.listener(|panel, _: &Redo, _, cx| {
+                panel.quiet_edit = true;
+                panel.close_suggestions(cx);
+            }))
             .capture_any_mouse_down(cx.listener(|panel, _, _, cx| panel.close_suggestions(cx)))
     }
 
