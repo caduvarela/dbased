@@ -4,7 +4,7 @@ const REQUEST: RequestId = RequestId(7);
 
 fn running() -> ExportsModel {
     let mut exports = ExportsModel::default();
-    exports.start(REQUEST, PathBuf::from("/tmp/orders.csv"));
+    exports.start(REQUEST, PathBuf::from("//nas/tmp/orders.csv"));
     exports
 }
 
@@ -15,7 +15,7 @@ fn only_job(exports: &ExportsModel) -> &ExportJob {
 
 #[test]
 fn a_new_form_has_the_contract_defaults() {
-    let form = ExportForm::new("/tmp/a.csv".to_string());
+    let form = ExportForm::new("//nas/tmp/a.csv".to_string());
     assert_eq!(form.options(), CsvOptions::default());
 }
 
@@ -31,14 +31,18 @@ fn the_form_choices_become_options() {
     assert!(options.bom);
 }
 
+// @NOTE: a leading double slash is absolute on Windows too (a UNC path).
 #[test]
 fn the_destination_must_be_an_absolute_file_path() {
     let target = |path: &str| ExportForm::new(path.to_string()).target();
     assert!(target("   ").is_err());
     assert!(target("orders.csv").is_err());
     assert!(target("/").is_err());
-    assert!(target("/tmp/exports/").is_err());
-    assert_eq!(target(" /tmp/a.csv "), Ok(PathBuf::from("/tmp/a.csv")));
+    assert!(target("//nas/tmp/exports/").is_err());
+    assert_eq!(
+        target(" //nas/tmp/a.csv "),
+        Ok(PathBuf::from("//nas/tmp/a.csv"))
+    );
 }
 
 #[test]
@@ -47,7 +51,7 @@ fn progress_updates_the_message() {
     exports.progress(REQUEST, 12_000, 2_048);
     assert_eq!(
         only_job(&exports).message(),
-        "Exporting to /tmp/orders.csv: 12,000 rows, 2.0 KiB"
+        "Exporting to //nas/tmp/orders.csv: 12,000 rows, 2.0 KiB"
     );
 }
 
@@ -58,7 +62,7 @@ fn a_finished_export_keeps_its_final_counts() {
     exports.progress(REQUEST, 1, 1);
     assert_eq!(
         only_job(&exports).message(),
-        "Exported 3 rows (48 B) to /tmp/orders.csv"
+        "Exported 3 rows (48 B) to //nas/tmp/orders.csv"
     );
 }
 
@@ -81,7 +85,7 @@ fn only_an_export_in_progress_can_fail() {
     assert!(!exports.failed(REQUEST, "again"));
     assert_eq!(
         only_job(&exports).message(),
-        "Export to /tmp/orders.csv failed: boom"
+        "Export to //nas/tmp/orders.csv failed: boom"
     );
 }
 

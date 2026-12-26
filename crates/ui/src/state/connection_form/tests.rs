@@ -172,7 +172,7 @@ fn only_encrypted_modes_have_no_warning() {
 #[test]
 fn editing_a_sqlite_connection_keeps_its_file_and_sends_no_password() {
     let endpoint = Endpoint::File(FileEndpoint {
-        path: "/data/shop.sqlite".into(),
+        path: "//nas/data/shop.sqlite".into(),
         read_only: true,
     });
     let mut existing = summary(false);
@@ -194,13 +194,13 @@ fn sqlite(path: &str) -> ConnectionForm {
 
 #[test]
 fn a_sqlite_form_needs_only_a_name_and_a_path() {
-    let mut form = sqlite("/data/shop.sqlite");
+    let mut form = sqlite("//nas/data/shop.sqlite");
     form.read_only = true;
     let settings = form.settings().expect("valid");
     assert_eq!(
         settings.endpoint,
         Endpoint::File(FileEndpoint {
-            path: "/data/shop.sqlite".into(),
+            path: "//nas/data/shop.sqlite".into(),
             read_only: true,
         })
     );

@@ -764,10 +764,11 @@ fn creating_a_database_file_succeeds_once_and_never_overwrites() {
             other => panic!("expected one terminal event: {other:?}"),
         }
     };
-    assert_eq!(create(1, "/data/new.sqlite"), None);
-    assert_eq!(create(2, "/data/new.sqlite"), Some(ErrorKind::Storage));
+    // @NOTE: a leading double slash is absolute on Windows too (a UNC path).
+    assert_eq!(create(1, "//nas/data/new.sqlite"), None);
+    assert_eq!(create(2, "//nas/data/new.sqlite"), Some(ErrorKind::Storage));
     assert_eq!(
-        create(3, "/dbased-fake/local.sqlite"),
+        create(3, "//dbased-fake/data/local.sqlite"),
         Some(ErrorKind::Storage)
     );
     assert_eq!(create(4, "relative.sqlite"), Some(ErrorKind::Configuration));
