@@ -20,6 +20,10 @@ use crate::actions::{
     SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, SuggestNames, ToggleExplorer,
     ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
 };
+use crate::actions::{
+    CopyDdl, CopyDefinition, OpenDdlInQuery, ShowStructure, ViewColumns, ViewData, ViewDdl,
+    ViewIndexes, ViewKeys, ViewTriggers,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionId {
@@ -81,6 +85,16 @@ pub enum ActionId {
     DarkTheme,
     SystemTheme,
     ToggleExplorer,
+    ShowStructure,
+    ViewData,
+    ViewColumns,
+    ViewIndexes,
+    ViewKeys,
+    ViewTriggers,
+    ViewDdl,
+    CopyDefinition,
+    CopyDdl,
+    OpenDdlInQuery,
 }
 
 /// The platform's main modifier in front of `keys`: Cmd on macOS, Ctrl elsewhere.
@@ -107,6 +121,20 @@ const MOVE_LINE_DOWN: &str = "ctrl-cmd-down";
 const MOVE_LINE_UP: &str = "ctrl-up";
 #[cfg(not(target_os = "macos"))]
 const MOVE_LINE_DOWN: &str = "ctrl-down";
+
+// @NOTE: on macOS Alt+digit types a symbol; Cmd+1 and Cmd+2 already move the focus.
+#[cfg(target_os = "macos")]
+macro_rules! view_keys {
+    ($digit:literal) => {
+        concat!("ctrl-", $digit)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! view_keys {
+    ($digit:literal) => {
+        concat!("alt-", $digit)
+    };
+}
 
 /// The second binding of "Suggest names": input methods often take Ctrl+Space.
 pub const SUGGEST_NAMES_ALTERNATE: &str = secondary!("i");
@@ -184,6 +212,7 @@ impl ActionSpec {
                 | ActionId::Copy
                 | ActionId::Paste
                 | ActionId::SelectAll
+                | ActionId::CopyDefinition
         )
     }
 }
@@ -514,6 +543,45 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.apply_changes",
         bound(secondary!("s"), WORKSPACE),
     ),
+    // Table details (docs/PROJECT.md Part 19).
+    spec::<ShowStructure>(
+        ActionId::ShowStructure,
+        "action.show_structure",
+        bound("alt-enter", IN_EXPLORER_TREE),
+    ),
+    spec::<ViewData>(
+        ActionId::ViewData,
+        "action.view_data",
+        bound(view_keys!("1"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewColumns>(
+        ActionId::ViewColumns,
+        "action.view_columns",
+        bound(view_keys!("2"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewIndexes>(
+        ActionId::ViewIndexes,
+        "action.view_indexes",
+        bound(view_keys!("3"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewKeys>(
+        ActionId::ViewKeys,
+        "action.view_keys",
+        bound(view_keys!("4"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewTriggers>(
+        ActionId::ViewTriggers,
+        "action.view_triggers",
+        bound(view_keys!("5"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewDdl>(
+        ActionId::ViewDdl,
+        "action.view_ddl",
+        bound(view_keys!("6"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<CopyDefinition>(ActionId::CopyDefinition, "action.copy_definition", None),
+    spec::<CopyDdl>(ActionId::CopyDdl, "action.copy_ddl", None),
+    spec::<OpenDdlInQuery>(ActionId::OpenDdlInQuery, "action.open_ddl_in_query", None),
     spec::<ShowAbout>(ActionId::About, "action.about", None),
     spec::<Quit>(
         ActionId::Quit,
@@ -589,6 +657,7 @@ mod tests {
             ActionId::Copy,
             ActionId::Paste,
             ActionId::SelectAll,
+            ActionId::CopyDefinition,
         ];
         assert_eq!(hidden, expected);
     }

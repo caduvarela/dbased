@@ -65,7 +65,20 @@ actions!(
         OpenMenuBar,
         PreviousMenu,
         NextMenu,
-        InsertSelectedName
+        InsertSelectedName,
+        // Table details (docs/PROJECT.md Part 19).
+        ShowStructure,
+        ViewData,
+        ViewColumns,
+        ViewIndexes,
+        ViewKeys,
+        ViewTriggers,
+        ViewDdl,
+        CopyDefinition,
+        CopyDdl,
+        OpenDdlInQuery,
+        FollowReference,
+        NextList
     ]
 );
 
@@ -75,6 +88,8 @@ pub const EXPLORER_CONTEXT: &str = "Explorer";
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Key context of the menu bar, around the menus it has open.
 pub const MENU_BAR_CONTEXT: &str = "MenuBar";
+/// Key context of the lists of a structure view.
+pub const DETAIL_LIST_CONTEXT: &str = "DetailList";
 /// Key context of a browse tab's grid, cell editor included.
 pub const BROWSE_GRID_CONTEXT: &str = "BrowseGrid";
 /// Added to the workspace context while the active tab runs, so Esc cancels only then.
@@ -97,6 +112,12 @@ pub fn bind_keys(cx: &mut App) {
         EditCell,
         Some(BROWSE_GRID_CONTEXT),
     )]);
+    // @NOTE: like the grid's Enter, a key of the list and not an action of its own.
+    cx.bind_keys([
+        KeyBinding::new("enter", FollowReference, Some(DETAIL_LIST_CONTEXT)),
+        KeyBinding::new("tab", NextList, Some("DetailList > DataTable")),
+        KeyBinding::new("shift-tab", NextList, Some("DetailList > DataTable")),
+    ]);
     // @NOTE: the menu bar is chrome, not an action of its own, so it is not in the registry.
     cx.bind_keys([
         KeyBinding::new("f10", OpenMenuBar, Some(WORKSPACE_CONTEXT)),

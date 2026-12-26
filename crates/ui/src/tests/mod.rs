@@ -7,6 +7,7 @@ mod confirm_write;
 mod connection;
 mod connection_target;
 mod data_loss;
+mod details;
 mod edit_menu;
 mod editor_keys;
 mod environments;

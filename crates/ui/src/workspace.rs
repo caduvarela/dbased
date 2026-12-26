@@ -34,12 +34,14 @@ use crate::{
     folder_dialog::FolderNameDialog,
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
+    routine_panel::RoutinePanel,
     search_box::SearchBox,
     settings::Settings,
-    state::{NameIndex, PendingExecute, UiState, rollback_consequence},
+    state::{DetailView, NameIndex, PendingExecute, UiState, rollback_consequence},
 };
 
 mod chrome;
+mod details_actions;
 mod edit_menu;
 mod export_strip;
 mod folder_actions;
@@ -54,6 +56,8 @@ pub use menu_bar::install_native_menus;
 mod perf;
 #[cfg(feature = "scenarios")]
 mod scenario;
+#[cfg(feature = "scenarios")]
+mod scenario_details;
 #[cfg(any(test, feature = "scenarios"))]
 // @NOTE: tests use only some of the sessions.
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
@@ -85,6 +89,7 @@ pub struct Workspace {
     editors: Vec<Entity<EditorPanel>>,
     results: Vec<Entity<ResultPanel>>,
     browses: Vec<Entity<BrowsePanel>>,
+    routines: Vec<Entity<RoutinePanel>>,
     connection_dialog: WeakEntity<ConnectionDialog>,
     folder_dialog: WeakEntity<FolderNameDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
@@ -177,6 +182,7 @@ impl Workspace {
             editors: Vec::new(),
             results: Vec::new(),
             browses: Vec::new(),
+            routines: Vec::new(),
             connection_dialog: WeakEntity::new_invalid(),
             folder_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
@@ -406,10 +412,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_table_on(connection, table, DetailView::Data, window, cx);
+    }
+
+    /// The same on a given view (docs/PROJECT.md 19.1).
+    pub fn open_table_on(
+        &mut self,
+        connection: ConnectionId,
+        table: TableName,
+        view: DetailView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let already_open = self.state.read(cx).browses.find(connection, &table);
         let opened = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.open_browse(connection, table)
+            state.open_table_on(connection, table, view)
         });
         let Some((browse, commands)) = opened else {
             return;
@@ -808,6 +826,7 @@ impl Render for Workspace {
             }));
         let root = Self::register_menu_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);
+        let root = Self::register_detail_actions(root, cx);
         Self::register_palette_actions(root, cx)
             .children(top)
             .child(div().flex_1().min_h_0().child(body))

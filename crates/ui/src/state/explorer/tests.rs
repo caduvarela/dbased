@@ -301,7 +301,7 @@ fn expanding_the_functions_folder_loads_overloads_as_distinct_rows() {
     assert_eq!(functions[1].label, "area(width integer, height integer)");
     assert_ne!(functions[0].id, functions[1].id);
     assert_eq!(functions[0].detail.as_deref(), Some("integer"));
-    assert_eq!(functions[0].kind, NodeKind::Function);
+    assert!(matches!(functions[0].kind, NodeKind::Function(_)));
 }
 
 #[test]

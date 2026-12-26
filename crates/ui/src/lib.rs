@@ -23,6 +23,7 @@ mod password_dialog;
 mod popup;
 mod registry;
 mod results_panel;
+mod routine_panel;
 mod search_box;
 mod settings;
 mod settings_dialog;

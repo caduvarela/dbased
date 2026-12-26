@@ -6,6 +6,7 @@ mod column_fit;
 mod connection_flow;
 mod connection_form;
 mod connections;
+mod details;
 mod error_marker;
 mod explorer;
 mod export;
@@ -32,6 +33,7 @@ pub use connection_form::{
     ConnectionForm, EnvironmentChoice, FormErrors, may_be_unencrypted, tls_explanation, tls_label,
 };
 pub use connections::{kind_label, state_label};
+pub use details::{DetailView, Routine, table_is_locked};
 pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind, RevealTarget};
 pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
 pub use format::{copy_text, display_edit_value, format_count, is_numeric_type};

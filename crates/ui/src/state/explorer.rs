@@ -7,6 +7,7 @@ use dbased_commands::{
 
 use super::{
     connections::{ConnectionsModel, kind_label, state_label},
+    details::Routine,
     ids::IdAllocator,
 };
 
@@ -117,8 +118,8 @@ pub enum NodeKind {
     View,
     /// The "Functions" or "Procedures" folder of a schema.
     RoutineGroup,
-    Function,
-    Procedure,
+    Function(Routine),
+    Procedure(Routine),
     Column {
         nullable: bool,
     },
@@ -156,8 +157,8 @@ impl ExplorerNode {
             NodeKind::Table => tr!("node.table"),
             NodeKind::View => tr!("node.view"),
             NodeKind::RoutineGroup => tr!("node.folder", name = self.label.to_lowercase()),
-            NodeKind::Function => tr!("node.function"),
-            NodeKind::Procedure => tr!("node.procedure"),
+            NodeKind::Function(_) => tr!("node.function"),
+            NodeKind::Procedure(_) => tr!("node.procedure"),
             NodeKind::Column { nullable } => {
                 let type_name = self
                     .detail
@@ -836,10 +837,10 @@ impl ExplorerModel {
                 &item.name,
                 arguments,
                 Some(return_type.clone()),
-                NodeKind::Function,
+                false,
             ),
             MetadataItemKind::Procedure { arguments } => {
-                routine_node(parent, &item.name, arguments, None, NodeKind::Procedure)
+                routine_node(parent, &item.name, arguments, None, true)
             }
             MetadataItemKind::Column {
                 type_name,
@@ -883,9 +884,25 @@ fn routine_node(
     name: &str,
     arguments: &str,
     return_type: Option<String>,
-    kind: NodeKind,
+    procedure: bool,
 ) -> ExplorerNode {
     let signature = format!("{name}({arguments})");
+    let schema = match parent {
+        NodeKey::Functions { schema, .. } | NodeKey::Procedures { schema, .. } => schema.clone(),
+        _ => String::new(),
+    };
+    let routine = Routine {
+        schema,
+        name: name.to_string(),
+        arguments: arguments.to_string(),
+        result: return_type.clone(),
+        procedure,
+    };
+    let kind = if procedure {
+        NodeKind::Procedure(routine)
+    } else {
+        NodeKind::Function(routine)
+    };
     ExplorerNode {
         id: format!("{}/routine/{signature}", parent.tree_id()),
         key: None,

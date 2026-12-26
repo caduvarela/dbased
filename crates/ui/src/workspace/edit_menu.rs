@@ -51,9 +51,11 @@ impl Workspace {
             .browses
             .iter()
             .filter_map(|panel| panel.read(cx).table());
-        results.chain(browses).any(|table| {
+        let in_grid = results.chain(browses).any(|table| {
             table.focus_handle(cx) == *focused && table.read(cx).selected_cell().is_some()
-        })
+        });
+        let mut lists = self.all_details(cx);
+        in_grid || lists.any(|details| details.read(cx).has_cell(focused, cx))
     }
 }
 
