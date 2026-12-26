@@ -1,7 +1,11 @@
 //! What is inside a cell (docs/PROJECT.md, Part 23): kind detection, layout and decoding.
 //! Pure: no `gpui`, safe on any bytes, linear in the input, and no unbounded recursion.
 
+pub mod base64;
+pub mod hex;
 pub mod json;
+pub mod rows;
+pub mod unpack;
 pub mod xml;
 
 #[cfg(test)]

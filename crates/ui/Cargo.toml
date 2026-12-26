@@ -10,6 +10,7 @@ dbased-commands.workspace = true
 dbased-sql.workspace = true
 async-channel.workspace = true
 etcetera.workspace = true
+flate2.workspace = true
 secrecy.workspace = true
 toml_edit.workspace = true
 rust-i18n.workspace = true
