@@ -2686,6 +2686,57 @@ ending and linking differences.
 that the app starts and paints through software rendering, not how it behaves on
 real graphics hardware, display scaling or keyboard layouts.
 
+### 7.3 Packages and releases *(new 2026-12)*
+
+**Decision.** Every CI run builds what a release would ship and tests it:
+
+- **Windows:** an Inno Setup installer (per user, no administrator rights) and a
+  portable zip. CI installs an older version number, upgrades it, starts the app,
+  uninstalls and checks that the settings stay, then installs again as an account
+  that is not an administrator.
+- **Linux:** a `.deb` and a portable `tar.gz`, built on `ubuntu-22.04`, so the
+  oldest supported releases are Ubuntu 22.04 and Debian 12 (glibc 2.35). CI
+  installs the `.deb` in clean containers and starts the app under Xvfb. No
+  AppImage: bundling the graphics stack is where it breaks, and the tarball
+  covers other distributions.
+- **Licenses:** `THIRD-PARTY-LICENSES.txt`, written by
+  `scripts/release/licenses.sh` (`cargo-about` plus the notice files it does not
+  collect, such as the Lucide icons'), ships in every package. `about.toml` lists
+  the accepted licenses; a new one fails the build until reviewed. The source
+  offer of the GPL is met by the source archive of the tag, on the same page as
+  the binaries.
+- **Version:** only `[workspace.package] version` in `Cargo.toml`.
+- **Icon:** `assets/icon/`; after changing a drawing run
+  `scripts/release/render-icons.py`.
+
+**Why Inno Setup and not WiX.** Inno Setup is free for any use, is on the Windows
+runner, installs per user naturally and is a first-class `winget` installer type.
+An MSI matters mainly for central deployment in companies; per-user MSI is
+awkward, the WiX 3 on the runner is past its end of life, and WiX 6 added a
+maintenance fee for its binaries.
+
+**Steps of a release.**
+
+1. Set the version in `Cargo.toml`, run `cargo metadata` to update `Cargo.lock`,
+   and merge to `master` with CI green.
+2. Tag the merge commit `v<version>` and push the tag. `release.yml` runs the
+   whole CI and creates a **draft** release with the installers, the portable
+   archives and `SHA256SUMS`. It fails if the tag and `Cargo.toml` differ.
+3. Try the files on a real Windows machine and a real Linux desktop (window,
+   icon, menu entry, connecting, a saved password after a restart, upgrade from
+   the previous release).
+4. Edit the notes and publish the draft. Nothing is published automatically.
+
+**Unsigned builds.** Windows SmartScreen warns about the installer and the exe,
+and the warning returns with each new file until it gains reputation. Signing
+needs a code signing certificate issued to a verified person or organization,
+with the key in a hardware token or a cloud signing service, then a signing step
+for the exe before packaging and for the installer after it, with the credential
+as a repository secret. Options to evaluate: a free programme for open source
+projects (SignPath Foundation), Microsoft's paid signing service (availability
+depends on the country and kind of account), or a commercial certificate.
+The `.deb` is not signed either; that only matters with an APT repository.
+
 ### 7.1 UI testing *(new 2026-11, revised 2026-11, human test)*
 
 **Decision.** The UI is tested automatically in layers, all in `crates/ui` (and
