@@ -328,16 +328,23 @@ fn closing_in_a_split_closes_the_tab_being_typed_in(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let tabs = queries(&workspace, 3, cx);
     split_off(&workspace, 2, cx);
-    let Shown::Query(first) = tabs[0] else {
+    let left = center_panels(&workspace, cx)[0];
+    workspace.update_in(cx, |workspace, window, cx| {
+        let dock = workspace.dock().clone();
+        dock.update(cx, |dock, cx| dock.select_panel(left, window, cx));
+    });
+    settle(cx);
+    let Shown::Query(lone) = tabs[2] else {
         panic!("a query tab");
     };
     let editor = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        workspace.read_with(cx, |workspace, cx| workspace.editor_for(first, cx))
+        workspace.read_with(cx, |workspace, cx| workspace.editor_for(lone, cx))
     };
+    // @NOTE: the right split, typed in without the state being told.
     let typed_in = editor(&workspace, cx).expect("an editor");
     typed_in.update_in(cx, |editor, window, cx| editor.focus(window, cx));
     cx.run_until_parked();
-    assert_ne!(shown(&workspace, cx), Some(tabs[0]));
+    assert_eq!(shown(&workspace, cx), Some(tabs[0]));
 
     keys("ctrl-w", cx);
     assert!(editor(&workspace, cx).is_none());
