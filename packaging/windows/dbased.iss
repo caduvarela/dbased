@@ -44,5 +44,5 @@ Name: "{autodesktop}\DBased"; Filename: "{app}\dbased.exe"; Tasks: desktopicon
 [Run]
 Filename: "{app}\dbased.exe"; Description: "{cm:LaunchProgram,DBased}"; Flags: nowait postinstall skipifsilent
 
-; The uninstaller removes only what was installed: connections and settings in %APPDATA%\dbased
-; and passwords in the Credential Manager stay.
+; The uninstaller removes only what was installed: connections and settings in %APPDATA%\dbased,
+; the text of the tabs in %LOCALAPPDATA%\dbased and passwords in the Credential Manager stay.

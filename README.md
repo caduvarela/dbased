@@ -12,11 +12,16 @@ to use every day.
 - Connections to PostgreSQL, MySQL and SQLite files, with passwords in the OS keychain and
   TLS required by default (encrypts; does not yet verify the server).
 - A lazy schema explorer: tables, views, columns, functions and procedures.
-- A SQL editor with tabs, run current statement, run all, and real server-side cancel.
+- Folders for connections, and an environment on each one. Production is always marked, and
+  asks before a statement that may change data.
+- A SQL editor with tabs, suggestions as you type, run current statement, run all, and real
+  server-side cancel.
+- Open tabs and their text come back after closing the app, or after a crash.
 - Results of any size in a virtualized grid, and CSV export.
 - Table browsing and row editing, with a SQL preview and conflict checks before anything is
   written.
-- A command palette, keyboard shortcuts, and light and dark themes.
+- One search box for tables, connections and actions (Ctrl+K), keyboard shortcuts, light and
+  dark themes, and English and Brazilian Portuguese.
 
 ## Install
 
@@ -28,7 +33,8 @@ There is no release yet. Once there is, the files are on the
 only, without administrator rights. The installer is not signed, so Windows SmartScreen says
 it protected your PC: check the checksum (`Get-FileHash <file>`), then choose "More info" and
 "Run anyway". The `.zip` is the portable version. Uninstalling keeps your connections and
-settings (`%APPDATA%\dbased`) and your saved passwords.
+settings (`%APPDATA%\dbased`), your saved passwords, and the text of your tabs
+(`%LOCALAPPDATA%\dbased\session`, not encrypted; "Settings" can turn that off and erase it).
 
 **Linux.** You need glibc 2.35 or newer (Ubuntu 22.04, Debian 12 or later), because that is
 what the builds are made on, and a Vulkan driver.
@@ -36,6 +42,9 @@ what the builds are made on, and a Vulkan driver.
 ```
 sudo apt install ./dbased_<version>_amd64.deb
 ```
+
+Uninstalling keeps your connections and settings (`~/.config/dbased`), your saved passwords,
+and the text of your tabs (`~/.local/state/dbased`, not encrypted, readable only by you).
 
 On other distributions, unpack `dbased-<version>-linux-x64.tar.gz` and run `./dbased`. In a
 virtual machine without a GPU, the software Vulkan driver of Ubuntu 22.04 or Debian 12 can
