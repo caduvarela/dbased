@@ -3,6 +3,7 @@ mod browse_intents;
 mod connection_intents;
 mod export_intents;
 mod name_intents;
+mod search_sources;
 
 #[cfg(test)]
 mod browse_edit_tests;
@@ -10,6 +11,8 @@ mod browse_edit_tests;
 mod browse_tests;
 #[cfg(test)]
 mod name_tests;
+
+pub use search_sources::SearchStatus;
 #[cfg(test)]
 mod tests;
 
@@ -32,6 +35,7 @@ use super::{
     ids::IdAllocator,
     name_indexes::NameIndexes,
     results::ResultModel,
+    search::RecentObject,
     tabs::{Activity, LastRun, TabModel, TabStatus, TabsModel},
 };
 
@@ -56,6 +60,8 @@ pub struct UiState {
     pub browses: BrowsesModel,
     pub names: NameIndexes,
     results: HashMap<ResultId, ResultModel>,
+    /// Objects opened or picked during this session, newest first.
+    recents: Vec<RecentObject>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
     /// The connection whose TLS failure the notice reports: the notice offers to retry it

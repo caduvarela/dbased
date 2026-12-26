@@ -1,9 +1,6 @@
 //! What the search box shows for the text typed into it (docs/PROJECT.md 14.1, 14.2, 14.4).
 //! Pure: the box gathers the sources, this matches and orders them.
 
-// @TODO: drop once the search box reads it.
-#![allow(dead_code)]
-
 use std::{ops::Range, sync::Arc};
 
 use dbased_commands::{BrowseId, ConnectionId, ObjectKind, TabId, TableName};
@@ -156,6 +153,7 @@ pub struct SearchResults {
 }
 
 impl SearchResults {
+    #[cfg(test)]
     pub fn rows(&self) -> impl Iterator<Item = &SearchRow> {
         self.sections.iter().flat_map(|section| section.rows.iter())
     }
@@ -501,24 +499,16 @@ fn row(candidate: Candidate<'_>, query: &str) -> SearchRow {
     match candidate {
         Candidate::Command(command) => command_row(command, query),
         Candidate::Tab(tab) => {
-            let (target, kind, highlight) = match &tab.id {
-                TabKind::Editor(id) => (
-                    Target::EditorTab(*id),
-                    RowKind::EditorTab,
-                    match_ranges(query, &tab.title),
-                ),
-                TabKind::Browse(id, _) => (
-                    Target::BrowseTab(*id),
-                    RowKind::BrowseTab,
-                    match_ranges(name_query, &tab.title),
-                ),
+            let (target, kind) = match &tab.id {
+                TabKind::Editor(id) => (Target::EditorTab(*id), RowKind::EditorTab),
+                TabKind::Browse(id, _) => (Target::BrowseTab(*id), RowKind::BrowseTab),
             };
             SearchRow {
                 target,
                 kind,
                 name: tab.title.clone(),
                 detail: tab.connection_name.clone(),
-                highlight,
+                highlight: match_ranges(query, &tab.title),
                 enabled: true,
             }
         }

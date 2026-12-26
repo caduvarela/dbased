@@ -6,6 +6,7 @@ actions!(
     dbased,
     [
         OpenCommandPalette,
+        OpenSearch,
         RunCurrent,
         RunAll,
         CancelExecution,

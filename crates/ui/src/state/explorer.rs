@@ -764,7 +764,7 @@ fn is_read_only(endpoint: &Endpoint) -> bool {
 }
 
 /// The server address, or the file name of a SQLite database.
-fn endpoint_detail(endpoint: &Endpoint) -> String {
+pub(super) fn endpoint_detail(endpoint: &Endpoint) -> String {
     match endpoint {
         Endpoint::Server(server) => format!("{}:{}", server.host, server.port),
         Endpoint::File(file) => {

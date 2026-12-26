@@ -31,10 +31,13 @@ pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind};
 pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
 pub use format::{display_edit_value, format_count, is_numeric_type};
 pub use glide::Glide;
-pub use matcher::rank;
 pub use name_index::NameIndex;
 pub use results::ResultModel;
+pub use search::{
+    COMMAND_PREFIX, CommandSource, RecentObject, RowKind, SearchResults, SearchRow, SearchSources,
+    SectionTitle, Target, search,
+};
 pub use staging::{RowRef, original_row};
 pub use tabs::TabStatus;
-pub use ui_state::{SendFailure, UiState};
+pub use ui_state::{SearchStatus, SendFailure, UiState};
 pub use window_cache::{CellLookup, FetchRequest, WindowCache};

@@ -10,6 +10,7 @@ menu:
 
 action:
   command_palette: "Command palette"
+  search: "Search everything"
   new_tab: "New tab"
   close_tab: "Close tab"
   run_current: "Run current statement"
@@ -87,8 +88,27 @@ settings:
 about:
   text: "DBased %{version}. A fast, predictable desktop SQL client."
 
-palette:
-  placeholder: "Type a command..."
+search:
+  entry: "Search"
+  placeholder: "Search tables, tabs, connections… type > for commands"
+  no_matches: "No matches for \"%{text}\""
+  recent: "Recent"
+  open_tabs: "Open tabs"
+  connections: "Connections"
+  commands: "Commands"
+  kind_command: "Command"
+  kind_editor_tab: "Editor tab"
+  kind_browse_tab: "Table tab"
+  kind_connection: "Connection"
+  count: "%{shown} of %{total}"
+  loading: "Loading names of `%{connection}`…"
+  failed: "Names of `%{connection}` could not be loaded: %{message}"
+  outdated: "Names of `%{connection}` may be outdated: %{message}"
+  routines_failed: "Functions of `%{connection}` could not be loaded: %{message}"
+  truncated: "Only the first %{count} names of `%{connection}` are searched"
+  not_connected:
+    one: "%{count} connection is not connected"
+    other: "%{count} connections are not connected"
 
 status:
   no_open_tab: "No open tab"

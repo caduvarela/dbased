@@ -219,7 +219,7 @@ fn the_palette_exports_the_result_on_screen(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-shift-p");
     cx.run_until_parked();
     let palette = workspace
-        .read_with(cx, |workspace, _| workspace.command_palette())
+        .read_with(cx, |workspace, _| workspace.search_box())
         .expect("a palette");
     assert!(palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportCsv)));
     cx.simulate_input("export");
@@ -243,7 +243,7 @@ fn export_is_unavailable_without_rows(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-shift-p");
     cx.run_until_parked();
     let palette = workspace
-        .read_with(cx, |workspace, _| workspace.command_palette())
+        .read_with(cx, |workspace, _| workspace.search_box())
         .expect("a palette");
     assert!(!palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportCsv)));
 }

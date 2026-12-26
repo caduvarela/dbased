@@ -46,6 +46,9 @@ pub enum Scenario {
     BrowseEditing,
     DialogConnection,
     Palette,
+    Search,
+    SearchQuery,
+    SearchDisconnected,
     ErrorUnderline,
     ExportDialog,
     ConnectedIdle,
@@ -79,6 +82,9 @@ impl Scenario {
         "browse-editing",
         "dialog-connection",
         "palette",
+        "search",
+        "search-query",
+        "search-disconnected",
         "error-underline",
         "export-dialog",
         "connected-idle",
@@ -112,6 +118,9 @@ impl Scenario {
             "browse-editing" => Self::BrowseEditing,
             "dialog-connection" => Self::DialogConnection,
             "palette" => Self::Palette,
+            "search" => Self::Search,
+            "search-query" => Self::SearchQuery,
+            "search-disconnected" => Self::SearchDisconnected,
             "error-underline" => Self::ErrorUnderline,
             "export-dialog" => Self::ExportDialog,
             "connected-idle" => Self::ConnectedIdle,
@@ -179,6 +188,9 @@ impl Scenario {
                 Connect,
                 Do(|window, cx| window.dispatch_action(OpenCommandPalette.boxed_clone(), cx)),
             ],
+            Self::Search => vec![Connect, ExpandPublic, OpenUsers, OpenSearch],
+            Self::SearchQuery => vec![Connect, Sql("select 1"), OpenSearch, TypeSearch("or")],
+            Self::SearchDisconnected => vec![OpenSearch, TypeSearch("local")],
             Self::ErrorUnderline => vec![
                 Connect,
                 Sql("select 1;\nselect 2;\nfail nonexistent_column"),
@@ -275,6 +287,8 @@ enum Step {
     Edit { row: usize, text: &'static str },
     CommitEdit,
     Do(fn(&mut Window, &mut gpui::App)),
+    OpenSearch,
+    TypeSearch(&'static str),
     Click((f32, f32)),
     RightClick((f32, f32)),
     Hover((f32, f32)),
@@ -344,6 +358,12 @@ impl Workspace {
             Step::CommitEdit => {
                 if let Some(panel) = self.active_browse(cx) {
                     panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
+                }
+            }
+            Step::OpenSearch => self.open_search("", window, cx),
+            Step::TypeSearch(text) => {
+                if let Some(search_box) = self.search_box.upgrade() {
+                    search_box.update(cx, |search_box, cx| search_box.type_text(text, window, cx));
                 }
             }
             Step::Do(_) | Step::Click(_) | Step::RightClick(_) | Step::Hover(_) | Step::Key(_) => {}

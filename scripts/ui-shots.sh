@@ -7,7 +7,7 @@
 # Env:   THEMES="dark light"  LANGUAGES="en pt-BR"  SHOT_TIMEOUT=40  SKIP_BUILD=1
 set -euo pipefail
 
-ALL_SCENARIOS="empty connected editor-result browse browse-editing dialog-connection palette error-underline export-dialog connected-idle connection-picker in-transaction close-in-transaction run-tooltip browse-context result-context connection-context table-context menu-file menu-edit menu-view menu-connection menu-query menu-help settings tree-columns icon-tooltip key-tooltip theme-menu"
+ALL_SCENARIOS="empty connected editor-result browse browse-editing dialog-connection palette error-underline export-dialog connected-idle connection-picker in-transaction close-in-transaction run-tooltip browse-context result-context connection-context table-context menu-file menu-edit menu-view menu-connection menu-query menu-help settings tree-columns icon-tooltip key-tooltip theme-menu search search-query search-disconnected"
 THEMES="${THEMES:-dark light}"
 LANGUAGES="${LANGUAGES:-en pt-BR}"
 SHOT_TIMEOUT="${SHOT_TIMEOUT:-40}"
