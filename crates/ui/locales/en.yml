@@ -174,6 +174,17 @@ environment:
   confirm_writes: "Ask before running a statement that may write"
   confirm_writes_help: "Prevents accidents, but is not a permission: a SELECT that calls a function that writes still runs without asking. For real protection, connect with a read-only database user."
 
+confirm_write:
+  title: "Run on %{name}?"
+  summary:
+    one: "1 of %{total} statements may write"
+    other: "%{count} of %{total} statements may write"
+  line: "Line %{line}"
+  run: "Run"
+  run_all: "Run %{count} statements"
+  more_characters: "… and %{count} more characters not shown here"
+  more_statements: "… and %{count} more statements that may write, not shown here"
+
 explorer:
   title: "Explorer"
   new_query_tab: "New query tab"

@@ -356,7 +356,7 @@ mod connections {
     use secrecy::SecretString;
 
     use super::*;
-    use crate::state::{ConnectionForm, SaveStatus, TestStatus};
+    use crate::state::{ConnectionForm, PendingExecute, SaveStatus, TestStatus};
 
     fn valid_form() -> ConnectionForm {
         let mut form = ConnectionForm::new();
@@ -371,6 +371,46 @@ mod connections {
             message: "a password is required".to_string(),
             database: None,
         }
+    }
+
+    #[test]
+    fn a_run_replayed_after_a_password_stays_confirmed() {
+        let mut harness = Harness::new();
+        let tab = harness.first_tab();
+        let commands = harness.state.start_run(PendingExecute {
+            tab,
+            script: "delete from users".to_string(),
+            target: ExecuteTarget::All,
+            confirmed: true,
+        });
+        let [Command::Execute { request, .. }] = commands.as_slice() else {
+            panic!("{commands:?}");
+        };
+        harness.state.apply(Event::RequestFailed {
+            request: *request,
+            error: password_required(),
+        });
+
+        let connect = harness
+            .state
+            .submit_password(SecretString::from("typed"), false);
+        let [Command::Connect { request, .. }] = connect.as_slice() else {
+            panic!("{connect:?}");
+        };
+        let replay = harness
+            .state
+            .apply(Event::RequestCompleted { request: *request });
+
+        assert!(
+            matches!(
+                replay.as_slice(),
+                [Command::Execute {
+                    confirmed: true,
+                    ..
+                }]
+            ),
+            "{replay:?}"
+        );
     }
 
     #[test]
@@ -691,7 +731,7 @@ fn an_export_runs_the_origin_again_and_finishes() {
     let (_, command) =
         harness
             .state
-            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default());
+            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
     assert!(matches!(&command, Command::ExportCsv { sql, .. } if sql == "select 3"));
     harness.run(vec![command]);
     let job = &harness.state.exports.jobs()[0];
@@ -710,7 +750,7 @@ fn a_running_export_can_be_cancelled() {
     let (request, command) =
         harness
             .state
-            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default());
+            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
     harness.run(vec![command]);
     assert_eq!(harness.state.exports.jobs()[0].phase, ExportPhase::Running);
     let commands = harness.state.cancel_export(request);
@@ -733,7 +773,7 @@ fn a_refused_export_fails_without_a_status_bar_notice() {
     let (_, command) =
         harness
             .state
-            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default());
+            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
     harness.run(vec![command]);
     assert_eq!(
         harness.state.exports.jobs()[0].phase,
@@ -1172,4 +1212,62 @@ fn an_open_transaction_blocks_pointing_the_connection_elsewhere() {
 
     assert!(commands.is_ok_and(|commands| commands.is_empty()));
     assert!(harness.state.notice.is_some());
+}
+
+mod write_questions {
+    use dbased_commands::Event;
+
+    use super::*;
+
+    /// The first tab of a connection that confirms writes.
+    fn confirming() -> (Harness, TabId) {
+        let mut harness = Harness::new();
+        let mut connections = harness.state.connections.items().to_vec();
+        connections[0].settings.confirm_writes = true;
+        harness.state.apply(Event::ConnectionsChanged {
+            folders: Vec::new(),
+            connections,
+        });
+        let tab = harness.first_tab();
+        (harness, tab)
+    }
+
+    #[test]
+    fn only_the_statements_that_may_write_are_listed_with_their_lines() {
+        let (harness, tab) = confirming();
+        let script = "begin;\nselect 1;\ndelete from users;\ncommit";
+
+        let question = harness
+            .state
+            .write_question(tab, script, ExecuteTarget::All)
+            .expect("a question");
+
+        assert_eq!(question.total, 4);
+        let written = WriteStatement {
+            line: 3,
+            text: "delete from users".to_string(),
+        };
+        assert_eq!(question.writes, [written]);
+    }
+
+    #[test]
+    fn a_selection_and_the_statement_at_the_cursor_are_judged_on_their_own() {
+        let (harness, tab) = confirming();
+        let script = "select 1;\ndelete from users;";
+
+        let current = |cursor| {
+            harness
+                .state
+                .write_question(tab, script, ExecuteTarget::Current { cursor })
+        };
+        let selection = |start, end| {
+            let target = ExecuteTarget::Selection { start, end };
+            harness.state.write_question(tab, script, target)
+        };
+
+        assert!(current(0).is_none());
+        assert!(current(12).is_some());
+        assert!(selection(0, 9).is_none());
+        assert_eq!(selection(10, 27).map(|question| question.total), Some(1));
+    }
 }

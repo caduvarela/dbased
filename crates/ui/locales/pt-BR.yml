@@ -174,6 +174,17 @@ environment:
   confirm_writes: "Perguntar antes de executar um comando que possa alterar dados"
   confirm_writes_help: "Evita acidentes, mas não é uma permissão: um SELECT que chama uma função que grava continua rodando sem perguntar. Para proteger de verdade, conecte com um usuário somente leitura do banco."
 
+confirm_write:
+  title: "Executar em %{name}?"
+  summary:
+    one: "1 de %{total} comandos pode alterar dados"
+    other: "%{count} de %{total} comandos podem alterar dados"
+  line: "Linha %{line}"
+  run: "Executar"
+  run_all: "Executar %{count} comandos"
+  more_characters: "… e mais %{count} caracteres que não aparecem aqui"
+  more_statements: "… e mais %{count} comandos que podem alterar dados e não aparecem aqui"
+
 explorer:
   title: "Explorador"
   new_query_tab: "Nova aba de consulta"

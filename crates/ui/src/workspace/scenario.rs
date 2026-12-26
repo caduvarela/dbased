@@ -17,8 +17,9 @@ use crate::{
     },
     connection_dialog::EnvironmentPick,
     editor_panel::RunMode,
+    export_dialog,
     settings::{Language, Setting},
-    state::EnvironmentChoice,
+    state::{EnvironmentChoice, ResultOrigin},
     theme::ThemeChoice,
 };
 
@@ -77,6 +78,10 @@ pub enum Scenario {
     ProductionBrowse,
     EnvironmentForm,
     EnvironmentMenu,
+    ConfirmWrite,
+    ConfirmScript,
+    ConfirmPreview,
+    ConfirmExport,
 }
 
 impl Scenario {
@@ -115,6 +120,10 @@ impl Scenario {
         "production-browse",
         "environment-form",
         "environment-menu",
+        "confirm-write",
+        "confirm-script",
+        "confirm-preview",
+        "confirm-export",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -153,6 +162,10 @@ impl Scenario {
             "production-browse" => Self::ProductionBrowse,
             "environment-form" => Self::EnvironmentForm,
             "environment-menu" => Self::EnvironmentMenu,
+            "confirm-write" => Self::ConfirmWrite,
+            "confirm-script" => Self::ConfirmScript,
+            "confirm-preview" => Self::ConfirmPreview,
+            "confirm-export" => Self::ConfirmExport,
             _ => return None,
         };
         Some(scenario)
@@ -171,6 +184,10 @@ impl Scenario {
                 | Self::ProductionPicker
                 | Self::ProductionBrowse
                 | Self::EnvironmentForm
+                | Self::ConfirmWrite
+                | Self::ConfirmScript
+                | Self::ConfirmPreview
+                | Self::ConfirmExport
         )
     }
 
@@ -269,6 +286,33 @@ impl Scenario {
                 steps
             }
             Self::ThemeMenu => vec![Connect, Click(THEME_BUTTON)],
+            Self::ConfirmWrite => vec![
+                Connect,
+                Sql("delete from users\nwhere last_login < now() - interval '1 year'"),
+                RunAll,
+            ],
+            Self::ConfirmScript => vec![
+                Connect,
+                Sql(
+                    "begin;\nselect count(*) from users;\nupdate users set nickname = null;\n\
+                     delete from users where id = 7;\ncommit",
+                ),
+                RunAll,
+            ],
+            Self::ConfirmPreview => {
+                let mut steps = Self::BrowseEditing.steps();
+                // @NOTE: the conflicting edit of that scenario is not needed here.
+                steps.truncate(5);
+                steps.push(Do(|window, cx| {
+                    window.dispatch_action(ApplyChanges.boxed_clone(), cx);
+                }));
+                steps
+            }
+            Self::ConfirmExport => vec![
+                Connect,
+                OpenExport("delete from users returning *"),
+                Key("enter"),
+            ],
             Self::Production => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::ProductionPicker => {
                 vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)]
@@ -314,9 +358,14 @@ enum Step {
     ExpandPublic,
     OpenUsers,
     PickEnvironment(EnvironmentChoice),
+    /// The export dialog for a statement no fake result comes from.
+    OpenExport(&'static str),
     Sql(&'static str),
     RunAll,
-    Edit { row: usize, text: &'static str },
+    Edit {
+        row: usize,
+        text: &'static str,
+    },
     CommitEdit,
     Do(fn(&mut Window, &mut gpui::App)),
     Click((f32, f32)),
@@ -376,6 +425,14 @@ impl Workspace {
             Step::Connect => self.connect(POSTGRES, cx),
             Step::ExpandPublic => self.expand_public(window, cx),
             Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
+            Step::OpenExport(sql) => {
+                let origin = ResultOrigin {
+                    connection: POSTGRES,
+                    sql: (*sql).to_string(),
+                };
+                let (state, sink) = (self.state.clone(), self.sink.clone());
+                export_dialog::open(state, sink, origin, window, cx);
+            }
             Step::PickEnvironment(choice) => {
                 if let Some(dialog) = self.connection_dialog() {
                     let pick = EnvironmentPick::Choice(*choice);
@@ -390,7 +447,7 @@ impl Workspace {
                     });
                 }
             }
-            Step::RunAll => self.run(RunMode::All, cx),
+            Step::RunAll => self.run(RunMode::All, window, cx),
             Step::Edit { row, text } => self.edit_users_cell(*row, text, window, cx),
             Step::CommitEdit => {
                 if let Some(panel) = self.active_browse(cx) {

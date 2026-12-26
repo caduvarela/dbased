@@ -2,7 +2,7 @@
 //! cell, and the intents that stage what the user did.
 
 use dbased_commands::{BrowseId, Command, EditValue, Value};
-use gpui::{AppContext as _, Context, Entity, Subscription, Window};
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 
 use super::BrowsePanel;
@@ -480,12 +480,39 @@ impl BrowsePanel {
 
     /// Ctrl+S, without a confirmation (docs/PROJECT.md 13.9): the staged changes go to the
     /// Core as one transaction.
+    /// Applies the staged changes. Where the connection confirms writes, the SQL preview
+    /// is the question, so this opens it (docs/PROJECT.md 16.3).
     pub fn apply_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirms_writes(cx) {
+            self.preview_changes(window, cx);
+            return;
+        }
         self.commit_edit(window, cx);
+        self.send_changes(false, cx);
+    }
+
+    /// The preview's own button, which is the agreement to write.
+    pub(super) fn apply_previewed(&mut self, cx: &mut Context<Self>) {
+        self.send_changes(true, cx);
+    }
+
+    pub(super) fn confirms_writes(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        state
+            .browse(self.browse)
+            .and_then(|model| state.connections.get(model.connection))
+            .is_some_and(|connection| connection.settings.confirm_writes)
+    }
+
+    fn send_changes(&mut self, confirmed: bool, cx: &mut Context<Self>) {
         let browse = self.browse;
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.apply_browse_changes(browse)
+            if confirmed {
+                state.apply_confirmed_browse_changes(browse)
+            } else {
+                state.apply_browse_changes(browse)
+            }
         });
         client::dispatch(&self.sink, &self.state, commands, cx);
     }

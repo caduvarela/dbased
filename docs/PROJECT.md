@@ -6264,18 +6264,21 @@ connection's own checkbox, a deliberate act away from the moment of running.
   does nothing there, so running twice in a hurry confirms nothing.
 - Cancel changes nothing: the previous results, the cursor and the focus stay.
 
-*Library fact.* gpui-base binds `Enter` to `Confirm` in every dialog, which calls
-`on_ok`. This dialog is a plain `open_dialog` with its own footer and an `on_ok` that
-returns `false`. The preview (13.5) and the export dialog do the same on such a
-connection. Whether `Enter` on a focused Run button reaches the button was not
-verified; both outcomes are acceptable, since the focus was moved on purpose.
+*Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, and the
+binding takes the key before the focused button sees it: `Enter` on a focused button does
+nothing by itself. `Space` presses it. So this dialog's `on_ok` answers `true`, closing,
+only while Cancel has the focus, and `false` otherwise; `Enter` never runs anything, from
+any focus. The preview (13.5) does the same with its Close button on such a connection,
+and the export dialog moves the focus to Cancel when it shows what must be accepted,
+because "Export anyway" appears where "Export" was.
 
 ### 16.5 Where it is enforced: both sides
 
 **Decision.** The UI asks; **the Core refuses** what was not confirmed.
 
-- The UI asks *before* `UiState::execute`, because that call already drops the old
-  results. It uses the same functions as the Core.
+- The UI asks *before* `UiState::start_run`, because that call already drops the old
+  results. It uses the same functions as the Core. The answer is kept with the run, so
+  the replay after a password prompt carries it.
 - `Execute`, `ApplyChanges` and `ExportCsv` gain `confirmed: bool`. When the
   connection asks, the statement needs it and `confirmed` is false, the Core answers
   `RequestFailed` with `ErrorKind::WriteNotConfirmed`, before it claims the tab, opens

@@ -21,7 +21,7 @@ mod window_cache;
 
 pub use at_risk::{WorkAtRisk, rollback_consequence, staged_consequence};
 pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
-pub use connection_flow::{CreateFileStatus, SaveStatus, TestStatus};
+pub use connection_flow::{CreateFileStatus, PendingExecute, SaveStatus, TestStatus};
 pub use connection_form::{
     ConnectionForm, EnvironmentChoice, FormErrors, may_be_unencrypted, tls_explanation, tls_label,
 };
@@ -34,5 +34,5 @@ pub use glide::Glide;
 pub use results::ResultModel;
 pub use staging::{RowRef, original_row};
 pub use tabs::TabStatus;
-pub use ui_state::{SendFailure, UiState};
+pub use ui_state::{SendFailure, UiState, WriteQuestion, WriteStatement};
 pub use window_cache::{CellLookup, FetchRequest, WindowCache};

@@ -260,7 +260,7 @@ impl UiState {
 
     pub(super) fn connection_request_completed(&mut self, request: RequestId) -> Vec<Command> {
         match self.flow.completed(request) {
-            Outcome::Replay(execute) => self.execute(execute.tab, execute.script, execute.target),
+            Outcome::Replay(execute) => self.start_run(execute),
             Outcome::Expand(connection) => self.explorer.connected(connection, &mut self.ids),
             Outcome::Notice(message) => {
                 self.show_notice(message);

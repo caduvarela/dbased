@@ -26,6 +26,7 @@ use crate::{
     browse_panel::BrowsePanel,
     client::{self, CommandSink},
     command_palette::CommandPalette,
+    confirm_write,
     connection_dialog::ConnectionDialog,
     discard_alert,
     editor_panel::{EditorPanel, RunMode},
@@ -33,7 +34,7 @@ use crate::{
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
     settings::Settings,
-    state::{UiState, rollback_consequence},
+    state::{PendingExecute, UiState, rollback_consequence},
 };
 
 mod chrome;
@@ -333,21 +334,53 @@ impl Workspace {
         }
     }
 
-    pub fn run(&mut self, mode: RunMode, cx: &mut Context<Self>) {
+    /// Runs from the editor on screen, asking first where the connection confirms writes.
+    pub fn run(&mut self, mode: RunMode, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.read(cx).browses.active().is_some() {
             return;
         }
         let Some(editor) = self.active_editor(cx) else {
             return;
         };
-        let (tab, script, target) = {
+        let run = {
             let editor = editor.read(cx);
             let (script, target) = editor.run_request(mode, cx);
-            (editor.tab(), script, target)
+            PendingExecute {
+                tab: editor.tab(),
+                script,
+                target,
+                confirmed: false,
+            }
         };
+        let question = self
+            .state
+            .read(cx)
+            .write_question(run.tab, &run.script, run.target);
+        let Some(question) = question else {
+            self.start_run(run, cx);
+            return;
+        };
+        // @NOTE: asked before `start_run`, which already drops the old results.
+        let workspace = cx.entity();
+        confirm_write::open(
+            self.state.clone(),
+            question,
+            move |_, cx| {
+                let confirmed = PendingExecute {
+                    confirmed: true,
+                    ..run.clone()
+                };
+                workspace.update(cx, |workspace, cx| workspace.start_run(confirmed, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn start_run(&mut self, run: PendingExecute, cx: &mut Context<Self>) {
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.execute(tab, script, target)
+            state.start_run(run)
         });
         self.dispatch(commands, cx);
     }
@@ -636,11 +669,11 @@ impl Render for Workspace {
             .track_focus(&self.focus_handle)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .on_action(cx.listener(|workspace, _: &RunCurrent, _, cx| {
-                workspace.run(RunMode::Current, cx);
+            .on_action(cx.listener(|workspace, _: &RunCurrent, window, cx| {
+                workspace.run(RunMode::Current, window, cx);
             }))
-            .on_action(cx.listener(|workspace, _: &RunAll, _, cx| {
-                workspace.run(RunMode::All, cx);
+            .on_action(cx.listener(|workspace, _: &RunAll, window, cx| {
+                workspace.run(RunMode::All, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &CancelExecution, _, cx| {
                 workspace.cancel(cx);

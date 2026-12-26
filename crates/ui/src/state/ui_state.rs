@@ -3,6 +3,7 @@ mod browse_intents;
 mod connection_intents;
 mod export_intents;
 mod setting_intents;
+mod write_intents;
 
 #[cfg(test)]
 mod browse_edit_tests;
@@ -13,10 +14,12 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 
+#[cfg(test)]
+use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
-    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecuteTarget, ExecutionStatus, MetadataItem,
-    MetadataNode, RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId,
+    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, MetadataItem, MetadataNode,
+    RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId,
 };
 use dbased_sql::Dialect;
 
@@ -31,6 +34,8 @@ use super::{
     results::ResultModel,
     tabs::{Activity, LastRun, TabModel, TabStatus, TabsModel},
 };
+
+pub use write_intents::{WriteQuestion, WriteStatement};
 
 /// Why a command could not be handed to the Core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,7 +277,25 @@ impl UiState {
         Some((fresh, commands))
     }
 
+    /// Runs what `target` selects, without the user's agreement to write.
+    #[cfg(test)]
     pub fn execute(&mut self, tab: TabId, script: String, target: ExecuteTarget) -> Vec<Command> {
+        self.start_run(PendingExecute {
+            tab,
+            script,
+            target,
+            confirmed: false,
+        })
+    }
+
+    pub fn start_run(&mut self, run: PendingExecute) -> Vec<Command> {
+        let PendingExecute {
+            tab,
+            ref script,
+            target,
+            confirmed,
+        } = run;
+        let script = script.clone();
         let request = self.ids.request();
         let Some(model) = self.tabs.get_mut(tab) else {
             return Vec::new();
@@ -280,14 +303,7 @@ impl UiState {
         if model.activity.is_busy() {
             return Vec::new();
         }
-        self.flow.track_execute(
-            request,
-            PendingExecute {
-                tab,
-                script: script.clone(),
-                target,
-            },
-        );
+        self.flow.track_execute(request, run);
         self.markers.submitted(request, tab, script.clone());
         let stale = std::mem::take(&mut model.results);
         model.statements.clear();
@@ -303,7 +319,7 @@ impl UiState {
             tab,
             script,
             target,
-            confirmed: false,
+            confirmed,
         });
         commands
     }

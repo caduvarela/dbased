@@ -45,6 +45,8 @@ pub struct PendingExecute {
     pub tab: TabId,
     pub script: String,
     pub target: ExecuteTarget,
+    /// Whether the user agreed to what it writes; a replay after a password keeps it.
+    pub confirmed: bool,
 }
 
 /// What to carry on with once a connection that needed a password is open.

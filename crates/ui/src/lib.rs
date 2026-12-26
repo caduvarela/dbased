@@ -9,6 +9,7 @@ mod browse_panel;
 mod cell_copy;
 mod client;
 mod command_palette;
+mod confirm_write;
 mod connection_dialog;
 mod discard_alert;
 mod editor_panel;
