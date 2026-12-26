@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use crate::{
     BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CsvOptions, DetailObject, DetailSection,
-    ExecuteTarget, FolderId, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId,
-    SavedText, SessionLayout, SettingValue, SettingsTable, TabId, TableName,
+    ExecuteTarget, FolderId, HistoryId, HistoryQuery, MetadataNode, PasswordSource, PasswordUpdate,
+    RequestId, ResultId, SavedText, SessionLayout, SettingValue, SettingsTable, TabId, TableName,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -181,6 +181,25 @@ pub enum Command {
     },
     /// Turning it off also deletes the saved files (18.6).
     SetSessionSaving {
+        request: RequestId,
+        enabled: bool,
+    },
+    /// The terminal event is `HistoryLoaded` or `RequestFailed` (docs/PROJECT.md 20.6).
+    SearchHistory {
+        request: RequestId,
+        query: HistoryQuery,
+    },
+    /// This and the two below end with `RequestCompleted` or `RequestFailed`. An unknown id
+    /// completes.
+    DeleteHistoryEntry {
+        request: RequestId,
+        id: HistoryId,
+    },
+    ClearHistory {
+        request: RequestId,
+    },
+    /// Writes the setting; turning it off also deletes every entry (20.5).
+    SetHistoryKeeping {
         request: RequestId,
         enabled: bool,
     },

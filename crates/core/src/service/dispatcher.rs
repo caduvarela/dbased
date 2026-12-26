@@ -431,6 +431,14 @@ impl Dispatcher {
                 let job = SessionJob::SetSaving { request, enabled };
                 self.send_to_session(request, job).await;
             }
+            // @TODO: the history task serves these (20.8, H4).
+            Command::SearchHistory { request, .. }
+            | Command::DeleteHistoryEntry { request, .. }
+            | Command::ClearHistory { request }
+            | Command::SetHistoryKeeping { request, .. } => {
+                let error = CoreError::NotImplemented("the query history");
+                self.fail(request, &error).await;
+            }
         }
     }
 

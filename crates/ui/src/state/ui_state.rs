@@ -505,6 +505,8 @@ impl UiState {
             } => return self.columns_loaded(request, connection, tables),
             // @NOTE: nothing asks for details until the structure views exist.
             Event::DetailsLoaded { .. } => {}
+            // @TODO: the history dialog keeps its own pages (20.8, H5).
+            Event::HistoryLoaded { .. } => {}
             Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
             Event::ExportProgress {
                 request,
