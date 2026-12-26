@@ -232,7 +232,8 @@ Part 14, Global Search · Part 15, Autocomplete · Part 16, Connection
 Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
 Part 19, Table Details and DDL · Part 20, Query History · Part 21, Faster
 Result Grid · Part 22, Grid Selection and Copy · Part 23, Value Viewer ·
-Part 24, Configurable Numbers · Open Decisions · Part 8, Constitution and Philosophy Alignment
+Part 24, Configurable Numbers ·
+Part 25, Export Formats and the Result Bar · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -2131,8 +2132,8 @@ service-layer deviations found by the execution review are in 11.2):
 `spawn_blocking` writer using the `csv` crate over a buffered file. It never
 reuses the result buffer and never holds the whole file in memory. It is a Job,
 emits progress on a channel, and is cancellable like any other. The writer
-emits UTF-8 and offers an optional BOM for spreadsheet compatibility. JSON and
-NDJSON are cheap follow-ups through `serde_json`; Parquet is a later milestone.
+emits UTF-8 and offers an optional BOM for spreadsheet compatibility. JSON,
+JSON Lines, Excel and INSERT are in Part 25; Parquet is a later milestone.
 Export and large copy-to-clipboard are always Core jobs, never driven through
 the grid widget (its `dump` helpers call the delegate for every row, see 6.3).
 
@@ -8701,6 +8702,85 @@ open, and each has a default meant to be right.
 values in use, replacing constants; N3 the settings page. N1 needs C1 of Part 22; N3 needs
 the settings changes of H6. *Tests:* the table drives a test per key (missing, low, high,
 wrong type); each limit changed at run time takes effect; both languages.
+
+---
+
+## Part 25 — Export Formats and the Result Bar *(new 2026-12)*
+
+Asked for by the product owner. Serves UX (one more row of data, the file people need) and
+Performance (every format streams, 3.3).
+
+### 25.1 The result bar joins the tab row
+
+**Decision.** The strip above a query result goes away. Its row count and its buttons (fit
+columns, export) sit at the right end of the tab row, through `Panel::title_suffix`, which
+`gpui-component` draws outside the scrolling part of the tab bar.
+
+- **Tabs give way, the bar does not.** With many tabs, the tabs scroll (wheel; the active one is
+  brought into view) and the count and buttons stay where they are, at full size.
+- The bar shows the active result only. A collapsed dock shows neither count nor buttons.
+- The short status stays there ("100 rows", "Cancelled"), colored as today. A long text (an
+  error, a truncated result, a rolled back transaction) is a band above the grid, present only
+  while there is something to say.
+- The tab row is drawn by the dock, not by the panel: a change of the count must redraw it.
+- A table tab keeps its own toolbar: its buttons need the room, and it has no row of result tabs.
+
+**Rejected.** The bottom: it would be a second bar right above the status bar.
+
+### 25.2 Formats
+
+| | CSV | Excel | JSON | JSON Lines | SQL INSERT |
+|---|---|---|---|---|---|
+| Extension | `.csv` | `.xlsx` | `.json` | `.jsonl` | `.sql` |
+| Options | as today | header row | none | none | table name |
+| Values | 3.3 | below | 22.5 | 22.5 | 22.5 |
+
+JSON, JSON Lines and INSERT use the writers of Part 22, so a copy and an export of the same
+rows agree. All formats keep the rules of 3.3: a fresh run, a temporary file renamed at the end,
+cancel, no whole result in memory.
+
+**Excel**, with `rust_xlsxwriter` (MIT or Apache-2.0, exact pin, no default features) and its
+`streaming` mode, which writes rows to the output as they come, without a second file.
+
+- *Exact or text.* A number is a number only if Excel keeps it: at most 15 significant digits.
+  Longer ones (large ids, long decimals), `NaN` and infinities are text.
+- *Dates* and timestamps without a zone, from 1900-03-01 to 9999, are Excel dates with an ISO
+  format; earlier ones, and any with a zone, are text. Fractions past milliseconds are text.
+- *Text is never a formula*, also when it starts with `=`. NULL is an empty cell.
+- *Rows:* a sheet holds 1,048,576 with its header; the rest goes on in "Result 2", and so on.
+- *Long values:* a cell holds 32,767 characters. A longer one is cut, and the end message counts
+  them: "3 values were cut: Excel holds 32,767 characters per cell". Never silently.
+- Over 16,384 columns the export is refused before the query runs again, when they are known.
+- Header bold and frozen; column widths from the header and the first rows.
+
+**SQL INSERT.** The table name is a field, filled in when 22.5 knows it. Otherwise it is empty and
+Export waits for it: a file full of `<table>` helps nobody. The user's text is split at dots
+and quoted by the dialect, never pasted raw.
+
+### 25.3 The dialog
+
+- Format first, as one row of choices; only its own options show below. The last format is
+  remembered.
+- Changing the format changes the extension of the file if it was one of ours, and asks about
+  an existing file again (3.3).
+- **The statement** scrolls, whole, in a box of fixed height that draws only the visible lines, with
+  "3,214 lines" beside it. This replaces the first 300 characters, and serves the confirmation of
+  16.5 too.
+- "Export CSV" becomes "Export…" in menus, palette, tooltip and shortcut help; Ctrl+Shift+X stays.
+
+### 25.4 Steps
+
+| Step | Needs | Not parallel with |
+|---|---|---|
+| X1 UI: result bar in the tab row | G2 | G3, S2: same `results_panel.rs` |
+| X2 contract and Core: formats | C2 (C3 to fill in the table) | C3, V1 |
+| X3 UI: dialog | X2 | S2, N3: same registry and locales |
+
+*Tests.* X1: 30 tabs in a 700 px dock, the bar keeps its position and size and its clicks work;
+the count updates while rows load; both languages. X2: each cell of the tables above as literal
+bytes; the workbook read back by an independent reader in the integration job; the sheet break
+with a lowered limit; cancel and a full disk for each format; memory flat at a million rows. X3:
+format, extension and the existing-file question; a statement of 50,000 lines opens within a frame.
 
 ---
 
