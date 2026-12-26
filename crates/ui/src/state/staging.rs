@@ -77,6 +77,11 @@ impl StagedChanges {
         self.new_rows.len()
     }
 
+    /// The loaded rows with staged values, in row order.
+    pub fn edited_rows(&self) -> impl Iterator<Item = u64> + '_ {
+        self.edits.keys().copied()
+    }
+
     pub fn is_deleted(&self, row: u64) -> bool {
         self.deleted.contains(&row)
     }

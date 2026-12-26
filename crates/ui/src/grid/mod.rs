@@ -18,7 +18,8 @@ mod painter;
 mod view;
 
 use gpui::{
-    App, Context, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, Subscription, Window,
+    App, Context, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Point,
+    Subscription, Window,
 };
 
 #[cfg(feature = "table-grid")]
@@ -92,6 +93,26 @@ impl Grid {
         self.body.clear_selection(cx);
     }
 
+    /// The whole rows of the selection.
+    pub fn select_rows(&mut self, cx: &mut App) {
+        self.body.select_rows(cx);
+    }
+
+    /// The whole columns of the selection.
+    pub fn select_columns(&mut self, cx: &mut App) {
+        self.body.select_columns(cx);
+    }
+
+    /// Where a cell is on screen, for a menu opened at it.
+    pub fn cell_corner(
+        &self,
+        row_index: usize,
+        column_index: usize,
+        cx: &App,
+    ) -> Option<Point<Pixels>> {
+        self.body.cell_corner(row_index, column_index, cx)
+    }
+
     pub fn scroll_to_row(&mut self, row_index: usize, cx: &mut App) {
         self.body.scroll_to_row(row_index, cx);
     }
@@ -130,7 +151,8 @@ impl Grid {
 
 #[cfg(test)]
 mod test_support {
-    use gpui::{App, Bounds, Pixels, Point, point};
+    use gpui::{App, Bounds, point};
+    use gpui::{Pixels, Point};
 
     use super::Grid;
 

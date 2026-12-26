@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, EntityId, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Stateful, Styled as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Stateful, Styled as _,
     Subscription, Window, div, px,
 };
 use gpui_component::{
@@ -85,6 +85,21 @@ impl LibraryGrid {
 
     pub(super) fn clear_selection(&self, cx: &mut App) {
         self.table.update(cx, |table, cx| table.clear_selection(cx));
+    }
+
+    // @NOTE: the library's table selects no more than one of anything.
+    pub(super) fn select_rows(&self, _cx: &mut App) {}
+
+    pub(super) fn select_columns(&self, _cx: &mut App) {}
+
+    // @NOTE: the library does not say where its cells are.
+    pub(super) fn cell_corner(
+        &self,
+        _row: usize,
+        _column: usize,
+        _cx: &App,
+    ) -> Option<Point<Pixels>> {
+        None
     }
 
     pub(super) fn scroll_to_row(&self, row: usize, cx: &mut App) {

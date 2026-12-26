@@ -19,6 +19,7 @@ mod export;
 mod folders;
 mod format;
 mod grid;
+mod grid_copy;
 mod hints;
 mod history;
 mod history_settings;

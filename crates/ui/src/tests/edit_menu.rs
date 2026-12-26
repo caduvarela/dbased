@@ -101,7 +101,10 @@ fn ctrl_c_on_a_result_cell_copies_its_value(cx: &mut TestAppContext) {
     settle(cx);
     let shown = table.read_with(cx, |table, cx| table.delegate(cx).cell_text(1, 0, cx));
 
-    assert_eq!(enabled(&workspace, cx), [ActionId::Copy]);
+    // @NOTE: the library's table cannot select everything.
+    let mut expected = vec![ActionId::Copy, ActionId::SelectAll];
+    expected.truncate(if cfg!(feature = "table-grid") { 1 } else { 2 });
+    assert_eq!(enabled(&workspace, cx), expected);
     cx.simulate_keystrokes("ctrl-c");
     settle(cx);
 

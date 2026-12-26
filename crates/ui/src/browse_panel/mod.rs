@@ -1,4 +1,6 @@
-use dbased_commands::{BrowseId, ConnectionId, Environment, LimitKey, ResultId, Value};
+use dbased_commands::{
+    BrowseEnd, BrowseId, ConnectionId, CopyFormat, Environment, LimitKey, ResultId, Value,
+};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
@@ -15,10 +17,10 @@ use gpui_component::{
 
 use crate::{
     actions::BROWSE_GRID_CONTEXT,
-    cell_copy::CellCopy,
     client::{self, CommandSink},
     discard_alert, environment,
     grid::{Grid, GridDelegate, GridEvent},
+    grid_copy::{self, GridCopy, StripTexts},
     modal,
     popup::Popup,
     smooth_scroll::SmoothScroll,
@@ -52,7 +54,7 @@ pub struct BrowsePanel {
     editor: Option<CellEditor>,
     /// An edit waiting for the full row it starts from.
     pending_fetch: Option<PendingEdit>,
-    copy: CellCopy,
+    copy: GridCopy,
     /// How many reloads of the buffer the grid has taken in.
     seen_reloads: u64,
     preview_open: bool,
@@ -88,7 +90,7 @@ impl BrowsePanel {
             table: None,
             editor: None,
             pending_fetch: None,
-            copy: CellCopy::default(),
+            copy: GridCopy::default(),
             seen_reloads: 0,
             preview_open: false,
             context_menu: None,
@@ -196,6 +198,39 @@ impl BrowsePanel {
         if let Some((_, table)) = &self.table {
             self.copy.copy_selected(table, &self.sink, &self.state, cx);
         }
+    }
+
+    pub fn copy_as(&mut self, format: CopyFormat, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, table)) = &self.table {
+            self.copy
+                .copy_as(table, format, &self.sink, &self.state, cx);
+        }
+    }
+
+    pub fn open_copy_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_editing() {
+            return;
+        }
+        let Some((_, table)) = &self.table else {
+            return;
+        };
+        let close = |panel: &mut Self, cx: &mut Context<Self>| {
+            panel.context_menu = None;
+            cx.notify();
+        };
+        self.context_menu = grid_copy::open_copy_menu(table, &self.state, close, window, cx);
+        cx.notify();
+    }
+
+    /// What the strip says about the selection of the grid.
+    pub fn strip_texts(&self, cx: &App) -> StripTexts {
+        let Some((_, table)) = &self.table else {
+            return StripTexts::default();
+        };
+        let model = self.state.read(cx).browse(self.browse);
+        let loaded = model.and_then(|model| model.loaded);
+        let has_more = loaded.is_some_and(|loaded| loaded.end != BrowseEnd::EndOfTable);
+        grid_copy::strip_texts(table, has_more, true, cx)
     }
 
     /// Stores a window the Core sent in answer to a `FetchRows`.
@@ -386,6 +421,20 @@ impl BrowsePanel {
         let offers_all_columns = model.offers_all_columns_key();
         let muted = cx.theme().muted_foreground;
         let warning = cx.theme().warning;
+        let grid_texts = self.strip_texts(cx);
+        let selection = grid_texts.line.map(|line| {
+            let shown = SharedString::from(line.clone());
+            div()
+                .debug_selector(move || format!("browse-selection:{line}"))
+                .text_color(muted)
+                .child(shown)
+        });
+        let copy_problem = grid_texts.problem.map(|problem| {
+            div()
+                .debug_selector(|| "copy-notice".to_string())
+                .text_color(warning)
+                .child(SharedString::from(problem))
+        });
         toolbar::strip(cx)
             .h(px(26.0))
             .px_3()
@@ -396,6 +445,8 @@ impl BrowsePanel {
                     .text_color(status_color)
                     .child(SharedString::from(status)),
             )
+            .children(selection)
+            .children(copy_problem)
             .children(unknown_connection.map(|name| {
                 div()
                     .debug_selector(|| "browse-saved-connection".to_string())
@@ -556,28 +607,30 @@ impl Render for BrowsePanel {
         };
         let table = self.table.as_ref().filter(|_| on_data);
         let body = match table {
-            Some((_, table)) => div()
-                .flex_1()
-                .min_h_0()
-                .key_context(BROWSE_GRID_CONTEXT)
-                .on_action(cx.listener(|panel, _: &Escape, window, cx| {
-                    panel.cancel_edit(window, cx);
-                }))
-                .on_action(
-                    cx.listener(|panel, _: &crate::actions::EditCell, window, cx| {
-                        panel.start_edit(None, window, cx);
-                    }),
-                )
-                .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
-                .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
-                    panel.on_grid_key(event, window, cx);
-                }))
-                .child(self.smooth_scroll.wrap(
-                    table.read(cx).scrolled(cx),
-                    table.read(cx).view_id(),
-                    table.read(cx).element(),
-                ))
-                .into_any_element(),
+            Some((_, table)) => {
+                grid_copy::listen_to_copy_as(div(), cx, Self::copy_as, Self::open_copy_menu)
+                    .flex_1()
+                    .min_h_0()
+                    .key_context(BROWSE_GRID_CONTEXT)
+                    .on_action(cx.listener(|panel, _: &Escape, window, cx| {
+                        panel.cancel_edit(window, cx);
+                    }))
+                    .on_action(
+                        cx.listener(|panel, _: &crate::actions::EditCell, window, cx| {
+                            panel.start_edit(None, window, cx);
+                        }),
+                    )
+                    .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
+                    .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
+                        panel.on_grid_key(event, window, cx);
+                    }))
+                    .child(self.smooth_scroll.wrap(
+                        table.read(cx).scrolled(cx),
+                        table.read(cx).view_id(),
+                        table.read(cx).element(),
+                    ))
+                    .into_any_element()
+            }
             None if !on_data => div()
                 .flex_1()
                 .min_h_0()

@@ -1,4 +1,4 @@
-use dbased_commands::{LimitKey, ResultId, Value};
+use dbased_commands::{CopyFormat, LimitKey, ResultId, ResultStatus, Value};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
@@ -12,10 +12,10 @@ use gpui_component::{
 };
 
 use crate::{
-    cell_copy::CellCopy,
     client::{self, CommandSink},
     export_dialog::{self, ExportDialog},
     grid::{Grid, GridDelegate, GridEvent},
+    grid_copy::{self, GridCopy, StripTexts, copy_as_entries},
     menus::{self, EntryState},
     popup::Popup,
     registry::{self, ActionId},
@@ -37,7 +37,7 @@ pub struct ResultPanel {
     /// Whether this is the displayed tab of its dock group.
     shown: bool,
     export_dialog: WeakEntity<ExportDialog>,
-    copy: CellCopy,
+    copy: GridCopy,
     context_menu: Option<Popup>,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
@@ -69,7 +69,7 @@ impl ResultPanel {
             smooth_scroll: SmoothScroll::new(cx),
             shown: false,
             export_dialog: WeakEntity::new_invalid(),
-            copy: CellCopy::default(),
+            copy: GridCopy::default(),
             context_menu: None,
             _observe_state: observe_state,
             _observe_table: observe_table,
@@ -168,6 +168,35 @@ impl ResultPanel {
         }
     }
 
+    pub fn copy_as(&mut self, format: CopyFormat, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(table) = &self.table {
+            self.copy
+                .copy_as(table, format, &self.sink, &self.state, cx);
+        }
+    }
+
+    pub fn open_copy_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = &self.table else {
+            return;
+        };
+        let close = |panel: &mut Self, cx: &mut Context<Self>| {
+            panel.context_menu = None;
+            cx.notify();
+        };
+        self.context_menu = grid_copy::open_copy_menu(table, &self.state, close, window, cx);
+        cx.notify();
+    }
+
+    /// What the strip says about the selection of the grid.
+    pub fn strip_texts(&self, cx: &App) -> StripTexts {
+        let Some(table) = &self.table else {
+            return StripTexts::default();
+        };
+        let model = self.state.read(cx).result(self.result);
+        let truncated = model.is_some_and(|model| model.status() == Some(ResultStatus::Truncated));
+        grid_copy::strip_texts(table, truncated, false, cx)
+    }
+
     /// Selects the cell under the pointer and offers what can be done with the result.
     fn open_context_menu(
         &mut self,
@@ -181,16 +210,21 @@ impl ResultPanel {
         };
         table.update(cx, |table, cx| table.set_selected_cell(row, column, cx));
         let focus = table.focus_handle(cx);
-        let entries = [
-            EntryState::new(ActionId::Copy, true),
+        let others = [
             EntryState::new(ActionId::AutosizeColumns, true),
             EntryState::new(ActionId::ExportCsv, self.can_export(cx)),
         ];
+        let grid = table.read(cx);
+        let formats = copy_as_entries(&grid.selection(cx), grid.delegate(cx).extent(cx));
         let target = focus.clone();
-        let popup = Popup::open(
+        let popup = Popup::open_with(
             focus,
-            move |menu| {
-                entries
+            move |menu, window, cx| {
+                let copy = EntryState::new(ActionId::Copy, true);
+                let menu = menus::entry(menu, copy, &target);
+                let opener = EntryState::new(ActionId::CopyAs, true);
+                let menu = menus::submenu(menu, opener, formats, &target, window, cx);
+                others
                     .into_iter()
                     .fold(menu, |menu, state| menus::entry(menu, state, &target))
             },
@@ -314,16 +348,18 @@ impl Render for ResultPanel {
             return v_flex().size_full().into_any_element();
         };
         let body = match &self.table {
-            Some(table) => div()
-                .flex_1()
-                .min_h_0()
-                .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
-                .child(self.smooth_scroll.wrap(
-                    table.read(cx).scrolled(cx),
-                    table.read(cx).view_id(),
-                    table.read(cx).element(),
-                ))
-                .into_any_element(),
+            Some(table) => {
+                grid_copy::listen_to_copy_as(div(), cx, Self::copy_as, Self::open_copy_menu)
+                    .flex_1()
+                    .min_h_0()
+                    .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
+                    .child(self.smooth_scroll.wrap(
+                        table.read(cx).scrolled(cx),
+                        table.read(cx).view_id(),
+                        table.read(cx).element(),
+                    ))
+                    .into_any_element()
+            }
             None => message_body(&model, cx).into_any_element(),
         };
         let notices = self.render_notices(&model, cx);

@@ -1,6 +1,7 @@
 mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
+mod copy_intents;
 mod detail_intents;
 mod export_intents;
 mod folder_intents;
@@ -37,6 +38,7 @@ use dbased_commands::{
 use dbased_sql::Dialect;
 
 use super::{
+    CopyModel,
     browse::BrowsesModel,
     connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
     connections::{ConnectionsModel, kind_label},
@@ -73,6 +75,8 @@ pub struct UiState {
     pub flow: ConnectionFlow,
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
+    /// The latest copy of a grid selection.
+    pub copy: CopyModel,
     pub browses: BrowsesModel,
     pub names: NameIndexes,
     pub history: HistoryModel,
@@ -518,7 +522,7 @@ impl UiState {
             } => self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
-            // @TODO: the view layer writes the clipboard (22.9, S2).
+            // @NOTE: the view layer writes the clipboard.
             Event::RowsCopied { .. } => {}
             // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
@@ -669,6 +673,12 @@ impl UiState {
         if self
             .exports
             .failed(request, &crate::i18n::error_message(&error))
+        {
+            return;
+        }
+        if self
+            .copy
+            .failed(request, crate::i18n::error_message(&error))
         {
             return;
         }

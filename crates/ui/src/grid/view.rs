@@ -5,8 +5,8 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{
     Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Task, Window, div,
-    point, prelude::FluentBuilder as _, px,
+    Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Task,
+    Window, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{ActiveTheme as _, Size, h_flex, scroll::Scrollbar, v_flex};
 
@@ -124,6 +124,14 @@ impl GridView {
         cx.notify();
     }
 
+    /// Redraws only for a selection that differs.
+    pub(super) fn apply_selection(&mut self, selection: GridSelection, cx: &mut Context<Self>) {
+        if self.selection != selection {
+            self.selection = selection;
+            cx.notify();
+        }
+    }
+
     pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
         self.selection = GridSelection::None;
         self.last_row = None;
@@ -150,6 +158,21 @@ impl GridView {
         if let Some((row, column)) = target.and_then(|target| target.active()) {
             self.select_cell(row, column, cx);
         }
+    }
+
+    pub(super) fn cell_corner(&self, row: usize, column: usize) -> Option<Point<Pixels>> {
+        let layout = self.layout();
+        if column >= layout.column_count() {
+            return None;
+        }
+        let viewport = self.scroll.bounds();
+        let offset = self.scroll.offset();
+        let left = px(layout.column_left(column)) + offset.x;
+        let bottom = px(layout.row_top(row + 1)) + offset.y;
+        Some(point(
+            viewport.left() + left.max(px(0.)),
+            viewport.top() + bottom.clamp(px(0.), viewport.size.height.max(px(0.))),
+        ))
     }
 
     pub(super) fn page_rows(&self) -> usize {

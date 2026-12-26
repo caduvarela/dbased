@@ -1,6 +1,7 @@
 _version: 1
 
 menu:
+  copy_as: "Copiar como"
   file: "Arquivo"
   edit: "Editar"
   view: "Exibir"
@@ -42,6 +43,15 @@ action:
   copy: "Copiar"
   paste: "Colar"
   select_all: "Selecionar tudo"
+  select_rows: "Selecionar linhas"
+  select_columns: "Selecionar colunas"
+  copy_as: "Copiar como…"
+  copy_with_headers: "Copiar com cabeçalhos"
+  copy_as_csv: "Copiar como CSV"
+  copy_as_json: "Copiar como JSON"
+  copy_as_markdown: "Copiar como tabela Markdown"
+  copy_as_insert: "Copiar como SQL INSERT"
+  copy_as_in_list: "Copiar como lista SQL IN"
   suggest_names: "Sugerir nomes"
   format_sql: "Formatar SQL"
   export_csv: "Exportar CSV…"
@@ -257,6 +267,54 @@ result:
   failed: "Falhou"
   failed_at: "Falhou: %{message} (SQLSTATE %{sqlstate}, posição %{position})"
   failed_with: "Falhou: %{message} (SQLSTATE %{sqlstate})"
+
+copy_as:
+  headers: "Com cabeçalhos"
+  csv: "CSV"
+  json: "JSON"
+  markdown: "Tabela Markdown"
+  insert: "SQL INSERT"
+  in_list: "Lista SQL IN"
+
+selection:
+  size: "%{rows} × %{columns} (%{cells})"
+  more: "%{rows} × %{columns}, há mais"
+  columns:
+    one: "%{count} coluna"
+    other: "%{count} colunas"
+  cells:
+    one: "%{count} célula"
+    other: "%{count} células"
+  loaded_rows:
+    one: "%{count} linha carregada"
+    other: "%{count} linhas carregadas"
+
+copy:
+  copying: "Copiando…"
+  done: "Copiado: %{rows} × %{columns} como %{format} (%{size})"
+  too_large_result: "Grande demais para copiar (mais de %{limit}, ajuste em Configurações > Limites): use Exportar para CSV."
+  too_large_table: "Grande demais para copiar (mais de %{limit}, ajuste em Configurações > Limites): selecione menos linhas."
+  nothing: "Nada para copiar."
+  nothing_because: "Nada para copiar: %{reason}."
+  failed: "Não foi possível copiar: %{message}"
+  no_single_table: "Sem uma tabela única: substitua <table>"
+  generated_left_out:
+    one: "%{count} coluna gerada deixada de fora"
+    other: "%{count} colunas geradas deixadas de fora"
+  nulls_left_out:
+    one: "%{count} NULL deixado de fora"
+    other: "%{count} NULL deixados de fora"
+  repeats_left_out:
+    one: "%{count} valor repetido deixado de fora"
+    other: "%{count} valores repetidos deixados de fora"
+  format:
+    text: "texto"
+    headers: "texto com cabeçalhos"
+    csv: "CSV"
+    json: "JSON"
+    markdown: "Markdown"
+    insert: "SQL INSERT"
+    in_list: "lista SQL IN"
 
 environment:
   field: "Ambiente"

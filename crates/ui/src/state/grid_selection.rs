@@ -12,6 +12,7 @@ mod gestures;
 #[allow(clippy::single_range_in_vec_init)]
 mod tests;
 
+#[cfg(any(test, not(feature = "table-grid")))]
 pub use gestures::GridMove;
 // @TODO: the grid presses and drags with these (22.9, S3).
 #[allow(unused_imports)]

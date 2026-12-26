@@ -4,6 +4,7 @@ use gpui::{Context, Focusable as _, Window};
 
 use super::BrowsePanel;
 use crate::{
+    grid_copy::copy_as_entries,
     menus::{self, EntryState},
     popup::Popup,
     registry::ActionId,
@@ -28,16 +29,24 @@ impl BrowsePanel {
         let focus = table.focus_handle(cx);
         let groups = self.context_entries(cx);
         let target = focus.clone();
-        let popup = Popup::open(
+        let grid = table.read(cx);
+        let formats = copy_as_entries(&grid.selection(cx), grid.delegate(cx).extent(cx));
+        let popup = Popup::open_with(
             focus,
-            move |menu| {
+            move |menu, window, cx| {
                 groups
                     .iter()
                     .enumerate()
                     .fold(menu, |menu, (index, group)| {
                         let menu = if index > 0 { menu.separator() } else { menu };
                         group.iter().fold(menu, |menu, state| {
-                            menus::entry(menu, state.clone(), &target)
+                            let menu = menus::entry(menu, state.clone(), &target);
+                            if state.id != ActionId::Copy {
+                                return menu;
+                            }
+                            let opener = EntryState::new(ActionId::CopyAs, true);
+                            let formats = formats.clone();
+                            menus::submenu(menu, opener, formats, &target, window, cx)
                         })
                     })
             },

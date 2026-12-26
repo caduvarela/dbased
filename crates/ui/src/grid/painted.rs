@@ -1,7 +1,8 @@
 //! [`Grid`](super::Grid) with a body of our own that paints its cells (docs/PROJECT.md 21.3).
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EntityId, FocusHandle, IntoElement, Subscription, Window,
+    App, AppContext as _, Context, Entity, EntityId, FocusHandle, IntoElement, Pixels, Point,
+    Subscription, Window,
 };
 
 use super::{Grid, GridEvent, delegate::GridDelegate, view::GridView};
@@ -43,6 +44,27 @@ impl PaintedGrid {
 
     pub(super) fn selection(&self, cx: &App) -> GridSelection {
         self.view.read(cx).selection.clone()
+    }
+
+    pub(super) fn select_rows(&self, cx: &mut App) {
+        self.view.update(cx, |view, cx| {
+            let extent = view.delegate.extent(cx);
+            let rows = view.selection.whole_rows(extent);
+            view.apply_selection(rows, cx);
+        });
+    }
+
+    pub(super) fn select_columns(&self, cx: &mut App) {
+        self.view.update(cx, |view, cx| {
+            let extent = view.delegate.extent(cx);
+            let columns = view.selection.whole_columns(extent);
+            view.apply_selection(columns, cx);
+        });
+    }
+
+    /// The lower left corner, so that a menu there leaves the cell in sight.
+    pub(super) fn cell_corner(&self, row: usize, column: usize, cx: &App) -> Option<Point<Pixels>> {
+        self.view.read(cx).cell_corner(row, column)
     }
 
     pub(super) fn set_selected_cell(&self, row: usize, column: usize, cx: &mut App) {
