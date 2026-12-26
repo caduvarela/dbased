@@ -1,25 +1,38 @@
-//! Fake CSV export: the statement picks the outcome like an execution does, and no file is
-//! ever written.
+//! Fake export: the statement picks the outcome like an execution does, and no file is ever
+//! written.
 
 use dbased_sql::split_statements;
 
 use super::script::{Cue, dialect_of, parse_cue, resolve_statements};
 use super::{FakeCore, error_info, failed, guard, unknown_connection};
 use crate::{
-    ConnectionId, ConnectionState, CsvOptions, DatabaseError, ErrorInfo, ErrorKind, Event,
-    ExecuteTarget, ExportStatus, RequestId,
+    ConnectionId, ConnectionState, DatabaseError, EXCEL_MAX_COLUMNS, ErrorInfo, ErrorKind, Event,
+    ExecuteTarget, ExportFormat, ExportStatus, RequestId, ResultId, table_name_parts,
 };
 
 // @NOTE: an invented row width, only so the byte counts the UI shows are not zero.
 const FAKE_BYTES_PER_ROW: u64 = 16;
 
 impl FakeCore {
-    pub(super) fn export_csv(
+    /// What `LoadSourceTable` answers for every result.
+    pub fn set_source_table(&mut self, table: Option<String>) {
+        self.source_table = table;
+    }
+
+    pub(super) fn load_source_table(&self, request: RequestId, result: ResultId) -> Vec<Event> {
+        if !self.results.contains_key(&result) {
+            return vec![failed(request, ErrorKind::UnknownResult, "unknown result")];
+        }
+        let table = self.source_table.clone();
+        vec![Event::SourceTableLoaded { request, table }]
+    }
+
+    pub(super) fn export(
         &mut self,
         request: RequestId,
         connection: ConnectionId,
         sql: &str,
-        options: CsvOptions,
+        format: &ExportFormat,
         confirmed: bool,
     ) -> Vec<Event> {
         let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
@@ -51,12 +64,8 @@ impl FakeCore {
             };
             return vec![failure];
         };
-        if !is_valid_delimiter(options.delimiter) {
-            return vec![failed(
-                request,
-                ErrorKind::Configuration,
-                "the delimiter must be one ASCII character",
-            )];
+        if let Some((kind, problem)) = format_problem(format) {
+            return vec![failed(request, kind, problem)];
         }
         match parse_cue(&statement.text) {
             // @NOTE: exports are uncapped, so the result cap of an execution does not apply.
@@ -96,8 +105,25 @@ impl FakeCore {
     }
 }
 
-fn is_valid_delimiter(delimiter: char) -> bool {
-    delimiter.is_ascii() && !matches!(delimiter, '"' | '\r' | '\n')
+fn format_problem(format: &ExportFormat) -> Option<(ErrorKind, &'static str)> {
+    let configuration = |problem| Some((ErrorKind::Configuration, problem));
+    match format {
+        ExportFormat::Csv(options)
+            if !options.delimiter.is_ascii() || matches!(options.delimiter, '"' | '\r' | '\n') =>
+        {
+            configuration("the delimiter must be one ASCII character")
+        }
+        ExportFormat::Excel {
+            columns: Some(columns),
+            ..
+        } if *columns > EXCEL_MAX_COLUMNS => {
+            Some((ErrorKind::Unsupported, "Excel holds at most 16,384 columns"))
+        }
+        ExportFormat::SqlInsert { table } if table_name_parts(table).is_none() => {
+            configuration("the table name is empty")
+        }
+        _ => None,
+    }
 }
 
 fn completed_export(request: RequestId, rows: u64) -> Vec<Event> {
@@ -113,6 +139,7 @@ fn completed_export(request: RequestId, rows: u64) -> Vec<Event> {
             status: ExportStatus::Completed,
             rows_written: rows,
             bytes_written: bytes,
+            notes: Vec::new(),
         },
     ]
 }
@@ -123,6 +150,7 @@ fn cancelled_export(request: RequestId) -> Event {
         status: ExportStatus::Cancelled,
         rows_written: 0,
         bytes_written: 0,
+        notes: Vec::new(),
     }
 }
 

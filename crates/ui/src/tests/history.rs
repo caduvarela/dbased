@@ -262,7 +262,7 @@ fn browsing_editing_and_exporting_add_nothing(cx: &mut TestAppContext) {
     );
     assert!(
         sent.iter()
-            .any(|command| matches!(command, Command::ExportCsv { .. }))
+            .any(|command| matches!(command, Command::Export { .. }))
     );
     assert_eq!(content(&workspace, cx), "Empty");
 }

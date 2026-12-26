@@ -7,6 +7,7 @@ mod markdown;
 mod output;
 mod source;
 mod sql;
+mod stream;
 mod text;
 mod value;
 
@@ -31,10 +32,14 @@ use tokio_util::sync::CancellationToken;
 use self::json::Json;
 use self::markdown::Markdown;
 use self::output::Output;
+#[cfg(test)]
+pub(super) use self::source::TargetColumn;
 pub(super) use self::source::{SourceTarget, find_table};
 use self::sql::{InList, Insert, InsertTarget, Literals};
+pub(super) use self::stream::RowText;
 use self::text::{Csv, TabText};
-use self::value::{ColumnClass, column_class, typed_value};
+use self::value::{ColumnClass, typed_value};
+pub(super) use self::value::{column_class, is_number};
 use super::results::ResultRows;
 use crate::browse::{EditDialect, TableShape};
 use crate::{ColumnSource, CoreError, Driver};

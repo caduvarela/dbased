@@ -98,6 +98,7 @@ pub struct FakeCore {
     results: HashMap<ResultId, ResultState>,
     // @NOTE: exports that stay running until cancelled, with the connection they belong to.
     exports: HashMap<RequestId, ConnectionId>,
+    source_table: Option<String>,
     // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
     created_files: HashSet<PathBuf>,
     browsing: BrowseStore,
@@ -133,6 +134,7 @@ impl FakeCore {
             tabs: HashMap::new(),
             results: HashMap::new(),
             exports: HashMap::new(),
+            source_table: None,
             created_files: HashSet::new(),
             browsing: BrowseStore::default(),
             overlays: HashMap::new(),
@@ -253,16 +255,17 @@ impl FakeCore {
                 changes,
                 confirmed,
             } => self.apply_changes(request, browse, &changes, confirmed),
-            Command::ExportCsv {
+            Command::Export {
                 request,
                 connection,
                 tab: _,
                 sql,
-                options,
+                format,
                 confirmed,
                 ..
-            } => self.export_csv(request, connection, &sql, options, confirmed),
+            } => self.export(request, connection, &sql, &format, confirmed),
             Command::CancelExport { request } => self.cancel_export(request),
+            Command::LoadSourceTable { request, result } => self.load_source_table(request, result),
             Command::LoadChildren {
                 request,
                 connection,

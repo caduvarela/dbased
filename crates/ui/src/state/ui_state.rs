@@ -538,9 +538,13 @@ impl UiState {
                 status,
                 rows_written,
                 bytes_written,
+                // @TODO: the dialog that offers other formats says what they left out.
+                notes: _,
             } => self
                 .exports
                 .finished(request, status, rows_written, bytes_written),
+            // @NOTE: asked only by the export dialog, which does not offer `INSERT` yet.
+            Event::SourceTableLoaded { .. } => {}
             Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
         }
         Vec::new()

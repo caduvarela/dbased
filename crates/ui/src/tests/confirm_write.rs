@@ -177,7 +177,7 @@ fn exported(sent: &Sent) -> Vec<bool> {
     let exports = commands(sent)
         .into_iter()
         .filter_map(|command| match command {
-            Command::ExportCsv { confirmed, .. } => Some(confirmed),
+            Command::Export { confirmed, .. } => Some(confirmed),
             _ => None,
         });
     exports.collect()
@@ -264,7 +264,7 @@ fn exporting_a_write_from_an_open_transaction_says_both_and_sends_the_tab(cx: &m
     let tabs: Vec<_> = commands(&sent)
         .into_iter()
         .filter_map(|command| match command {
-            Command::ExportCsv { tab, confirmed, .. } => Some((tab, confirmed)),
+            Command::Export { tab, confirmed, .. } => Some((tab, confirmed)),
             _ => None,
         })
         .collect();
