@@ -21,6 +21,7 @@ use super::errors::{
 use super::search_path;
 use super::source::column_origins;
 use super::sql::looks_row_returning;
+use super::timeouts;
 use super::transaction::{TransactionState, is_commit, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
@@ -148,6 +149,37 @@ impl PostgresSession {
         health.within_transaction(self.transaction.protects_user_work())
     }
 
+    /// Keeps a statement from waiting at its portion on a session with a timeout.
+    async fn close_if_limited(&mut self, sql: &str, sink: &mut RowSink) -> Result<(), CoreError> {
+        // @NOTE: an aborted transaction refuses the question, and the statement too.
+        let wanted = sink.keeps_open()
+            && is_clearly_read_only(sql, Dialect::Postgres)
+            && self.transaction != TransactionState::Aborted;
+        if !wanted {
+            return Ok(());
+        }
+        if timeouts::may_set_one(sql) {
+            sink.close_at_portion();
+            return Ok(());
+        }
+        let Some(connection) = self.connection.as_mut() else {
+            return Ok(());
+        };
+        let limit = self.settings.health_check_timeout;
+        let reason = match timeout(limit, timeouts::is_limited(connection)).await {
+            Ok(Ok(false)) => return Ok(()),
+            // @NOTE: not knowing is treated as having one.
+            Ok(Ok(true) | Err(sqlx::Error::Database(_))) => {
+                sink.close_at_portion();
+                return Ok(());
+            }
+            Ok(Err(_)) => CloseReason::ConnectionError,
+            Err(_) => CloseReason::HealthCheckFailed,
+        };
+        self.release_connection(reason).await;
+        Err(CoreError::SessionClosed(reason))
+    }
+
     async fn probe(&mut self) -> SessionHealth {
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
@@ -177,7 +209,7 @@ impl Session for PostgresSession {
     async fn execute(
         &mut self,
         sql: UserSql,
-        sink: RowSink,
+        mut sink: RowSink,
         token: CancellationToken,
     ) -> Result<StatementOutcome, CoreError> {
         self.ensure_open().await?;
@@ -192,6 +224,7 @@ impl Session for PostgresSession {
             return Ok(finish_without_running(&sink, outcome).await);
         }
         self.lifecycle = Lifecycle::Busy;
+        self.close_if_limited(sql.as_str(), &mut sink).await?;
         let Some(connection) = self.connection.as_mut() else {
             self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
             return Err(CoreError::SessionClosed(CloseReason::ConnectionError));

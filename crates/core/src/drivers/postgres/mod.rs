@@ -17,6 +17,7 @@ mod search_path;
 mod session;
 mod source;
 mod sql;
+mod timeouts;
 mod transaction;
 mod values;
 

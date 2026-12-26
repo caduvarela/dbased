@@ -17,6 +17,7 @@ mod metadata;
 mod session;
 mod source;
 mod sql;
+mod timeouts;
 mod transaction;
 mod values;
 mod write_timeout;

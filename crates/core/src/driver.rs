@@ -267,6 +267,20 @@ impl RowSink {
         (sink, receiver, resume)
     }
 
+    /// Whether a statement may wait at its portion.
+    pub(crate) fn keeps_open(&self) -> bool {
+        self.portion
+            .as_ref()
+            .is_some_and(|gate| gate.portion.keep_open)
+    }
+
+    /// For a session on which waiting would do harm.
+    pub(crate) fn close_at_portion(&mut self) {
+        if let Some(gate) = &mut self.portion {
+            gate.portion.keep_open = false;
+        }
+    }
+
     /// Fails only when the receiver is gone.
     pub async fn send(&self, message: RowSinkMessage) -> Result<(), CoreError> {
         self.sender
