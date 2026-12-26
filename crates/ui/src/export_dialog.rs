@@ -83,6 +83,7 @@ fn short_statement(sql: &str, cx: &App) -> AnyElement {
     div()
         .p_2()
         .text_xs()
+        .font_family(cx.theme().mono_font_family.clone())
         .rounded(cx.theme().radius)
         .bg(cx.theme().muted)
         .max_h(px(96.0))
