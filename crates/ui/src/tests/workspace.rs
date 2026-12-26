@@ -306,7 +306,7 @@ fn a_failed_statement_shows_its_error_without_a_grid(cx: &mut TestAppContext) {
             .state()
             .read(cx)
             .result(results[0])
-            .map(|result| result.status_line())
+            .and_then(|result| result.notice())
     });
     assert_eq!(
         line.as_deref(),
