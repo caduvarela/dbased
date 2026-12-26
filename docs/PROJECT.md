@@ -7603,13 +7603,15 @@ nothing typed is lost. The log gets the reason, never the SQL.
   file keeps the last known value, at first "on" as in 18.6.
 - The two switches are independent: a tab and a year of runs are different things to keep.
 - **Passwords.** `dbased_sql::may_hold_password(script, dialect)`, pure; comments do not
-  count. If any statement matches, the whole run is left out (OPEN-30):
+  count, except MySQL's `/*! … */`, which the server runs. If any statement matches, the
+  whole run is left out (OPEN-30):
 
   | Matches | For example |
   |---|---|
   | the word `IDENTIFIED` | MySQL `CREATE USER … IDENTIFIED BY '…'` |
-  | a word ending in `PASSWORD`, then optionally `=` or `(`, then a string | `ALTER ROLE … PASSWORD '…'`, `SOURCE_PASSWORD = '…'`, `where password = '…'` |
-  | a string holding `password=` or `pwd=` (spaces allowed), or `://name:secret@` | `CREATE SUBSCRIPTION … CONNECTION '…'`, `dblink` |
+  | a word or quoted name ending in `PASSWORD`, then optionally `=` (`:=`, `==`) or `(`, then a string | `ALTER ROLE … PASSWORD '…'`, `SOURCE_PASSWORD = '…'`, `where password = '…'` |
+| `SET PASSWORD FOR` an account, then `=` and a string | MySQL `SET PASSWORD FOR 'u'@'h' = '…'` |
+  | a string holding `password=` or `pwd=` (spaces allowed), or `://name:secret@` (the name may be empty) | `CREATE SUBSCRIPTION … CONNECTION '…'`, `dblink` |
 
   *Honest limit:* `insert into users (password) values ('…')` is kept. It prevents
   accidents, it does not find secrets.

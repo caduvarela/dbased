@@ -6,6 +6,7 @@ mod block;
 mod completion;
 mod keyword;
 mod params;
+mod password;
 mod quote;
 mod read_only;
 mod reserved;
@@ -24,6 +25,7 @@ pub use completion::{
 };
 pub use keyword::first_keyword;
 pub use params::{Parameter, find_parameters};
+pub use password::may_hold_password;
 pub use quote::quote_if_needed;
 pub use read_only::is_clearly_read_only;
 pub use reserved::is_reserved;
