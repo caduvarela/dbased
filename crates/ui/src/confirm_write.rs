@@ -15,7 +15,7 @@ use gpui_component::{
 };
 
 use crate::{
-    environment,
+    environment, modal,
     state::{UiState, WriteQuestion, WriteStatement, format_count},
     toolbar,
 };
@@ -133,7 +133,7 @@ pub fn open(
     };
     let cancel_focus = cx.focus_handle();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             // @NOTE: deferred, or the dialog takes the focus back after its first build.
             let cancel_focus = cancel_focus.clone();

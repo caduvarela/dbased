@@ -19,6 +19,17 @@ fn a_table_named_once_is_told() {
             if dialect == Dialect::Sqlite && statement.contains("'orders union'") {
                 continue;
             }
+            // @NOTE: it also reports the table behind a view, so a second source is a doubt.
+            let several = ["join", "with", "(select"]
+                .iter()
+                .any(|word| statement.contains(word));
+            if dialect == Dialect::Sqlite && several {
+                assert!(
+                    !names_table_once(statement, "orders", dialect),
+                    "{statement}"
+                );
+                continue;
+            }
             assert!(
                 names_table_once(statement, "orders", dialect),
                 "{statement} on {dialect:?}"
@@ -49,6 +60,22 @@ fn any_doubt_tells_nothing() {
             );
         }
     }
+}
+
+#[test]
+fn sqlite_doubts_a_second_source() {
+    for statement in [
+        "select v.* from a_view v, orders",
+        "select v.* from a_view v left join orders o on o.id = v.id",
+        "select * from a_view where id in (select id from orders)",
+    ] {
+        assert!(
+            !names_table_once(statement, "orders", Dialect::Sqlite),
+            "{statement}"
+        );
+    }
+    let one = "select id, total from orders where id in (1, 2) order by id, total";
+    assert!(names_table_once(one, "orders", Dialect::Sqlite));
 }
 
 #[test]

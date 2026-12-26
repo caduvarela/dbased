@@ -25,6 +25,7 @@ use crate::{
     client::{self, CommandSink},
     environment,
     icons::with_hint,
+    modal,
     registry::{self, ActionId, INSERT_NAME_KEYS},
     state::{
         COMMAND_PREFIX, CommandSource, RowKind, SearchResults, SearchRow, SearchSources,
@@ -98,7 +99,7 @@ pub fn open(
     command.update(cx, |command, cx| command.set_query(text, window, cx));
     let content = search_box.clone();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open_instant(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             command.update(cx, |command, cx| command.focus(window, cx));
         }

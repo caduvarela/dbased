@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup},
     h_flex,
     switch::Switch,
@@ -16,6 +16,7 @@ use gpui_kit_assets::IconName;
 
 use crate::{
     history_dialog::texts,
+    modal,
     settings::{EDITOR_FONT_SIZES, InterfaceSize, Language, Setting, Settings},
     state::HistoryModel,
     theme::ThemeChoice,
@@ -35,7 +36,7 @@ pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
         _observe_workspace: cx.observe(&workspace, |_, _, cx| cx.notify()),
         workspace,
     });
-    window.open_dialog(cx, move |shell, _, _| {
+    modal::open(window, cx, move |shell, _, _| {
         shell
             .title(crate::i18n::text("settings.title"))
             .w(px(WIDTH))

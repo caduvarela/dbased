@@ -27,7 +27,7 @@ use gpui_kit_assets::IconName;
 use crate::{
     actions::{CopyHistoryEntry, HISTORY_CONTEXT, RemoveHistoryEntry},
     client::{self, CommandSink},
-    discard_alert,
+    discard_alert, modal,
     popup::Popup,
     state::{HistoryContent, UiState},
     toolbar,
@@ -68,7 +68,7 @@ pub fn open(
     let dialog = cx.new(|cx| HistoryDialog::new(state, sink, workspace, window, cx));
     let content = dialog.clone();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             content.read(cx).input.clone().update(cx, |input, cx| {
                 input.focus(window, cx);

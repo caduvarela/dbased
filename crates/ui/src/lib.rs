@@ -20,6 +20,7 @@ mod grid;
 mod history_dialog;
 mod icons;
 mod menus;
+mod modal;
 mod password_dialog;
 mod popup;
 mod registry;
@@ -59,6 +60,7 @@ use workspace::Workspace;
 fn init(cx: &mut gpui::App) {
     gpui_component::init(cx);
     theme::install(cx);
+    modal::install(cx);
     actions::bind_keys(cx);
     workspace::install_native_menus(cx);
 }

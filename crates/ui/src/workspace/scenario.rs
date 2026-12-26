@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use dbased_commands::{ConnectionId, TableName};
+use dbased_commands::{ConnectionId, DatabaseKind, TableName};
 use gpui::{
     Action, AsyncWindowContext, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PlatformInput, Window, point, px, size,
@@ -18,7 +18,7 @@ use crate::{
         ApplyChanges, CloseActiveTab, EditSelectedConnection, ExportCsv, MoveToFolder,
         NewConnection, NewFolder, OpenCommandPalette, OpenSettings, Quit,
     },
-    connection_dialog::EnvironmentPick,
+    connection_dialog::{DialogTab, EnvironmentPick},
     editor_panel::RunMode,
     export_dialog,
     settings::{Language, Setting},
@@ -43,6 +43,7 @@ const BROWSE_CELL: (f32, f32) = (520.0, 204.0);
 const RESULT_CELL: (f32, f32) = (420.0, 700.0);
 
 use super::scenario_details::{self, DetailShot};
+use super::scenario_dialogs::{self, DialogShot};
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 const STEP_PAUSE: Duration = Duration::from_millis(350);
@@ -123,6 +124,7 @@ pub enum Scenario {
     HistoryNoMatch,
     HistoryDamaged,
     HistoryOff,
+    Dialog(DialogShot),
 }
 
 impl Scenario {
@@ -133,6 +135,17 @@ impl Scenario {
         "browse",
         "browse-editing",
         "dialog-connection",
+        "dialog-mysql",
+        "dialog-sqlite",
+        "dialog-environment",
+        "dialog-mysql-environment",
+        "dialog-sqlite-environment",
+        "dialog-production",
+        "dialog-production-environment",
+        "dialog-custom-environment",
+        "dialog-errors",
+        "dialog-environment-error",
+        "dialog-tab-focus",
         "palette",
         "search",
         "search-query",
@@ -283,7 +296,10 @@ impl Scenario {
             "history-no-match" => Self::HistoryNoMatch,
             "history-damaged" => Self::HistoryDamaged,
             "history-off" => Self::HistoryOff,
-            _ => Self::Details(scenario_details::parse(name)?),
+            _ => match scenario_dialogs::parse(name) {
+                Some(shot) => Self::Dialog(shot),
+                None => Self::Details(scenario_details::parse(name)?),
+            },
         };
         Some(scenario)
     }
@@ -349,7 +365,7 @@ impl Scenario {
                 | Self::FolderSearch
                 | Self::FolderPicker
                 | Self::SessionProduction
-        )
+        ) || matches!(self, Self::Dialog(shot) if shot.production())
     }
 
     /// Whether the connections are in folders: two in the first, the second one empty.
@@ -384,6 +400,7 @@ impl Scenario {
             Self::HistoryScript => history(vec![Key("down"), Key("down"), Key("down")]),
             Self::HistoryFilter => history(vec![ShowHistoryFilter]),
             Self::HistoryNoMatch => history(vec![TypeHistory("invoices")]),
+            Self::Dialog(shot) => shot.steps(),
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
             Self::Browse => vec![Connect, ExpandPublic, OpenUsers],
@@ -537,10 +554,12 @@ impl Scenario {
             Self::ProductionBrowse => vec![Connect, ExpandPublic, OpenUsers],
             Self::EnvironmentForm => vec![
                 Do(|window, cx| window.dispatch_action(EditSelectedConnection.boxed_clone(), cx)),
+                Step::ShowTab(DialogTab::Environment),
                 PickEnvironment(EnvironmentChoice::Custom),
             ],
             Self::EnvironmentMenu => vec![
                 Do(|window, cx| window.dispatch_action(NewConnection.boxed_clone(), cx)),
+                Step::ShowTab(DialogTab::Environment),
                 Click(ENVIRONMENT_PICKER),
             ],
             Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
@@ -601,12 +620,16 @@ fn tree_columns() -> Vec<Step> {
     ]
 }
 
-enum Step {
+pub(super) enum Step {
     Connect,
     ExpandPublic,
     OpenUsers,
     OpenDetails(DetailShot),
     PickEnvironment(EnvironmentChoice),
+    Environment(EnvironmentPick),
+    DialogKind(DatabaseKind),
+    ShowTab(DialogTab),
+    SubmitDialog,
     /// The export dialog for a statement no fake result comes from.
     OpenExport(&'static str),
     Sql(&'static str),
@@ -713,6 +736,9 @@ impl Workspace {
                     dialog.update(cx, |dialog, cx| dialog.pick_environment(pick, window, cx));
                 }
             }
+            Step::Environment(_) | Step::DialogKind(_) | Step::ShowTab(_) | Step::SubmitDialog => {
+                self.apply_dialog_step(step, window, cx)
+            }
             Step::Sql(script) => {
                 if let Some(editor) = self.active_editor(cx) {
                     editor.update(cx, |editor, cx| {
@@ -763,6 +789,19 @@ impl Workspace {
             | Step::Key(_)
             | Step::Type(_) => {}
         }
+    }
+
+    fn apply_dialog_step(&mut self, step: &Step, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.connection_dialog() else {
+            return;
+        };
+        dialog.update(cx, |dialog, cx| match step {
+            Step::Environment(pick) => dialog.pick_environment(pick.clone(), window, cx),
+            Step::DialogKind(kind) => dialog.set_kind(*kind, window, cx),
+            Step::ShowTab(tab) => dialog.show_tab(*tab, window, cx),
+            Step::SubmitDialog => dialog.submit(window, cx),
+            _ => {}
+        });
     }
 
     /// Expands the first connection and its first schema, as the arrow keys would.

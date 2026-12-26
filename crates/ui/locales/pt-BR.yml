@@ -282,7 +282,7 @@ environment:
   name_required: "Dê um nome ao ambiente"
   name_too_long: "No máximo 24 caracteres"
   confirm_writes: "Perguntar antes de executar um comando que possa alterar dados"
-  confirm_writes_help: "Evita acidentes, mas não é uma permissão: um SELECT que chama uma função que grava continua rodando sem perguntar. Para proteger de verdade, conecte com um usuário somente leitura do banco."
+  confirm_writes_help: "Não é uma permissão: um SELECT que chama uma função que grava roda sem perguntar. Para proteger de verdade, use um usuário somente leitura."
 
 confirm_write:
   title: "Executar em %{name}?"
@@ -341,6 +341,7 @@ node:
 form:
   new_title: "Nova conexão"
   edit_title: "Editar conexão"
+  tab_connection: "Conexão"
   keep_password: "Deixe em branco para manter a senha salva"
   name: "Nome"
   driver: "Driver"

@@ -8,10 +8,14 @@ use gpui::{
     Action as _, AsyncWindowContext, Context, Modifiers, MouseMoveEvent, PlatformInput, Point,
     ScrollDelta, ScrollEvent, Window, point, px,
 };
+use gpui_component::WindowExt as _;
 use rustix::time::{ClockId, clock_gettime};
 
 use super::{Workspace, scenario};
-use crate::{actions::OpenSearch, editor_panel::RunMode};
+use crate::{
+    actions::{NewConnection, OpenSearch},
+    editor_panel::RunMode,
+};
 
 mod grid_cases;
 
@@ -21,6 +25,8 @@ const SETTLE: Duration = Duration::from_millis(1500);
 // milliseconds for, so the run yields only often enough for the fake Core's rows to arrive.
 const FRAMES_PER_YIELD: usize = 8;
 const YIELD: Duration = Duration::from_millis(4);
+// @NOTE: longer than any entrance, so two builds are sampled over the same time.
+const DIALOG_ENTRANCE: Duration = Duration::from_millis(140);
 const IDLE: Duration = Duration::from_secs(10);
 // @NOTE: half of them follow a present, which leaves the p95 of those the sixth worst.
 const SCROLL_FRAMES: usize = 200;
@@ -367,9 +373,32 @@ async fn measure_frames(
     opening.report("search box: open");
     searching.report("search box: type");
 
+    measure_dialog(cx).await?;
+
     measure_explorer(workspace, cx).await?;
     grid_cases::table_tab(workspace, cx).await?;
     report_memory("at the end");
+    Some(())
+}
+
+/// Opens the connection dialog over the workspace and draws every frame of its entrance.
+async fn measure_dialog(cx: &mut AsyncWindowContext) -> Option<()> {
+    let mut first = Samples::default();
+    let mut entering = Samples::default();
+    for _ in 0..8 {
+        frame(&mut first, cx, |window, cx| {
+            window.dispatch_action(NewConnection.boxed_clone(), cx);
+        })?;
+        let opened = Instant::now();
+        // @NOTE: no yield, or presenting takes so long that one frame fills the whole time.
+        while opened.elapsed() < DIALOG_ENTRANCE {
+            frame(&mut entering, cx, |_, _| {})?;
+        }
+        cx.update(|window, cx| window.close_dialog(cx)).ok()?;
+        pause(cx, SETTLE).await;
+    }
+    first.report("dialog: first frame");
+    entering.report("dialog: entrance frames");
     Some(())
 }
 

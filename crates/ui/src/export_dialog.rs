@@ -22,7 +22,7 @@ use gpui_component::{
 
 use crate::{
     client::CommandSink,
-    confirm_write, environment,
+    confirm_write, environment, modal,
     state::{Delimiter, ExportForm, ResultOrigin, UiState},
 };
 
@@ -59,7 +59,7 @@ pub fn open(
     let content = dialog.clone();
     let on_ok = dialog.clone();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             content.update(cx, |dialog, cx| dialog.focus(window, cx));
         }

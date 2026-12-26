@@ -16,6 +16,10 @@ pub fn names_table_once(statement: &str, table: &str, dialect: Dialect) -> bool 
         return false;
     }
     tokens.retain(|token| !token.kind.is_trivia());
+    let words = tokens.iter().map(|token| token.text(statement));
+    if dialect == Dialect::Sqlite && reads_several_sources(words) {
+        return false;
+    }
     let table = table.to_lowercase();
     let mut mentions = 0;
     for (index, token) in tokens.iter().enumerate() {
@@ -35,6 +39,23 @@ pub fn names_table_once(statement: &str, table: &str, dialect: Dialect) -> bool 
         }
     }
     mentions == 1
+}
+
+/// SQLite reports the table behind a view, so with a second source in the statement the table
+/// it names may be that other source.
+fn reads_several_sources<'a>(words: impl Iterator<Item = &'a str>) -> bool {
+    const AFTER_SOURCES: [&str; 6] = ["where", "group", "having", "window", "order", "limit"];
+    let mut queries = 0;
+    let mut in_sources = false;
+    for word in words {
+        let is = |expected: &str| word.eq_ignore_ascii_case(expected);
+        queries += usize::from(is("select"));
+        if queries > 1 || is("join") || (in_sources && word == ",") {
+            return true;
+        }
+        in_sources = is("from") || (in_sources && !AFTER_SOURCES.iter().any(|end| is(end)));
+    }
+    false
 }
 
 fn combines_queries(word: &str) -> bool {

@@ -33,6 +33,7 @@ use crate::{
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     folder_dialog::FolderNameDialog,
     history_dialog::HistoryDialog,
+    modal,
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
     routine_panel::RoutinePanel,
@@ -62,6 +63,8 @@ mod perf;
 mod scenario;
 #[cfg(feature = "scenarios")]
 mod scenario_details;
+#[cfg(feature = "scenarios")]
+mod scenario_dialogs;
 #[cfg(any(test, feature = "scenarios"))]
 // @NOTE: tests use only some of the sessions.
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
@@ -884,5 +887,6 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)
             .child(self.bars.status())
+            .children(modal::backdrop(window, cx))
     }
 }

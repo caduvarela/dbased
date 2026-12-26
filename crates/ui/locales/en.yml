@@ -282,7 +282,7 @@ environment:
   name_required: "Name the environment"
   name_too_long: "At most 24 characters"
   confirm_writes: "Ask before running a statement that may write"
-  confirm_writes_help: "Prevents accidents, but is not a permission: a SELECT that calls a function that writes still runs without asking. For real protection, connect with a read-only database user."
+  confirm_writes_help: "Not a permission: a SELECT that calls a writing function still runs. For real protection, use a read-only database user."
 
 confirm_write:
   title: "Run on %{name}?"
@@ -341,6 +341,7 @@ node:
 form:
   new_title: "New connection"
   edit_title: "Edit connection"
+  tab_connection: "Connection"
   keep_password: "Leave empty to keep the saved password"
   name: "Name"
   driver: "Driver"

@@ -5,7 +5,7 @@ use gpui::{
     SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
@@ -20,6 +20,7 @@ use crate::{
     client::{self, CommandSink},
     discard_alert, environment,
     grid::GridDelegate,
+    modal,
     popup::Popup,
     smooth_scroll::{Scrolled, SmoothScroll},
     state::{DetailView, UiState},
@@ -449,7 +450,7 @@ impl BrowsePanel {
     fn confirm_all_columns_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
         let browse = self.browse;
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        modal::alert(window, cx, move |alert, _, _| {
             let state = state.clone();
             alert
                 .title(crate::i18n::text("browse.all_columns_title"))
