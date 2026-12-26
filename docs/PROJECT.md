@@ -175,6 +175,11 @@ reasoning kept, rather than deleted.
   profile of the grid's frames (cost grows with every visible cell, and the p95 is the frame
   after a present), then honest numbers, cached window bars and a body that paints its own
   cells, with a gate after each step. Two product calls are listed as OPEN-33 and OPEN-34.
+- **2026-12 — Grid selection and copy.** Product owner, for version 0.2. New Part 22
+  **(new 2026-12)**: ranges of cells, whole rows and columns, a row number gutter, and Copy As
+  (headers, CSV, JSON, Markdown, INSERT, IN list) built by the Core from its buffer, up to
+  10 MB. An INSERT never guesses its table. Selection waits for the painted body, so G3 and
+  G4 of Part 21 are now certain (21.4). Four product calls are listed as OPEN-35 to OPEN-38.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -222,7 +227,8 @@ Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
 Part 14, Global Search · Part 15, Autocomplete · Part 16, Connection
 Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
 Part 19, Table Details and DDL · Part 20, Query History · Part 21, Faster
-Result Grid · Open Decisions · Part 8, Constitution and Philosophy Alignment
+Result Grid · Part 22, Grid Selection and Copy · Open Decisions · Part 8,
+Constitution and Philosophy Alignment
 
 ---
 
@@ -2675,7 +2681,7 @@ the keyboard when the menu opened; on a grid only copy applies. Ctrl+C on a grid
 cell copies its whole value (asked from the Core, because the grid holds
 shortened text), NULL as empty text. For this the result grids select cells, as
 browse grids do. These six are not in the palette, which takes away the focus
-they act on.
+they act on. *(2026-12.)* Copying more than one cell, and other formats: Part 22.
 
 **Settings** (Ctrl+comma, File menu, palette): theme, interface size, editor
 font size and language, each applied and saved as it is picked. It is our own
@@ -3126,6 +3132,7 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Quit | Ctrl+Q |
 | Edit cell | F2 |
 | Copy the selected cell | Ctrl+C |
+| Select in the grid, Copy As (Part 22) | 22.2 |
 | Set cell to NULL | Ctrl+Alt+N |
 | Add row / delete row | Alt+Insert / Alt+Delete |
 | Revert row | Ctrl+Alt+Z |
@@ -7779,8 +7786,8 @@ the dialog would say "not implemented".
 For version 0.2: **scrolling the grid stays under 6 ms per frame at p95, whatever its
 height.** The body of the grid becomes one element of ours that paints its cells; the
 header, the scrollbars and the cell editor stay ordinary elements. A cheaper step comes
-first, and work stops as soon as the goal is met. Serves Performance First. Nothing the
-user can do in the grid changes.
+first; after G4, work stops as soon as the goal is met. Serves Performance First. Nothing the
+user can do in the grid changes; Part 22 adds selection on top of it.
 
 ### 21.1 Where the time goes
 
@@ -7836,8 +7843,8 @@ only cached views (the explorer, the editor's content) are replayed, for about 1
 | **Paint the body ourselves** | 35% at 8 rows, 55% at 18 | yes, second |
 
 **Why the big change is needed.** The cheap step may be enough for 8 rows and cannot be for
-18: cost grows with every visible cell. If OPEN-34 is answered "only the default size", G2
-may end the work.
+18: cost grows with every visible cell. *(2026-12.)* Whatever OPEN-34 says, G4 is also needed to
+select ranges (Part 22).
 
 **What to expect.** For the frame after a present, at p50: from about 6 ms to 3 or 4 at 8
 rows, and from about 10.5 to 4 or 5 at 18. The p95 of a tall grid may still land close to
@@ -7913,7 +7920,7 @@ is one line; after 0.2 the old one is deleted.
 
 One pull request per step. **The gate, after each:** `scripts/perf.sh frames` on a quiet
 machine (load under 2), old and new binaries alternated three times. Every grid case of G1
-under 6 ms at p95 ends the work; a step that gains less than half its estimate is taken
+under 6 ms at p95 ends the work, but not before G4, which Part 22 needs *(2026-12)*; a step that gains less than half its estimate is taken
 out, not built upon.
 
 | Step | Files | Parallel with D6 |
@@ -7922,7 +7929,7 @@ out, not built upon.
 | G2 cached bars | `workspace.rs` (H5 of 20.8 adds lines there), `workspace/{title_bar,chrome}.rs` | yes |
 | G3 our `Grid` in front | `grid.rs` to `grid/{mod,delegate,library}.rs`, `cell_copy.rs`, `smooth_scroll.rs`, `results_panel.rs`, `workspace.rs`, `workspace/edit_menu.rs`, `browse_panel/{mod,editing,context_menu}.rs`, test helpers | **no**: same lines of `browse_panel` |
 | G4 painted body | `grid/{body,header}.rs`, `state/grid_layout.rs`, `Cargo.toml` of `ui` | yes, after G3 |
-| G5 only if needed: painted header | `grid/header.rs` | yes |
+| G5 only if needed: painted header, after S3 of 22.9 | `grid/header.rs` | yes |
 | G6 clean up, after 0.2 | `grid/library.rs` deleted, the feature, 6.3 | yes |
 
 1. **G1.** Report frames that follow a present apart, and make them the figure of the goal
@@ -7943,7 +7950,8 @@ out, not built upon.
   only their helpers changed.
 - By position, through mouse events: click selects that cell after scrolling both ways, also at
   a cell's edges; a second click selects the row; right-click on it opens the menu there; press
-  in one cell and release in another selects nothing.
+  in one cell and release in another selects nothing. *(S3 of 22.9 replaces the second click
+  and the last rule.)*
 - Dragging a handle changes the width and moves the columns after it; double-click fits.
 - Editing, then scrolling away and back: the text is still there; `Enter` stages it; the field
   sits on its cell after a column before it was resized and after a new row was added.
@@ -7957,6 +7965,364 @@ out, not built upon.
 
 **Not verified.** The savings are estimates from shares of samples; no painted body was built.
 GPU time, presenting, Windows and fractional scaling are unmeasured.
+
+---
+
+## Part 22 — Grid Selection and Copy *(new 2026-12)*
+
+Product owner, for version 0.2: select more than one cell of a result or table, and copy it
+in the form it is needed in. The selection is only positions, so it costs the same for ten
+rows and five million; the text is built by the Core, from its own buffer. Serves UX First
+and Hidden Power. Not in this version: pasting into the grid, setting many cells at once,
+sums of the selection, custom formats, copying rows that are not loaded.
+
+**What others do** (documentation read 2026-12-26). DBeaver: `Ctrl+C` is tab separated;
+`Ctrl+Shift+C` opens a dialog of delimiters and quotes; "Copy as" has CSV, DbUnit, HTML,
+JSON, Markdown, SQL, source code, TXT and XML. DataGrip: one current "extractor" out of about
+fifteen, "Where clause" among them. TablePlus: CSV, CSV with header, JSON, HTML, Markdown and
+INSERT. We take what all of them share, plus the `IN` list, and no options dialog.
+
+### 22.1 What can be selected
+
+**Decision.** One selection per grid, always a full rectangle of values once copied:
+
+```rust
+// ui::state::grid_selection, pure; indexes are grid rows and columns
+pub enum GridSelection {
+    None,
+    Cells { anchor: (usize, usize), active: (usize, usize) },  // one cell when equal
+    Rows { ranges: Vec<Range<usize>>, active: (usize, usize) },     // sorted, never touching
+    Columns { ranges: Vec<Range<usize>>, active: (usize, usize) },
+    All { active: (usize, usize) },
+}
+```
+
+- **Several ranges: whole rows or whole columns only.** Picking rows 3, 7 and 9, or only `id`
+  and `email`, is daily work. Loose blocks of cells have no obvious shape when copied (Excel
+  refuses most of them), so `Ctrl+click` on a cell is a plain click.
+- **A row number gutter**, fixed at the left: the target for selecting rows, and the row's
+  number (OPEN-36). It shows the position in the loaded rows from 1, `+` on a new row, and is
+  as wide as the last number. Adding a row never renumbers the others.
+- **The active cell** is the one `F2`, typing and Set NULL act on, with the outline of today.
+  The rest of the selection is one translucent fill.
+- `Columns` and `All` mean every loaded row and grow as rows arrive; `Cells` and `Rows` do not.
+- **Rows outside the window cache** are selected like any other: nothing is fetched to select.
+  Rows not loaded cannot be selected. When a table or a truncated result has more, the
+  strip says so (22.3).
+
+**Changes under a selection.** Loading more keeps it. When new rows are added or removed the
+grid index of every loaded row shifts: the selection becomes its active cell, moved along, or
+nothing if that row is gone. A reload, an apply that reloaded, or a new result clears it.
+
+### 22.2 Gestures and keys
+
+| Gesture | Does |
+|---|---|
+| Press on a cell | selects it at once; dragging to another cell extends |
+| `Shift`+click on a cell | extends from the anchor |
+| Press or drag on row numbers, on headers | whole rows, whole columns; `Shift` extends, `Ctrl` adds or removes |
+| Click on the corner | everything loaded |
+| Double-click a cell | edits it, as today |
+| Right-click inside the selection | keeps it and opens the menu; outside, selects that cell, row or column first |
+
+| Key (macOS: Cmd for Ctrl) | Does |
+|---|---|
+| Arrows, `Home`, `End`, page keys | move the active cell, as today; a larger selection becomes that cell |
+| `Shift` with any of them | extends |
+| `Ctrl+Up` / `Ctrl+Down`, with or without `Shift` | first / last loaded row, same column |
+| `Ctrl+A` | everything loaded |
+| `Shift+Space` / `Ctrl+Space` | the rows / the columns of the selection |
+| `Ctrl+C` | copy |
+| `Ctrl+Shift+C` | the Copy As menu, last format highlighted: `Enter` repeats it |
+| `Escape` | clears the selection, as today |
+
+- **None of these is bound in the grid today** (`registry.rs`, `actions.rs`, the library's
+  `DataTable`). `Ctrl+Up/Down` and `Ctrl+Space` belong to the editor, in its own context. The new
+  ones are bound in `DataTable && !Input`, so the field of a cell being edited keeps its keys.
+  `Shift+Space` is taken before the panel can read it as typing.
+- `Ctrl+Space` can be taken by an input method, and by the system on macOS: "Select Rows" and
+  "Select Columns" are also actions of the Edit menu, after Select All, which now works on
+  grids.
+- **A second click on a cell no longer selects its row**; the gutter does. It would fight with
+  dragging and with double-click.
+- **Auto-scroll.** Dragging past an edge scrolls both axes by elapsed time: 12 px/s for each
+  pixel past the edge, 6,000 px/s at most, ending on release. It cancels a wheel glide, loads
+  more of a table as any scroll does, and follows the pointer outside the window.
+- **Resizing wins**: a press on a resize handle never selects. When sorting arrives (2.4) it
+  gets a button in the header; the click keeps selecting.
+
+**With row editing (Part 13):**
+
+- Pressing elsewhere stages the open field, as today, then selects. `F2`, `Enter` or typing on a
+  larger selection reduces it to the active cell and edits that.
+- **Delete Row and Revert Row act on every selected row** and their menu entries say how many
+  ("Delete 5 Rows", OPEN-37). More than 1,000 rows at once is refused with a notice.
+- Set NULL and Set to Default need one cell; with more they are disabled in the menus, and the
+  key shows "Select a single cell". Quietly changing only one of them would be worse.
+
+### 22.3 What the strip says
+
+After the row count, only when more than one cell is selected: "3 rows × 2 columns (6 cells)".
+With `Columns` or `All` over rows that are not all loaded: "200 loaded rows × 5 columns, more
+exist". After a copy, until the selection changes: "Copied 1,200 rows × 4 columns as JSON
+(310 KB)" and what was left out (22.5). "Copying…" appears if it takes over 200 ms. No sum,
+minimum, maximum or average (OPEN-35).
+
+### 22.4 Copy, and Copy As
+
+**`Ctrl+C`.** One cell: exactly today's behavior and code path (6.4), whole value and no
+quotes. More: tab separated without headers, which spreadsheets paste into cells.
+
+**Copy As** is one list: with Headers, CSV, JSON, Markdown Table, SQL INSERT, SQL IN List. It is
+a submenu of the right-click menu and of Edit, both right after Copy; `Ctrl+Shift+C` opens it at
+the active cell; and each entry is an action of its own, so the palette finds "Copy as JSON".
+From the palette it acts on the grid on screen, whose selection survives losing the focus.
+
+- `menus.rs` gains `Entry::Submenu(&MenuSpec)`; the test that every action is in one menu
+  counts its entries. IN List is disabled unless one column is selected.
+- The menu has no public way to start on an entry: after opening it, `SelectDown` is dispatched
+  to it as many times as needed.
+- **Remembered:** the last format, for all grids, until the app closes (`UiState`). At first it
+  is with Headers. Nothing is saved to disk and there is no setting.
+
+**Left out:** XML, DbUnit, HTML and source code (rare), `UPDATE` (needs a key, and the staged
+preview of 13.5 exists), pipes and fixed width (Markdown covers reading).
+
+### 22.5 The formats
+
+Common rules: columns in grid order; line breaks between rows are `\n` on every system and none
+follows the last; a value is what the server rendered, never reformatted, never cut; no
+protection against formulas, as in 3.3. **"Number"** below means text matching
+`-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`; `007` and `$1.00` are not numbers.
+
+| | Text, with Headers | CSV | JSON | Markdown |
+|---|---|---|---|---|
+| Shape | tabs | the writer of 3.3: comma, header, no BOM | `[`, one object per line, `]` | header, `---` (`---:` for numeric columns), rows |
+| NULL | empty | empty | `null` | `NULL` |
+| Empty text | empty | `""` | `""` | empty |
+| Number, float | as rendered | same | digits verbatim, also past 2^53; other text, `NaN` and infinities as strings | as rendered |
+| Boolean | `true`, `false` | same | `true`, `false` | same |
+| Date, UUID, other | as rendered | same | string | as rendered |
+| JSON value | as text | same | embedded as it is | as text |
+| Binary | `\x` and hex | same | the same, as a string | same |
+| Quoting | see below | 3.3 | `serde_json` | `\|` for a pipe, `&lt;` for `<` |
+| Line break in a value | kept, quoted | same | `\n` | `<br>` |
+
+- **Text** quotes a value (`"`, doubled inside) only if it has a tab or a line break or starts
+  with `"`, which is what spreadsheets need. NULL and empty text look the same there: use CSV
+  to tell them apart.
+- **JSON** keeps repeated column names apart: `id`, `id_2`, skipping names already taken.
+- **Markdown** escapes nothing else: `*` and `_` keep their meaning when rendered.
+
+**SQL literals** (INSERT and IN list), through `EditDialect::literal` (13.8):
+
+| | Postgres | MySQL | SQLite |
+|---|---|---|---|
+| NULL | `NULL` | `NULL` | `NULL` |
+| Number | bare | bare | bare |
+| Not finite | `'NaN'`, `'Infinity'` | none exist | `9e999` |
+| Boolean | `true` | `1` | none exist |
+| Binary | `'\x00ff'` | `X'00ff'` | `X'00ff'` |
+| All else, dates and JSON included | `'…'`, quotes doubled | also `\\`, `\0`, `\Z` | `'…'`, quotes doubled |
+
+They assume default server settings, like the preview of 13.5. INSERT opens with its MySQL
+comment when a literal has a backslash; an IN list has no room for one.
+
+**SQL IN list:** `(1, 2, 3)` with the parentheses, broken after 100 characters a line. Repeated
+values are written once. NULL is left out, because `IN (NULL)` matches nothing and `NOT IN`
+with a NULL rejects every row. The strip counts both ("2 repeated, 1 NULL left out"). With
+nothing left the clipboard is untouched and the strip says why.
+
+**SQL INSERT:** one statement per row, names always quoted and with their schema:
+`INSERT INTO "public"."users" ("id", "name") VALUES (1, 'Ana');`. One per row, because staged new
+rows can differ in columns and a single huge statement hits server limits.
+
+**The table's name is known or visibly missing, never guessed.**
+
+- *Table tab:* the table of the tab. Generated columns are left out and counted in the strip;
+  a Postgres identity `ALWAYS` column adds `OVERRIDING SYSTEM VALUE`.
+- *Query result:* what the server says each column comes from. All selected columns must come
+  from one table, each from a different column of it. The names used are the table's own, not
+  the aliases.
+- The server's answer is not enough, so the statement is checked too: it must have no `UNION`,
+  `INTERSECT` or `EXCEPT` (SQLite reports the first table of a union), and must name the table
+  exactly once, not counting `orders.` before a column (a self-join mixes two rows; a SQLite
+  view is reported as the table behind it).
+- *Anything else* (an expression, two tables, any doubt): `INSERT INTO <table> (…)` with the
+  result's column names, and "No single table: replace <table>" in the strip. `<table>` is a
+  syntax error in all three databases, so it cannot run by mistake (OPEN-38).
+
+So `select o.* from orders o join customers c …` gives `orders`, and adding `c.name` gives
+`<table>`.
+
+**Staged changes: what is on screen is what is copied.** Edited cells give their new value; rows
+marked for deletion are included, since they still exist; new rows come first, as shown. A cell
+at Default is empty in text, CSV and Markdown, absent from the JSON object and the INSERT
+(`default_values_insert` when all are), and left out of an IN list. Typed text counts as a number or
+a boolean only if the column's type is one and the text fits it, else as text.
+
+### 22.6 Where it runs, and its limits
+
+**The Core formats everything but one plain cell.** It already holds every loaded row; the grid
+holds shortened text of 4,800 of them. No query runs and no connection is needed, except to look
+up a Postgres table name.
+
+- One `spawn_blocking` task per request. It reads 1,024 rows at a time under the read lock,
+  writing straight into the text without cloning rows, so a running query keeps appending.
+- **Limit: 10 MB of text**, checked before each value is written, so memory is at most that plus
+  one copy in the clipboard. Past it nothing is copied, and the strip says "Too large to copy
+  (over 10 MB)" with "Export to CSV" for a query result and "select fewer rows" for a table.
+  Never a part of it. *Why 10:* on X11 the toolkit answers a paste in a single request, and the
+  X server measured takes 16 MB; past that a paste fails without a word.
+- **No progress bar:** the limit bounds the work. A newer copy cancels the one running, and so
+  does closing its result.
+- **A reload cancels it.** The dispatcher cancels copies of a result before emptying its buffer,
+  and the task looks at its token after taking each lock, so old and new rows never mix.
+- The clipboard is written by the UI, when the text arrives. Text is never logged.
+- **Clipboards.** Windows replaces a NUL character with a space, and a clipboard held by another
+  program makes the write fail without an error we can see. On Linux the text can be lost when
+  DBased quits without a clipboard manager. Both are the toolkit's, as with one cell today.
+
+**Where a column comes from.** sqlx 0.9 reports it. The driver sends it once, in Core types only;
+`ColumnMeta` does not change:
+
+```rust
+RowSinkMessage::Origins(Vec<Option<ColumnSource>>),            // after Columns; optional
+pub struct ColumnSource { pub table: SourceTable, pub column: SourceColumn }
+pub enum SourceTable { Oid(u32), Named { schema: Option<String>, name: String } }
+pub enum SourceColumn { Number(i16), Named(String) }
+```
+
+- *Postgres:* `relation_id` and `relation_attribute_no`, turned into names on the pool only when
+  an INSERT is copied (`Driver::name_source`). A temporary table is `pg_temp`. No connection, or
+  no such table any more: `<table>`.
+- *MySQL, SQLite:* `Column::origin()`, which joins schema and table with a dot and no quotes. MySQL
+  is split at its only dot; more than one, or any dot on SQLite, counts as unknown.
+
+`StoredResult` keeps the columns, the sources, the statement and the `DatabaseKind`.
+
+### 22.7 Contract additions (`commands`)
+
+```rust
+pub enum CopyFormat { Text, TextWithHeaders, Csv, Json, Markdown, SqlInsert, SqlInList }
+pub struct CopySelection {
+    pub rows: Vec<Range<u64>>,        // loaded rows, ascending, not overlapping
+    pub columns: Vec<u32>,
+    /// Selected columns only: `Insert` per selected new row in grid order, then `Update`s of
+    /// selected rows. Never `Delete`.
+    pub staged: Vec<RowChange>,
+}
+pub enum CopyOutcome {
+    Ready(CopiedText),
+    Nothing { notes: Vec<CopyNote> },  // nothing left to write
+    TooLarge { limit: u64 },
+    Cancelled,
+}
+pub struct CopiedText { pub text: String, pub rows: u64, pub notes: Vec<CopyNote> }
+pub enum CopyNote { NoSingleTable, GeneratedLeftOut(u32), NullsLeftOut(u64), RepeatsLeftOut(u64) }
+
+// Commands
+CopyRows   { request: RequestId, result: ResultId, selection: CopySelection, format: CopyFormat },
+CancelCopy { request: RequestId },                  // no-op when not running
+// Event, terminal; or RequestFailed
+RowsCopied { request: RequestId, outcome: CopyOutcome },
+```
+
+`ErrorKind` and `CoreError` gain `UnknownResult` and `InvalidSelection` (no column, an index out of
+range, an IN list of several columns).
+
+**FakeCore** computes rows from their index as `FetchRows` does and answers with a first line
+`<format> <rows>x<columns>` and then tab separated values, at most 100 rows, staged values
+applied. Over 100,000 rows is `TooLarge`; exactly 77,777 stays in flight until `CancelCopy`.
+`SqlInsert` of a query result carries `NoSingleTable`. Real formats are tested in the Core only.
+
+### 22.8 Performance and accessibility
+
+- **Selecting changes only what is painted:** one fill per visible range and one outline. The
+  selection's edges are found by arithmetic or binary search; no cell is asked whether it is
+  selected. A drag notifies only when the cell under the pointer changes.
+- **Budget:** a frame of a drag, and a scroll with everything selected, stay under the 6 ms of
+  Part 21 and within 0.3 ms of the same frame without a selection. Both become cases of
+  `scripts/perf.sh`. `Ctrl+A` on 5,000,000 rows takes under 1 ms.
+- **Copying** 100,000 rows of 5 short columns takes under 300 ms, and the UI never waits for it.
+  Handing 10 MB to the clipboard, on the UI thread, stays under 50 ms.
+- **Accessibility:** everything has a key and a menu entry. The painted body already reports
+  visible cells (21.3); each says whether it is selected, the grid says it allows several, and
+  row numbers are reported as row headers. Fill, outline and gutter keep WCAG AA contrast for
+  the text on them, over staged colors too, in both themes.
+- Every text above exists in both languages (6.6), counts with `one` and `other`. Text put in
+  the clipboard is never translated.
+
+### 22.9 Implementation plan
+
+**Selection is built once, on the painted body of G4.** The library's `Table` knows one cell, row
+or column and offers no place to draw or drag a range, so building it there would be thrown
+away. Copying does not have to wait: G3's `Grid` answers `selection() -> GridSelection` in both
+versions, and the library one simply never returns more than one cell, row or column.
+
+**Part 21 changes:** G3 and G4 are now needed whatever G2 measures. A build with `table-grid`
+keeps Copy As and loses ranges and the gutter.
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| C1 contract and fake | nothing | G1 to G5, S1 |
+| C2 Core: formats | C1 | all G, S1, S2 |
+| C3 Core: where a column comes from | C2 | all G, S1 to S3 |
+| S1 UI: selection model | nothing | everything |
+| S2 UI: copy and Copy As | C1, S1, G3 | G4, C2, C3; not D6, D7 or H5: same registry, menus and locales |
+| S3 UI: ranges and gutter | S2, G4 | C3; not G5: same header |
+| S4 proof | all | |
+
+1. **C1.** `commands/src/{copy,command,event,error,lib}.rs`, `fake/{copy,mod,contract}.rs`; the arms
+   the compiler asks for in `core/service/dispatcher.rs` and `ui/state/ui_state.rs`. *Tests:* one
+   terminal event per request; the fake's rules.
+2. **C2.** `core/service/copy/{mod,text,json,markdown,sql}.rs`; `export/encoder.rs` moves to
+   `service/csv.rs`, shared; `service/results.rs`, `dispatcher.rs`, `dispatcher/browse.rs`. INSERT of
+   a query result is always `<table>` until C3. *Tests:* every cell of the tables of 22.5 as
+   literal text; the staged rules; the limit at the byte before and after, also with one huge
+   value; a reload and a newer copy during a copy; a copy while rows arrive.
+3. **C3.** `core/driver.rs`, `drivers/{postgres,mysql}/session.rs`, `drivers/sqlite/{session,values}.rs`,
+   `service/{tab,results}.rs`, `service/copy/sql.rs`, and `sql/src/source_table.rs` for the check of the
+   statement. *Tests:* alias, renamed column, join with one and with two tables selected,
+   self-join, union, view, subquery, CTE, expression, the same column twice, a dot in a name,
+   a temporary and a dropped table, per database. *Integration:* on the type matrix of 2.5,
+   running the copied INSERTs into an empty copy of the table gives equal rows, and each IN
+   list of keys finds its rows.
+4. **S1.** `ui/state/grid_selection.rs`. *Tests:* every gesture and key of 22.2 as a pure step, at
+   the edges, with zero rows, one column and shifting new rows; `CopySelection` from it.
+5. **S2.** `cell_copy.rs` becomes `grid_copy.rs`; `grid/{mod,library}.rs`, `registry.rs`, `actions.rs`,
+   `menus.rs`, `results_panel.rs`, `browse_panel/{mod,context_menu}.rs`,
+   `workspace/{edit_menu,palette_actions,menu_bar}.rs`, `state/ui_state.rs`, `locales/*.yml`.
+6. **S3.** `grid/{mod,body,header}.rs`, new `grid/{gutter,dragging}.rs`, `state/grid_layout.rs`,
+   `smooth_scroll.rs`, `browse_panel/{editing,context_menu}.rs`, `registry.rs`, `actions.rs`, `menus.rs`,
+   `workspace/{edit_menu,perf}.rs`, `locales/*.yml`, screenshot scenarios.
+7. **S4.** The contract test (11.4) with SQLite, and Postgres with `integration`; the manual list.
+
+**Acceptance tests** (FakeCore, real keymap, by mouse position where a mouse is named):
+
+- One cell, `Ctrl+C`: the same `FetchRows` and the same clipboard text as before this part.
+- Drag over 3 rows and 2 columns, `Ctrl+C`: one `CopyRows` with those ranges and `Text`. Dragging
+  back to the first cell leaves one cell.
+- `select 5000000`, `Ctrl+A`: no `FetchRows` is sent; `Ctrl+C` says too large and leaves the
+  clipboard as it was.
+- `Ctrl+Shift+C`, `Enter` twice in a row sends the same format; after "Copy as JSON" from the
+  palette it is JSON, also in another tab.
+- Row numbers 3, 7 and 9 with `Ctrl`: three ranges; `Ctrl` on 7 again: two.
+- Dragging below the last visible row scrolls and extends; releasing stops it, and an idle grid
+  draws no frame.
+- While a cell is edited, `Shift+Space`, `Ctrl+A` and `Shift+arrows` act on its text.
+- A new row, an edited cell and a deleted row in one range: `staged` holds the first two.
+- `Alt+Delete` on five rows stages five; `Ctrl+Alt+N` on two cells changes none and says why.
+- Pressing a resize handle selects nothing. Adding a row leaves one cell selected.
+- A late `RowsCopied`, after a newer copy or a closed tab, does not touch the clipboard.
+- Manual: paste into Excel, LibreOffice and Google Sheets on Windows and Linux (tabs, line
+  breaks, quotes, accents); X11 and Wayland with 9 MB; Orca and NVDA.
+
+**Checked for this design:** column sources by query on Postgres 17 and MySQL 8.4 (alias, union,
+view, subquery, CTE) and with the system's SQLite; the X11 request size on one server; keys, menu,
+clipboard and table code in the pinned versions. **Not verified:** the times of 22.8, none of
+which was measured; pasting into spreadsheets; the large paste on X11 and Wayland; the
+Windows clipboard, read but not run.
 
 ---
 
@@ -8165,6 +8531,20 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-34, which grid must meet it.** The default pane of 8 rows, or also a tall one and a
     table tab. The first may need only G2 (21.4), the second needs the painted body.
     *Recommendation:* all of them: a table tab is where people scroll most.
+- **Grid selection and copy (Part 22), product calls** *(new 2026-12)*: the recommendations are
+  implemented until the product owner decides.
+  - **OPEN-35, sum, minimum, maximum and average of the selection.** DataGrip shows them, and
+    DBeaver has a panel. Exact sums of decimals need the Core to read every selected value each
+    time the selection changes. *Recommendation:* not in 0.2, only the count (22.3); a query
+    gives the exact answer.
+  - **OPEN-36, row numbers always visible.** They cost about 50 px of width. Without them rows
+    are selected only by key or menu. *Recommendation:* always, without a setting (22.1).
+  - **OPEN-37, Delete Row on several rows.** It can stage all the selected rows or only the
+    active one. *Recommendation:* all, up to 1,000 (22.2): the entry says how many, and nothing
+    is written before Apply.
+  - **OPEN-38, INSERT without a known table.** It can be refused, ask for a name, or carry a
+    marker. *Recommendation:* the marker `<table>` (22.5): no dialog, and it cannot run by
+    mistake.
 
 ---
 
