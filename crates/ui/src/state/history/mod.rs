@@ -241,7 +241,10 @@ impl HistoryModel {
 
     /// Whether the rows are those of `text`, or never will be.
     pub fn has_answer_for(&self, text: &str) -> bool {
-        let first_page_pending = self.searching.as_ref().is_some_and(|sent| sent.after.is_none());
+        let first_page_pending = self
+            .searching
+            .as_ref()
+            .is_some_and(|sent| sent.after.is_none());
         !self.keeping || self.search_failure.is_some() || (self.text == text && !first_page_pending)
     }
 
