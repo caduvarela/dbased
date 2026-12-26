@@ -8,6 +8,8 @@ use std::time::Duration;
 
 const RENAME_ATTEMPTS: u32 = 3;
 const RENAME_PAUSE: Duration = Duration::from_millis(50);
+/// As many links as Linux follows before it gives up.
+const LINK_HOPS: u32 = 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
@@ -18,6 +20,9 @@ pub(crate) enum Access {
 }
 
 pub(crate) fn replace_atomically(target: &Path, contents: &[u8], access: Access) -> io::Result<()> {
+    // @NOTE: renaming over a symbolic link (common with dotfiles) would turn it into a plain
+    // file and leave the one it points to stale.
+    let target = &followed(target)?;
     let temporary = with_suffix(target, ".tmp");
     let written = write_synced(&temporary, target, contents, access)
         .and_then(|()| rename_with_retries(&temporary, target));
@@ -26,6 +31,23 @@ pub(crate) fn replace_atomically(target: &Path, contents: &[u8], access: Access)
         return written;
     }
     sync_directory(target)
+}
+
+/// Where `path` leads through symbolic links, whether or not anything is there yet.
+fn followed(path: &Path) -> io::Result<PathBuf> {
+    let mut current = path.to_path_buf();
+    for _ in 0..LINK_HOPS {
+        let is_link =
+            fs::symlink_metadata(&current).is_ok_and(|metadata| metadata.file_type().is_symlink());
+        if !is_link {
+            return Ok(current);
+        }
+        let link = fs::read_link(&current)?;
+        // @NOTE: a relative link starts at the directory that holds it; `join` keeps an
+        // absolute one as it is.
+        current = current.parent().unwrap_or(Path::new("")).join(link);
+    }
+    Err(io::Error::other("too many levels of symbolic links"))
 }
 
 /// Creates the directory and its parents, those it creates readable only by the user.
@@ -92,4 +114,45 @@ fn sync_directory(target: &Path) -> io::Result<()> {
         File::open(parent)?.sync_all()?;
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn a_linked_file_is_written_through_the_link() {
+        let directory = tempfile::tempdir().unwrap();
+        let dotfiles = directory.path().join("dotfiles");
+        fs::create_dir(&dotfiles).unwrap();
+        let existing = dotfiles.join("config.toml");
+        fs::write(&existing, "old").unwrap();
+        let absent = dotfiles.join("absent.toml");
+        // @NOTE: one relative and one absolute, the second to a file not made yet.
+        let to_existing = directory.path().join("config.toml");
+        symlink("dotfiles/config.toml", &to_existing).unwrap();
+        let to_absent = directory.path().join("absent.toml");
+        symlink(&absent, &to_absent).unwrap();
+
+        for link in [&to_existing, &to_absent] {
+            replace_atomically(link, b"new", Access::Unchanged).unwrap();
+            assert!(fs::symlink_metadata(link).unwrap().is_symlink());
+        }
+
+        assert_eq!(fs::read_to_string(existing).unwrap(), "new");
+        assert_eq!(fs::read_to_string(absent).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_link_to_itself_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let link = directory.path().join("config.toml");
+        symlink(&link, &link).unwrap();
+
+        assert!(replace_atomically(&link, b"new", Access::Unchanged).is_err());
+    }
 }
