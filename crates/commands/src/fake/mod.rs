@@ -277,13 +277,14 @@ impl FakeCore {
                     )];
                 };
                 let repointed = !existing.settings.same_target(&settings);
+                let reopen = !existing.settings.same_connection(&settings);
                 let connected = existing.state == ConnectionState::Connected;
                 existing.settings = settings;
                 apply_password_update(existing, &password);
+                if reopen && connected {
+                    invalidated = self.close_connection(id);
+                }
                 if repointed {
-                    if connected {
-                        invalidated = self.close_connection(id);
-                    }
                     invalidated.extend(self.invalidate_browses_of(id));
                 }
                 id

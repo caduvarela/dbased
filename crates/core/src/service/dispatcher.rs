@@ -833,7 +833,7 @@ impl Dispatcher {
         let replaced = self
             .connections
             .get(&id)
-            .is_some_and(|entry| !entry.settings.same_target(used));
+            .is_some_and(|entry| !entry.settings.same_connection(used));
         match result {
             Ok(driver) if replaced => {
                 driver.close().await;

@@ -1185,3 +1185,20 @@ fn exporting_from_an_open_transaction_is_announced_as_a_risk() {
 
     assert_eq!(risks, [crate::i18n::text("export.open_transaction")]);
 }
+
+#[test]
+fn an_open_transaction_blocks_changing_the_connections_tls_mode() {
+    let mut harness = Harness::new();
+    harness.execute("begin");
+    let Some(summary) = harness.state.connections.get(ConnectionId(1)).cloned() else {
+        panic!("the connection exists");
+    };
+    let mut form = crate::state::connection_form::ConnectionForm::from_summary(&summary);
+    assert_ne!(form.tls, dbased_commands::TlsMode::Disable);
+    form.tls = dbased_commands::TlsMode::Disable;
+
+    let commands = harness.state.save_connection(&form);
+
+    assert!(commands.is_ok_and(|commands| commands.is_empty()));
+    assert!(harness.state.notice.is_some());
+}

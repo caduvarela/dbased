@@ -43,6 +43,16 @@ pub struct ConnectionSettings {
 }
 
 impl ConnectionSettings {
+    /// Whether a connection opened with these settings may go on serving `other`: the same
+    /// target, reached the same way. A change of TLS mode needs a new connection.
+    pub fn same_connection(&self, other: &ConnectionSettings) -> bool {
+        let tls = |settings: &ConnectionSettings| match &settings.endpoint {
+            Endpoint::Server(server) => Some(server.tls),
+            Endpoint::File(_) => None,
+        };
+        self.same_target(other) && tls(self) == tls(other)
+    }
+
     /// Whether both lead to the same data as the same user, so what was loaded through one
     /// still belongs to the other. The name and the TLS mode do not change that.
     pub fn same_target(&self, other: &ConnectionSettings) -> bool {

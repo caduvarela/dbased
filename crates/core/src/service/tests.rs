@@ -4,8 +4,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionId, ConnectionState, ErrorKind, Event, ExecuteTarget, MetadataItem,
-    MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, RequestId, TabId, bridge,
+    Command, ConnectionId, ConnectionState, Endpoint, ErrorKind, Event, ExecuteTarget,
+    MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, RequestId, TabId,
+    TlsMode, bridge,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -861,4 +862,64 @@ async fn a_close_task_that_panics_still_completes_the_disconnect() {
         events.last(),
         Some(Event::RequestCompleted { .. })
     ));
+}
+
+async fn save_with_tls(harness: &Harness, request: u64, id: ConnectionId, tls: TlsMode) {
+    let mut changed = settings("db");
+    if let Endpoint::Server(server) = &mut changed.endpoint {
+        server.tls = tls;
+    }
+    harness
+        .send(Command::SaveConnection {
+            request: RequestId(request),
+            id: Some(id),
+            settings: changed,
+            password: PasswordUpdate::Keep,
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn changing_the_tls_mode_closes_the_open_connection() {
+    let harness = Harness::new().await;
+    let id = harness.save(1, None, "db").await;
+    harness.connect(2, id, PasswordSource::None).await;
+
+    save_with_tls(&harness, 3, id, TlsMode::Require).await;
+    let events = harness.until_terminal(RequestId(3)).await;
+
+    assert!(
+        events.contains(&Event::ConnectionStateChanged {
+            id,
+            state: ConnectionState::Disconnected,
+        }),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_tls_change_while_connecting_refuses_the_attempt() {
+    let connector = ScriptedConnector {
+        connect_delay: Duration::from_millis(500),
+        ..ScriptedConnector::default()
+    };
+    let harness = Harness::with_connector(connector).await;
+    let id = harness.save(1, None, "db").await;
+    harness
+        .send(Command::Connect {
+            request: RequestId(2),
+            id,
+            password: PasswordSource::None,
+        })
+        .await;
+
+    save_with_tls(&harness, 3, id, TlsMode::Require).await;
+    let events = harness.until_terminal(RequestId(2)).await;
+
+    assert_eq!(
+        events.last().map(failed_kind),
+        Some(ErrorKind::Connection),
+        "{events:?}"
+    );
+    assert_eq!(harness.connector.closes.load(Ordering::SeqCst), 1);
 }
