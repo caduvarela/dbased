@@ -377,6 +377,16 @@ pub trait Driver: Send + Sync {
         self.fetch_browse_page(shape, cursor, limit).await
     }
 
+    /// How many rows the table or view holds, asked on the pool. `None` when `stop` ended the
+    /// count on the server.
+    async fn count_table(
+        &self,
+        _table: &TableRef,
+        _stop: &CancellationToken,
+    ) -> Result<Option<u64>, CoreError> {
+        Err(CoreError::NotImplemented("count_table"))
+    }
+
     /// Runs the whole plan in one transaction, all or nothing (13.6 steps 2 to 4). The only
     /// method that writes. Statement failures come back as `RolledBack`; `Err` is for
     /// everything before the transaction starts.

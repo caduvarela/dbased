@@ -553,6 +553,8 @@ impl UiState {
                 .exports
                 .finished(request, status, rows_written, bytes_written, notes),
             Event::SourceTableLoaded { request, table } => self.source_table_loaded(request, table),
+            // @TODO: totals are shown by step P3 (docs/PROJECT.md 26.3).
+            Event::RowsCounted { .. } => {}
             Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
         }
         Vec::new()

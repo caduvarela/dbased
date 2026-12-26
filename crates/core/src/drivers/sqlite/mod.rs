@@ -3,6 +3,7 @@
 mod browse;
 mod config;
 mod context;
+mod count;
 mod create;
 mod details;
 mod details_keys;
@@ -24,6 +25,7 @@ use async_trait::async_trait;
 use dbased_commands::{DetailObject, DetailSection, Details, ObjectNames};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection as _, SqliteConnection};
+use tokio_util::sync::CancellationToken;
 
 use self::errors::{map_sqlx_error, open_error};
 use self::session::SqliteSession;
@@ -159,6 +161,14 @@ impl Driver for SqliteDriver {
         limit: u64,
     ) -> Result<BrowsePage, CoreError> {
         browse::fetch_page(&self.pool, shape, cursor, limit).await
+    }
+
+    async fn count_table(
+        &self,
+        table: &TableRef,
+        stop: &CancellationToken,
+    ) -> Result<Option<u64>, CoreError> {
+        count::count_table(&self.pool, table, stop).await
     }
 
     async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {

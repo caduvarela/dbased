@@ -83,6 +83,16 @@ impl FakeTable {
         }
     }
 
+    /// What the server's statistics would say; SQLite keeps none and a view has none.
+    pub fn row_estimate(self, kind: DatabaseKind) -> Option<u64> {
+        match self {
+            Self::ActiveUsers => None,
+            // @NOTE: never analyzed, as in the table details.
+            Self::Invoices if kind == DatabaseKind::Postgres => None,
+            _ => Some(self.base_rows()),
+        }
+    }
+
     fn base_rows(self) -> u64 {
         match self {
             Self::Users | Self::Sleep => 500,

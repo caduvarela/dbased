@@ -58,6 +58,8 @@ pub struct TableShape {
     /// Postgres inheritance: the rows also come from child tables, so each one is loaded with
     /// the table it lives in and matched in that table alone.
     pub rows_from_children: bool,
+    /// The server's statistics, read with the shape (docs/PROJECT.md 26.2).
+    pub row_estimate: Option<u64>,
 }
 
 impl TableShape {
@@ -110,6 +112,7 @@ impl TableShape {
             columns,
             identity,
             read_only: self.read_only,
+            row_estimate: self.row_estimate,
         }
     }
 }

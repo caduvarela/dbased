@@ -37,21 +37,30 @@ type ColumnRecord = (
     String,
 );
 
+// @NOTE: the browse shows the rows of partitions and child tables too, so their estimates are
+// added up; one never analyzed (`reltuples` = -1) leaves no estimate at all. The walk reads
+// `pg_inherits` only, which locks none of them.
+const RELATION_SQL: &str = "\
+    SELECT c.oid::int8, c.relkind::text, ( \
+        WITH RECURSIVE tree AS (SELECT c.oid AS oid UNION SELECT i.inhrelid \
+            FROM pg_inherits i JOIN tree t ON t.oid = i.inhparent) \
+        SELECT CASE WHEN c.relkind = 'v' OR bool_or(l.reltuples < 0) THEN NULL \
+            ELSE COALESCE(sum(l.reltuples), 0)::float8 END \
+        FROM tree t JOIN pg_class l ON l.oid = t.oid AND l.relkind <> 'p') \
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+    WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p', 'v', 'm', 'f')";
+
 pub(super) async fn describe_table(
     pool: &PgPool,
     table: &TableRef,
 ) -> Result<TableShape, CoreError> {
-    let relation = sqlx::query_as::<_, (i64, String)>(
-        "SELECT c.oid::int8, c.relkind::text FROM pg_class c \
-         JOIN pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p', 'v', 'm', 'f')",
-    )
-    .bind(&table.schema)
-    .bind(&table.name)
-    .fetch_optional(pool)
-    .await
-    .map_err(map_sqlx_error)?;
-    let Some((oid, relkind)) = relation else {
+    let relation = sqlx::query_as::<_, (i64, String, Option<f64>)>(RELATION_SQL)
+        .bind(&table.schema)
+        .bind(&table.name)
+        .fetch_optional(pool)
+        .await
+        .map_err(map_sqlx_error)?;
+    let Some((oid, relkind, row_estimate)) = relation else {
         return Err(missing_table(table));
     };
     let kind = match relkind.as_str() {
@@ -97,6 +106,7 @@ pub(super) async fn describe_table(
         identity,
         read_only,
         rows_from_children,
+        row_estimate: row_estimate.map(|rows| rows.max(0.0).round() as u64),
     })
 }
 

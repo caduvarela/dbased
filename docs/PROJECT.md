@@ -8904,6 +8904,15 @@ Not covered: a function that sets `transaction_timeout` while its own statement 
   the error then says so.
 - A count is of its own moment: rows may have changed since. The tooltip gives the time.
 
+**Decided in P2** *(2026-12, P2)*:
+
+- `CountRows` takes a table tab or a statement (`CountTarget`) and ends in `RowsCounted`, cancelled by
+  `CancelCount`. `is_countable` in `sql` says when to offer it. The estimate comes with `BrowseInfo`.
+- MySQL reports 0 rows also for stale statistics, so 0 is no estimate. A partitioned Postgres table sums
+  its parts, and has no estimate when one was never analyzed.
+- Table tabs have no filter yet (Part 13), so their count is of the whole table.
+- Counting from a tab with a paused result ends the pause, as exporting does.
+
 ### 26.3 Settings and steps
 
 `[limits]` (Part 24): `rows_per_query = 1000` (50 to 100,000), `pause_seconds = 120` (5 to 3,600),

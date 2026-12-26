@@ -16,6 +16,11 @@ use crate::{
 /// Rows per portion (docs/PROJECT.md 2.4).
 pub const BROWSE_PORTION: usize = 200;
 
+pub(super) struct BrowseCount {
+    pub connection: ConnectionId,
+    pub rows: Option<u64>,
+}
+
 struct Browse {
     connection: ConnectionId,
     name: TableName,
@@ -141,11 +146,13 @@ impl FakeCore {
         let Some(table) = FakeTable::find(known.settings.kind(), &name) else {
             return vec![missing_table(request)];
         };
+        let kind = known.settings.kind();
         let mut events: Vec<Event> = self
             .browsing
             .close(id, "the browse was replaced")
             .into_iter()
             .collect();
+        events.extend(self.cancel_counts_of_browse(id));
         let result = ResultId {
             request,
             statement: 0,
@@ -179,6 +186,7 @@ impl FakeCore {
                 columns,
                 identity,
                 read_only,
+                row_estimate: table.row_estimate(kind),
             },
             rows: browse.loaded(),
         });
@@ -212,10 +220,40 @@ impl FakeCore {
     }
 
     pub(super) fn close_browse(&mut self, id: BrowseId) -> Vec<Event> {
-        self.browsing
+        let mut events: Vec<Event> = self
+            .browsing
             .close(id, "the browse was closed")
             .into_iter()
-            .collect()
+            .collect();
+        events.extend(self.cancel_counts_of_browse(id));
+        events
+    }
+
+    /// The table of a browse to count; no rows for the one whose queries never end.
+    pub(super) fn browse_to_count(
+        &self,
+        id: BrowseId,
+    ) -> Result<BrowseCount, (ErrorKind, &'static str)> {
+        let Some(browse) = self.browsing.browses.get(&id) else {
+            return Err((ErrorKind::UnknownBrowse, "unknown browse"));
+        };
+        if browse.stale {
+            return Err((
+                ErrorKind::StaleBrowse,
+                "the browse is out of date; refresh it",
+            ));
+        }
+        if !self.browse_is_connected(id) {
+            return Err((ErrorKind::Connection, "the connection is not open"));
+        }
+        let data = self.browsing.tables.get(&(browse.connection, browse.table));
+        let rows = data
+            .filter(|_| browse.table != FakeTable::Sleep)
+            .map(|data| data.rows_after(None, usize::MAX).len() as u64);
+        Ok(BrowseCount {
+            connection: browse.connection,
+            rows,
+        })
     }
 
     pub(super) fn preview_changes(

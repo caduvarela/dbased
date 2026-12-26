@@ -2,6 +2,9 @@ use std::fmt;
 
 use sqlx::AssertSqlSafe;
 
+/// What `counting` puts in front; error positions from the server include it.
+pub(crate) const COUNT_PREFIX: &str = "SELECT count(*) FROM (\n";
+
 /// SQL text typed by the user. It is the only SQL a driver may execute as-is
 /// (docs/PROJECT.md 1.2); statements DBased assembles never become `UserSql`.
 #[derive(Clone, PartialEq, Eq)]
@@ -10,6 +13,13 @@ pub struct UserSql(String);
 impl UserSql {
     pub fn new(sql: impl Into<String>) -> Self {
         Self(sql.into())
+    }
+
+    /// The count of the rows of one query the user typed (docs/PROJECT.md 26.2): their text,
+    /// as written, inside a fixed one. The line breaks keep a trailing `--` comment from
+    /// swallowing the end.
+    pub(crate) fn counting(statement: &UserSql) -> Self {
+        Self(format!("{COUNT_PREFIX}{}\n) AS t", statement.as_str()))
     }
 
     pub fn as_str(&self) -> &str {

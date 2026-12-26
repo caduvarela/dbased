@@ -4,6 +4,7 @@ mod browse;
 mod canceller;
 mod config;
 mod context;
+mod count;
 mod ddl;
 mod details;
 mod details_columns;
@@ -236,6 +237,14 @@ impl Driver for PostgresDriver {
     ) -> Result<BrowsePage, CoreError> {
         let canceller = self.canceller.as_ref();
         browse::fetch_page(&self.pool, canceller, shape, cursor, limit, stop).await
+    }
+
+    async fn count_table(
+        &self,
+        table: &TableRef,
+        stop: &CancellationToken,
+    ) -> Result<Option<u64>, CoreError> {
+        count::count_table(&self.pool, self.canceller.as_ref(), table, stop).await
     }
 
     async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {

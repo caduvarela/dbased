@@ -375,7 +375,7 @@ impl TabActor {
         // @NOTE: an aborted transaction refuses the queries that would tell.
         if self.state == SessionState::TransactionAborted {
             return Err(CoreError::Unsupported(
-                "the tab's transaction has failed; roll it back before exporting",
+                "the tab's transaction has failed; roll it back first",
             ));
         }
         let Some(mut session) = self.session.take() else {

@@ -4,6 +4,7 @@
 mod blank_line;
 mod block;
 mod completion;
+mod countable;
 mod formatter;
 mod indentation;
 mod keyword;
@@ -27,6 +28,7 @@ pub use completion::{
     CompletionContext, Cte, Name, Output, Place, Relation, Scope, Silence, Source,
     completion_context,
 };
+pub use countable::is_countable;
 pub use formatter::{
     FormatError, OffsetMap, Replacement, format_selection, format_selection_with, format_sql,
     format_sql_with, is_same_sql,
