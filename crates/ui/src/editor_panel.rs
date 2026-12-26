@@ -1,4 +1,4 @@
-use dbased_commands::{ConnectionId, ConnectionState, ExecuteTarget, TabId};
+use dbased_commands::{ConnectionId, ConnectionState, Environment, ExecuteTarget, TabId};
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
     FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
@@ -18,6 +18,7 @@ use gpui_kit_assets::IconName;
 use crate::{
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::{self, CommandSink},
+    environment,
     icons::with_hint,
     registry::ActionId,
     state::{TabStatus, UiState, kind_label, state_label},
@@ -37,6 +38,7 @@ pub use statement_selection::Step;
 struct ConnectionRow {
     id: ConnectionId,
     name: String,
+    environment: Option<Environment>,
     engine: &'static str,
     state: ConnectionState,
 }
@@ -57,6 +59,11 @@ impl ConnectionRow {
                 div().size(px(8.0)).rounded_full().bg(dot),
             ))
             .child(SharedString::from(self.name.clone()))
+            .children(
+                self.environment
+                    .as_ref()
+                    .map(|environment| environment::environment_badge(environment, cx).text_xs()),
+            )
             .child(
                 div()
                     .text_xs()
@@ -74,6 +81,7 @@ fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
         .map(|connection| ConnectionRow {
             id: connection.id,
             name: connection.settings.name.clone(),
+            environment: connection.settings.environment.clone(),
             engine: kind_label(connection.settings.kind()),
             state: connection.state,
         })
@@ -121,7 +129,10 @@ impl EditorPanel {
                 .language("sql")
                 .line_number(true)
         });
-        let observe_state = cx.observe(&state, |panel, _, cx| panel.sync_error_underline(cx));
+        let observe_state = cx.observe(&state, |panel, _, cx| {
+            panel.sync_error_underline(cx);
+            cx.notify();
+        });
         let observe_edits = cx.subscribe(&editor, |panel, _, event, cx| {
             panel.on_editor_event(event, cx);
         });
@@ -248,6 +259,18 @@ impl EditorPanel {
         });
     }
 
+    /// The environment of the connection this tab runs on.
+    fn environment(&self, cx: &App) -> Option<Environment> {
+        let state = self.state.read(cx);
+        let connection = state.tabs.get(self.tab)?.connection;
+        state
+            .connections
+            .get(connection)?
+            .settings
+            .environment
+            .clone()
+    }
+
     /// Only for states that need attention: the selector's dot already says "connected".
     fn status_chip(&self, cx: &App) -> Option<Div> {
         let status = self.state.read(cx).tab_status(self.tab)?;
@@ -372,6 +395,10 @@ impl BasePanel for EditorPanel {
 
 impl Panel for EditorPanel {
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
+        // @NOTE: the dock draws a name as plain text, so a tab with a badge has none.
+        if self.environment(cx).is_some() {
+            return None;
+        }
         let state = self.state.read(cx);
         // @NOTE: without a name the dock draws `title`, which carries the close button.
         state
@@ -402,9 +429,13 @@ impl Panel for EditorPanel {
                     })),
             )
         });
+        let badge = self
+            .environment(cx)
+            .map(|environment| environment::tab_badge(&environment, self.tab.0, cx));
         h_flex()
             .gap_1()
             .items_center()
+            .children(badge)
             .child(SharedString::from(title))
             .children(close)
     }
@@ -419,6 +450,10 @@ impl Render for EditorPanel {
         v_flex()
             .size_full()
             .bg(cx.theme().background)
+            .children(environment::production_rule(
+                self.environment(cx).as_ref(),
+                cx,
+            ))
             .child(self.render_toolbar(cx))
             .child(
                 Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx)

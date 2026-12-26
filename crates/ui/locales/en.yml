@@ -150,6 +150,30 @@ result:
   failed_at: "Failed: %{message} (SQLSTATE %{sqlstate}, position %{position})"
   failed_with: "Failed: %{message} (SQLSTATE %{sqlstate})"
 
+environment:
+  field: "Environment"
+  none: "None"
+  development: "Development"
+  staging: "Staging"
+  production: "Production"
+  custom: "Custom…"
+  name_placeholder: "Environment name, such as QA"
+  custom_name: "Name"
+  color_field: "Color"
+  color:
+    red: "Red"
+    orange: "Orange"
+    yellow: "Yellow"
+    green: "Green"
+    teal: "Teal"
+    blue: "Blue"
+    purple: "Purple"
+    gray: "Gray"
+  name_required: "Name the environment"
+  name_too_long: "At most 24 characters"
+  confirm_writes: "Ask before running a statement that may write"
+  confirm_writes_help: "Prevents accidents, but is not a permission: a SELECT that calls a function that writes still runs without asking. For real protection, connect with a read-only database user."
+
 explorer:
   title: "Explorer"
   new_query_tab: "New query tab"

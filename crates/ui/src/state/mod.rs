@@ -23,7 +23,7 @@ pub use at_risk::{WorkAtRisk, rollback_consequence, staged_consequence};
 pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
 pub use connection_flow::{CreateFileStatus, SaveStatus, TestStatus};
 pub use connection_form::{
-    ConnectionForm, FormErrors, may_be_unencrypted, tls_explanation, tls_label,
+    ConnectionForm, EnvironmentChoice, FormErrors, may_be_unencrypted, tls_explanation, tls_label,
 };
 pub use connections::{kind_label, state_label};
 pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind};

@@ -1,10 +1,11 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, TableName};
+use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, Environment, TableName};
 use gpui::{
     Action as _, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
@@ -20,6 +21,7 @@ use gpui_kit_assets::IconName;
 use crate::{
     actions::{EXPLORER_CONTEXT, OpenSelectedTable, RefreshMetadata},
     client::{self, CommandSink},
+    environment,
     icons::with_hint,
     menus::{self, EntryState},
     registry::{self, ActionId},
@@ -37,6 +39,8 @@ struct RowInfo {
     hint: SharedString,
     detail: Option<String>,
     badge: Option<&'static str>,
+    /// Only on a connection's own row.
+    environment: Option<Environment>,
     muted: bool,
     online: bool,
     activity: NodeActivity,
@@ -52,6 +56,7 @@ pub enum ExplorerEvent {
 }
 
 const UNENCRYPTED: &str = "unencrypted";
+const NAME_BESIDE_BADGE_WIDTH: f32 = 130.0;
 
 type RowTable = Rc<RefCell<HashMap<SharedString, RowInfo>>>;
 
@@ -280,7 +285,7 @@ impl ExplorerPanel {
         let muted_foreground = cx.theme().muted_foreground;
         let foreground = cx.theme().foreground;
         let warning = cx.theme().warning;
-        tree(&self.tree, move |index, entry, selected, _window, _cx| {
+        tree(&self.tree, move |index, entry, selected, _window, cx| {
             let info = rows.borrow().get(&entry.item().id).cloned();
             let info = info.unwrap_or(RowInfo {
                 key: None,
@@ -288,6 +293,7 @@ impl ExplorerPanel {
                 hint: SharedString::default(),
                 detail: None,
                 badge: None,
+                environment: None,
                 muted: true,
                 online: false,
                 activity: NodeActivity::Idle,
@@ -318,14 +324,27 @@ impl ExplorerPanel {
                 )
                 .child(
                     div()
-                        .min_w_0()
                         .truncate()
                         .text_color(label_color)
+                        // @NOTE: beside a badge the engine gives way first, not the name.
+                        .map(|name| match info.environment {
+                            Some(_) => name.flex_shrink_0().max_w(px(NAME_BESIDE_BADGE_WIDTH)),
+                            None => name.min_w_0(),
+                        })
                         .child(SharedString::from(entry.item().label.to_string())),
                 );
+            if let Some(environment) = &info.environment {
+                line = line.child(
+                    environment::environment_badge(environment, cx)
+                        .debug_selector(move || format!("explorer-environment-{index}"))
+                        .text_xs(),
+                );
+            }
             if let Some(detail) = info.detail {
                 line = line.child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .text_xs()
                         .text_color(muted_foreground)
                         .child(SharedString::from(detail)),
@@ -395,6 +414,7 @@ impl ExplorerPanel {
             .iter()
             .map(|node| self.tree_item(node, None))
             .collect();
+        self.mark_environments(cx);
         let selected = self
             .tree
             .read(cx)
@@ -409,6 +429,25 @@ impl ExplorerPanel {
             }
         });
         cx.notify();
+    }
+
+    fn mark_environments(&self, cx: &App) {
+        let connections = &self.state.read(cx).connections;
+        let mut rows = self.rows.borrow_mut();
+        for (id, key) in &self.keys {
+            let NodeKey::Connection(connection) = key else {
+                continue;
+            };
+            let (Some(row), Some(known)) = (rows.get_mut(id), connections.get(*connection)) else {
+                continue;
+            };
+            row.environment = known.settings.environment.clone();
+            // @NOTE: a server row has no room for both the badge and the engine, which the
+            // icon's tooltip also tells; a file row keeps the file's name.
+            if row.environment.is_some() && known.settings.kind() != DatabaseKind::Sqlite {
+                row.detail = None;
+            }
+        }
     }
 
     fn tree_item(&mut self, node: &ExplorerNode, parent: Option<ConnectionId>) -> TreeItem {
@@ -598,6 +637,7 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
         hint: node.description().unwrap_or_default().into(),
         detail,
         badge,
+        environment: None,
         muted,
         online,
         activity: node.activity,

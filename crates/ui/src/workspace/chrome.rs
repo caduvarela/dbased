@@ -15,7 +15,7 @@ use gpui_kit_assets::IconName;
 
 use super::Workspace;
 use crate::{
-    client, connection_dialog, discard_alert,
+    client, connection_dialog, discard_alert, environment,
     icons::with_hint,
     password_dialog,
     registry::{self, ActionId},
@@ -147,6 +147,9 @@ impl Workspace {
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
         let tab_text = state.status_text();
+        let environment = state
+            .status_connection()
+            .and_then(|connection| connection.settings.environment.clone());
         let notice = state.notice.clone();
         let offer = state.notice_offer;
         let danger = cx.theme().danger;
@@ -161,7 +164,16 @@ impl Workspace {
             .border_t_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().status_bar)
-            .child(div().text_color(muted).child(SharedString::from(tab_text)))
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .items_center()
+                    .children(environment.map(|environment| {
+                        environment::status_badge(&environment, cx)
+                            .debug_selector(|| "status-environment".to_string())
+                    }))
+                    .child(div().text_color(muted).child(SharedString::from(tab_text))),
+            )
             .children(notice.map(|message| {
                 h_flex()
                     .id("notice")

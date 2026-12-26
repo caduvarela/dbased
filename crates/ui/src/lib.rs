@@ -12,6 +12,7 @@ mod command_palette;
 mod connection_dialog;
 mod discard_alert;
 mod editor_panel;
+mod environment;
 mod explorer_panel;
 mod export_dialog;
 mod grid;

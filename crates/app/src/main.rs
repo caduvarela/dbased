@@ -38,7 +38,11 @@ fn main() -> ExitCode {
     let empty = scenario.is_some_and(|(scenario, ..)| scenario.starts_empty());
     #[cfg(not(feature = "fake-core"))]
     let empty = false;
-    let (core_task, notices) = start_core(&runtime, core_link, empty);
+    #[cfg(feature = "fake-core")]
+    let production = scenario.is_some_and(|(scenario, ..)| scenario.uses_production());
+    #[cfg(not(feature = "fake-core"))]
+    let production = false;
+    let (core_task, notices) = start_core(&runtime, core_link, empty, production);
 
     #[cfg(feature = "fake-core")]
     match scenario {
@@ -65,11 +69,14 @@ fn start_core(
     runtime: &Runtime,
     core_link: CoreLink,
     empty: bool,
+    production: bool,
 ) -> (JoinHandle<()>, Vec<StartupNotice>) {
     use dbased_commands::fake::FakeCore;
 
     let core = if empty {
         FakeCore::without_connections()
+    } else if production {
+        FakeCore::with_production()
     } else {
         FakeCore::new()
     };
@@ -114,6 +121,7 @@ fn start_core(
     runtime: &Runtime,
     core_link: CoreLink,
     _empty: bool,
+    _production: bool,
 ) -> (JoinHandle<()>, Vec<StartupNotice>) {
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,

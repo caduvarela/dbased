@@ -12,10 +12,13 @@ use gpui::{
 use super::Workspace;
 use crate::{
     actions::{
-        ApplyChanges, CloseActiveTab, ExportCsv, NewConnection, OpenCommandPalette, OpenSettings,
+        ApplyChanges, CloseActiveTab, EditSelectedConnection, ExportCsv, NewConnection,
+        OpenCommandPalette, OpenSettings,
     },
+    connection_dialog::EnvironmentPick,
     editor_panel::RunMode,
     settings::{Language, Setting},
+    state::EnvironmentChoice,
     theme::ThemeChoice,
 };
 
@@ -25,6 +28,7 @@ const CONNECTION_SELECTOR: (f32, f32) = (465.0, 83.0);
 const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 176.0);
 const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 143.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
+const ENVIRONMENT_PICKER: (f32, f32) = (640.0, 500.0);
 const CONNECTION_ROW: (f32, f32) = (100.0, 88.0);
 const TABLE_ROW: (f32, f32) = (110.0, 146.0);
 const BROWSE_CELL: (f32, f32) = (520.0, 204.0);
@@ -68,6 +72,11 @@ pub enum Scenario {
     IconTooltip,
     KeyTooltip,
     ThemeMenu,
+    Production,
+    ProductionPicker,
+    ProductionBrowse,
+    EnvironmentForm,
+    EnvironmentMenu,
 }
 
 impl Scenario {
@@ -101,6 +110,11 @@ impl Scenario {
         "icon-tooltip",
         "key-tooltip",
         "theme-menu",
+        "production",
+        "production-picker",
+        "production-browse",
+        "environment-form",
+        "environment-menu",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -134,6 +148,11 @@ impl Scenario {
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
             "theme-menu" => Self::ThemeMenu,
+            "production" => Self::Production,
+            "production-picker" => Self::ProductionPicker,
+            "production-browse" => Self::ProductionBrowse,
+            "environment-form" => Self::EnvironmentForm,
+            "environment-menu" => Self::EnvironmentMenu,
             _ => return None,
         };
         Some(scenario)
@@ -142,6 +161,17 @@ impl Scenario {
     /// Whether the scenario starts on a Core without saved connections.
     pub fn starts_empty(self) -> bool {
         self == Self::Empty
+    }
+
+    /// Whether the connections have environments: the first Production, the second Staging.
+    pub fn uses_production(self) -> bool {
+        matches!(
+            self,
+            Self::Production
+                | Self::ProductionPicker
+                | Self::ProductionBrowse
+                | Self::EnvironmentForm
+        )
     }
 
     fn steps(self) -> Vec<Step> {
@@ -239,6 +269,19 @@ impl Scenario {
                 steps
             }
             Self::ThemeMenu => vec![Connect, Click(THEME_BUTTON)],
+            Self::Production => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
+            Self::ProductionPicker => {
+                vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)]
+            }
+            Self::ProductionBrowse => vec![Connect, ExpandPublic, OpenUsers],
+            Self::EnvironmentForm => vec![
+                Do(|window, cx| window.dispatch_action(EditSelectedConnection.boxed_clone(), cx)),
+                PickEnvironment(EnvironmentChoice::Custom),
+            ],
+            Self::EnvironmentMenu => vec![
+                Do(|window, cx| window.dispatch_action(NewConnection.boxed_clone(), cx)),
+                Click(ENVIRONMENT_PICKER),
+            ],
             Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
         }
     }
@@ -270,6 +313,7 @@ enum Step {
     Connect,
     ExpandPublic,
     OpenUsers,
+    PickEnvironment(EnvironmentChoice),
     Sql(&'static str),
     RunAll,
     Edit { row: usize, text: &'static str },
@@ -332,6 +376,12 @@ impl Workspace {
             Step::Connect => self.connect(POSTGRES, cx),
             Step::ExpandPublic => self.expand_public(window, cx),
             Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
+            Step::PickEnvironment(choice) => {
+                if let Some(dialog) = self.connection_dialog() {
+                    let pick = EnvironmentPick::Choice(*choice);
+                    dialog.update(cx, |dialog, cx| dialog.pick_environment(pick, window, cx));
+                }
+            }
             Step::Sql(script) => {
                 if let Some(editor) = self.active_editor(cx) {
                     editor.update(cx, |editor, cx| {

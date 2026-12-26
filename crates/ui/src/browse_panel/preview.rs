@@ -10,6 +10,7 @@ use gpui_component::{
 };
 
 use super::BrowsePanel;
+use crate::environment;
 
 const DIALOG_WIDTH: f32 = 680.0;
 const SQL_HEIGHT: f32 = 320.0;
@@ -26,6 +27,8 @@ impl BrowsePanel {
         };
         self.preview_open = true;
         let panel = cx.entity();
+        let state = self.state.clone();
+        let browse = self.browse;
         window.open_dialog(cx, move |shell, _, cx| {
             let on_ok = panel.clone();
             let on_close = panel.clone();
@@ -33,8 +36,16 @@ impl BrowsePanel {
             let text = SharedString::from(sql.clone());
             let mono = cx.theme().mono_font_family.clone();
             let border = cx.theme().border;
+            let heading = {
+                let state = state.read(cx);
+                state
+                    .browse(browse)
+                    .and_then(|model| state.connections.get(model.connection))
+                    .map(|connection| environment::connection_heading(connection, cx))
+            };
             let content = v_flex()
                 .gap_2()
+                .children(heading)
                 .child(
                     div()
                         .id("preview-sql")

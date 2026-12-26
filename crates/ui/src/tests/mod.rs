@@ -8,6 +8,7 @@ mod connection_target;
 mod data_loss;
 mod edit_menu;
 mod editor_keys;
+mod environments;
 mod error_underline;
 mod export;
 mod hints;

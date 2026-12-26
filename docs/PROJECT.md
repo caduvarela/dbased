@@ -6202,6 +6202,11 @@ Computed against the page, sidebar, tab bar, popover, secondary, hover and selec
 row colors of both Ayu themes, the lowest contrast is 5.09:1 in dark and 5.23:1 in
 light. A unit test keeps every pair at 4.5:1 or more.
 
+*(Implemented.)* A Production tab, editor or browse, also has a 2 px rule in the
+environment's color across its top, so it cannot be taken for another even with the
+badge out of sight. A server connection's explorer row with a badge leaves the engine
+out (it stays in the icon's tooltip), so the name is not cut to make room for it.
+
 *Library fact (gpui-base 0.9.1).* The tab bar draws `tab_name()` as plain text when
 it is `Some`, and the panel's `title()` element otherwise. A tab with an environment
 returns `None` there and draws badge and title in `title()`.

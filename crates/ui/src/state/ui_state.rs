@@ -112,6 +112,11 @@ impl UiState {
         Some(TabStatus::derive(tab.activity, tab.session, connection))
     }
 
+    /// The connection whose state the status bar tells.
+    pub fn status_connection(&self) -> Option<&ConnectionSummary> {
+        self.connections.get(self.active_connection()?)
+    }
+
     /// The connection and state of whatever tab is on screen, for the status bar.
     pub fn status_text(&self) -> String {
         if let Some(browse) = self.browses.active().and_then(|id| self.browses.get(id)) {

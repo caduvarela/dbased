@@ -21,6 +21,7 @@ use gpui_component::{
 
 use crate::{
     client::CommandSink,
+    environment,
     state::{Delimiter, ExportForm, ResultOrigin, UiState},
 };
 
@@ -317,7 +318,11 @@ impl ExportDialog {
     }
 
     fn render_statement(&self, cx: &App) -> AnyElement {
-        let connection = self.state.read(cx).connections.name(self.origin.connection);
+        let connections = &self.state.read(cx).connections;
+        let heading = connections
+            .get(self.origin.connection)
+            .map(|connection| environment::connection_heading(connection, cx));
+        let connection = connections.name(self.origin.connection);
         let mut preview: String = self.origin.sql.chars().take(PREVIEW_CHARS).collect();
         if preview.len() < self.origin.sql.len() {
             preview.push('…');
@@ -326,6 +331,7 @@ impl ExportDialog {
             .gap_1()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
+            .children(heading.map(|heading| heading.text_color(cx.theme().foreground)))
             .child(SharedString::from(tr!(
                 "export.statement",
                 connection = connection

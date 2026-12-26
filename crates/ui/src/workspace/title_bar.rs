@@ -13,6 +13,7 @@ use gpui_component::{
 };
 
 use super::Workspace;
+use crate::environment;
 use crate::state::kind_label;
 
 /// The room macOS needs on the left for its own window buttons.
@@ -151,7 +152,8 @@ impl Workspace {
             .and_then(|id| state.connections.get(id))
             .map(|connection| {
                 let engine = kind_label(connection.settings.kind());
-                (connection.settings.name.clone(), engine)
+                let environment = connection.settings.environment.clone();
+                (connection.settings.name.clone(), engine, environment)
             });
         h_flex()
             .debug_selector(|| "title-context".to_string())
@@ -160,14 +162,18 @@ impl Workspace {
             .px_2()
             .text_sm()
             .child(div().font_weight(gpui::FontWeight::BOLD).child("DBased"))
-            .children(connection.map(|(name, engine)| {
+            .children(connection.map(|(name, engine, environment)| {
+                let badge = environment.map(|environment| {
+                    environment::environment_badge(&environment, cx)
+                        .debug_selector(|| "title-environment".to_string())
+                });
                 h_flex()
                     .min_w_0()
                     .gap_2()
                     .child(div().truncate().child(name))
+                    .children(badge)
                     .child(div().text_color(cx.theme().muted_foreground).child(engine))
             }))
-            // @NOTE: the connection's environment badge goes here.
             .into_any_element()
     }
 

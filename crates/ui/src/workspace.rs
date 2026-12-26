@@ -513,6 +513,13 @@ impl Workspace {
     }
 }
 
+#[cfg(any(test, feature = "scenarios"))]
+impl Workspace {
+    pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
+        self.connection_dialog.upgrade()
+    }
+}
+
 #[cfg(test)]
 impl Workspace {
     pub fn state(&self) -> &Entity<UiState> {
@@ -533,10 +540,6 @@ impl Workspace {
 
     pub fn explorer_shown(&self) -> bool {
         self.explorer_shown
-    }
-
-    pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
-        self.connection_dialog.upgrade()
     }
 
     pub fn password_dialog(&self) -> Option<Entity<PasswordDialog>> {
