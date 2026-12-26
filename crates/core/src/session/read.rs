@@ -26,22 +26,29 @@ pub(super) struct Found {
     pub(super) changed: bool,
 }
 
+/// Whether damaged files may be set aside; a directory only viewed is left exactly as it is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    Claimed,
+    ViewOnly,
+}
+
 /// The path that could not be read or must not be touched.
 type Untouched = PathBuf;
 
-pub(super) fn read(directory: &mut SessionDirectory) -> Result<Found, Untouched> {
+pub(super) fn read(directory: &mut SessionDirectory, access: Access) -> Result<Found, Untouched> {
     let mut found = Found::default();
-    read_list(directory, &mut found)?;
+    read_list(directory, &mut found, access)?;
 
     let listed: Vec<u64> = found.layout.editors().map(|editor| editor.id.0).collect();
     for tab in &listed {
-        read_text(directory, &mut found, *tab)?;
+        read_text(directory, &mut found, *tab, access)?;
     }
     let present = directory
         .text_ids()
         .map_err(|_| directory.path().to_path_buf())?;
     for tab in present.difference(&listed.iter().copied().collect()) {
-        recover(directory, &mut found, *tab)?;
+        recover(directory, &mut found, *tab, access)?;
     }
     directory.known = present
         .into_iter()
@@ -50,7 +57,11 @@ pub(super) fn read(directory: &mut SessionDirectory) -> Result<Found, Untouched>
     Ok(found)
 }
 
-fn read_list(directory: &SessionDirectory, found: &mut Found) -> Result<(), Untouched> {
+fn read_list(
+    directory: &SessionDirectory,
+    found: &mut Found,
+    access: Access,
+) -> Result<(), Untouched> {
     let path = directory.list_path();
     let list = match fs::read(&path) {
         Ok(list) => list,
@@ -65,7 +76,7 @@ fn read_list(directory: &SessionDirectory, found: &mut Found) -> Result<(), Unto
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs());
             let wanted = path.with_file_name(format!("session.broken-{time}.json"));
-            let kept_as = set_aside(&path, wanted).map_err(|_| path.clone())?;
+            let kept_as = set_aside(&path, wanted, access).map_err(|_| path.clone())?;
             found
                 .notices
                 .push(SessionNotice::ListUnreadable { kept_as });
@@ -75,8 +86,11 @@ fn read_list(directory: &SessionDirectory, found: &mut Found) -> Result<(), Unto
     Ok(())
 }
 
-/// Renames without ever replacing an earlier copy.
-fn set_aside(path: &Path, wanted: PathBuf) -> io::Result<PathBuf> {
+/// Renames without ever replacing an earlier copy. Returns where the damaged file now is.
+fn set_aside(path: &Path, wanted: PathBuf, access: Access) -> io::Result<PathBuf> {
+    if access == Access::ViewOnly {
+        return Ok(path.to_path_buf());
+    }
     let mut kept_as = wanted.clone();
     let mut copy = 1;
     while kept_as.exists() {
@@ -88,7 +102,12 @@ fn set_aside(path: &Path, wanted: PathBuf) -> io::Result<PathBuf> {
 }
 
 /// A missing or undecodable text opens empty, with a notice.
-fn read_text(directory: &SessionDirectory, found: &mut Found, tab: u64) -> Result<(), Untouched> {
+fn read_text(
+    directory: &SessionDirectory,
+    found: &mut Found,
+    tab: u64,
+    access: Access,
+) -> Result<(), Untouched> {
     let path = directory.text_path(tab);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -106,7 +125,7 @@ fn read_text(directory: &SessionDirectory, found: &mut Found, tab: u64) -> Resul
         Ok(text) => text,
         Err(_) => {
             let wanted = with_suffix(&path, ".broken");
-            let kept_as = set_aside(&path, wanted).map_err(|_| path.clone())?;
+            let kept_as = set_aside(&path, wanted, access).map_err(|_| path.clone())?;
             found.notices.push(SessionNotice::TextUnreadable {
                 tab: SavedTabId(tab),
                 kept_as,
@@ -120,8 +139,13 @@ fn read_text(directory: &SessionDirectory, found: &mut Found, tab: u64) -> Resul
 }
 
 /// A text no list names, left by a crash between the two writes.
-fn recover(directory: &SessionDirectory, found: &mut Found, tab: u64) -> Result<(), Untouched> {
-    read_text(directory, found, tab)?;
+fn recover(
+    directory: &SessionDirectory,
+    found: &mut Found,
+    tab: u64,
+    access: Access,
+) -> Result<(), Untouched> {
+    read_text(directory, found, tab, access)?;
     let is_blank = found.texts.get(&tab).is_some_and(String::is_empty);
     if is_blank && !found.to_write.contains(&tab) {
         found.texts.remove(&tab);

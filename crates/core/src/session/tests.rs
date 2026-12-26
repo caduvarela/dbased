@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use dbased_commands::{
     ConnectionId, MetadataNode, RestoredSession, SavedConnection, SavedEditor, SavedNode,
     SavedPanel, SavedTab, SavedTabId, SavedText, SavedWindow, SessionLayout, SessionNotice,
-    TableName,
+    StorageProblem, TableName,
 };
 
 use super::{SessionStore, open};
@@ -413,6 +413,57 @@ fn saved_files_are_readable_only_by_the_user() {
     for saved in ["1/lock", "1/session.json", "1/tabs/1.sql"] {
         assert_eq!(mode(saved), 0o600, "{saved}");
     }
+}
+
+/// Every file under `root` with its bytes, to tell that nothing was touched.
+fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path.clone());
+                found.push((path, Vec::new()));
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                found.push((path, bytes));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn a_session_that_cannot_be_written_is_shown_and_left_as_it_is() {
+    let root = root();
+    run_and_quit(root.path(), &[1, 2], &[(1, "select 1"), (2, "select 2")]);
+    fs::write(file(root.path(), "tabs/2.sql"), [0xff, 0xfe]).unwrap();
+    let lock = file(root.path(), "lock");
+    let writable = fs::metadata(&lock).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&lock, read_only).unwrap();
+    let before = snapshot(root.path());
+
+    let (mut store, session) = start(root.path());
+
+    assert_eq!(shown(&session), pairs(&[(1, "select 1"), (2, "")]));
+    assert!(session.notices.contains(&SessionNotice::NotSaving {
+        problem: StorageProblem::PermissionDenied
+    }));
+    let saved = store.save(&session.layout, &session.texts);
+    assert!(matches!(
+        saved,
+        Err(CoreError::SessionStorage {
+            problem: StorageProblem::PermissionDenied,
+            ..
+        })
+    ));
+    drop(store);
+    assert_eq!(snapshot(root.path()), before);
+    fs::set_permissions(&lock, writable).unwrap();
 }
 
 // @NOTE: run in release: `cargo test --release -p dbased-core restoring -- --ignored`.

@@ -6649,6 +6649,7 @@ system frees the lock when a process dies.
 | A listed text is missing | The tab opens empty with a notice |
 | A text no list names | Opened as "Recovered" |
 | Directory cannot be read or created | Starts empty; the "not being saved" status |
+| Directory can be read but not written | Tabs and texts are shown; the "not being saved" status. Nothing in it is renamed, rewritten or deleted, and quitting asks |
 
 `.broken` files are never removed by restoring or saving.
 

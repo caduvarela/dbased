@@ -20,7 +20,7 @@ use dbased_commands::{RestoredSession, SavedText, SessionLayout, SessionNotice, 
 use etcetera::BaseStrategy;
 
 use self::directory::SessionDirectory;
-use self::read::Found;
+use self::read::{Access, Found};
 use crate::CoreError;
 
 /// Far more instances than anyone runs; it only stops a broken disk from looping.
@@ -70,6 +70,8 @@ pub fn open(root: impl Into<PathBuf>, restore: bool) -> (SessionStore, RestoredS
             let problem = problem(&error);
             store.problem = Some(problem);
             restored.notices.push(SessionNotice::NotSaving { problem });
+            // @NOTE: what can still be read is shown, or it would look like lost work.
+            takeover::view(&store.root, &mut restored);
         }
     }
     (store, restored)
@@ -85,7 +87,7 @@ fn claim_own(
         let Some(mut directory) = SessionDirectory::claim(&path)? else {
             continue;
         };
-        match read::read(&mut directory) {
+        match read::read(&mut directory, Access::Claimed) {
             Ok(found) => return Ok((directory, found)),
             Err(untouched) => notices.push(SessionNotice::LeftUntouched { path: untouched }),
         }

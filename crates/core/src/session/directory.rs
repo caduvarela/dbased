@@ -20,7 +20,8 @@ pub(super) struct SessionDirectory {
     path: PathBuf,
     /// The ids whose text file this instance knows about, and so may delete.
     pub(super) known: BTreeSet<u64>,
-    _lock: File,
+    /// `None` only when viewing a directory that never had a lock file.
+    _lock: Option<File>,
 }
 
 /// One write of a save. A crash may come between any two.
@@ -53,8 +54,25 @@ impl SessionDirectory {
         Ok(Some(Self {
             path: path.to_path_buf(),
             known: BTreeSet::new(),
-            _lock: lock,
+            _lock: Some(lock),
         }))
+    }
+
+    /// A directory to read and never write, for when it cannot be claimed. `None` when
+    /// another instance holds it.
+    pub(super) fn view(path: &Path) -> Option<Self> {
+        let lock = File::open(path.join("lock")).ok();
+        let is_held = lock
+            .as_ref()
+            .is_some_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+        if is_held {
+            return None;
+        }
+        Some(Self {
+            path: path.to_path_buf(),
+            known: BTreeSet::new(),
+            _lock: lock,
+        })
     }
 
     pub(super) fn path(&self) -> &Path {

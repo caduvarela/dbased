@@ -11,7 +11,7 @@ use dbased_commands::{
 };
 
 use super::directory::SessionDirectory;
-use super::read::{self, Found};
+use super::read::{self, Access, Found};
 
 pub(super) fn numbered_directories(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(root) else {
@@ -47,12 +47,44 @@ pub(super) fn restore(
             take_over(&path, own, &mut found, restored);
         }
     }
+    hand_over(found, restored);
+}
+
+/// Shows what every directory nobody holds has, writing nothing.
+pub(super) fn view(root: &Path, restored: &mut RestoredSession) {
+    let mut all = Found::default();
+    for path in numbered_directories(root) {
+        let Some(mut directory) = SessionDirectory::view(&path) else {
+            continue;
+        };
+        let theirs = match read::read(&mut directory, Access::ViewOnly) {
+            Ok(theirs) => theirs,
+            Err(path) => {
+                restored.notices.push(SessionNotice::LeftUntouched { path });
+                continue;
+            }
+        };
+        let merged = merge(&all, theirs);
+        add(&mut all, merged, restored);
+    }
+    hand_over(all, restored);
+}
+
+fn hand_over(found: Found, restored: &mut RestoredSession) {
     restored.layout = found.layout;
     restored.texts = found
         .texts
         .into_iter()
         .map(|(tab, text)| saved_text(tab, text.into()))
         .collect();
+}
+
+fn add(ours: &mut Found, merged: Merged, restored: &mut RestoredSession) {
+    ours.layout = merged.layout;
+    for text in merged.texts {
+        ours.texts.insert(text.tab.0, text.text.to_string());
+    }
+    restored.notices.extend(merged.notices);
 }
 
 fn saved_text(tab: u64, text: Arc<str>) -> SavedText {
@@ -83,7 +115,7 @@ fn take_over(
     let Ok(Some(mut other)) = SessionDirectory::claim(path) else {
         return;
     };
-    let theirs = match read::read(&mut other) {
+    let theirs = match read::read(&mut other, Access::Claimed) {
         Ok(theirs) => theirs,
         Err(path) => {
             restored.notices.push(SessionNotice::LeftUntouched { path });
@@ -101,11 +133,7 @@ fn take_over(
         });
         return;
     }
-    ours.layout = merged.layout;
-    for text in merged.texts {
-        ours.texts.insert(text.tab.0, text.text.to_string());
-    }
-    restored.notices.extend(merged.notices);
+    add(ours, merged, restored);
     // @NOTE: the list goes first, so a crash here brings a text back rather than losing it.
     fs::remove_file(other.list_path()).ok();
     for tab in &other.known {
