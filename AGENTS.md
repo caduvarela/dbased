@@ -39,7 +39,7 @@ Linux build prerequisites (Debian/Ubuntu): `build-essential pkg-config cmake lib
 
 ```
 cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features dbased-core/integration -- -D warnings
 cargo build --workspace
 cargo test --workspace                     # plain runner, no extra tools
 cargo nextest run --workspace              # preferred runner (profiles: default, ci)
