@@ -50,6 +50,7 @@ impl Rig {
             secret_store: Arc::new(InMemorySecretStore::default()),
             connector,
             session_store,
+            history_directory: None,
         });
         let rig = Self::from_parts(link, tokio::spawn(core.run(core_link)), Some(directory));
         rig.expect_connections_changed().await;

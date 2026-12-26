@@ -41,6 +41,11 @@ impl TabSearchPath {
         true
     }
 
+    /// Where a MySQL `USE` moved the tab, if it did.
+    pub(super) fn database(&self) -> Option<&str> {
+        self.schemas.as_ref()?.first().map(String::as_str)
+    }
+
     pub(super) fn changed(&self, tab: TabId, kind: DatabaseKind) -> Event {
         let schemas = self
             .schemas

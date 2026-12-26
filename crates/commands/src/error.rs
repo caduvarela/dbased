@@ -28,6 +28,8 @@ pub enum ErrorKind {
     Storage,
     /// The saved session could not be written (18.3).
     SessionStorage(crate::StorageProblem),
+    /// The query history could not be read or written (20.4).
+    HistoryStorage(crate::HistoryProblem),
     SecretStore,
     Internal,
 }

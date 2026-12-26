@@ -1,8 +1,8 @@
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
     ConnectionSummary, Details, ErrorInfo, ExecutionStatus, ExportStatus, FolderSummary,
-    LoadedRows, MetadataItem, MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome,
-    SessionState, StatementSpan, TabId, TableColumns, Value,
+    HistoryPage, LoadedRows, MetadataItem, MetadataNode, ObjectNames, RequestId, ResultId,
+    ResultOutcome, SessionState, StatementSpan, TabId, TableColumns, Value,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -144,6 +144,11 @@ pub enum Event {
     /// when a commit publishes a change made earlier in the same tab (docs/PROJECT.md 4.2).
     MetadataInvalidated {
         connection: ConnectionId,
+    },
+    /// Terminal event of a `SearchHistory` that did not fail.
+    HistoryLoaded {
+        request: RequestId,
+        page: HistoryPage,
     },
     /// Not tied to a request (startup, config file).
     Error {

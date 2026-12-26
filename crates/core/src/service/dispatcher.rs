@@ -12,7 +12,7 @@ use dbased_commands::BrowseId;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
     Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, FolderId, FolderSummary,
-    PasswordSource, RequestId, ResultId, TabId,
+    HistoryProblem, PasswordSource, RequestId, ResultId, TabId,
 };
 use dbased_sql::split_statements;
 use secrecy::SecretString;
@@ -26,6 +26,7 @@ use self::connections::check_file;
 use self::metadata::PendingChildren;
 use super::error_info::error_info;
 use super::export::{ExportJob, PendingContext, run_export};
+use super::history_task::{self, HistoryJob, HistoryMailbox, Recorder, RunContext, run_history};
 use super::results::ResultStore;
 use super::session_task::{SessionJob, run_session};
 use super::tab::{
@@ -34,6 +35,7 @@ use super::tab::{
 use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
+use crate::history::HistoryStore;
 use crate::session::SessionStore;
 use crate::{CoreError, Driver};
 
@@ -102,8 +104,8 @@ enum TaskRole {
     },
     /// A task that emits its own terminal event.
     Request(RequestId),
-    /// Runs until shutdown and answers its own jobs.
-    Session,
+    /// The session or the history: runs until shutdown and answers its own jobs.
+    Service,
     /// Emits its own terminal event and owns an entry in `exports`.
     Export(RequestId),
     Tab {
@@ -161,6 +163,11 @@ pub(super) struct Dispatcher {
     /// Taken at shutdown, which ends the session task once its jobs are done.
     session: Option<UnboundedSender<SessionJob>>,
     session_start: Option<(UnboundedReceiver<SessionJob>, Option<SessionStore>)>,
+    /// Taken at shutdown; the history task ends once the tabs have dropped theirs too.
+    history: Option<Recorder>,
+    history_start: Option<(HistoryMailbox, HistoryStore)>,
+    /// Without a directory the tabs record nothing.
+    records_history: bool,
     connections: BTreeMap<ConnectionId, ConnectionEntry>,
     folders: Vec<FolderSummary>,
     // @NOTE: the display order, as last read from the config file.
@@ -181,6 +188,9 @@ pub(super) struct Dispatcher {
 impl Dispatcher {
     pub(super) fn new(dependencies: CoreDependencies, events: Sender<Event>) -> Self {
         let (session, jobs) = unbounded_channel();
+        let (history, mailbox) = history_task::channel();
+        let records_history = dependencies.history_directory.is_some();
+        let history_store = HistoryStore::new(dependencies.history_directory);
         Self {
             store: Arc::new(dependencies.connection_store),
             secrets: dependencies.secret_store,
@@ -188,6 +198,9 @@ impl Dispatcher {
             events,
             session: Some(session),
             session_start: Some((jobs, dependencies.session_store)),
+            history: Some(history),
+            history_start: Some((mailbox, history_store)),
+            records_history,
             connections: BTreeMap::new(),
             folders: Vec::new(),
             order: Vec::new(),
@@ -206,6 +219,7 @@ impl Dispatcher {
 
     pub(super) async fn run(mut self, commands: Receiver<Command>) {
         self.start_session_task();
+        self.start_history_task();
         self.load_connections().await;
         loop {
             tokio::select! {
@@ -224,10 +238,36 @@ impl Dispatcher {
             return;
         };
         let task = run_session(jobs, session, self.store.clone(), self.events.clone());
-        self.spawn_task(TaskRole::Session, async move {
+        self.spawn_task(TaskRole::Service, async move {
             task.await;
             Completion::Done
         });
+    }
+
+    fn start_history_task(&mut self) {
+        let Some((mailbox, store)) = self.history_start.take() else {
+            return;
+        };
+        let task = run_history(mailbox, store, self.store.clone(), self.events.clone());
+        self.spawn_task(TaskRole::Service, async move {
+            task.await;
+            Completion::Done
+        });
+    }
+
+    async fn send_to_history(&self, request: RequestId, job: HistoryJob) {
+        // @NOTE: the dispatcher never waits for room.
+        let sent = self
+            .history
+            .as_ref()
+            .is_some_and(|history| history.send(job));
+        if !sent {
+            let error = CoreError::HistoryStorage {
+                problem: HistoryProblem::Busy,
+                context: "the history is busy".to_owned(),
+            };
+            self.fail(request, &error).await;
+        }
     }
 
     async fn send_to_session(&self, request: RequestId, job: SessionJob) {
@@ -431,6 +471,22 @@ impl Dispatcher {
                 let job = SessionJob::SetSaving { request, enabled };
                 self.send_to_session(request, job).await;
             }
+            Command::SearchHistory { request, query } => {
+                let job = HistoryJob::Search { request, query };
+                self.send_to_history(request, job).await;
+            }
+            Command::DeleteHistoryEntry { request, id } => {
+                let job = HistoryJob::Delete { request, id };
+                self.send_to_history(request, job).await;
+            }
+            Command::ClearHistory { request } => {
+                let job = HistoryJob::Clear { request };
+                self.send_to_history(request, job).await;
+            }
+            Command::SetHistoryKeeping { request, enabled } => {
+                let job = HistoryJob::SetKeeping { request, enabled };
+                self.send_to_history(request, job).await;
+            }
         }
     }
 
@@ -594,6 +650,7 @@ impl Dispatcher {
             connection,
             self.events.clone(),
             self.results.clone(),
+            self.history.clone().filter(|_| self.records_history),
         );
         let role = TaskRole::Tab {
             tab,
@@ -662,6 +719,7 @@ impl Dispatcher {
             .iter()
             .map(|span| script.get(span.start..span.end).unwrap_or_default());
         require_confirmation(&entry.settings, confirmed, statements)?;
+        let context = RunContext::new(connection, &entry.settings, &script, target, &plan);
         let token = CancellationToken::new();
         handle.running.begin(request, token.clone())?;
         let pending = PendingExecute {
@@ -671,6 +729,7 @@ impl Dispatcher {
             plan,
             dialect,
             token,
+            context,
         };
         let connected = match (&entry.driver, entry.state) {
             (Some(driver), ConnectionState::Connected) => Some(driver.clone()),
@@ -1050,7 +1109,7 @@ impl Dispatcher {
         let error = CoreError::Internal("a background task panicked".into());
         match role {
             // @NOTE: a later job finds the channel closed and fails there.
-            None | Some(TaskRole::Session) => {}
+            None | Some(TaskRole::Service) => {}
             Some(TaskRole::Connect { id, request }) => {
                 self.finish_connect(request, id, Err(error)).await;
             }
@@ -1189,6 +1248,8 @@ impl Dispatcher {
     async fn shut_down(&mut self) {
         self.shutting_down = true;
         self.session = None;
+        // @NOTE: the runs cancelled below are still written: each tab keeps its own sender.
+        self.history = None;
         for stop in self.browse_stops.values() {
             stop.cancel();
         }

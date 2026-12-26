@@ -11,6 +11,7 @@ mod details_catalog;
 mod export;
 mod folders;
 mod guard;
+mod history;
 mod object_names;
 mod rows;
 mod script;
@@ -28,6 +29,8 @@ mod details_tests;
 mod environment_tests;
 #[cfg(test)]
 mod folder_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod object_names_tests;
 #[cfg(test)]
@@ -61,6 +64,8 @@ struct Running {
     request: RequestId,
     statement: u32,
     result: ResultId,
+    // @NOTE: what the history keeps of the run, once it is over.
+    draft: Option<history::Draft>,
 }
 
 struct TabState {
@@ -106,6 +111,7 @@ pub struct FakeCore {
     last_connection_id: u64,
     settings: setting::SettingStore,
     session: session::SessionState,
+    history: history::HistoryState,
 }
 
 impl Default for FakeCore {
@@ -133,6 +139,7 @@ impl FakeCore {
             last_connection_id: 0,
             settings: setting::SettingStore::default(),
             session: session::SessionState::default(),
+            history: history::HistoryState::default(),
         }
     }
 
@@ -285,6 +292,12 @@ impl FakeCore {
             Command::SetSessionSaving { request, enabled } => {
                 self.set_session_saving(request, enabled)
             }
+            Command::SearchHistory { request, query } => self.search_history(request, &query),
+            Command::DeleteHistoryEntry { request, id } => self.delete_history_entry(request, id),
+            Command::ClearHistory { request } => self.clear_history(request),
+            Command::SetHistoryKeeping { request, enabled } => {
+                self.set_history_keeping(request, enabled)
+            }
         }
     }
 
@@ -351,6 +364,8 @@ impl FakeCore {
                         "unknown connection",
                     )];
                 };
+                let renamed = (existing.settings.name != settings.name)
+                    .then(|| (existing.settings.name.clone(), settings.name.clone()));
                 let repointed = !existing.settings.same_target(&settings);
                 let reopen = !existing.settings.same_connection(&settings);
                 let connected = existing.state == ConnectionState::Connected;
@@ -361,6 +376,9 @@ impl FakeCore {
                 }
                 if repointed {
                     invalidated.extend(self.invalidate_browses_of(id));
+                }
+                if let Some((old_name, new_name)) = renamed {
+                    self.rename_in_history(id, &old_name, &new_name);
                 }
                 id
             }
@@ -535,7 +553,11 @@ impl FakeCore {
         };
         self.results.retain(|_, result| result.tab != tab);
         let connection = state.connection;
-        let mut events = state.running.map(cancelled_events).unwrap_or_default();
+        let mut running = state.running;
+        if let Some(running) = &mut running {
+            self.record_cancelled(running);
+        }
+        let mut events = running.map(cancelled_events).unwrap_or_default();
         if state.invalidates && !events.is_empty() {
             insert_invalidation(&mut events, connection);
         }
@@ -563,11 +585,11 @@ impl FakeCore {
             return Vec::new();
         };
         let path = path.map(|kind| state.search_path.changed(tab, kind));
-        let mut events = state
-            .running
-            .take()
-            .map(cancelled_events)
-            .unwrap_or_default();
+        let mut running = state.running.take();
+        if let Some(running) = &mut running {
+            self.record_cancelled(running);
+        }
+        let mut events = running.map(cancelled_events).unwrap_or_default();
         if invalidates {
             insert_invalidation(&mut events, connection);
         }
@@ -639,6 +661,8 @@ impl FakeCore {
                 state: SessionState::Open,
             });
         }
+        // @NOTE: taken before the script runs, as a `USE` in it moves the tab.
+        let mut draft = self.history_draft(tab, script, target, &statements);
         let was_in_transaction = state_in_transaction(&self.tabs, tab);
         let was_aborted = self.tabs.get(&tab).is_some_and(|state| state.aborted);
         let transaction = (was_in_transaction, was_aborted);
@@ -653,6 +677,10 @@ impl FakeCore {
             && let Some(state) = self.tabs.get(&tab)
         {
             insert_before_the_end(&mut run.events, state.search_path.changed(tab, kind));
+        }
+        match &mut run.running {
+            Some(running) => running.draft = draft.take(),
+            None => self.record_finished(draft.take(), &run.events),
         }
         events.extend(run.events);
         for (result, rows, columns) in run.results {
@@ -928,6 +956,7 @@ fn run_statements(
                     request,
                     statement: index,
                     result,
+                    draft: None,
                 });
                 return run;
             }

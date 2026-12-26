@@ -253,12 +253,51 @@ impl Harness {
         connector: Arc<ScriptedConnector>,
         event_capacity: usize,
     ) -> Self {
+        Self::launch(
+            config_path,
+            secrets,
+            secret_store,
+            connector,
+            event_capacity,
+            None,
+        )
+        .await
+    }
+
+    /// A Core that records into `history_directory`.
+    pub(super) async fn start_recording(
+        config_path: PathBuf,
+        connector: Arc<ScriptedConnector>,
+        history_directory: PathBuf,
+    ) -> Self {
+        let secrets = Arc::new(InMemorySecretStore::default());
+        let history = Some(history_directory);
+        Self::launch(
+            config_path,
+            secrets.clone(),
+            secrets,
+            connector,
+            1024,
+            history,
+        )
+        .await
+    }
+
+    async fn launch(
+        config_path: PathBuf,
+        secrets: Arc<InMemorySecretStore>,
+        secret_store: Arc<dyn SecretStore>,
+        connector: Arc<ScriptedConnector>,
+        event_capacity: usize,
+        history_directory: Option<PathBuf>,
+    ) -> Self {
         let (ui, link) = bridge(256, event_capacity);
         let core = Core::new(CoreDependencies {
             connection_store: ConnectionStore::new(config_path.clone()),
             secret_store,
             connector: connector.clone(),
             session_store: None,
+            history_directory,
         });
         let core = tokio::spawn(core.run(link));
         let mut harness = Self {
@@ -390,6 +429,7 @@ pub(super) fn terminal_request(event: &Event) -> Option<RequestId> {
         | Event::ObjectNamesLoaded { request, .. }
         | Event::ColumnsLoaded { request, .. }
         | Event::DetailsLoaded { request, .. }
+        | Event::HistoryLoaded { request, .. }
         | Event::ExecutionFinished { request, .. }
         | Event::ExportFinished { request, .. } => Some(*request),
         _ => None,
