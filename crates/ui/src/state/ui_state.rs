@@ -4,6 +4,7 @@ mod connection_intents;
 mod detail_intents;
 mod export_intents;
 mod folder_intents;
+mod history_intents;
 mod name_intents;
 mod restore_intents;
 mod reveal_intents;
@@ -42,6 +43,7 @@ use super::{
     error_marker::ErrorMarkers,
     explorer::{ExplorerModel, LoadFailure, NodeKey},
     export::{ExportsModel, ResultOrigin},
+    history::HistoryModel,
     ids::IdAllocator,
     name_indexes::NameIndexes,
     results::ResultModel,
@@ -73,6 +75,7 @@ pub struct UiState {
     pub exports: ExportsModel,
     pub browses: BrowsesModel,
     pub names: NameIndexes,
+    pub history: HistoryModel,
     suggest: suggest_intents::SuggestData,
     results: HashMap<ResultId, ResultModel>,
     /// Objects opened or picked during this session, newest first.
@@ -431,6 +434,9 @@ impl UiState {
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
             Event::RequestCompleted { request } => {
+                if let Some(commands) = self.history_completed(request) {
+                    return commands;
+                }
                 if self.end_setting_save(request) {
                     return Vec::new();
                 }
@@ -456,7 +462,12 @@ impl UiState {
             Event::ConnectionStateChanged { id, state } => {
                 return self.connection_state_changed(id, state);
             }
-            Event::RequestFailed { request, error } => self.request_failed(request, error),
+            Event::RequestFailed { request, error } => {
+                if let Some(commands) = self.history_failed(request, &error) {
+                    return commands;
+                }
+                self.request_failed(request, error);
+            }
             // @NOTE: a close the UI asked for was already applied when it was sent.
             Event::TabClosed { tab } => {
                 self.close_tab(tab);
@@ -511,8 +522,7 @@ impl UiState {
                 tables,
             } => return self.columns_loaded(request, connection, tables),
             Event::DetailsLoaded { request, details } => self.details_loaded(request, details),
-            // @TODO: the history dialog keeps its own pages (20.8, H5).
-            Event::HistoryLoaded { .. } => {}
+            Event::HistoryLoaded { request, page } => return self.history_loaded(request, page),
             Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
             Event::ExportProgress {
                 request,

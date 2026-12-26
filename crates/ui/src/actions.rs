@@ -78,12 +78,18 @@ actions!(
         CopyDdl,
         OpenDdlInQuery,
         FollowReference,
-        NextList
+        NextList,
+        // Query history (docs/PROJECT.md Part 20).
+        OpenHistory,
+        CopyHistoryEntry,
+        RemoveHistoryEntry
     ]
 );
 
 /// Around the search box, so that its own keys are deeper than its input's.
 pub const SEARCH_CONTEXT: &str = "SearchBox";
+/// Around the Query History dialog, for the same reason.
+pub const HISTORY_CONTEXT: &str = "HistoryDialog";
 pub const EXPLORER_CONTEXT: &str = "Explorer";
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Key context of the menu bar, around the menus it has open.
@@ -131,6 +137,30 @@ pub fn bind_keys(cx: &mut App) {
         InsertSelectedName,
         Some(&format!("{SEARCH_CONTEXT} > Input")),
     )]);
+    bind_history_keys(cx);
+}
+
+/// The dialog's own keys (docs/PROJECT.md 20.2), deeper than its input's `Shift+Delete`.
+fn bind_history_keys(cx: &mut App) {
+    // @NOTE: the dialog's own `Enter` would close it where a button has the keyboard.
+    cx.bind_keys([KeyBinding::new(
+        "enter",
+        gpui::NoAction,
+        Some(HISTORY_CONTEXT),
+    )]);
+    let input = format!("{HISTORY_CONTEXT} > Input");
+    cx.bind_keys([
+        KeyBinding::new(
+            crate::registry::COPY_HISTORY_KEYS,
+            CopyHistoryEntry,
+            Some(&input),
+        ),
+        KeyBinding::new(
+            crate::registry::REMOVE_HISTORY_KEYS,
+            RemoveHistoryEntry,
+            Some(&input),
+        ),
+    ]);
 }
 
 /// After the registry's bindings: the popup's keys match as deep as the editor's own and as

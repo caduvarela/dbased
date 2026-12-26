@@ -100,6 +100,19 @@ impl UiState {
         (tab, commands)
     }
 
+    /// A new tab for SQL of the query history, with the cursor at `cursor`.
+    pub fn history_tab(&mut self, connection: SavedConnection, cursor: usize) -> SavedEditor {
+        SavedEditor {
+            id: self.ids.saved_tab(),
+            connection: Some(connection),
+            // @NOTE: no number of its own, so it takes the next one.
+            number: 0,
+            anchor: cursor,
+            cursor,
+            scroll: (0.0, 0.0),
+        }
+    }
+
     /// Loads a restored browse tab, connecting first when needed.
     pub fn load_restored_browse(&mut self, id: BrowseId) -> Vec<Command> {
         let Some(browse) = self.browses.get(id) else {

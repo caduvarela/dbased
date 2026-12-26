@@ -26,6 +26,9 @@ impl Workspace {
     ) {
         let loaded = store.load();
         self.settings = loaded.settings;
+        self.state.update(cx, |state, _| {
+            state.history.set_keeping(loaded.keep_history);
+        });
         self.apply_settings(window.appearance(), cx);
         if let Some(problem) = loaded.problem {
             self.notify_user(tr!("settings.not_loaded", problem = problem), cx);

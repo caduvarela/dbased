@@ -32,6 +32,7 @@ use crate::{
     editor_panel::{EditorPanel, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     folder_dialog::FolderNameDialog,
+    history_dialog::HistoryDialog,
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
     routine_panel::RoutinePanel,
@@ -45,6 +46,7 @@ mod details_actions;
 mod edit_menu;
 mod export_strip;
 mod folder_actions;
+mod history;
 mod menu_bar;
 mod palette_actions;
 mod panels;
@@ -94,6 +96,7 @@ pub struct Workspace {
     folder_dialog: WeakEntity<FolderNameDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
     search_box: WeakEntity<SearchBox>,
+    history_dialog: WeakEntity<HistoryDialog>,
     /// The quit confirmation is on screen.
     asking_to_quit: bool,
     focus_handle: FocusHandle,
@@ -187,6 +190,7 @@ impl Workspace {
             folder_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
             search_box: WeakEntity::new_invalid(),
+            history_dialog: WeakEntity::new_invalid(),
             asking_to_quit: false,
             focus_handle,
             settings: Settings::default(),
@@ -684,6 +688,10 @@ impl Workspace {
 
 #[cfg(test)]
 impl Workspace {
+    pub fn export_context(&self) -> (Entity<UiState>, CommandSink) {
+        (self.state.clone(), self.sink.clone())
+    }
+
     pub fn state(&self) -> &Entity<UiState> {
         &self.state
     }
@@ -710,6 +718,10 @@ impl Workspace {
 
     pub fn search_box(&self) -> Option<Entity<SearchBox>> {
         self.search_box.upgrade()
+    }
+
+    pub fn history_dialog(&self) -> Option<Entity<HistoryDialog>> {
+        self.history_dialog.upgrade()
     }
 
     pub fn center_tab_count(&self, cx: &App) -> usize {

@@ -46,6 +46,8 @@ fn main() -> ExitCode {
         production: scenario.uses_production(),
         folders: scenario.uses_folders(),
         saving_fails: scenario.saving_fails(),
+        history: scenario.has_history(),
+        damaged_history: scenario.history_was_damaged(),
     });
     #[cfg(not(feature = "fake-core"))]
     let fixture = Fixture::default();
@@ -111,6 +113,8 @@ struct Fixture {
     production: bool,
     folders: bool,
     saving_fails: bool,
+    history: bool,
+    damaged_history: bool,
 }
 
 #[cfg(feature = "fake-core")]
@@ -121,6 +125,8 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, fixture: Fixture) -> Start
         FakeCore::without_connections()
     } else if fixture.saving_fails {
         FakeCore::with_failing_session()
+    } else if fixture.history {
+        FakeCore::with_history()
     } else if fixture.folders {
         FakeCore::with_folders()
     } else {
@@ -128,6 +134,10 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, fixture: Fixture) -> Start
     };
     if fixture.production {
         core = core.marked_production();
+    }
+    if fixture.damaged_history {
+        let broken = "~/.local/state/dbased/history/history.broken-20261226.db".into();
+        core = core.with_history_notice(dbased_commands::HistoryNotice::Replaced { broken });
     }
     let restored = core.saved_session();
     Started {
