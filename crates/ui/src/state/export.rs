@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use dbased_commands::{ConnectionId, CsvOptions, ExportStatus, RequestId};
 
-use super::format::{format_bytes, format_count};
+use super::format::format_bytes;
 
 /// The statement behind a result and where it ran: what an export runs again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,10 +33,10 @@ impl Delimiter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Delimiter::Comma => "Comma",
-            Delimiter::Semicolon => "Semicolon",
-            Delimiter::Tab => "Tab",
-            Delimiter::Pipe => "Pipe",
+            Delimiter::Comma => crate::i18n::text("export.comma"),
+            Delimiter::Semicolon => crate::i18n::text("export.semicolon"),
+            Delimiter::Tab => crate::i18n::text("export.tab"),
+            Delimiter::Pipe => crate::i18n::text("export.pipe"),
         }
     }
 
@@ -82,15 +82,15 @@ impl ExportForm {
     pub fn target(&self) -> Result<PathBuf, &'static str> {
         let text = self.path.trim();
         if text.is_empty() {
-            return Err("Choose where to save the file.");
+            return Err(crate::i18n::text("export.choose"));
         }
         let path = PathBuf::from(text);
         // @NOTE: a relative path would depend on where the application was started.
         if !path.is_absolute() {
-            return Err("Enter an absolute path.");
+            return Err(crate::i18n::text("export.absolute"));
         }
         if path.file_name().is_none() || text.ends_with(std::path::MAIN_SEPARATOR) {
-            return Err("The path must name a file.");
+            return Err(crate::i18n::text("export.names_file"));
         }
         Ok(path)
     }
@@ -122,16 +122,25 @@ impl ExportJob {
 
     pub fn message(&self) -> String {
         let path = self.path.display();
-        let rows = format_count(self.rows_written);
         let bytes = format_bytes(self.bytes_written);
         match &self.phase {
-            ExportPhase::Running => format!("Exporting to {path}: {rows} rows, {bytes}"),
-            ExportPhase::Cancelling => format!("Cancelling the export to {path}..."),
-            ExportPhase::Completed => format!("Exported {rows} rows ({bytes}) to {path}"),
+            ExportPhase::Running => tr_count!(
+                "export.running",
+                self.rows_written,
+                path = path,
+                bytes = bytes
+            ),
+            ExportPhase::Cancelling => tr!("export.cancelling", path = path),
+            ExportPhase::Completed => tr_count!(
+                "export.completed",
+                self.rows_written,
+                path = path,
+                bytes = bytes
+            ),
             ExportPhase::Cancelled => {
-                format!("Export to {path} cancelled; the partial file was removed")
+                tr!("export.cancelled", path = path)
             }
-            ExportPhase::Failed(reason) => format!("Export to {path} failed: {reason}"),
+            ExportPhase::Failed(reason) => tr!("export.failed", path = path, reason = reason),
         }
     }
 }

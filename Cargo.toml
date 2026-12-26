@@ -29,6 +29,8 @@ tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time", "macr
 tokio-util = { version = "0.7", default-features = false }
 toml = "1"
 toml_edit = "0.25"
+rust-i18n = "4.2"
+sys-locale = "0.3"
 unicode-segmentation = "1.13"
 
 # @NOTE: platform credential stores for keyring-core; each is used only on its own OS (docs/PROJECT.md, 5.1).

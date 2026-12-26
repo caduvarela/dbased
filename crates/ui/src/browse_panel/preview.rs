@@ -52,7 +52,7 @@ impl BrowsePanel {
                 .child(
                     div().child(
                         Button::new("preview-copy")
-                            .label("Copy")
+                            .label(crate::i18n::text("common.copy"))
                             .small()
                             .outline()
                             .on_click(move |_, _, cx| {
@@ -61,13 +61,13 @@ impl BrowsePanel {
                     ),
                 );
             shell
-                .title("Preview changes")
+                .title(crate::i18n::text("action.preview_changes"))
                 .w(px(DIALOG_WIDTH))
                 .overlay_closable(false)
                 .button_props(
                     DialogButtonProps::default()
-                        .ok_text("Apply")
-                        .cancel_text("Close")
+                        .ok_text(crate::i18n::text("common.apply"))
+                        .cancel_text(crate::i18n::text("common.close"))
                         .show_cancel(true),
                 )
                 .on_ok(move |_, window, cx| {

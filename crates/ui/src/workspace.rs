@@ -270,9 +270,9 @@ impl Workspace {
         }
         let workspace = cx.entity();
         discard_alert::confirm(
-            "Disconnect?",
+            crate::i18n::text("confirm.disconnect_title"),
             rollback_consequence(transactions),
-            "Disconnect",
+            crate::i18n::text("common.disconnect"),
             move |_, cx| {
                 workspace.update(cx, |workspace, cx| {
                     workspace.disconnect_now(connection, cx);
@@ -387,9 +387,9 @@ impl Workspace {
         }
         let workspace = cx.entity();
         discard_alert::confirm(
-            "Close the tab?",
+            crate::i18n::text("confirm.close_tab_title"),
             rollback_consequence(1),
-            "Roll back and close",
+            crate::i18n::text("confirm.close_tab_ok"),
             move |window, cx| {
                 workspace.update(cx, |workspace, cx| {
                     workspace.close_tab_now(tab, window, cx);
@@ -423,7 +423,7 @@ impl Workspace {
         self.asking_to_quit = true;
         let workspace = cx.weak_entity();
         discard_alert::confirm_then(
-            "Quit DBased?",
+            crate::i18n::text("confirm.quit_title"),
             at_risk.consequence(),
             at_risk.quit_label(),
             |window, _| window.remove_window(),
@@ -474,9 +474,9 @@ impl Workspace {
         }
         let workspace = cx.entity();
         discard_alert::open(
-            "Close the table and discard the changes?",
+            crate::i18n::text("confirm.close_table_title"),
             pending,
-            "Discard and close",
+            crate::i18n::text("confirm.close_table_ok"),
             move |window, cx| {
                 workspace.update(cx, |workspace, cx| {
                     workspace.close_browse_now(browse, window, cx);

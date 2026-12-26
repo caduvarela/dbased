@@ -74,11 +74,10 @@ pub struct DeleteConfirmation {
 
 impl DeleteConfirmation {
     pub fn message(&self) -> String {
-        let base = format!("Delete the connection \"{}\"?", self.name);
+        let base = tr!("confirm.delete_question", name = self.name);
         let tabs = match self.open_tabs {
             0 => base,
-            1 => format!("{base} Its 1 open tab will be closed."),
-            count => format!("{base} Its {count} open tabs will be closed."),
+            count => format!("{base} {}", tr_count!("confirm.delete_tabs", count)),
         };
         if self.at_risk.is_empty() {
             return tabs;
@@ -243,22 +242,22 @@ impl ConnectionFlow {
         let outcome = match pending {
             Pending::Test => {
                 self.test = if error.kind == ErrorKind::TlsUnsupported {
-                    TestStatus::TlsUnsupported(error.message.clone())
+                    TestStatus::TlsUnsupported(crate::i18n::error_message(error))
                 } else {
-                    TestStatus::Failed(error.message.clone())
+                    TestStatus::Failed(crate::i18n::error_message(error))
                 };
                 Outcome::None
             }
             Pending::Save => {
-                self.save = SaveStatus::Failed(error.message.clone());
+                self.save = SaveStatus::Failed(crate::i18n::error_message(error));
                 Outcome::None
             }
             Pending::CreateFile => {
                 // @NOTE: with its dialog gone, the failure still has to reach the user.
                 if self.creating(request).is_none() {
-                    return Some(Outcome::Notice(error.message.clone()));
+                    return Some(Outcome::Notice(crate::i18n::error_message(error)));
                 }
-                self.create_file = CreateFileStatus::Failed(error.message.clone());
+                self.create_file = CreateFileStatus::Failed(crate::i18n::error_message(error));
                 Outcome::None
             }
             Pending::Connect { connection, resume } => match error.kind {
@@ -268,14 +267,14 @@ impl ConnectionFlow {
                 }
                 ErrorKind::TlsUnsupported => Outcome::UnencryptedOffer {
                     connection,
-                    message: error.message.clone(),
+                    message: crate::i18n::error_message(error),
                 },
-                _ => Outcome::Notice(error.message.clone()),
+                _ => Outcome::Notice(crate::i18n::error_message(error)),
             },
             Pending::SilentSave
             | Pending::Delete
             | Pending::Disconnect
-            | Pending::AllowUnencrypted(_) => Outcome::Notice(error.message.clone()),
+            | Pending::AllowUnencrypted(_) => Outcome::Notice(crate::i18n::error_message(error)),
         };
         Some(outcome)
     }

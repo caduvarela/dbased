@@ -5,6 +5,7 @@ use gpui_component::WindowExt as _;
 
 use super::Workspace;
 use crate::{
+    i18n,
     settings::{Setting, Settings, SettingsStore},
     settings_dialog,
     theme::{self, ThemeChoice},
@@ -22,7 +23,7 @@ impl Workspace {
         self.settings_store = Some(store);
         self.apply_settings(window.appearance(), cx);
         if let Some(problem) = loaded.problem {
-            self.notify_user(format!("Settings were not loaded: {problem}"), cx);
+            self.notify_user(tr!("settings.not_loaded", problem = problem), cx);
         }
     }
 
@@ -38,7 +39,7 @@ impl Workspace {
             return;
         };
         if let Err(error) = store.save(setting) {
-            self.notify_user(format!("The setting was not saved: {error}"), cx);
+            self.notify_user(tr!("settings.not_saved", error = error), cx);
         }
     }
 
@@ -52,8 +53,23 @@ impl Workspace {
     }
 
     pub(crate) fn apply_settings(&mut self, system: WindowAppearance, cx: &mut Context<Self>) {
+        self.apply_language(cx);
         theme::apply(self.settings, system, cx);
         cx.notify();
+    }
+
+    /// Switches the texts, and writes again the ones that are kept rather than drawn.
+    fn apply_language(&mut self, cx: &mut Context<Self>) {
+        let locale = self.settings.language.locale();
+        if locale == i18n::current() {
+            return;
+        }
+        i18n::set_locale(locale);
+        self.state.update(cx, |state, cx| {
+            state.tabs.retitle();
+            cx.notify();
+        });
+        super::install_native_menus(cx);
     }
 
     fn notify_user(&mut self, message: String, cx: &mut Context<Self>) {
@@ -72,11 +88,9 @@ impl Workspace {
 
     pub(super) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.open_alert_dialog(cx, |alert, _, _| {
-            alert.title("About DBased").description(concat!(
-                "DBased ",
-                env!("CARGO_PKG_VERSION"),
-                ". A fast, predictable desktop SQL client."
-            ))
+            alert
+                .title(crate::i18n::text("action.about"))
+                .description(tr!("about.text", version = env!("CARGO_PKG_VERSION")))
         });
     }
 }

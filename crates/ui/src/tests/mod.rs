@@ -9,6 +9,7 @@ mod editor_keys;
 mod error_underline;
 mod export;
 mod hints;
+mod i18n;
 mod menu;
 mod metadata;
 mod palette;

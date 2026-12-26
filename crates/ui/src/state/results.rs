@@ -1,6 +1,6 @@
 use dbased_commands::{ColumnMeta, ResultId, ResultOutcome, ResultStatus, TabId};
 
-use super::{export::ResultOrigin, format::format_count};
+use super::export::ResultOrigin;
 
 /// One result set as the UI tracks it. Rows are not here: the grid pulls them in windows.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,43 +58,49 @@ impl ResultModel {
 
     /// 1-based, as shown to the user.
     pub fn title(&self) -> String {
-        format!("Result {}", self.id.statement + 1)
+        tr!("result.title", number = self.id.statement + 1)
     }
 
     pub fn status_line(&self) -> String {
         let Some(outcome) = &self.outcome else {
-            return format!("Running... {} rows", format_count(self.rows_buffered));
+            return tr_count!("result.running", self.rows_buffered);
         };
-        let rows = format_count(outcome.rows_received);
+        let rows = outcome.rows_received;
         match outcome.status {
-            ResultStatus::Completed => completed_line(outcome, &rows, self.has_grid()),
-            ResultStatus::Truncated => format!("{rows} rows (truncated at the row limit)"),
-            ResultStatus::Cancelled => format!("Cancelled after {rows} rows"),
+            ResultStatus::Completed => completed_line(outcome, rows, self.has_grid()),
+            ResultStatus::Truncated => tr_count!("result.truncated", rows),
+            ResultStatus::Cancelled => tr_count!("result.cancelled_after", rows),
             ResultStatus::Failed => failed_line(outcome),
         }
     }
 }
 
-fn completed_line(outcome: &ResultOutcome, rows: &str, has_grid: bool) -> String {
+fn completed_line(outcome: &ResultOutcome, rows: u64, has_grid: bool) -> String {
     if has_grid {
-        return format!("{rows} rows");
+        return tr_count!("result.rows", rows);
     }
     match outcome.rows_affected {
-        Some(affected) => format!("OK, {} rows affected", format_count(affected)),
-        None => "OK".to_string(),
+        Some(affected) => tr_count!("result.affected", affected),
+        None => tr!("result.ok"),
     }
 }
 
 fn failed_line(outcome: &ResultOutcome) -> String {
     let Some(error) = &outcome.error else {
-        return "Failed".to_string();
+        return tr!("result.failed");
     };
     match error.position {
-        Some(position) => format!(
-            "Failed: {} (SQLSTATE {}, position {position})",
-            error.message, error.sqlstate
+        Some(position) => tr!(
+            "result.failed_at",
+            message = error.message,
+            sqlstate = error.sqlstate,
+            position = position
         ),
-        None => format!("Failed: {} (SQLSTATE {})", error.message, error.sqlstate),
+        None => tr!(
+            "result.failed_with",
+            message = error.message,
+            sqlstate = error.sqlstate
+        ),
     }
 }
 

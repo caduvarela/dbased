@@ -170,7 +170,7 @@ impl ResultPanel {
     fn tab_title(&self, cx: &App) -> String {
         let state = self.state.read(cx);
         let Some(result) = state.result(self.result) else {
-            return "Result".to_string();
+            return tr!("result.panel");
         };
         let tab_title = state
             .tabs
@@ -341,7 +341,12 @@ fn message_body(model: &ResultModel, cx: &App) -> impl IntoElement {
     {
         lines.push(error.message.clone());
         lines.extend(error.detail.clone());
-        lines.extend(error.hint.clone().map(|hint| format!("Hint: {hint}")));
+        lines.extend(
+            error
+                .hint
+                .clone()
+                .map(|hint| tr!("common.hint", hint = hint)),
+        );
     }
     let mut body = v_flex()
         .flex_1()
@@ -392,11 +397,11 @@ impl BasePanel for ResultsPlaceholder {
 
 impl Panel for ResultsPlaceholder {
     fn tab_name(&self, _cx: &App) -> Option<SharedString> {
-        Some("Results".into())
+        Some(crate::i18n::text("result.panel").into())
     }
 
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        "Results"
+        crate::i18n::text("result.panel")
     }
 }
 
@@ -410,7 +415,7 @@ impl Render for ResultsPlaceholder {
             .bg(cx.theme().background)
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child("Run a statement to see its results here.")
+            .child(crate::i18n::text("result.empty"))
             .child(
                 div()
                     .text_xs()

@@ -60,7 +60,7 @@ pub fn open(
         }
         let on_ok = on_ok.clone();
         shell
-            .title("Export CSV")
+            .title(crate::i18n::text("export.title"))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
             .on_ok(move |_, _, cx| on_ok.update(cx, |dialog, cx| dialog.submit(cx)))
@@ -157,9 +157,7 @@ impl ExportDialog {
                 Ok(Some(path)) => dialog.pick(path, window, cx),
                 Ok(None) => {}
                 Err(error) => {
-                    dialog.error = Some(format!(
-                        "The file chooser is not available ({error}). Type the path instead."
-                    ));
+                    dialog.error = Some(tr!("export.no_file_chooser", reason = error));
                     cx.notify();
                 }
             })
@@ -191,7 +189,7 @@ impl ExportDialog {
             }
         };
         if target.is_dir() {
-            self.error = Some("The path is a directory.".to_string());
+            self.error = Some(tr!("export.is_directory"));
             cx.notify();
             return false;
         }
@@ -230,7 +228,7 @@ impl ExportDialog {
             if let Err(failure) = sink.send(command) {
                 state
                     .exports
-                    .failed(request, "the request could not be sent");
+                    .failed(request, crate::i18n::text("export.not_sent"));
                 state.send_failed(failure);
             }
             cx.notify();
@@ -274,7 +272,7 @@ impl ExportDialog {
             .child(
                 div().debug_selector(|| "browse-export".to_string()).child(
                     Button::new("browse-export")
-                        .label("Browse...")
+                        .label(crate::i18n::text("export.browse"))
                         .small()
                         .outline()
                         .on_click(cx.listener(|dialog, _, window, cx| dialog.browse(window, cx))),
@@ -304,13 +302,13 @@ impl ExportDialog {
 
     fn render_checkboxes(&self, cx: &mut Context<Self>) -> AnyElement {
         let header = Checkbox::new("export-header")
-            .label("Header row")
+            .label(crate::i18n::text("export.header"))
             .checked(self.form.header)
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_header(*checked, cx);
             }));
         let bom = Checkbox::new("export-bom")
-            .label("UTF-8 byte order mark")
+            .label(crate::i18n::text("export.bom"))
             .checked(self.form.bom)
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_bom(*checked, cx);
@@ -328,9 +326,9 @@ impl ExportDialog {
             .gap_1()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
-            .child(SharedString::from(format!(
-                "Export runs this statement again on \"{connection}\" and saves every row, so \
-                 the file may differ from the result shown."
+            .child(SharedString::from(tr!(
+                "export.statement",
+                connection = connection
             )))
             .child(
                 div()
@@ -349,7 +347,7 @@ impl ExportDialog {
         let accept = if self.risks.is_empty() {
             div().debug_selector(|| "start-export".to_string()).child(
                 Button::new("start-export")
-                    .label("Export")
+                    .label(crate::i18n::text("common.export"))
                     .primary()
                     .small()
                     .on_click(cx.listener(|dialog, _, window, cx| {
@@ -361,7 +359,7 @@ impl ExportDialog {
         } else {
             div().debug_selector(|| "confirm-export".to_string()).child(
                 Button::new("confirm-export")
-                    .label("Export anyway")
+                    .label(crate::i18n::text("export.anyway"))
                     .danger()
                     .small()
                     .on_click(cx.listener(|dialog, _, window, cx| {
@@ -377,7 +375,7 @@ impl ExportDialog {
             .pt_2()
             .child(
                 Button::new("close-export")
-                    .label("Cancel")
+                    .label(crate::i18n::text("common.cancel"))
                     .outline()
                     .small()
                     .on_click(|_, window, cx| window.close_dialog(cx)),
@@ -399,9 +397,9 @@ impl Render for ExportDialog {
         v_flex()
             .gap_2()
             .child(statement)
-            .child(self.render_row("File", destination))
-            .child(self.render_row("Delimiter", delimiters))
-            .child(self.render_row("Options", checkboxes))
+            .child(self.render_row(crate::i18n::text("export.file"), destination))
+            .child(self.render_row(crate::i18n::text("export.delimiter"), delimiters))
+            .child(self.render_row(crate::i18n::text("export.options"), checkboxes))
             .children(self.error.clone().map(|message| {
                 div()
                     .text_sm()

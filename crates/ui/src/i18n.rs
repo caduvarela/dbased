@@ -1,0 +1,133 @@
+//! The language of the interface (docs/PROJECT.md 6.5). Texts live in `locales/`, one file
+//! per language; SQL, object names, server messages and logs are never translated.
+
+use std::borrow::Cow;
+
+use dbased_commands::{ErrorInfo, ErrorKind};
+
+pub const ENGLISH: &str = "en";
+pub const PORTUGUESE: &str = "pt-BR";
+
+/// Looks a key up in the current language, with `%{name}` placeholders.
+macro_rules! tr {
+    ($key:expr) => {
+        $crate::i18n::text($key).to_string()
+    };
+    ($key:expr, $($name:ident = $value:expr),+ $(,)?) => {
+        rust_i18n::t!($key, locale = $crate::i18n::current(), $($name = $value),+).into_owned()
+    };
+}
+
+/// The same for a text that depends on a number: the key has a `one` and an `other` form,
+/// and `%{count}` is the number with its thousands separators.
+macro_rules! tr_count {
+    ($key:literal, $count:expr $(, $name:ident = $value:expr)* $(,)?) => {{
+        let number = $count as u64;
+        // @NOTE: English and Portuguese only tell one from the rest.
+        let key = if number == 1 {
+            concat!($key, ".one")
+        } else {
+            concat!($key, ".other")
+        };
+        let shown = $crate::state::format_count(number);
+        tr!(key, count = shown $(, $name = $value)*)
+    }};
+}
+
+/// The text of a key that takes no placeholders. A key with no translation shows itself.
+pub fn text(key: &'static str) -> &'static str {
+    text_in(current(), key)
+}
+
+pub fn text_in(locale: &str, key: &'static str) -> &'static str {
+    match rust_i18n::t!(key, locale = locale) {
+        Cow::Borrowed(found) => found,
+        Cow::Owned(_) => key,
+    }
+}
+
+// @NOTE: tests run side by side in one process, so there each thread has its own language.
+#[cfg(test)]
+thread_local! {
+    static TEST_LOCALE: std::cell::Cell<&'static str> = const { std::cell::Cell::new(ENGLISH) };
+}
+
+pub fn current() -> &'static str {
+    #[cfg(test)]
+    return TEST_LOCALE.get();
+    #[cfg(not(test))]
+    known(&rust_i18n::locale())
+}
+
+/// Switches this crate's texts and the component library's own.
+pub fn set_locale(locale: &str) {
+    let locale = known(locale);
+    #[cfg(test)]
+    TEST_LOCALE.set(locale);
+    gpui_component::set_locale(locale);
+}
+
+/// The supported language closest to a locale name such as `pt_BR.UTF-8`.
+pub fn known(locale: &str) -> &'static str {
+    if locale.to_ascii_lowercase().starts_with("pt") {
+        PORTUGUESE
+    } else {
+        ENGLISH
+    }
+}
+
+/// What the operating system is set to.
+pub fn system_locale() -> &'static str {
+    // @NOTE: tests must not depend on the machine they run on.
+    if cfg!(test) {
+        return ENGLISH;
+    }
+    sys_locale::get_locale().map_or(ENGLISH, |locale| known(&locale))
+}
+
+/// Puts an error of the contract into words. The core's own part is translated from the
+/// kind; whatever detail follows it, and every database message, is shown as sent.
+pub fn error_message(error: &ErrorInfo) -> String {
+    let (key, prefix) = match error.kind {
+        ErrorKind::Connection => ("error.connection", "could not connect: "),
+        ErrorKind::Authentication => ("error.authentication", "authentication failed: "),
+        ErrorKind::Tls => ("error.tls", "TLS failure: "),
+        ErrorKind::Timeout => ("error.timeout", "timed out: "),
+        ErrorKind::Configuration => ("error.configuration", "invalid configuration: "),
+        ErrorKind::Protocol => ("error.protocol", "protocol error: "),
+        ErrorKind::SessionClosed => ("error.session_closed", "the session is closed "),
+        ErrorKind::CancelFailed => ("error.cancel_failed", "cancel failed: "),
+        ErrorKind::NotImplemented => ("error.not_implemented", "not implemented yet: "),
+        ErrorKind::Unsupported => (
+            "error.unsupported",
+            "operation not supported by this driver: ",
+        ),
+        ErrorKind::InvalidChange => ("error.invalid_change", "invalid change set: "),
+        ErrorKind::Storage => ("error.storage", "storage failure: "),
+        ErrorKind::SecretStore => ("error.secret_store", "secret store failure: "),
+        ErrorKind::Internal => ("error.internal", "internal error: "),
+        ErrorKind::TlsUnsupported => return fixed(error, "error.tls_unsupported"),
+        ErrorKind::PasswordRequired => return fixed(error, "error.password_required"),
+        ErrorKind::UnknownConnection => return fixed(error, "error.unknown_connection"),
+        ErrorKind::UnknownTab => return fixed(error, "error.unknown_tab"),
+        ErrorKind::TabBusy => return fixed(error, "error.tab_busy"),
+        ErrorKind::EmptyScript => return fixed(error, "error.empty_script"),
+        ErrorKind::UnknownBrowse => return fixed(error, "error.unknown_browse"),
+        ErrorKind::BrowseBusy => return fixed(error, "error.browse_busy"),
+        ErrorKind::StaleBrowse => return fixed(error, "error.stale_browse"),
+        ErrorKind::Database => return error.message.clone(),
+    };
+    match error.message.strip_prefix(prefix) {
+        Some(detail) => tr!(key, detail = detail),
+        None => error.message.clone(),
+    }
+}
+
+/// A kind whose whole message is the core's fixed English sentence.
+fn fixed(error: &ErrorInfo, key: &'static str) -> String {
+    // @NOTE: in English the message stays as sent, so nothing is lost if the core says more.
+    if current() == ENGLISH {
+        return error.message.clone();
+    }
+    text(key).to_string()
+}

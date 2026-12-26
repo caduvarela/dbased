@@ -452,6 +452,6 @@ impl TableDelegate for GridDelegate {
             .items_center()
             .justify_center()
             .text_color(cx.theme().muted_foreground)
-            .child("No rows")
+            .child(crate::i18n::text("result.no_rows"))
     }
 }

@@ -17,10 +17,18 @@ pub enum Entry {
 }
 
 pub struct MenuSpec {
-    pub title: &'static str,
+    /// Where the menu's name is in the locale files.
+    pub key: &'static str,
     /// Names the menu's button for tests and screenshots.
     pub selector: &'static str,
     pub entries: &'static [Entry],
+}
+
+impl MenuSpec {
+    /// The name in the current language.
+    pub fn title(&self) -> &'static str {
+        crate::i18n::text(self.key)
+    }
 }
 
 use ActionId as Id;
@@ -28,7 +36,7 @@ use Entry::{Action, Separator};
 
 pub const MENUS: &[MenuSpec] = &[
     MenuSpec {
-        title: "File",
+        key: "menu.file",
         selector: "menu-file",
         entries: &[
             Action(Id::NewTab),
@@ -42,7 +50,7 @@ pub const MENUS: &[MenuSpec] = &[
         ],
     },
     MenuSpec {
-        title: "Edit",
+        key: "menu.edit",
         selector: "menu-edit",
         entries: &[
             Action(Id::MoveLineUp),
@@ -64,7 +72,7 @@ pub const MENUS: &[MenuSpec] = &[
         ],
     },
     MenuSpec {
-        title: "View",
+        key: "menu.view",
         selector: "menu-view",
         entries: &[
             Action(Id::ToggleExplorer),
@@ -82,7 +90,7 @@ pub const MENUS: &[MenuSpec] = &[
         ],
     },
     MenuSpec {
-        title: "Connection",
+        key: "menu.connection",
         selector: "menu-connection",
         entries: &[
             Action(Id::NewConnection),
@@ -97,7 +105,7 @@ pub const MENUS: &[MenuSpec] = &[
         ],
     },
     MenuSpec {
-        title: "Query",
+        key: "menu.query",
         selector: "menu-query",
         entries: &[
             Action(Id::RunCurrent),
@@ -109,7 +117,7 @@ pub const MENUS: &[MenuSpec] = &[
         ],
     },
     MenuSpec {
-        title: "Help",
+        key: "menu.help",
         selector: "menu-help",
         entries: &[Action(Id::CommandPalette), Action(Id::About)],
     },
@@ -128,7 +136,7 @@ pub fn entry(menu: PopupMenu, state: EntryState, target: &FocusHandle) -> PopupM
     let Some(spec) = registry::find(state.id) else {
         return menu;
     };
-    let title = SharedString::from(spec.title);
+    let title = SharedString::from(spec.title());
     let shortcut = spec
         .keystroke()
         .map(|keystroke| SharedString::from(Kbd::format(&keystroke)));
@@ -166,16 +174,16 @@ mod tests {
         for menu in MENUS {
             for item in menu.entries {
                 if let Action(id) = item {
-                    let title = registry::find(*id).map(|spec| spec.title);
+                    let title = registry::find(*id).map(|spec| spec.title());
                     assert!(listed.insert(title), "{title:?} is in two menus");
                 }
             }
         }
         for spec in ACTIONS {
             assert!(
-                listed.contains(&Some(spec.title)),
+                listed.contains(&Some(spec.title())),
                 "{} is in no menu",
-                spec.title
+                spec.title()
             );
         }
     }

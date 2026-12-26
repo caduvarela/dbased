@@ -202,7 +202,7 @@ impl EditorPanel {
             .dropdown_caret(true)
             .map(|button| match &selected {
                 Some(row) => button.child(row.render(cx)),
-                None => button.label("No connection"),
+                None => button.label(crate::i18n::text("connection.none")),
             });
         if let Some(reason) = blocked {
             return button.disabled(true).tooltip(reason).into_any_element();
@@ -210,7 +210,7 @@ impl EditorPanel {
         let panel = cx.weak_entity();
         let app_state = self.state.clone();
         button
-            .tooltip("Connection of this tab")
+            .tooltip(crate::i18n::text("connection.tab_tooltip"))
             .dropdown_menu(move |menu, _window, cx| {
                 let rows = connection_rows(app_state.read(cx));
                 rows.into_iter().fold(menu, |menu, row| {
@@ -387,7 +387,7 @@ impl Panel for EditorPanel {
             .tabs
             .get(self.tab)
             .map(|tab| tab.title.clone())
-            .unwrap_or_else(|| "Query".to_string());
+            .unwrap_or_else(|| tr!("tab.untitled"));
         let close = state.tab_in_transaction(self.tab).then(|| {
             toolbar::tagged(
                 "close-transaction-tab",
@@ -395,7 +395,7 @@ impl Panel for EditorPanel {
                     .icon(IconName::Close)
                     .xsmall()
                     .ghost()
-                    .tooltip("Close tab")
+                    .tooltip(crate::i18n::text("tab.close"))
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.stop_propagation();
                         cx.emit(EditorPanelEvent::CloseRequested);

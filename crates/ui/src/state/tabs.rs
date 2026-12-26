@@ -54,7 +54,7 @@ impl LastRun {
             return Self::NothingToRun;
         }
         Self::Failed {
-            message: error.message.clone(),
+            message: crate::i18n::error_message(error),
         }
     }
 
@@ -73,15 +73,15 @@ impl LastRun {
 
     pub fn label(&self) -> String {
         match self {
-            LastRun::Completed => "Done".to_string(),
+            LastRun::Completed => tr!("tab.done"),
             LastRun::StoppedOnError { statement } => {
-                format!("Stopped at statement {}", statement + 1)
+                tr!("tab.stopped_at", statement = statement + 1)
             }
             LastRun::Cancelled { statement } => {
-                format!("Cancelled at statement {}", statement + 1)
+                tr!("tab.cancelled_at", statement = statement + 1)
             }
-            LastRun::Failed { message } => format!("Failed: {message}"),
-            LastRun::NothingToRun => "Nothing to run".to_string(),
+            LastRun::Failed { message } => tr!("tab.failed", message = message),
+            LastRun::NothingToRun => tr!("tab.nothing_to_run"),
         }
     }
 }
@@ -110,11 +110,11 @@ impl TabStatus {
             TabStatus::NotConnected => state_label(ConnectionState::Disconnected),
             TabStatus::Connecting => state_label(ConnectionState::Connecting),
             TabStatus::Connected => state_label(ConnectionState::Connected),
-            TabStatus::Running => "Running...",
-            TabStatus::Cancelling => "Cancelling...",
-            TabStatus::InTransaction => "In transaction",
-            TabStatus::TransactionAborted => "Transaction aborted",
-            TabStatus::SessionReset(_) => "Session reset",
+            TabStatus::Running => crate::i18n::text("tab.running"),
+            TabStatus::Cancelling => crate::i18n::text("tab.cancelling"),
+            TabStatus::InTransaction => crate::i18n::text("tab.in_transaction"),
+            TabStatus::TransactionAborted => crate::i18n::text("tab.transaction_aborted"),
+            TabStatus::SessionReset(_) => crate::i18n::text("tab.session_reset"),
         }
     }
 
@@ -153,6 +153,8 @@ pub struct TabModel {
     pub id: TabId,
     pub connection: ConnectionId,
     pub title: String,
+    /// What the title counts, so that it can be written again in another language.
+    number: u64,
     pub session: SessionState,
     pub activity: Activity,
     pub statements: Vec<StatementSpan>,
@@ -167,6 +169,7 @@ impl TabModel {
             id,
             connection,
             title,
+            number: 0,
             session: SessionState::NotOpen,
             activity: Activity::Idle,
             statements: Vec::new(),
@@ -194,10 +197,19 @@ pub struct TabsModel {
 }
 
 impl TabsModel {
+    /// Writes every title again, after the language changed.
+    pub fn retitle(&mut self) {
+        for tab in &mut self.tabs {
+            tab.title = tr!("tab.title", number = tab.number);
+        }
+    }
+
     pub fn open(&mut self, id: TabId, connection: ConnectionId) {
         self.titled += 1;
-        let title = format!("Query {}", self.titled);
-        self.tabs.push(TabModel::new(id, connection, title));
+        let title = tr!("tab.title", number = self.titled);
+        let mut tab = TabModel::new(id, connection, title);
+        tab.number = self.titled;
+        self.tabs.push(tab);
         self.active = Some(id);
     }
 

@@ -41,16 +41,16 @@ impl ConnectionsModel {
     pub fn name(&self, id: ConnectionId) -> String {
         match self.get(id) {
             Some(connection) => connection.settings.name.clone(),
-            None => format!("connection {}", id.0),
+            None => tr!("connection.unnamed", id = id.0),
         }
     }
 }
 
 pub fn state_label(state: ConnectionState) -> &'static str {
     match state {
-        ConnectionState::Disconnected => "Not connected",
-        ConnectionState::Connecting => "Connecting...",
-        ConnectionState::Connected => "Connected",
+        ConnectionState::Disconnected => crate::i18n::text("connection.state_disconnected"),
+        ConnectionState::Connecting => crate::i18n::text("connection.state_connecting"),
+        ConnectionState::Connected => crate::i18n::text("connection.state_connected"),
     }
 }
 

@@ -46,7 +46,7 @@ impl UiState {
             return Some((existing, self.reopen(existing)));
         }
         if self.connections.state_of(Some(connection)) != Some(ConnectionState::Connected) {
-            self.notice = Some("Connect first to open a table.".to_string());
+            self.notice = Some(tr!("browse.connect_first"));
             return None;
         }
         let id = self.ids.browse();
@@ -166,10 +166,18 @@ impl UiState {
             .as_ref()
             .and_then(|database| database.hint.as_ref());
         match hint {
-            Some(hint) => browse.failed(&format!("{}. Hint: {hint}", error.message)),
-            None => browse.failed(&error.message),
+            Some(hint) => browse.failed(&format!(
+                "{}. {}",
+                error.message,
+                tr!("common.hint", hint = hint)
+            )),
+            None => browse.failed(&crate::i18n::error_message(error)),
         }
-        self.notice = Some(format!("{}: {}", browse.title(), error.message));
+        self.notice = Some(format!(
+            "{}: {}",
+            browse.title(),
+            crate::i18n::error_message(error)
+        ));
         true
     }
 }

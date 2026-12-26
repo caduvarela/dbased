@@ -1,0 +1,295 @@
+//! The two languages: the locale files agree, the sources use them, and switching works.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+use gpui::{TestAppContext, VisualTestContext};
+
+use super::{dialog_open, launch, settle};
+use crate::{
+    i18n::{ENGLISH, PORTUGUESE},
+    settings::{Language, Setting, SettingsStore},
+};
+
+/// Key to text, as compiled into the crate.
+fn catalog(locale: &str) -> BTreeMap<String, String> {
+    crate::_rust_i18n_backend()
+        .messages_for_locale(locale)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(key, _)| key != "_version")
+        .map(|(key, text)| (key.into_owned(), text.into_owned()))
+        .collect()
+}
+
+fn placeholders(text: &str) -> BTreeSet<&str> {
+    text.split("%{")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('}'))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// The string literals of every source file that ships, without its tests and comments.
+fn shipped_literals() -> Vec<(String, String, String)> {
+    let mut found = Vec::new();
+    read_sources(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    found
+}
+
+fn read_sources(directory: &Path, found: &mut Vec<(String, String, String)>) {
+    let entries = std::fs::read_dir(directory).unwrap_or_else(|error| panic!("{error}"));
+    for entry in entries {
+        let path = entry.unwrap_or_else(|error| panic!("{error}")).path();
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let test_code = name == "tests" || name.ends_with("tests.rs") || name == "scenario.rs";
+        if test_code {
+            continue;
+        }
+        if path.is_dir() {
+            read_sources(&path, found);
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{error}"));
+        for (before, literal) in literals(&source) {
+            found.push((path.display().to_string(), before, literal));
+        }
+    }
+}
+
+fn without_test_module(source: &str) -> &str {
+    let module = source.find("#[cfg(test)]\nmod tests {");
+    &source[..module.unwrap_or(source.len())]
+}
+
+/// Each literal with the code just before it.
+fn literals(source: &str) -> Vec<(String, String)> {
+    let shipped = without_test_module(source);
+    let code: String = shipped
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let mut found = Vec::new();
+    let mut before = String::new();
+    let mut characters = code.chars();
+    while let Some(character) = characters.next() {
+        if character == '\'' {
+            // A quote mark as a character literal does not open a string.
+            let ahead: String = characters.clone().take(2).collect();
+            if ahead == "\"'" {
+                characters.nth(1);
+            }
+        }
+        if character != '"' {
+            before.push(character);
+            continue;
+        }
+        let mut literal = String::new();
+        while let Some(inside) = characters.next() {
+            match inside {
+                '"' => break,
+                '\\' => literal.extend(characters.next()),
+                _ => literal.push(inside),
+            }
+        }
+        found.push((before.trim_end().to_string(), literal));
+        before.clear();
+    }
+    found
+}
+
+#[test]
+fn both_languages_have_the_same_keys_and_placeholders() {
+    let english = catalog(ENGLISH);
+    let portuguese = catalog(PORTUGUESE);
+
+    assert!(!english.is_empty());
+    assert_eq!(
+        english.keys().collect::<Vec<_>>(),
+        portuguese.keys().collect::<Vec<_>>()
+    );
+    for (key, text) in &english {
+        assert_eq!(placeholders(text), placeholders(&portuguese[key]), "{key}");
+    }
+}
+
+#[test]
+fn every_key_is_used_and_every_used_key_exists() {
+    let english = catalog(ENGLISH);
+    let used: BTreeSet<String> = shipped_literals()
+        .into_iter()
+        .map(|(_, _, literal)| literal)
+        .collect();
+    let groups: BTreeSet<&str> = english
+        .keys()
+        .filter_map(|key| key.split_once('.'))
+        .map(|(group, _)| group)
+        .collect();
+
+    let unused: Vec<&String> = english
+        .keys()
+        .filter(|key| {
+            let counted = key
+                .strip_suffix(".one")
+                .or_else(|| key.strip_suffix(".other"));
+            !used.contains(counted.unwrap_or(key))
+        })
+        .collect();
+    let missing: Vec<&String> = used
+        .iter()
+        .filter(|literal| {
+            let Some((group, name)) = literal.split_once('.') else {
+                return false;
+            };
+            let looks_like_a_key = groups.contains(group)
+                && !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+            let known =
+                english.contains_key(*literal) || english.contains_key(&format!("{literal}.other"));
+            // A file name such as `export.csv` is not a key.
+            let file_name = matches!(name, "csv" | "db" | "toml" | "json");
+            looks_like_a_key && !known && !file_name
+        })
+        .collect();
+
+    assert!(unused.is_empty(), "unused keys: {unused:?}");
+    assert!(missing.is_empty(), "missing keys: {missing:?}");
+}
+
+// @NOTE: a pragmatic check, not a proof: it looks at what is handed to the usual text
+// builders, and for anything that reads like an English sentence.
+#[test]
+fn no_text_is_written_into_the_code() {
+    const BUILDERS: [&str; 9] = [
+        ".label(",
+        ".title(",
+        ".tooltip(",
+        ".child(",
+        ".placeholder(",
+        ".description(",
+        ".ok_text(",
+        ".cancel_text(",
+        "PopupMenuItem::new(",
+    ];
+    // Names that are the same in every language, and messages for the log.
+    const ALLOWED: [&str; 6] = [
+        "Ayu Light",
+        "Ayu Dark",
+        "Português (Brasil)",
+        "failed to open window: {error}",
+        "failed to load the Ayu themes: {error}",
+        "×",
+    ];
+    // The core's own prefixes, matched in order to translate them.
+    let prefixes = |file: &str| file.ends_with("i18n.rs");
+
+    let written: Vec<String> = shipped_literals()
+        .into_iter()
+        .filter(|(file, before, literal)| {
+            if ALLOWED.contains(&literal.as_str()) || prefixes(file) {
+                return false;
+            }
+            let built = BUILDERS.iter().any(|builder| before.ends_with(builder))
+                && literal.chars().any(char::is_alphabetic);
+            let sentence = literal.starts_with(|c: char| c.is_uppercase())
+                && literal.split(' ').filter(|word| word.len() > 1).count() > 1
+                && !literal.contains(" > ");
+            built || sentence
+        })
+        .map(|(file, _, literal)| format!("{file}: {literal:?}"))
+        .collect();
+
+    assert!(written.is_empty(), "{written:#?}");
+}
+
+fn switch_to(
+    workspace: &gpui::Entity<crate::workspace::Workspace>,
+    language: Language,
+    cx: &mut VisualTestContext,
+) {
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.change_setting(Setting::Language(language), window, cx);
+    });
+    settle(cx);
+}
+
+#[gpui::test]
+fn switching_the_language_applies_at_once(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    cx.simulate_keystrokes("ctrl-t");
+    settle(cx);
+
+    switch_to(&workspace, Language::Portuguese, cx);
+    cx.simulate_keystrokes("f10");
+    settle(cx);
+
+    workspace.read_with(cx, |workspace, cx| {
+        assert_eq!(workspace.open_menu_title(), Some("Arquivo"));
+        let state = workspace.state().read(cx);
+        assert!(
+            state
+                .tabs
+                .iter()
+                .all(|tab| tab.title.starts_with("Consulta"))
+        );
+    });
+
+    switch_to(&workspace, Language::English, cx);
+    workspace.read_with(cx, |workspace, cx| {
+        let state = workspace.state().read(cx);
+        assert!(state.tabs.iter().all(|tab| tab.title.starts_with("Query")));
+    });
+}
+
+#[gpui::test]
+fn the_language_is_saved_and_read_back(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let directory = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let store = SettingsStore::at(directory.path());
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.use_store(store.clone(), window, cx);
+    });
+
+    switch_to(&workspace, Language::Portuguese, cx);
+
+    assert_eq!(store.load().settings.language, Language::Portuguese);
+    let written = std::fs::read_to_string(directory.path().join("config.toml"));
+    assert!(written.is_ok_and(|text| text.contains("[general]\nlanguage = \"pt-BR\"")));
+}
+
+#[gpui::test]
+fn the_longer_portuguese_labels_fit_the_settings_dialog(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    switch_to(&workspace, Language::Portuguese, cx);
+
+    cx.simulate_keystrokes("ctrl-,");
+    settle(cx);
+
+    assert!(dialog_open(cx));
+    let right_edges: Vec<f32> = [
+        "settings-theme",
+        "settings-interface-size",
+        "font-larger",
+        "settings-language",
+    ]
+    .into_iter()
+    .map(|selector| {
+        let bounds = cx.debug_bounds(selector);
+        let bounds = bounds.unwrap_or_else(|| panic!("{selector} is not on screen"));
+        f32::from(bounds.right())
+    })
+    .collect();
+    // @NOTE: a row too narrow for its label pushes its control past the others.
+    for right in &right_edges {
+        assert!((right - right_edges[0]).abs() < 1.0, "{right_edges:?}");
+    }
+}

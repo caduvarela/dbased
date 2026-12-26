@@ -61,5 +61,5 @@ pub fn menu_entry(menu: PopupMenu, action: ActionId, enabled: bool) -> PopupMenu
     let Some(spec) = registry::find(action) else {
         return menu;
     };
-    menu.menu_with_disabled(spec.title, spec.action(), !enabled)
+    menu.menu_with_disabled(spec.title(), spec.action(), !enabled)
 }

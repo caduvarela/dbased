@@ -41,10 +41,7 @@ impl UiState {
             return Ok(Vec::new());
         }
         if self.save_would_roll_back(form.editing(), &settings) {
-            self.show_notice(
-                "Commit or roll back the open transaction before pointing this connection elsewhere."
-                    .to_string(),
-            );
+            self.show_notice(tr!("form.switch_blocked"));
             return Ok(Vec::new());
         }
         let request = self.ids.request();

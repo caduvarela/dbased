@@ -15,17 +15,18 @@ use crate::{
         ApplyChanges, CloseActiveTab, ExportCsv, NewConnection, OpenCommandPalette, OpenSettings,
     },
     editor_panel::RunMode,
+    settings::{Language, Setting},
     theme::ThemeChoice,
 };
 
 // @NOTE: positions in the fixed 1440x900 scenario window; update them with the layout.
 const RUN_BUTTON: (f32, f32) = (299.0, 79.0);
 const CONNECTION_SELECTOR: (f32, f32) = (465.0, 79.0);
-const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 192.0);
+const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 172.0);
 const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 139.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
 const CONNECTION_ROW: (f32, f32) = (100.0, 84.0);
-const TABLE_ROW: (f32, f32) = (110.0, 162.0);
+const TABLE_ROW: (f32, f32) = (110.0, 142.0);
 const BROWSE_CELL: (f32, f32) = (520.0, 200.0);
 const RESULT_CELL: (f32, f32) = (420.0, 700.0);
 
@@ -209,7 +210,14 @@ impl Scenario {
             }
             Self::ResultContext => vec![Connect, Sql("select 40"), RunAll, RightClick(RESULT_CELL)],
             Self::ConnectionContext => vec![Connect, ExpandPublic, RightClick(CONNECTION_ROW)],
-            Self::TableContext => vec![Connect, ExpandPublic, RightClick(TABLE_ROW)],
+            Self::TableContext => vec![
+                Connect,
+                ExpandPublic,
+                Key("right"),
+                Key("down"),
+                Key("right"),
+                RightClick(TABLE_ROW),
+            ],
             Self::MenuFile => menu(0),
             Self::MenuEdit => {
                 let mut steps = vec![Connect, ExpandPublic, OpenUsers];
@@ -280,6 +288,7 @@ impl Workspace {
         &mut self,
         scenario: Scenario,
         dark: bool,
+        portuguese: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -289,6 +298,12 @@ impl Workspace {
             ThemeChoice::Light
         };
         self.choose_theme(choice, window, cx);
+        let language = if portuguese {
+            Language::Portuguese
+        } else {
+            Language::English
+        };
+        self.change_setting(Setting::Language(language), window, cx);
         cx.spawn_in(window, async move |this, cx| {
             pause(cx, SETTLE_PAUSE).await;
             for step in scenario.steps() {

@@ -73,9 +73,9 @@ impl Workspace {
         let state = self.state.clone();
         let sink = self.sink.clone();
         discard_alert::confirm(
-            "Delete connection",
+            crate::i18n::text("confirm.delete_title"),
             confirmation.message(),
-            "Delete",
+            crate::i18n::text("common.delete"),
             move |_, cx| {
                 let commands = state.update(cx, |state, cx| {
                     cx.notify();
@@ -170,7 +170,7 @@ impl Workspace {
                     .child(SharedString::from(message))
                     .child(with_hint(
                         "dismiss-notice",
-                        "Dismiss",
+                        crate::i18n::text("common.dismiss"),
                         div().cursor_pointer().child("×"),
                     ))
                     .on_click(cx.listener(|workspace, _, _, cx| {
@@ -182,7 +182,7 @@ impl Workspace {
             }))
             .children(offer.map(|connection| {
                 Button::new("connect-unencrypted")
-                    .label(unencrypted_alert::ACTION_LABEL)
+                    .label(unencrypted_alert::action_label())
                     .outline()
                     .xsmall()
                     .on_click(cx.listener(move |workspace, _, window, cx| {

@@ -1,5 +1,9 @@
 //! The only crate allowed to use GPUI. Talks to the core exclusively via `dbased-commands`.
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+#[macro_use]
+mod i18n;
 mod actions;
 mod browse_panel;
 mod client;
@@ -60,7 +64,7 @@ pub fn run(link: UiLink) {
 
 /// Runs a screenshot scenario at a fixed window size (docs: dev/README.md).
 #[cfg(feature = "scenarios")]
-pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool) {
+pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool, portuguese: bool) {
     run_with(
         link,
         |options| {
@@ -72,7 +76,7 @@ pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool) {
         },
         move |workspace, window, cx| {
             workspace.update(cx, |workspace, cx| {
-                workspace.run_scenario(scenario, dark, window, cx);
+                workspace.run_scenario(scenario, dark, portuguese, window, cx);
             });
         },
     );

@@ -53,9 +53,9 @@ impl ThemeChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-            Self::System => "System",
+            Self::Light => crate::i18n::text("settings.theme_light"),
+            Self::Dark => crate::i18n::text("settings.theme_dark"),
+            Self::System => crate::i18n::text("settings.theme_system"),
         }
     }
 

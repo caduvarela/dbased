@@ -31,8 +31,8 @@ pub fn tls_label(tls: TlsMode) -> &'static str {
 pub fn tls_warning(tls: TlsMode) -> Option<&'static str> {
     match tls {
         TlsMode::Require => None,
-        TlsMode::Prefer => Some("Prefer falls back to plaintext when the server has no TLS."),
-        TlsMode::Disable => Some("Disable sends everything, including the password, unencrypted."),
+        TlsMode::Prefer => Some(crate::i18n::text("form.tls_prefer")),
+        TlsMode::Disable => Some(crate::i18n::text("form.tls_disable")),
     }
 }
 
@@ -168,7 +168,7 @@ impl ConnectionForm {
     }
 
     pub fn errors(&self) -> FormErrors {
-        let name = required(&self.name, "Name is required");
+        let name = required(&self.name, crate::i18n::text("form.name_required"));
         if self.server_kind().is_none() {
             return FormErrors {
                 name,
@@ -178,9 +178,9 @@ impl ConnectionForm {
         }
         FormErrors {
             name,
-            host: required(&self.host, "Host is required"),
+            host: required(&self.host, crate::i18n::text("form.host_required")),
             port: self.port_error(),
-            user: required(&self.user, "User is required"),
+            user: required(&self.user, crate::i18n::text("form.user_required")),
             path: None,
         }
     }
@@ -208,11 +208,11 @@ impl ConnectionForm {
     fn port_error(&self) -> Option<&'static str> {
         let text = self.port.trim();
         if text.is_empty() {
-            return Some("Port is required");
+            return Some(crate::i18n::text("form.port_required"));
         }
         match text.parse::<u16>() {
             Ok(port) if port > 0 => None,
-            _ => Some("Port must be between 1 and 65535"),
+            _ => Some(crate::i18n::text("form.port_range")),
         }
     }
 
@@ -281,11 +281,11 @@ impl ConnectionForm {
 
 fn path_message(problem: PathProblem) -> &'static str {
     match problem {
-        PathProblem::Empty => "Path is required",
-        PathProblem::NotUtf8 => "Path must be valid UTF-8",
-        PathProblem::InMemory => "In-memory databases are not supported",
-        PathProblem::Uri => "Enter a file path, not a file: URI",
-        PathProblem::Relative => "Path must be absolute",
+        PathProblem::Empty => crate::i18n::text("form.path_required"),
+        PathProblem::NotUtf8 => crate::i18n::text("form.path_not_utf8"),
+        PathProblem::InMemory => crate::i18n::text("form.path_in_memory"),
+        PathProblem::Uri => crate::i18n::text("form.path_uri"),
+        PathProblem::Relative => crate::i18n::text("form.path_relative"),
     }
 }
 

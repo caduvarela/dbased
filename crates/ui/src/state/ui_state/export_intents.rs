@@ -20,11 +20,10 @@ impl UiState {
             .is_some_and(|dialect| is_clearly_read_only(&origin.sql, dialect));
         let mut risks = Vec::new();
         if !read_only {
-            risks
-                .push("This statement is not clearly read-only. Running it again may change data.");
+            risks.push(crate::i18n::text("export.not_read_only"));
         }
         if replaces_file {
-            risks.push("The file already exists and will be replaced.");
+            risks.push(crate::i18n::text("export.replaces"));
         }
         risks
     }

@@ -131,7 +131,7 @@ impl BrowsePanel {
             return;
         }
         if action == EditAction::SetNull && model.column_nullable(column) == Some(false) {
-            self.notice("This column does not accept NULL.", cx);
+            self.notice(crate::i18n::text("browse.does_not_accept_null"), cx);
             return;
         }
         match row {
@@ -226,7 +226,7 @@ impl BrowsePanel {
         cx: &mut Context<Self>,
     ) {
         let Some(Some(original)) = originals.get(column as usize).cloned() else {
-            self.notice("Binary values cannot be edited yet.", cx);
+            self.notice(crate::i18n::text("browse.binary_edit"), cx);
             return;
         };
         let row_ref = RowRef::Loaded(row);
@@ -398,7 +398,7 @@ impl BrowsePanel {
             return;
         };
         if !matches!(row, RowRef::New(_)) {
-            self.notice("Default applies to new rows only.", cx);
+            self.notice(crate::i18n::text("browse.default_new_rows"), cx);
             return;
         }
         self.stage(row, column, EditValue::Default, None, cx);

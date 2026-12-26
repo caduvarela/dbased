@@ -52,9 +52,6 @@ pub enum ExplorerEvent {
 }
 
 const UNENCRYPTED: &str = "unencrypted";
-const UNENCRYPTED_EXPLANATION: &str =
-    "Unencrypted: TLS is not required, so data may travel in plain text";
-const READ_ONLY_EXPLANATION: &str = "Read-only: this connection does not change data";
 
 type RowTable = Rc<RefCell<HashMap<SharedString, RowInfo>>>;
 
@@ -204,7 +201,7 @@ impl ExplorerPanel {
                     .truncate()
                     .text_sm()
                     .font_semibold()
-                    .child("Explorer"),
+                    .child(crate::i18n::text("explorer.title")),
             )
             .child(
                 toolbar::icon_button("new-connection", IconName::Plus, ActionId::NewConnection)
@@ -331,11 +328,16 @@ impl ExplorerPanel {
                         div()
                             .text_xs()
                             .text_color(muted_foreground)
-                            .child("refreshing..."),
+                            .child(crate::i18n::text("explorer.refreshing")),
                     );
                 }
                 NodeActivity::RefreshFailed => {
-                    line = line.child(div().text_xs().text_color(warning).child("may be outdated"));
+                    line = line.child(
+                        div()
+                            .text_xs()
+                            .text_color(warning)
+                            .child(crate::i18n::text("explorer.outdated")),
+                    );
                 }
             }
             match info.badge {
@@ -463,11 +465,13 @@ impl RowMenu {
     fn connection_entries(&self, menu: PopupMenu) -> PopupMenu {
         let panel = self.panel.clone();
         let connection = self.connection;
-        let new_tab = PopupMenuItem::new("New query tab").on_click(move |_, _, cx| {
-            panel
-                .update(cx, |_, cx| cx.emit(ExplorerEvent::NewTab(connection)))
-                .ok();
-        });
+        let new_tab = PopupMenuItem::new(crate::i18n::text("explorer.new_query_tab")).on_click(
+            move |_, _, cx| {
+                panel
+                    .update(cx, |_, cx| cx.emit(ExplorerEvent::NewTab(connection)))
+                    .ok();
+            },
+        );
         let toggle = if self.disconnected {
             ActionId::Connect
         } else {
@@ -523,12 +527,12 @@ fn node_icon(
 fn unencrypted_mark(row_index: usize, color: Hsla) -> impl IntoElement {
     with_hint(
         ("unencrypted", row_index),
-        UNENCRYPTED_EXPLANATION,
+        crate::i18n::text("explorer.unencrypted"),
         Icon::new(IconName::LockOpen).small().text_color(color),
     )
     .flex_shrink_0()
     .role(Role::Image)
-    .aria_label(UNENCRYPTED_EXPLANATION)
+    .aria_label(crate::i18n::text("explorer.unencrypted"))
 }
 
 fn read_only_badge(row_index: usize, badge: &'static str, color: Hsla) -> impl IntoElement {
@@ -540,7 +544,12 @@ fn read_only_badge(row_index: usize, badge: &'static str, color: Hsla) -> impl I
         .text_xs()
         .text_color(color)
         .child(badge);
-    with_hint(("read-only", row_index), READ_ONLY_EXPLANATION, label).flex_shrink_0()
+    with_hint(
+        ("read-only", row_index),
+        crate::i18n::text("explorer.read_only"),
+        label,
+    )
+    .flex_shrink_0()
 }
 
 fn row_info(node: &ExplorerNode) -> RowInfo {
@@ -575,7 +584,7 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
         } => Some(UNENCRYPTED),
         NodeKind::Connection {
             read_only: true, ..
-        } => Some("read-only"),
+        } => Some(crate::i18n::text("explorer.read_only_badge")),
         _ => None,
     };
     RowInfo {
@@ -617,11 +626,11 @@ impl Render for ExplorerPanel {
                 .items_start()
                 .text_sm()
                 .text_color(muted_foreground)
-                .child("No connections yet.")
+                .child(crate::i18n::text("explorer.empty"))
                 .child(
                     Button::new("first-connection")
                         .icon(IconName::Plus)
-                        .label("New connection")
+                        .label(crate::i18n::text("explorer.new_connection"))
                         .small()
                         .primary()
                         .tooltip(registry::tooltip(ActionId::NewConnection))

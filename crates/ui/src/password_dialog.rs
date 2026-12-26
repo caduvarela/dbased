@@ -51,7 +51,7 @@ pub fn open(
         let on_ok = on_ok.clone();
         let on_cancel = on_cancel.clone();
         shell
-            .title("Password required")
+            .title(crate::i18n::text("password.title"))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
             .on_ok(move |_, _, cx| {
@@ -122,7 +122,7 @@ impl PasswordDialog {
 impl Render for PasswordDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let save = Checkbox::new("remember-password")
-            .label("Save password")
+            .label(crate::i18n::text("common.save_password"))
             .checked(self.save)
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_save(*checked, cx);
@@ -133,9 +133,9 @@ impl Render for PasswordDialog {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(SharedString::from(format!(
-                        "Enter the password for \"{}\". It is used for this session unless you save it.",
-                        self.connection_name
+                    .child(SharedString::from(tr!(
+                        "password.explanation",
+                        connection = self.connection_name
                     ))),
             )
             .child(Input::new(&self.password).mask_toggle())
@@ -146,7 +146,7 @@ impl Render for PasswordDialog {
                     .gap_2()
                     .child(
                         Button::new("cancel-password")
-                            .label("Cancel")
+                            .label(crate::i18n::text("common.cancel"))
                             .outline()
                             .small()
                             .on_click(cx.listener(|dialog, _, window, cx| {
@@ -156,7 +156,7 @@ impl Render for PasswordDialog {
                     )
                     .child(
                         Button::new("connect-password")
-                            .label("Connect")
+                            .label(crate::i18n::text("common.connect"))
                             .primary()
                             .small()
                             .on_click(cx.listener(|dialog, _, window, cx| {

@@ -97,12 +97,11 @@ impl UiState {
             .tabs
             .get(model.tab)
             .and_then(|tab| self.connections.get(tab.connection))
-            .map_or("The database", |connection| {
-                kind_label(connection.settings.kind())
-            });
-        Some(format!(
-            "{database} rolled back the open transaction: its uncommitted changes are gone."
-        ))
+            .map_or(
+                crate::i18n::text("transaction.the_database"),
+                |connection| kind_label(connection.settings.kind()),
+            );
+        Some(tr!("transaction.rolled_back", database = database))
     }
 
     pub fn tab_status(&self, tab: TabId) -> Option<TabStatus> {
@@ -125,7 +124,7 @@ impl UiState {
             let status = self.tab_status(tab.id)?;
             Some(self.connection_status(tab.connection, status))
         });
-        shown.unwrap_or_else(|| "No open tab".to_string())
+        shown.unwrap_or_else(|| tr!("status.no_open_tab"))
     }
 
     fn connection_status(&self, connection: ConnectionId, status: TabStatus) -> String {
@@ -143,14 +142,12 @@ impl UiState {
     pub fn connection_switch_block(&self, tab: TabId) -> Option<&'static str> {
         let tab = self.tabs.get(tab)?;
         if tab.activity.is_busy() {
-            return Some("Wait for the running statement, or cancel it, to change connection");
+            return Some(crate::i18n::text("transaction.wait"));
         }
         match tab.session {
-            SessionState::InTransaction => {
-                Some("Commit or roll back the transaction before changing connection")
-            }
+            SessionState::InTransaction => Some(crate::i18n::text("transaction.finish")),
             SessionState::TransactionAborted => {
-                Some("Roll back the failed transaction before changing connection")
+                Some(crate::i18n::text("transaction.roll_back_failed"))
             }
             SessionState::NotOpen | SessionState::Open | SessionState::Reset { .. } => None,
         }
@@ -192,15 +189,16 @@ impl UiState {
 
     pub fn send_failed(&mut self, failure: SendFailure) {
         self.show_notice(match failure {
-            SendFailure::Full => "The Core is not responding.".to_string(),
-            SendFailure::Closed => "The Core is not available.".to_string(),
+            SendFailure::Full => tr!("core.not_responding"),
+            SendFailure::Closed => tr!("core.unavailable"),
         });
     }
 
     pub fn core_stopped(&mut self) {
         self.core_stopped = true;
-        self.exports.fail_active("the Core stopped");
-        self.show_notice("The Core stopped.".to_string());
+        self.exports
+            .fail_active(crate::i18n::text("core.stopped_reason"));
+        self.show_notice(tr!("core.stopped"));
     }
 
     /// Opens a tab bound to `connection`.
@@ -427,7 +425,7 @@ impl UiState {
             } => self
                 .exports
                 .finished(request, status, rows_written, bytes_written),
-            Event::Error { error } => self.show_notice(error.message),
+            Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
         }
         Vec::new()
     }
@@ -509,7 +507,10 @@ impl UiState {
     }
 
     fn request_failed(&mut self, request: RequestId, error: ErrorInfo) {
-        if self.exports.failed(request, &error.message) {
+        if self
+            .exports
+            .failed(request, &crate::i18n::error_message(&error))
+        {
             return;
         }
         if self.browse_request_failed(request, &error) {
@@ -548,16 +549,19 @@ impl UiState {
             let connection = model.connection;
             model.last_run = Some(LastRun::from_error(&error));
             if error.kind == ErrorKind::TlsUnsupported {
-                self.offer_unencrypted(connection, error.message);
+                self.offer_unencrypted(connection, crate::i18n::error_message(&error));
             }
             return;
         }
         match self.explorer.apply_failure(request, &error) {
             Some(LoadFailure::RefreshFailed) => {
-                self.show_notice(format!("Could not refresh the explorer: {}", error.message));
+                self.show_notice(tr!(
+                    "error.explorer_refresh",
+                    message = crate::i18n::error_message(&error)
+                ));
             }
             Some(_) => {}
-            None => self.show_notice(error.message),
+            None => self.show_notice(crate::i18n::error_message(&error)),
         }
     }
 

@@ -134,7 +134,7 @@ impl Workspace {
                     .filter(|open| open.index == index)
                     .map(|open| open.popup.element(cx));
                 let button = Button::new(spec.selector)
-                    .label(SharedString::from(spec.title))
+                    .label(SharedString::from(spec.title()))
                     .small()
                     .compact()
                     .ghost()
@@ -197,7 +197,7 @@ impl Workspace {
 impl Workspace {
     /// The title of the menu that is down.
     pub fn open_menu_title(&self) -> Option<&'static str> {
-        self.menu.as_ref().map(|open| MENUS[open.index].title)
+        self.menu.as_ref().map(|open| MENUS[open.index].title())
     }
 }
 
@@ -209,7 +209,7 @@ pub fn install_native_menus(cx: &mut App) {
     let menus = MENUS.iter().map(|spec| {
         let items = spec.entries.iter().filter_map(|entry| match entry {
             Entry::Action(id) => crate::registry::find(*id).map(|spec| gpui::MenuItem::Action {
-                name: spec.title.into(),
+                name: spec.title().into(),
                 action: spec.action(),
                 os_action: None,
                 checked: false,
@@ -217,7 +217,7 @@ pub fn install_native_menus(cx: &mut App) {
             }),
             Entry::Separator => Some(gpui::MenuItem::Separator),
         });
-        gpui::Menu::new(spec.title).items(items)
+        gpui::Menu::new(spec.title()).items(items)
     });
     cx.set_menus(menus.collect::<Vec<_>>());
 }

@@ -10,13 +10,15 @@ use std::{
 use etcetera::BaseStrategy as _;
 use toml_edit::{DocumentMut, Item, Table, Value, value};
 
-use super::{InterfaceSize, Setting, Settings, clamp_editor_font_size};
+use super::{InterfaceSize, Language, Setting, Settings, clamp_editor_font_size};
 use crate::theme::ThemeChoice;
 
 const FILE_NAME: &str = "config.toml";
 /// Where earlier versions kept the theme choice.
 const LEGACY_THEME_FILE: &str = "theme";
 const APPEARANCE: &str = "appearance";
+const GENERAL: &str = "general";
+const LANGUAGE: &str = "language";
 const THEME: &str = "theme";
 const EDITOR_FONT_SIZE: &str = "editor_font_size";
 const INTERFACE_SIZE: &str = "interface_size";
@@ -31,7 +33,9 @@ pub enum SettingsError {
 impl std::fmt::Display for SettingsError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Invalid(reason) => write!(formatter, "config.toml is not valid: {reason}"),
+            Self::Invalid(reason) => {
+                formatter.write_str(&tr!("settings.invalid_file", reason = reason))
+            }
             Self::Io(error) => write!(formatter, "{error}"),
         }
     }
@@ -80,12 +84,14 @@ impl SettingsStore {
 
     pub fn save(&self, setting: Setting) -> Result<(), SettingsError> {
         let mut document = self.read()?;
-        let (key, new_value) = entry(setting);
+        let (section, key, new_value) = entry(setting);
         let table = document
-            .entry(APPEARANCE)
+            .entry(section)
             .or_insert_with(|| Item::Table(Table::new()))
             .as_table_like_mut()
-            .ok_or_else(|| SettingsError::Invalid(format!("`{APPEARANCE}` is not a table")))?;
+            .ok_or_else(|| {
+                SettingsError::Invalid(tr!("settings.not_a_table", section = section))
+            })?;
         match table.get_mut(key).and_then(Item::as_value_mut) {
             Some(old) => {
                 let decor = old.decor().clone();
@@ -137,11 +143,13 @@ impl SettingsStore {
     }
 }
 
-fn entry(setting: Setting) -> (&'static str, Value) {
+/// The table, key and value a setting is written as.
+fn entry(setting: Setting) -> (&'static str, &'static str, Value) {
     match setting {
-        Setting::Theme(theme) => (THEME, theme.name().into()),
-        Setting::EditorFontSize(size) => (EDITOR_FONT_SIZE, i64::from(size).into()),
-        Setting::InterfaceSize(size) => (INTERFACE_SIZE, size.name().into()),
+        Setting::Language(language) => (GENERAL, LANGUAGE, language.name().into()),
+        Setting::Theme(theme) => (APPEARANCE, THEME, theme.name().into()),
+        Setting::EditorFontSize(size) => (APPEARANCE, EDITOR_FONT_SIZE, i64::from(size).into()),
+        Setting::InterfaceSize(size) => (APPEARANCE, INTERFACE_SIZE, size.name().into()),
     }
 }
 
@@ -165,7 +173,18 @@ fn settings_in(document: &DocumentMut) -> Settings {
                 .into_iter()
                 .find(|size| size.name() == name)
         });
+    let language = document
+        .get(GENERAL)
+        .and_then(Item::as_table_like)
+        .and_then(|general| general.get(LANGUAGE))
+        .and_then(Item::as_str)
+        .and_then(|name| {
+            Language::ALL
+                .into_iter()
+                .find(|language| language.name() == name)
+        });
     Settings {
+        language: language.unwrap_or(defaults.language),
         theme: theme.unwrap_or(defaults.theme),
         editor_font_size: editor_font_size.unwrap_or(defaults.editor_font_size),
         interface_size: interface_size.unwrap_or(defaults.interface_size),

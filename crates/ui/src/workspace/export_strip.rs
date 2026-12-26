@@ -46,7 +46,7 @@ impl Workspace {
         let button = if job.is_active() {
             let cancel = Button::new(("cancel-export", request.0))
                 .icon(IconName::Square)
-                .tooltip("Cancel the export")
+                .tooltip(crate::i18n::text("export.cancel_tooltip"))
                 .xsmall()
                 .ghost()
                 .disabled(job.phase == ExportPhase::Cancelling)
@@ -57,7 +57,7 @@ impl Workspace {
         } else {
             let dismiss = Button::new(("dismiss-export", request.0))
                 .icon(IconName::Close)
-                .tooltip("Dismiss")
+                .tooltip(crate::i18n::text("common.dismiss"))
                 .xsmall()
                 .ghost()
                 .on_click(cx.listener(move |workspace, _, _, cx| {

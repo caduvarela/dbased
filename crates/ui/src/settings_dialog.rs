@@ -13,7 +13,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use crate::{
-    settings::{EDITOR_FONT_SIZES, InterfaceSize, Setting},
+    settings::{EDITOR_FONT_SIZES, InterfaceSize, Language, Setting},
     theme::ThemeChoice,
     toolbar,
     workspace::Workspace,
@@ -32,7 +32,10 @@ pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
         workspace,
     });
     window.open_dialog(cx, move |shell, _, _| {
-        shell.title("Settings").w(px(WIDTH)).child(dialog.clone())
+        shell
+            .title(crate::i18n::text("settings.title"))
+            .w(px(WIDTH))
+            .child(dialog.clone())
     });
 }
 
@@ -128,6 +131,14 @@ fn row(label: &'static str, control: impl IntoElement) -> Div {
 impl Render for SettingsDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.workspace.read(cx).settings();
+        let languages = Language::ALL.map(|language| (language, language.label()));
+        let language = self.choices(
+            "settings-language",
+            &languages,
+            settings.language,
+            Setting::Language,
+            cx,
+        );
         let themes = ThemeChoice::ALL.map(|choice| (choice, choice.label()));
         let sizes = InterfaceSize::ALL.map(|size| (size, size.label()));
         let theme = self.choices(
@@ -148,9 +159,14 @@ impl Render for SettingsDialog {
         v_flex()
             .gap_3()
             .text_sm()
-            .child(section("Appearance", cx))
-            .child(row("Theme", theme))
-            .child(row("Interface size", interface))
-            .child(row("Editor font size", editor_font))
+            .child(section(crate::i18n::text("settings.appearance"), cx))
+            .child(row(crate::i18n::text("settings.theme"), theme))
+            .child(row(crate::i18n::text("settings.interface_size"), interface))
+            .child(row(
+                crate::i18n::text("settings.editor_font_size"),
+                editor_font,
+            ))
+            .child(section(crate::i18n::text("settings.language"), cx))
+            .child(row(crate::i18n::text("settings.language"), language))
     }
 }

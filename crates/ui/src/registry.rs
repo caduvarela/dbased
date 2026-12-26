@@ -2,6 +2,7 @@
 //! carries it out and its default keystrokes (docs/PROJECT.md 9.4). The keymap and the
 //! command palette are both built from it.
 
+use crate::i18n;
 use gpui::{Action, KeyBinding, Keystroke};
 use gpui_component::kbd::Kbd;
 
@@ -96,13 +97,24 @@ pub struct Shortcut {
 
 pub struct ActionSpec {
     pub id: ActionId,
-    pub title: &'static str,
+    /// Where the title is in the locale files.
+    pub key: &'static str,
     pub shortcut: Option<Shortcut>,
     action: fn() -> Box<dyn Action>,
     binding: fn(&'static str, &'static str) -> KeyBinding,
 }
 
 impl ActionSpec {
+    /// The title in the current language.
+    pub fn title(&self) -> &'static str {
+        i18n::text(self.key)
+    }
+
+    /// The title the palette also searches by, whatever the language.
+    pub fn english_title(&self) -> &'static str {
+        i18n::text_in(i18n::ENGLISH, self.key)
+    }
+
     pub fn action(&self) -> Box<dyn Action> {
         (self.action)()
     }
@@ -139,8 +151,8 @@ pub fn tooltip(id: ActionId) -> String {
         return String::new();
     };
     match spec.keystroke() {
-        Some(keystroke) => format!("{}  {}", spec.title, Kbd::format(&keystroke)),
-        None => spec.title.to_string(),
+        Some(keystroke) => format!("{}  {}", spec.title(), Kbd::format(&keystroke)),
+        None => spec.title().to_string(),
     }
 }
 
@@ -169,12 +181,12 @@ fn binding<A: Action + Default>(keys: &'static str, context: &'static str) -> Ke
 
 const fn spec<A: Action + Default>(
     id: ActionId,
-    title: &'static str,
+    key: &'static str,
     shortcut: Option<Shortcut>,
 ) -> ActionSpec {
     ActionSpec {
         id,
-        title,
+        key,
         shortcut,
         action: boxed::<A>,
         binding: binding::<A>,
@@ -186,175 +198,183 @@ const fn spec<A: Action + Default>(
 pub const ACTIONS: &[ActionSpec] = &[
     spec::<OpenCommandPalette>(
         ActionId::CommandPalette,
-        "Command palette",
+        "action.command_palette",
         bound(secondary!("shift-p"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<NewTab>(
         ActionId::NewTab,
-        "New tab",
+        "action.new_tab",
         bound(secondary!("t"), WORKSPACE),
     ),
     spec::<CloseActiveTab>(
         ActionId::CloseTab,
-        "Close tab",
+        "action.close_tab",
         bound(secondary!("w"), WORKSPACE),
     ),
     spec::<RunCurrent>(
         ActionId::RunCurrent,
-        "Run current statement",
+        "action.run_current",
         bound(secondary!("enter"), EDITOR_AND_WORKSPACE),
     ),
     spec::<RunAll>(
         ActionId::RunAll,
-        "Run all",
+        "action.run_all",
         bound(secondary!("shift-enter"), EDITOR_AND_WORKSPACE),
     ),
-    spec::<CancelExecution>(ActionId::Cancel, "Cancel", bound("escape", WHILE_RUNNING)),
+    spec::<CancelExecution>(
+        ActionId::Cancel,
+        "action.cancel",
+        bound("escape", WHILE_RUNNING),
+    ),
     spec::<SelectPreviousStatement>(
         ActionId::SelectPreviousStatement,
-        "Select previous statement",
+        "action.select_previous_statement",
         bound("alt-up", IN_EDITOR),
     ),
     spec::<SelectNextStatement>(
         ActionId::SelectNextStatement,
-        "Select next statement",
+        "action.select_next_statement",
         bound("alt-down", IN_EDITOR),
     ),
     spec::<MoveLineUp>(
         ActionId::MoveLineUp,
-        "Move line up",
+        "action.move_line_up",
         bound(MOVE_LINE_UP, IN_EDITOR),
     ),
     spec::<MoveLineDown>(
         ActionId::MoveLineDown,
-        "Move line down",
+        "action.move_line_down",
         bound(MOVE_LINE_DOWN, IN_EDITOR),
     ),
     spec::<CopyLineUp>(
         ActionId::CopyLineUp,
-        "Copy line up",
+        "action.copy_line_up",
         bound("shift-alt-up", IN_EDITOR),
     ),
     spec::<CopyLineDown>(
         ActionId::CopyLineDown,
-        "Copy line down",
+        "action.copy_line_down",
         bound("shift-alt-down", IN_EDITOR),
     ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,
-        "Export CSV…",
+        "action.export_csv",
         bound(secondary!("shift-x"), WORKSPACE),
     ),
-    spec::<AutosizeColumns>(ActionId::AutosizeColumns, "Autosize all columns", None),
+    spec::<AutosizeColumns>(ActionId::AutosizeColumns, "action.autosize_columns", None),
     spec::<NewConnection>(
         ActionId::NewConnection,
-        "New connection…",
+        "action.new_connection",
         bound(secondary!("shift-n"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<EditSelectedConnection>(
         ActionId::EditConnection,
-        "Edit connection…",
+        "action.edit_connection",
         bound("f4", WORKSPACE),
     ),
     spec::<DeleteSelectedConnection>(
         ActionId::DeleteConnection,
-        "Delete connection…",
+        "action.delete_connection",
         bound("shift-delete", IN_EXPLORER_TREE),
     ),
     spec::<ConnectSelected>(
         ActionId::Connect,
-        "Connect",
+        "action.connect",
         bound(secondary!("shift-o"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<DisconnectSelected>(
         ActionId::Disconnect,
-        "Disconnect",
+        "action.disconnect",
         bound(secondary!("alt-o"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<RefreshMetadata>(
         ActionId::RefreshMetadata,
-        "Refresh metadata",
+        "action.refresh_metadata",
         bound("f5", ANYWHERE_IN_WORKSPACE),
     ),
     spec::<OpenSelectedTable>(
         ActionId::OpenTable,
-        "Open table",
+        "action.open_table",
         bound("enter", IN_EXPLORER_TREE),
     ),
     spec::<OpenSettings>(
         ActionId::Settings,
-        "Settings…",
+        "action.settings",
         bound(secondary!(","), ANYWHERE_IN_WORKSPACE),
     ),
-    spec::<UseLightTheme>(ActionId::LightTheme, "Light theme", None),
-    spec::<UseDarkTheme>(ActionId::DarkTheme, "Dark theme", None),
-    spec::<UseSystemTheme>(ActionId::SystemTheme, "System theme", None),
+    spec::<UseLightTheme>(ActionId::LightTheme, "action.light_theme", None),
+    spec::<UseDarkTheme>(ActionId::DarkTheme, "action.dark_theme", None),
+    spec::<UseSystemTheme>(ActionId::SystemTheme, "action.system_theme", None),
     spec::<ToggleTheme>(
         ActionId::ToggleTheme,
-        "Toggle theme",
+        "action.toggle_theme",
         bound(secondary!("shift-d"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<FocusExplorer>(
         ActionId::FocusExplorer,
-        "Focus explorer",
+        "action.focus_explorer",
         bound(secondary!("shift-e"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<FocusEditor>(
         ActionId::FocusEditor,
-        "Focus editor",
+        "action.focus_editor",
         bound(secondary!("1"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<FocusResults>(
         ActionId::FocusResults,
-        "Focus results",
+        "action.focus_results",
         bound(secondary!("2"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<ToggleExplorer>(
         ActionId::ToggleExplorer,
-        "Show explorer",
+        "action.toggle_explorer",
         bound(secondary!("b"), ANYWHERE_IN_WORKSPACE),
     ),
-    spec::<EditCell>(ActionId::EditCell, "Edit cell", bound("f2", WORKSPACE)),
+    spec::<EditCell>(
+        ActionId::EditCell,
+        "action.edit_cell",
+        bound("f2", WORKSPACE),
+    ),
     spec::<SetCellNull>(
         ActionId::SetCellNull,
-        "Set cell to NULL",
+        "action.set_cell_null",
         bound(secondary!("alt-n"), WORKSPACE),
     ),
-    spec::<SetCellDefault>(
-        ActionId::SetCellDefault,
-        "Set cell to its default (new row)",
-        None,
+    spec::<SetCellDefault>(ActionId::SetCellDefault, "action.set_cell_default", None),
+    spec::<AddRow>(
+        ActionId::AddRow,
+        "action.add_row",
+        bound("alt-insert", WORKSPACE),
     ),
-    spec::<AddRow>(ActionId::AddRow, "Add row", bound("alt-insert", WORKSPACE)),
     spec::<DeleteRow>(
         ActionId::DeleteRow,
-        "Delete row",
+        "action.delete_row",
         bound("alt-delete", WORKSPACE),
     ),
     spec::<RevertRow>(
         ActionId::RevertRow,
-        "Revert row",
+        "action.revert_row",
         bound(secondary!("alt-z"), WORKSPACE),
     ),
     spec::<DiscardChanges>(
         ActionId::DiscardChanges,
-        "Discard all changes",
+        "action.discard_changes",
         bound(secondary!("alt-backspace"), WORKSPACE),
     ),
     spec::<PreviewChanges>(
         ActionId::PreviewChanges,
-        "Preview changes",
+        "action.preview_changes",
         bound(secondary!("shift-s"), WORKSPACE),
     ),
     spec::<ApplyChanges>(
         ActionId::ApplyChanges,
-        "Apply changes",
+        "action.apply_changes",
         bound(secondary!("s"), WORKSPACE),
     ),
-    spec::<ShowAbout>(ActionId::About, "About DBased", None),
+    spec::<ShowAbout>(ActionId::About, "action.about", None),
     spec::<Quit>(
         ActionId::Quit,
-        "Quit",
+        "action.quit",
         bound(secondary!("q"), ANYWHERE_IN_WORKSPACE),
     ),
 ];
@@ -367,14 +387,14 @@ mod tests {
 
     #[test]
     fn titles_and_actions_are_unique() {
-        let titles: HashSet<&str> = ACTIONS.iter().map(|spec| spec.title).collect();
+        let titles: HashSet<&str> = ACTIONS.iter().map(|spec| spec.title()).collect();
         assert_eq!(titles.len(), ACTIONS.len());
         for (index, spec) in ACTIONS.iter().enumerate() {
             let action = spec.action();
             let duplicate = ACTIONS[index + 1..]
                 .iter()
                 .any(|other| other.id == spec.id || other.action().partial_eq(action.as_ref()));
-            assert!(!duplicate, "{} is registered twice", spec.title);
+            assert!(!duplicate, "{} is registered twice", spec.title());
         }
     }
 

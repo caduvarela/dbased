@@ -105,17 +105,21 @@ pub fn is_numeric_type(type_name: &str) -> bool {
         .any(|prefix| lowered.starts_with(prefix))
 }
 
-/// `1234567` becomes `1,234,567`.
+/// `1234567` becomes `1,234,567`, or `1.234.567` in Portuguese.
 pub fn format_count(count: u64) -> String {
     let digits = count.to_string();
     let mut grouped = String::new();
     for (position, digit) in digits.chars().enumerate() {
         if position > 0 && (digits.len() - position).is_multiple_of(3) {
-            grouped.push(',');
+            grouped.push(if portuguese() { '.' } else { ',' });
         }
         grouped.push(digit);
     }
     grouped
+}
+
+fn portuguese() -> bool {
+    crate::i18n::current() == crate::i18n::PORTUGUESE
 }
 
 /// `1536` becomes `1.5 KiB`.
@@ -130,7 +134,11 @@ pub fn format_bytes(bytes: u64) -> String {
         size /= 1024.0;
         unit += 1;
     }
-    format!("{size:.1} {}", UNITS[unit])
+    let mut number = format!("{size:.1}");
+    if portuguese() {
+        number = number.replace('.', ",");
+    }
+    format!("{number} {}", UNITS[unit])
 }
 
 #[cfg(test)]

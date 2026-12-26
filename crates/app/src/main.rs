@@ -30,14 +30,16 @@ fn main() -> ExitCode {
         }
     };
     #[cfg(feature = "fake-core")]
-    let empty = scenario.is_some_and(|(scenario, _)| scenario.starts_empty());
+    let empty = scenario.is_some_and(|(scenario, ..)| scenario.starts_empty());
     #[cfg(not(feature = "fake-core"))]
     let empty = false;
     let core_task = start_core(&runtime, core_link, empty);
 
     #[cfg(feature = "fake-core")]
     match scenario {
-        Some((scenario, dark)) => dbased_ui::run_scenario(ui_link, scenario, dark),
+        Some((scenario, dark, portuguese)) => {
+            dbased_ui::run_scenario(ui_link, scenario, dark, portuguese);
+        }
         None => dbased_ui::run(ui_link),
     }
     #[cfg(not(feature = "fake-core"))]
@@ -65,11 +67,12 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, empty: bool) -> JoinHandle
     runtime.spawn(core.serve(core_link))
 }
 
-/// `--scenario <name> [--theme dark|light]`: a deterministic screenshot state (dev/README.md).
+/// `--scenario <name> [--theme dark|light] [--language en|pt-BR]`: a deterministic screenshot state (dev/README.md).
 #[cfg(feature = "fake-core")]
-fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool)>, String> {
+fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool, bool)>, String> {
     let mut name = None;
     let mut dark = true;
+    let mut portuguese = false;
     let mut args = std::env::args().skip(1);
     while let Some(argument) = args.next() {
         match argument.as_str() {
@@ -78,6 +81,11 @@ fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool)>, String> {
                 Some("dark") => dark = true,
                 Some("light") => dark = false,
                 _ => return Err("--theme takes dark or light".to_string()),
+            },
+            "--language" => match args.next().as_deref() {
+                Some("en") => portuguese = false,
+                Some("pt-BR") => portuguese = true,
+                _ => return Err("--language takes en or pt-BR".to_string()),
             },
             other => return Err(format!("unknown argument {other}")),
         }
@@ -89,7 +97,7 @@ fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool)>, String> {
         let known = dbased_ui::Scenario::NAMES.join(", ");
         return Err(format!("unknown scenario {name}; known: {known}"));
     };
-    Ok(Some((scenario, dark)))
+    Ok(Some((scenario, dark, portuguese)))
 }
 
 #[cfg(not(feature = "fake-core"))]

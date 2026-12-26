@@ -171,9 +171,9 @@ impl BrowsePanel {
         }
         let panel = cx.entity();
         discard_alert::open(
-            "Discard the changes and reload?",
+            crate::i18n::text("confirm.reload_title"),
             pending,
-            "Discard and reload",
+            crate::i18n::text("confirm.reload_ok"),
             move |_, cx| panel.update(cx, |panel, cx| panel.refresh(cx)),
             window,
             cx,
@@ -316,8 +316,8 @@ impl BrowsePanel {
                 toolbar::tagged(
                     "browse-all-columns",
                     Button::new("browse-all-columns")
-                        .label("Edit using all columns as key…")
-                        .tooltip("Match rows by every column; edits that match several rows are rolled back")
+                        .label(crate::i18n::text("browse.all_columns"))
+                        .tooltip(crate::i18n::text("browse.all_columns_tooltip"))
                         .xsmall()
                         .ghost()
                         .on_click(cx.listener(|panel, _, window, cx| {
@@ -336,14 +336,10 @@ impl BrowsePanel {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let state = state.clone();
             alert
-                .title("Edit using all columns as key?")
-                .description(
-                    "This table has no primary key or unique index, so a row is found by \
-                     matching every column. If several rows are identical the edit matches \
-                     all of them and is rolled back. This applies to this tab only.",
-                )
+                .title(crate::i18n::text("browse.all_columns_title"))
+                .description(crate::i18n::text("browse.all_columns_explanation"))
                 .confirm()
-                .ok_text("Edit using all columns")
+                .ok_text(crate::i18n::text("browse.all_columns_ok"))
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
                     state.update(cx, |state, cx| {
@@ -379,7 +375,7 @@ impl BrowsePanel {
                     .icon(IconName::RefreshCw)
                     .small()
                     .ghost()
-                    .tooltip("Load the table again from the start")
+                    .tooltip(crate::i18n::text("browse.reload_tooltip"))
                     .disabled(busy)
                     .on_click(cx.listener(|panel, _, window, cx| panel.refresh_asking(window, cx))),
             )
@@ -388,10 +384,10 @@ impl BrowsePanel {
                 "browse-connect",
                 Button::new("browse-connect")
                     .icon(IconName::Plug)
-                    .label("Connect")
+                    .label(crate::i18n::text("common.connect"))
                     .small()
                     .outline()
-                    .tooltip("The connection is closed: loaded rows stay readable")
+                    .tooltip(crate::i18n::text("browse.closed_tooltip"))
                     .on_click(cx.listener(move |panel, _, _, cx| panel.connect(connection, cx))),
             )
         };
@@ -429,7 +425,7 @@ impl BrowsePanel {
             .child(toolbar::tagged(
                 "browse-apply",
                 toolbar::icon_button("browse-apply", IconName::Check, ActionId::ApplyChanges)
-                    .label("Apply")
+                    .label(crate::i18n::text("common.apply"))
                     .when(can_send, |button| button.primary())
                     .disabled(!can_send)
                     .on_click(cx.listener(|panel, _, window, cx| panel.apply_changes(window, cx))),

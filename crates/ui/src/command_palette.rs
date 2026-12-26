@@ -75,8 +75,20 @@ pub fn open(
 impl CommandPalette {
     /// The entries matching the query, best first.
     fn matches(&self) -> Vec<PaletteEntry> {
-        let titles = self.entries.iter().map(|entry| entry.spec.title);
-        rank(&self.query, titles)
+        // @NOTE: a command is found by its name in either language; each entry stands twice
+        // in the candidates and is listed where its better name ranks.
+        let titles = self
+            .entries
+            .iter()
+            .flat_map(|entry| [entry.spec.title(), entry.spec.english_title()]);
+        let mut found: Vec<usize> = Vec::new();
+        for candidate in rank(&self.query, titles) {
+            let index = candidate / 2;
+            if !found.contains(&index) {
+                found.push(index);
+            }
+        }
+        found
             .into_iter()
             .map(|index| self.entries[index].clone())
             .collect()
@@ -86,7 +98,7 @@ impl CommandPalette {
     pub fn visible_titles(&self) -> Vec<&'static str> {
         self.matches()
             .iter()
-            .map(|entry| entry.spec.title)
+            .map(|entry| entry.spec.title())
             .collect()
     }
 
@@ -99,7 +111,7 @@ impl CommandPalette {
 }
 
 fn item(entry: &PaletteEntry) -> CommandItem {
-    let title = entry.spec.title;
+    let title = entry.spec.title();
     let keystroke: Option<Keystroke> = entry.spec.keystroke();
     CommandItem::new()
         .label(title)
@@ -125,7 +137,7 @@ impl Render for CommandPalette {
             .bordered(false)
             // @NOTE: the built-in filter only matches substrings; ours is fuzzy.
             .filterable(false)
-            .placeholder("Type a command...")
+            .placeholder(crate::i18n::text("palette.placeholder"))
             .items(items)
             .on_query(move |query, _, cx| {
                 let query = query.to_string();

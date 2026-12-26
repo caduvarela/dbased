@@ -63,9 +63,9 @@ pub fn open(
         cx.notify();
     });
     let title = if form.editing().is_some() {
-        "Edit connection"
+        crate::i18n::text("form.edit_title")
     } else {
-        "New connection"
+        crate::i18n::text("form.new_title")
     };
     let dialog = cx.new(|cx| ConnectionDialog::new(state, sink, form, window, cx));
     let content = dialog.clone();
@@ -109,7 +109,7 @@ impl ConnectionDialog {
         let user = text_input(&form.user, window, cx);
         let path = text_input(&form.path, window, cx);
         let placeholder = if form.password_was_saved() {
-            "Leave empty to keep the saved password"
+            crate::i18n::text("form.keep_password")
         } else {
             ""
         };
@@ -358,7 +358,7 @@ impl ConnectionDialog {
                     .child(div().text_sm().text_color(color).child(message))
                     .child(
                         Button::new("connect-unencrypted")
-                            .label(unencrypted_alert::ACTION_LABEL)
+                            .label(unencrypted_alert::action_label())
                             .outline()
                             .small()
                             .on_click(cx.listener(|dialog, _, window, cx| {
@@ -368,8 +368,8 @@ impl ConnectionDialog {
                     .into_any_element();
             }
             TestStatus::Idle => return div().into_any_element(),
-            TestStatus::Testing => ("Testing...".to_string(), theme.muted_foreground),
-            TestStatus::Success => ("Connection successful".to_string(), theme.success),
+            TestStatus::Testing => (tr!("form.testing"), theme.muted_foreground),
+            TestStatus::Success => (tr!("form.test_success"), theme.success),
             TestStatus::Failed(message) => (message.clone(), theme.danger),
         };
         div()
@@ -406,7 +406,7 @@ impl ConnectionDialog {
         let warning = tls_warning(self.form.tls);
         let warning_color = cx.theme().warning;
         let save_password = Checkbox::new("save-password")
-            .label("Save password")
+            .label(crate::i18n::text("common.save_password"))
             .checked(self.form.save_password)
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_save_password(*checked, cx);
@@ -414,31 +414,31 @@ impl ConnectionDialog {
         v_flex()
             .gap_2()
             .child(self.field(
-                "Host",
+                crate::i18n::text("form.host"),
                 Input::new(&self.host).into_any_element(),
                 errors.host,
                 cx,
             ))
             .child(self.field(
-                "Port",
+                crate::i18n::text("form.port"),
                 Input::new(&self.port).into_any_element(),
                 errors.port,
                 cx,
             ))
             .child(self.field(
-                "Database",
+                crate::i18n::text("form.database"),
                 Input::new(&self.database).into_any_element(),
                 None,
                 cx,
             ))
             .child(self.field(
-                "User",
+                crate::i18n::text("form.user"),
                 Input::new(&self.user).into_any_element(),
                 errors.user,
                 cx,
             ))
             .child(self.field(
-                "Password",
+                crate::i18n::text("form.password"),
                 Input::new(&self.password).mask_toggle().into_any_element(),
                 None,
                 cx,
@@ -491,12 +491,12 @@ impl Render for ConnectionDialog {
         v_flex()
             .gap_2()
             .child(self.field(
-                "Name",
+                crate::i18n::text("form.name"),
                 Input::new(&self.name).into_any_element(),
                 errors.name,
                 cx,
             ))
-            .child(self.field("Driver", driver, None, cx))
+            .child(self.field(crate::i18n::text("form.driver"), driver, None, cx))
             .child(endpoint_fields)
             .child(self.render_test_result(cx))
             .children(save_error.map(|message| {
@@ -511,7 +511,7 @@ impl Render for ConnectionDialog {
                     .pt_2()
                     .child(
                         Button::new("test-connection")
-                            .label("Test connection")
+                            .label(crate::i18n::text("form.test"))
                             .outline()
                             .disabled(testing)
                             .on_click(cx.listener(|dialog, _, _, cx| dialog.test(cx))),
@@ -521,13 +521,13 @@ impl Render for ConnectionDialog {
                             .gap_2()
                             .child(
                                 Button::new("cancel-connection")
-                                    .label("Cancel")
+                                    .label(crate::i18n::text("common.cancel"))
                                     .outline()
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             )
                             .child(
                                 Button::new("save-connection")
-                                    .label("Save")
+                                    .label(crate::i18n::text("common.save"))
                                     .primary()
                                     .disabled(saving)
                                     .on_click(cx.listener(|dialog, _, window, cx| {

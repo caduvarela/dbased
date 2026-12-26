@@ -138,21 +138,32 @@ impl ExplorerNode {
         let description = match &self.kind {
             NodeKind::Connection {
                 database, state, ..
-            } => format!(
-                "Connection · {} · {}",
-                kind_label(*database),
-                state_label(*state)
+            } => tr!(
+                "node.connection",
+                kind = kind_label(*database),
+                state = state_label(*state)
             ),
-            NodeKind::Schema => "Schema".to_string(),
-            NodeKind::Table => "Table".to_string(),
-            NodeKind::View => "View".to_string(),
-            NodeKind::RoutineGroup => format!("Folder of {}", self.label.to_lowercase()),
-            NodeKind::Function => "Function".to_string(),
-            NodeKind::Procedure => "Procedure".to_string(),
+            NodeKind::Schema => tr!("node.schema"),
+            NodeKind::Table => tr!("node.table"),
+            NodeKind::View => tr!("node.view"),
+            NodeKind::RoutineGroup => tr!("node.folder", name = self.label.to_lowercase()),
+            NodeKind::Function => tr!("node.function"),
+            NodeKind::Procedure => tr!("node.procedure"),
             NodeKind::Column { nullable } => {
-                let type_name = self.detail.as_deref().unwrap_or("unknown type");
-                let nullability = if *nullable { "nullable" } else { "not null" };
-                format!("Column · {type_name} · {nullability}")
+                let type_name = self
+                    .detail
+                    .as_deref()
+                    .unwrap_or_else(|| crate::i18n::text("node.unknown_type"));
+                let nullability = crate::i18n::text(if *nullable {
+                    "node.nullable"
+                } else {
+                    "node.not_null"
+                });
+                tr!(
+                    "node.column",
+                    data_type = type_name,
+                    nullability = nullability
+                )
             }
             NodeKind::Placeholder => return None,
         };
@@ -519,7 +530,7 @@ impl ExplorerModel {
         if self.superseded.remove(&request) {
             return Some(LoadFailure::Superseded);
         }
-        let message = error.message.clone();
+        let message = crate::i18n::error_message(error);
         for load in self.loads.values_mut() {
             match load {
                 LoadState::Loading(pending) if *pending == request => {
@@ -617,8 +628,12 @@ impl ExplorerModel {
             }]
         };
         match self.loads.get(key) {
-            None | Some(LoadState::Connecting | LoadState::Loading(_)) => placeholder("Loading..."),
-            Some(LoadState::Failed(message)) => placeholder(&format!("Failed: {message}")),
+            None | Some(LoadState::Connecting | LoadState::Loading(_)) => {
+                placeholder(crate::i18n::text("explorer.loading"))
+            }
+            Some(LoadState::Failed(message)) => {
+                placeholder(&tr!("explorer.load_failed", message = message))
+            }
             Some(LoadState::Loaded(loaded)) => {
                 let mut children: Vec<ExplorerNode> = loaded
                     .items
@@ -627,7 +642,7 @@ impl ExplorerModel {
                     .collect();
                 children.extend(self.routine_groups(key));
                 if children.is_empty() {
-                    return placeholder("(empty)");
+                    return placeholder(crate::i18n::text("explorer.nothing"));
                 }
                 children
             }
@@ -647,10 +662,13 @@ impl ExplorerModel {
             connection: *connection,
             schema: schema.clone(),
         };
-        [(functions, "Functions"), (procedures, "Procedures")]
-            .into_iter()
-            .map(|(key, label)| self.expandable(key, label.to_string(), NodeKind::RoutineGroup))
-            .collect()
+        [
+            (functions, crate::i18n::text("explorer.functions")),
+            (procedures, crate::i18n::text("explorer.procedures")),
+        ]
+        .into_iter()
+        .map(|(key, label)| self.expandable(key, label.to_string(), NodeKind::RoutineGroup))
+        .collect()
     }
 
     fn child_node(&self, parent: &NodeKey, item: &MetadataItem) -> ExplorerNode {
