@@ -2308,7 +2308,7 @@ library default. Choosing `prefer` or `disable` is an explicit user choice shown
 with a visible warning in the connection form and on the connection itself
 (No Magic: an unencrypted connection is never an accident). The form names the
 modes in plain words (required, preferred, off) with one line saying what the
-chosen one does. *(Spike, 2026-11.)* `tls-rustls-ring-native-roots`
+chosen one does, including that none of them yet checks the server's identity. *(Spike, 2026-11.)* `tls-rustls-ring-native-roots`
 builds; `require` works on both databases and fails clearly against a server
 without TLS. Verification against native roots or a real CA bundle is
 **not yet tested** (the spike only had a self-signed certificate); this must

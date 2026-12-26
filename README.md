@@ -10,7 +10,7 @@ to use every day.
 ## What it does today
 
 - Connections to PostgreSQL, MySQL and SQLite files, with passwords in the OS keychain and
-  TLS required by default.
+  TLS required by default (encrypts; does not yet verify the server).
 - A lazy schema explorer: tables, views, columns, functions and procedures.
 - A SQL editor with tabs, run current statement, run all, and real server-side cancel.
 - Results of any size in a virtualized grid, and CSV export.
