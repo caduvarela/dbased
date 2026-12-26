@@ -72,18 +72,9 @@ impl LibraryGrid {
     pub(super) fn selection(&self, cx: &App) -> GridSelection {
         match self.table.read(cx).selection() {
             TableSelection::None => GridSelection::None,
-            TableSelection::Cell(row, column) => GridSelection::Cells {
-                anchor: (row, column),
-                active: (row, column),
-            },
-            TableSelection::Row(row) => GridSelection::Rows {
-                ranges: std::iter::once(row..row + 1).collect(),
-                active: (row, 0),
-            },
-            TableSelection::Column(column) => GridSelection::Columns {
-                ranges: std::iter::once(column..column + 1).collect(),
-                active: (0, column),
-            },
+            TableSelection::Cell(row, column) => GridSelection::cell(row, column),
+            TableSelection::Row(row) => GridSelection::row(row),
+            TableSelection::Column(column) => GridSelection::column(column),
         }
     }
 

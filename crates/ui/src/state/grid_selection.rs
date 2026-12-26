@@ -1,7 +1,21 @@
 //! What is selected in a grid, as positions only (docs/PROJECT.md 22.1). Indexes are grid rows
 //! and columns.
 
+// @TODO: the strip and the painted ranges ask the rest (22.9, S2 and S3).
+#![allow(dead_code)]
+
 use std::ops::Range;
+
+mod gestures;
+#[cfg(test)]
+// @NOTE: the expected selections are often one range.
+#[allow(clippy::single_range_in_vec_init)]
+mod tests;
+
+pub use gestures::GridMove;
+// @TODO: the grid presses and drags with these (22.9, S3).
+#[allow(unused_imports)]
+pub use gestures::{GridTarget, SelectModifiers, SelectionDrag};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum GridSelection {
@@ -12,36 +26,64 @@ pub enum GridSelection {
         anchor: (usize, usize),
         active: (usize, usize),
     },
-    /// Sorted ranges that never touch.
+    /// Sorted ranges that never touch. `Shift` extends the one that holds `anchor`.
     Rows {
         ranges: Vec<Range<usize>>,
+        anchor: (usize, usize),
         active: (usize, usize),
     },
     Columns {
         ranges: Vec<Range<usize>>,
+        anchor: (usize, usize),
         active: (usize, usize),
     },
-    // @NOTE: the library table cannot select everything; the painted grid does.
-    #[expect(dead_code)]
+    /// Every loaded row, those that arrive later included.
     All { active: (usize, usize) },
 }
 
-/// A keyboard move; the page moves carry how many rows a page holds.
-#[cfg_attr(feature = "table-grid", allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GridMove {
-    Up,
-    Down,
-    Left,
-    Right,
-    Home,
-    End,
-    PageUp(usize),
-    PageDown(usize),
+/// How many rows and columns a grid has now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Extent {
+    pub rows: usize,
+    pub columns: usize,
 }
 
 impl GridSelection {
-    /// The cell, when exactly one is selected.
+    pub fn cell(row: usize, column: usize) -> Self {
+        Self::Cells {
+            anchor: (row, column),
+            active: (row, column),
+        }
+    }
+
+    pub fn row(row: usize) -> Self {
+        Self::Rows {
+            ranges: one(row..row + 1),
+            anchor: (row, 0),
+            active: (row, 0),
+        }
+    }
+
+    pub fn column(column: usize) -> Self {
+        Self::Columns {
+            ranges: one(column..column + 1),
+            anchor: (0, column),
+            active: (0, column),
+        }
+    }
+
+    /// The cell that `F2`, typing and Set NULL act on.
+    pub fn active(&self) -> Option<(usize, usize)> {
+        match self {
+            Self::None => None,
+            Self::Cells { active, .. }
+            | Self::Rows { active, .. }
+            | Self::Columns { active, .. }
+            | Self::All { active } => Some(*active),
+        }
+    }
+
+    /// The cell, when exactly one is selected as a cell.
     pub fn single_cell(&self) -> Option<(usize, usize)> {
         match self {
             Self::Cells { anchor, active } if anchor == active => Some(*active),
@@ -59,61 +101,6 @@ impl GridSelection {
             _ => None,
         }
     }
-}
-
-#[cfg_attr(feature = "table-grid", allow(dead_code))]
-impl GridSelection {
-    /// What a move selects, or None when it does nothing. A cell moves as a cell; a row, or
-    /// nothing, moves up and down by rows; a column moves sideways by columns.
-    pub fn moved(&self, step: GridMove, rows: usize, columns: usize) -> Option<Self> {
-        match self.single_cell() {
-            Some(cell) => moved_cell(cell, step, rows, columns).map(|(row, column)| Self::Cells {
-                anchor: (row, column),
-                active: (row, column),
-            }),
-            None => self.moved_line(step, rows, columns),
-        }
-    }
-
-    fn moved_line(&self, step: GridMove, rows: usize, columns: usize) -> Option<Self> {
-        let row = self.single_row();
-        let column = self.single_column();
-        let last_row = rows.checked_sub(1);
-        let last_column = columns.saturating_sub(1);
-        let current = row.unwrap_or(0);
-        match step {
-            GridMove::Up => last_row.map(|_| Self::row(current.saturating_sub(1))),
-            GridMove::Down => {
-                let last = last_row?;
-                Some(Self::row(row.map_or(0, |row| (row + 1).min(last))))
-            }
-            GridMove::PageUp(page) => Some(Self::row(current.saturating_sub(page))),
-            GridMove::PageDown(page) => last_row.map(|last| Self::row((current + page).min(last))),
-            GridMove::Left => Some(Self::column(column.unwrap_or(0).saturating_sub(1))),
-            GridMove::Right => {
-                let current = column.unwrap_or(0);
-                Some(Self::column((current + 1).min(last_column.max(current))))
-            }
-            GridMove::Home if column.is_some() => Some(Self::column(0)),
-            GridMove::End if column.is_some() => Some(Self::column(last_column)),
-            GridMove::Home => last_row.map(|_| Self::row(0)),
-            GridMove::End => last_row.map(Self::row),
-        }
-    }
-
-    pub fn row(row: usize) -> Self {
-        Self::Rows {
-            ranges: std::iter::once(row..row + 1).collect(),
-            active: (row, 0),
-        }
-    }
-
-    pub fn column(column: usize) -> Self {
-        Self::Columns {
-            ranges: std::iter::once(column..column + 1).collect(),
-            active: (0, column),
-        }
-    }
 
     /// The column, when exactly one whole column is selected.
     pub fn single_column(&self) -> Option<usize> {
@@ -125,90 +112,82 @@ impl GridSelection {
             _ => None,
         }
     }
+
+    /// The rows of the rectangle a copy takes, sorted.
+    pub fn row_ranges(&self, extent: Extent) -> Vec<Range<usize>> {
+        match self {
+            Self::None => Vec::new(),
+            Self::Cells { anchor, active } => clipped(&one(span(anchor.0, active.0)), extent.rows),
+            Self::Rows { ranges, .. } => clipped(ranges, extent.rows),
+            Self::Columns { .. } | Self::All { .. } => clipped(&one(0..extent.rows), extent.rows),
+        }
+    }
+
+    /// The columns of the rectangle a copy takes, sorted.
+    pub fn column_ranges(&self, extent: Extent) -> Vec<Range<usize>> {
+        match self {
+            Self::None => Vec::new(),
+            Self::Cells { anchor, active } => {
+                clipped(&one(span(anchor.1, active.1)), extent.columns)
+            }
+            Self::Columns { ranges, .. } => clipped(ranges, extent.columns),
+            Self::Rows { .. } | Self::All { .. } => {
+                clipped(&one(0..extent.columns), extent.columns)
+            }
+        }
+    }
+
+    pub fn row_count(&self, extent: Extent) -> usize {
+        total(&self.row_ranges(extent))
+    }
+
+    pub fn column_count(&self, extent: Extent) -> usize {
+        total(&self.column_ranges(extent))
+    }
+
+    pub fn cell_count(&self, extent: Extent) -> usize {
+        self.row_count(extent)
+            .saturating_mul(self.column_count(extent))
+    }
+
+    pub fn contains(&self, row: usize, column: usize) -> bool {
+        match self {
+            Self::None => false,
+            Self::Cells { anchor, active } => {
+                span(anchor.0, active.0).contains(&row)
+                    && span(anchor.1, active.1).contains(&column)
+            }
+            Self::Rows { ranges, .. } => holds(ranges, row),
+            Self::Columns { ranges, .. } => holds(ranges, column),
+            Self::All { .. } => true,
+        }
+    }
 }
 
-#[cfg_attr(feature = "table-grid", allow(dead_code))]
-fn moved_cell(
-    (row, column): (usize, usize),
-    step: GridMove,
-    rows: usize,
-    columns: usize,
-) -> Option<(usize, usize)> {
-    let last_row = rows.saturating_sub(1);
-    let last_column = columns.saturating_sub(1);
-    let cell = match step {
-        GridMove::Up | GridMove::Down | GridMove::PageDown(_) if rows == 0 => return None,
-        GridMove::Up => (row.saturating_sub(1), column),
-        GridMove::Down => ((row + 1).min(last_row.max(row)), column),
-        GridMove::PageUp(page) => (row.saturating_sub(page), column),
-        GridMove::PageDown(page) => ((row + page).min(last_row), column),
-        GridMove::Left => (row, column.saturating_sub(1)),
-        GridMove::Right => (row, (column + 1).min(last_column.max(column))),
-        GridMove::Home => (row, 0),
-        GridMove::End => (row, last_column),
-    };
-    Some(cell)
+/// A list of one range.
+fn one(range: Range<usize>) -> Vec<Range<usize>> {
+    std::iter::once(range).collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// From one index to the other, both included.
+fn span(one: usize, other: usize) -> Range<usize> {
+    one.min(other)..one.max(other) + 1
+}
 
-    #[test]
-    fn a_range_of_cells_is_not_a_single_cell() {
-        let one = GridSelection::Cells {
-            anchor: (1, 2),
-            active: (1, 2),
-        };
-        let two = GridSelection::Cells {
-            anchor: (1, 2),
-            active: (2, 2),
-        };
+fn clipped(ranges: &[Range<usize>], count: usize) -> Vec<Range<usize>> {
+    ranges
+        .iter()
+        .map(|range| range.start.min(count)..range.end.min(count))
+        .filter(|range| !range.is_empty())
+        .collect()
+}
 
-        assert_eq!(one.single_cell(), Some((1, 2)));
-        assert_eq!(one.single_row(), None);
-        assert_eq!(two.single_cell(), None);
-    }
+fn total(ranges: &[Range<usize>]) -> usize {
+    ranges.iter().map(Range::len).sum()
+}
 
-    #[test]
-    fn only_one_row_counts_as_a_single_row() {
-        let rows = |ranges: &[(usize, usize)]| GridSelection::Rows {
-            ranges: ranges.iter().map(|(start, end)| *start..*end).collect(),
-            active: (0, 0),
-        };
-
-        assert_eq!(rows(&[(3, 4)]).single_row(), Some(3));
-        assert_eq!(rows(&[(3, 5)]).single_row(), None);
-        assert_eq!(rows(&[(0, 1), (3, 4)]).single_row(), None);
-    }
-
-    #[test]
-    fn a_cell_stays_a_cell_and_stops_at_the_edges() {
-        let cell = |row, column| GridSelection::Cells {
-            anchor: (row, column),
-            active: (row, column),
-        };
-        let moved = |step| cell(0, 2).moved(step, 10, 3);
-
-        assert_eq!(moved(GridMove::Up), Some(cell(0, 2)));
-        assert_eq!(moved(GridMove::Right), Some(cell(0, 2)));
-        assert_eq!(moved(GridMove::Down), Some(cell(1, 2)));
-        assert_eq!(moved(GridMove::PageDown(50)), Some(cell(9, 2)));
-        assert_eq!(moved(GridMove::Home), Some(cell(0, 0)));
-    }
-
-    #[test]
-    fn with_nothing_selected_the_keys_move_over_rows_and_then_columns() {
-        let none = GridSelection::None;
-        let moved = |step| none.moved(step, 10, 3);
-
-        assert_eq!(moved(GridMove::Down), Some(GridSelection::row(0)));
-        assert_eq!(moved(GridMove::End), Some(GridSelection::row(9)));
-        assert_eq!(moved(GridMove::Right), Some(GridSelection::column(1)));
-        assert_eq!(none.moved(GridMove::Down, 0, 3), None);
-        assert_eq!(
-            GridSelection::column(1).moved(GridMove::End, 10, 3),
-            Some(GridSelection::column(2))
-        );
-    }
+/// Whether sorted ranges hold `index`, by binary search.
+pub fn holds(ranges: &[Range<usize>], index: usize) -> bool {
+    let after = ranges.partition_point(|range| range.end <= index);
+    ranges.get(after).is_some_and(|range| range.start <= index)
 }

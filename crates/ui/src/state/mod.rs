@@ -46,7 +46,7 @@ pub use glide::Glide;
 pub use grid_layout::{GridHit, GridLayout, RowAlign, fitted_width};
 #[cfg(not(feature = "table-grid"))]
 pub use grid_selection::GridMove;
-pub use grid_selection::GridSelection;
+pub use grid_selection::{Extent, GridSelection};
 pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
 pub use name_index::{NameIndex, is_routine};
 pub use results::ResultModel;

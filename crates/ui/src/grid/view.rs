@@ -13,7 +13,7 @@ use gpui_component::{ActiveTheme as _, Size, h_flex, scroll::Scrollbar, v_flex};
 use super::{GridEvent, body::GridBody, delegate::GridDelegate, header};
 use crate::{
     smooth_scroll::Scrolled,
-    state::{GridLayout, GridMove, GridSelection, RowAlign, fitted_width},
+    state::{Extent, GridLayout, GridMove, GridSelection, RowAlign, fitted_width},
 };
 
 /// The narrowest and the widest a column can be made.
@@ -97,10 +97,7 @@ impl GridView {
     }
 
     pub(super) fn select_cell(&mut self, row: usize, column: usize, cx: &mut Context<Self>) {
-        self.selection = GridSelection::Cells {
-            anchor: (row, column),
-            active: (row, column),
-        };
+        self.selection = GridSelection::cell(row, column);
         self.outline = None;
         self.pending_row = Some((row, RowAlign::Center));
         self.pending_column = Some(column);
@@ -145,17 +142,13 @@ impl GridView {
     }
 
     pub(super) fn move_selection(&mut self, step: GridMove, cx: &mut Context<Self>) {
-        let rows = self.delegate.rows_count(cx);
-        let columns = self.delegate.columns_count();
-        let Some(target) = self.selection.moved(step, rows, columns) else {
-            return;
+        let extent = Extent {
+            rows: self.delegate.rows_count(cx),
+            columns: self.delegate.columns_count(),
         };
-        if let Some((row, column)) = target.single_cell() {
+        let target = self.selection.moved(step, false, extent);
+        if let Some((row, column)) = target.and_then(|target| target.active()) {
             self.select_cell(row, column, cx);
-        } else if let Some(row) = target.single_row() {
-            self.select_row(row, cx);
-        } else if let Some(column) = target.single_column() {
-            self.select_column(column, cx);
         }
     }
 
