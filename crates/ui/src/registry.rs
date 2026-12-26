@@ -13,12 +13,12 @@ use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
     CopyLineDown, CopyLineUp, DeleteFolder, DeleteRow, DeleteSelectedConnection, DiscardChanges,
     DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
-    FocusResults, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder, NewConnection,
-    NewConnectionHere, NewFolder, NewTab, OpenCommandPalette, OpenSearch, OpenSelectedTable,
-    OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata, RenameFolder,
-    ReopenClosedTab, RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement,
-    SetCellDefault, SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme,
-    UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
+    FocusResults, FormatSql, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder,
+    NewConnection, NewConnectionHere, NewFolder, NewTab, OpenCommandPalette, OpenSearch,
+    OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
+    RenameFolder, ReopenClosedTab, RevertRow, RunAll, RunCurrent, SelectNextStatement,
+    SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, SuggestNames, ToggleExplorer,
+    ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
 };
 use crate::actions::{
     CopyDefinition, ShowStructure, ViewColumns, ViewData, ViewDdl, ViewIndexes, ViewKeys,
@@ -48,6 +48,7 @@ pub enum ActionId {
     Paste,
     SelectAll,
     SuggestNames,
+    FormatSql,
     ExportCsv,
     AutosizeColumns,
     NewConnection,
@@ -392,6 +393,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::SuggestNames,
         "action.suggest_names",
         bound("ctrl-space", IN_EDITOR),
+    ),
+    spec::<FormatSql>(
+        ActionId::FormatSql,
+        "action.format_sql",
+        bound("shift-alt-f", IN_EDITOR),
     ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,

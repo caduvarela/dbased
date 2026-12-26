@@ -39,6 +39,7 @@ actions!(
         CopyLineUp,
         CopyLineDown,
         SuggestNames,
+        FormatSql,
         AcceptSuggestion,
         AcceptHighlightedSuggestion,
         PreviousSuggestion,

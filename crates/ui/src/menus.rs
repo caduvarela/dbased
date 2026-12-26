@@ -73,6 +73,7 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::CopyLineDown),
             Separator,
             Action(Id::SuggestNames),
+            Action(Id::FormatSql),
             Separator,
             Action(Id::EditCell),
             Action(Id::SetCellNull),

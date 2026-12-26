@@ -171,6 +171,10 @@ reasoning kept, rather than deleted.
   entry per run, repeats merged, in a Core-owned SQLite file in the state directory
   (5.2), searched with `LIKE`, written after the run without delaying it. Four product
   calls are listed as OPEN-29 to OPEN-32; their recommendations apply meanwhile.
+- **2026-12 — Faster result grid.** For version 0.2. New Part 21 **(new 2026-12)**: a
+  profile of the grid's frames (cost grows with every visible cell, and the p95 is the frame
+  after a present), then honest numbers, cached window bars and a body that paints its own
+  cells, with a gate after each step. Two product calls are listed as OPEN-33 and OPEN-34.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -217,8 +221,8 @@ Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
 Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
 Part 14, Global Search · Part 15, Autocomplete · Part 16, Connection
 Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
-Part 19, Table Details and DDL · Part 20, Query History · Open Decisions ·
-Part 8, Constitution and Philosophy Alignment
+Part 19, Table Details and DDL · Part 20, Query History · Part 21, Faster
+Result Grid · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -2618,7 +2622,8 @@ virtualization mandate.
 change on minor versions. Contained to `ui` and pinned per 0.1. The grid's
 fixed per-frame cost is the tightest performance margin in the UI; the release
 build now draws it near the 6 ms of a 165 Hz frame on the CPU side
-(Performance Goals, Measured), with little to spare.
+(Performance Goals, Measured), with little to spare. *(2026-12.)* Part 21 measures where
+it goes and designs the custom body.
 
 ### 6.4 Theme and toolbars *(new 2026-12)*
 
@@ -3333,6 +3338,9 @@ output on every machine.
   and keyword case; if not, it aborts and changes nothing. It does **not**
   print `sqlparser`'s AST back to text, which loses comments and layout. The
   `sqlformat` crate is only a baseline to compare against, not adopted.
+  *(Phase 1 placement)* The engine lives in the pure `dbased-sql` crate rather
+  than in `dbased-core`: it needs no I/O, and the UI may call it directly, as it
+  does for completion.
 - **Rules.** A small, deliberate set: keyword case, indentation, comma
   position, line breaks for `JOIN`, `AND` / `OR` and clauses, maximum width,
   plus dialect handling (dollar-quoted bodies, `DELIMITER`, MySQL `ON
@@ -7766,6 +7774,192 @@ the dialog would say "not implemented".
 
 ---
 
+## Part 21 — Faster Result Grid *(new 2026-12)*
+
+For version 0.2: **scrolling the grid stays under 6 ms per frame at p95, whatever its
+height.** The body of the grid becomes one element of ours that paints its cells; the
+header, the scrollbars and the cell editor stay ordinary elements. A cheaper step comes
+first, and work stops as soon as the goal is met. Serves Performance First. Nothing the
+user can do in the grid changes.
+
+### 21.1 Where the time goes
+
+Measured 2026-12-26 on the machine of "Measured", with the release benchmark and a sampler
+loaded into it that also timed each frame. Other builds were running. The times below are
+from the two quietest runs (load 3.5 to 6), which match the published figures; the shares
+are from busier ones, over 450 frames at 8 rows and 300 at 18.
+
+**1. The p95 is one kind of frame.** The benchmark lets the platform present once every 8
+frames. The frame drawn right after costs about 45% more, and those alone make the p95:
+
+| ms, p50 / p95 | 7 frames of 8 | The frame after a present |
+|---|---|---|
+| Grid, vertical | 4.1 / 4.8 to 4.9 | 5.8 to 6.1 / 7.2 to 9.3 |
+| Grid, horizontal | 4.0 / 4.9 to 5.0 | 5.8 to 6.5 / 6.6 to 7.5 |
+
+Both kinds spend their time in the same places in the same proportions, so it is no extra
+work: the likely cause is cold caches (not proven; the software rasterizer may make it
+worse than a GPU would). In real use **every** frame follows a present, so 6 ms, not 4, is the
+number to bring down.
+
+**2. The benchmark grid is small**: 8 rows by 11 columns on screen. With the divider dragged
+up to show 18 rows, frames took about 1.8 times as long (three alternated pairs, on a
+loaded machine). A table tab shows about 28.
+
+**3. Share of a frame, vertical scroll:**
+
+| | 8 rows | 18 rows |
+|---|---|---|
+| Cells | 37% | 53% |
+| of which shaping text that just came in, and painting glyphs | 10% | 11% |
+| of which our `render_td` | 0.6% | 0.9% |
+| Row shells | 4% | 6% |
+| Grid header, scrollbars, wrappers | 11% | 5% |
+| Rest of the window, redrawn with every scroll | 33% | 18% |
+| End of frame: freeing elements, sorting | 10% | 12% |
+| Input and notifying | 5% | 6% |
+
+A cell is three nested elements in gpui-component's `Table` (column wrapper, cell, text),
+with an id formatted as a string, a hitbox, two listeners, saved state and a layout pass.
+None of it is ours to trim: `TableDelegate` only supplies the innermost one, already bare
+text. The rest of the window is redrawn because notifying a view marks its ancestors too;
+only cached views (the explorer, the editor's content) are replayed, for about 1%.
+
+### 21.2 The decision
+
+| Option | Saves (estimated from the shares) | Verdict |
+|---|---|---|
+| Title bar and status bar as cached views | up to 15% at 8 rows, half that at 18 | yes, first: small, and the editor and explorer gain too |
+| A cache of shaped lines of our own | at most the few % of looking them up | no: GPUI keeps the previous frame's lines; only new text is shaped |
+| Less work in `render_td` | under 1% | no |
+| A patched copy of the library's `Table` | a guess: half of what painting saves | no: 3,200 lines to merge again at every upgrade (0.1) |
+| **Paint the body ourselves** | 35% at 8 rows, 55% at 18 | yes, second |
+
+**Why the big change is needed.** The cheap step may be enough for 8 rows and cannot be for
+18: cost grows with every visible cell. If OPEN-34 is answered "only the default size", G2
+may end the work.
+
+**What to expect.** For the frame after a present, at p50: from about 6 ms to 3 or 4 at 8
+rows, and from about 10.5 to 4 or 5 at 18. The p95 of a tall grid may still land close to
+6 ms, which is what G5 is held for.
+
+**Trade-off.** About 800 lines of ours replace a maintained component, and we own its
+details: hit testing, hover, resizing, accessibility. That is the trigger 6.3 named, and
+gridlines of text are the simple case: fixed row height, one line per cell.
+
+### 21.3 The painted body
+
+- **`Grid`**, an entity with what the panels use of `TableState` today and the same method
+  names (`selected_cell`, `set_selected_cell`, `selected_row`, `clear_selection`,
+  `scroll_to_row`, `fit_col`, `delegate`), emitting `DoubleClickedCell` and
+  `RightClickedCell`. `GridDelegate` keeps the window cache, fetching, staging and fitting.
+- **`GridBody`**, a GPUI `Element` as large as all the rows, inside a plain scrolling `div`
+  with one `ScrollHandle` for both axes. GPUI keeps the wheel, the clamping and the axis
+  lock; the scrollbar and `SmoothScroll` take that handle as they are.
+- **Prepaint:** visible rows by division, visible columns by binary search over running
+  widths; then `visible_rows_changed` and the load-more check, as the `Table` does. One
+  hitbox for the whole body. If the edited cell is on screen, its `Textarea` is laid out
+  at the cell's bounds.
+- **Paint**, clipped to the body: stripes, row colors and lines; then per cell its marks and
+  its text (`shape_line`, `ShapedLine::paint`), clipped to the cell only when wider than it;
+  then the selection; then the editor.
+- **Pure arithmetic** (cell under a point, bounds of a cell, visible columns, offset that
+  reveals a cell, page size) lives in `state/grid_layout.rs`, tested without a window.
+
+**What must survive, and how:**
+
+| Today | In the painted grid |
+|---|---|
+| Click selects a cell; again, its row; header click, its column | one listener finds the cell; same rules, press and release in the same cell |
+| Arrows, `Home`, `End`, page keys, `Escape` | same key context (`DataTable`) and library actions, so keymap, registry and menus do not change |
+| `Ctrl+C`, typing, `F2`, `Alt+Delete` and the other panel keys | untouched: they read the selected cell |
+| Double-click edits, right-click menu and its outline | the two events above, same panel code |
+| In-place editor; a blur stages the text | the same `Textarea` entity; not drawn when scrolled away, as today |
+| Staged, new, deleted and rejected colors | quads with the same theme colors; strike-through and italic in the text run |
+| NULL and DEFAULT in muted italic; numbers to the right | text run and alignment |
+| Loading cells | the same muted bar, no shift |
+| Row hover | redraw only when the hovered row changes |
+| Header, key mark and its tooltip | elements, visible columns only, reading the same offset |
+| Column resize with edge scrolling, double-click fits, "Autosize all" | handles stay elements in the header; `fit_column` unchanged |
+| Horizontal and smooth scrolling | the shared handle; 6.5 unchanged |
+| Fetching by window, load more, held while editing | same calls, same thresholds |
+| Truncation | cut at the cell's edge without a mark or tooltip, as today |
+| Long and multi-line values | unchanged: one line, 512 characters, control characters as spaces (`display_value`), whole value on copy |
+| Theme, font size, language | nothing is kept between frames, so the next one is right |
+| "No rows" | the same element |
+
+- **Hundreds of columns.** Rows cost only what is visible. The running widths are rebuilt when
+  a width changes, not on every frame as the `Table` header and rows do now.
+- **Very tall results** keep today's limit: offsets are `f32`, so positions get coarse past
+  about 16 million pixels (500,000 rows).
+
+**Accessibility, honestly.** Today a screen reader finds the grid, its rows and cells, but
+cells have no text (`cell_label` is not implemented). Painted cells are not elements, so the
+body reports them itself through `a11y_synthetic_children`, only while a screen reader is
+connected: visible cells, with text, row, column and selection. Text is more than today;
+structure is less, because GPUI takes such nodes only as a flat list, so cells hang from the
+grid and not from their row. It is only what is on screen, a click sent by a screen reader
+needs its own handler, and it must be tried with Orca and NVDA: no automated test proves it
+usable.
+
+**The structure lists of Part 19** stay on the library's `Table`: short, and with other needs
+(a tooltip per cell). They move only if one misses the goal.
+
+**Rollback.** G3 puts both versions behind the same `Grid`. Until 0.2 ships the old one can be
+built with the `table-grid` feature of `dbased-ui`, and the grid tests run on both. Going back
+is one line; after 0.2 the old one is deleted.
+
+### 21.4 Steps and gates
+
+One pull request per step. **The gate, after each:** `scripts/perf.sh frames` on a quiet
+machine (load under 2), old and new binaries alternated three times. Every grid case of G1
+under 6 ms at p95 ends the work; a step that gains less than half its estimate is taken
+out, not built upon.
+
+| Step | Files | Parallel with D6 |
+|---|---|---|
+| G1 honest numbers | `workspace/perf.rs`, `scripts/perf.sh`, `dev/README.md` | yes |
+| G2 cached bars | `workspace.rs` (H5 of 20.8 adds lines there), `workspace/{title_bar,chrome}.rs` | yes |
+| G3 our `Grid` in front | `grid.rs` to `grid/{mod,delegate,library}.rs`, `cell_copy.rs`, `smooth_scroll.rs`, `results_panel.rs`, `workspace.rs`, `workspace/edit_menu.rs`, `browse_panel/{mod,editing,context_menu}.rs`, test helpers | **no**: same lines of `browse_panel` |
+| G4 painted body | `grid/{body,header}.rs`, `state/grid_layout.rs`, `Cargo.toml` of `ui` | yes, after G3 |
+| G5 only if needed: painted header | `grid/header.rs` | yes |
+| G6 clean up, after 0.2 | `grid/library.rs` deleted, the feature, 6.3 | yes |
+
+1. **G1.** Report frames that follow a present apart, and make them the figure of the goal
+   (OPEN-33). Add cases: 18 rows, a table tab, 400 columns, a staged change on screen.
+2. **G2.** Two thin views that observe the workspace and draw its bars, cached like the
+   explorer. *Tests:* each thing the bars show (transaction, environment, export, window
+   buttons) still updates at once; scrolling the grid draws neither.
+3. **G3.** No behavior change, so its gate is "not slower". Goes in before D6 starts or after it
+   merges. *Tests:* the ones below, written against the old grid first.
+4. **G4.** *Tests:* the same, on both. Screenshots of the scenarios (dev/README.md), old and
+   new, compared by eye in both themes and at three font sizes.
+5. **G5.** The header is about a tenth of a small frame. Its tooltip and handles would then need
+   hitboxes of their own.
+
+**Acceptance tests** (FakeCore, real keymap):
+
+- The existing grid tests (browse, editing, copy, menus, smooth scrolling, palette) pass with
+  only their helpers changed.
+- By position, through mouse events: click selects that cell after scrolling both ways, also at
+  a cell's edges; a second click selects the row; right-click on it opens the menu there; press
+  in one cell and release in another selects nothing.
+- Dragging a handle changes the width and moves the columns after it; double-click fits.
+- Editing, then scrolling away and back: the text is still there; `Enter` stages it; the field
+  sits on its cell after a column before it was resized and after a new row was added.
+- `End`, then `Home`, on 1,000 columns: the selected cell is on screen. Only visible cells ask
+  the delegate for text.
+- The same scroll sends the same `FetchRows` with both versions; an idle grid draws no frame.
+- With the accessibility tree on, a visible cell has its text and the selected one says so.
+- *Pure:* cell under a point and bounds of a cell are inverses, with zero rows, one column, and
+  the last partial row.
+- Manual: Orca and NVDA; the goal on a 165 Hz display with a GPU (dev/README.md).
+
+**Not verified.** The savings are estimates from shares of samples; no painted body was built.
+GPU time, presenting, Windows and fractional scaling are unmeasured.
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -7963,6 +8157,14 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-32, history of a deleted connection.** Deleting it with the connection is
     tidier and more private; keeping it saves SQL that exists nowhere else.
     *Recommendation:* keep it (20.2); Clear History removes everything.
+- **Faster result grid (Part 21), product calls** *(new 2026-12)*:
+  - **OPEN-33, which frames the 6 ms goal counts.** All of them, as today, where most frames
+    follow no present and flatter the figure; or only those after a present, as in real use
+    (21.1). *Recommendation:* only those. The published p95 rises at first with nothing
+    having become slower.
+  - **OPEN-34, which grid must meet it.** The default pane of 8 rows, or also a tall one and a
+    table tab. The first may need only G2 (21.4), the second needs the painted body.
+    *Recommendation:* all of them: a table tab is where people scroll most.
 
 ---
 

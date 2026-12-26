@@ -37,6 +37,7 @@ action:
   paste: "Colar"
   select_all: "Selecionar tudo"
   suggest_names: "Sugerir nomes"
+  format_sql: "Formatar SQL"
   export_csv: "Exportar CSV…"
   autosize_columns: "Ajustar largura das colunas"
   new_connection: "Nova conexão…"
@@ -78,6 +79,10 @@ action:
   copy_definition: "Copiar definição"
   about: "Sobre o DBased"
   quit: "Sair"
+
+format:
+  not_understood: "Não formatado: este SQL não foi compreendido."
+  would_change: "Não formatado: o resultado alteraria o SQL."
 
 common:
   cancel: "Cancelar"
