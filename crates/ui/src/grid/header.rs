@@ -1,0 +1,136 @@
+//! The header of a painted grid: elements, for the columns in view only, moved by the body's
+//! horizontal offset.
+
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::{ActiveTheme as _, Size, StyleSized as _, h_flex};
+
+use super::view::{GridView, row_height};
+use crate::icons::with_hint;
+
+/// Grab room on each side of a column edge.
+const HANDLE_PADDING: Pixels = px(4.);
+/// Columns built past the right side, so a fast scroll shows no gap.
+const OVERDRAW: f32 = 200.0;
+
+pub(super) fn render(
+    view: &GridView,
+    window: &mut Window,
+    cx: &mut Context<GridView>,
+) -> impl IntoElement + use<> {
+    let layout = view.layout();
+    let offset_x = f32::from(view.scroll.offset().x);
+    // @NOTE: nothing is laid out before the first frame; the window is the widest it can be.
+    let mut width = view.scroll.bounds().size.width;
+    if width <= px(0.) {
+        width = window.viewport_size().width;
+    }
+    let columns = layout.visible_columns(offset_x, f32::from(width) + OVERDRAW);
+    let cells = columns.map(|column| {
+        let left = px(layout.column_left(column) + offset_x);
+        let width = px(layout.column_width(column));
+        div()
+            .absolute()
+            .top_0()
+            .h_full()
+            .left(left)
+            .child(column_header(view, column, width, cx))
+    });
+    let cells: Vec<_> = cells.collect();
+    div()
+        .relative()
+        .w_full()
+        .h(row_height())
+        .flex_shrink_0()
+        .overflow_hidden()
+        .bg(cx.theme().tokens.table_head)
+        .text_color(cx.theme().table_head_foreground)
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .children(cells)
+}
+
+/// One column: its name, and the handles of the two edges that meet its sides.
+fn column_header(
+    view: &GridView,
+    column: usize,
+    width: Pixels,
+    cx: &mut Context<GridView>,
+) -> impl IntoElement {
+    let shown = view.delegate.column(column);
+    let name = shown.name.clone();
+    let numeric = shown.numeric;
+    let title = column_title(view, column, name.clone(), cx);
+    let cell = div()
+        .w(width)
+        .h_full()
+        .flex_shrink_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .table_cell_size(Size::default())
+        .when(numeric, |this| this.text_right())
+        .id(("col-header", column))
+        .role(gpui::Role::ColumnHeader)
+        .aria_label(name)
+        .aria_column_index(column)
+        .on_click(cx.listener(move |view, _, _, cx| view.select_column(column, cx)))
+        .child(
+            h_flex()
+                .size_full()
+                .justify_between()
+                .items_center()
+                .child(title),
+        );
+    let leading = column.checked_sub(1).map(|previous| {
+        view.resize_band(previous, "resizable-handle-leading", cx)
+            .absolute()
+            .top_0()
+            .left_0()
+            .h_full()
+            .w(HANDLE_PADDING)
+    });
+    h_flex()
+        .h_full()
+        .child(cell)
+        .child(handle(view, column, cx))
+        .children(leading)
+}
+
+fn column_title(
+    view: &GridView,
+    column: usize,
+    name: SharedString,
+    cx: &Context<GridView>,
+) -> AnyElement {
+    let title = div().w_full().child(name);
+    let Some(key_label) = view.delegate.key_label(column, cx) else {
+        return title.into_any_element();
+    };
+    with_hint(("key-column", column), key_label, title)
+        .debug_selector(move || format!("key-column-{column}"))
+        .w_full()
+        .into_any_element()
+}
+
+/// The half of an edge's grab area that lies inside its column, with the line that marks it.
+fn handle(view: &GridView, column: usize, cx: &mut Context<GridView>) -> impl IntoElement {
+    let group = SharedString::from(format!("resizable-handle:{column}"));
+    let border = cx.theme().border;
+    let line = div()
+        .h_full()
+        .justify_center()
+        .bg(cx.theme().table_row_border)
+        .group_hover(&group, |this| this.bg(border).h_full())
+        .w(px(1.));
+    view.resize_band(column, "resizable-handle", cx)
+        .group(group)
+        .h_full()
+        .w(HANDLE_PADDING)
+        .ml(-HANDLE_PADDING)
+        .justify_end()
+        .items_center()
+        .child(line)
+}

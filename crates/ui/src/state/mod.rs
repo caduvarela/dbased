@@ -12,6 +12,8 @@ mod explorer;
 mod export;
 mod format;
 mod glide;
+#[cfg(not(feature = "table-grid"))]
+mod grid_layout;
 mod grid_selection;
 mod history;
 mod ids;
@@ -40,6 +42,10 @@ pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind, RevealTarget};
 pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
 pub use format::{copy_text, display_edit_value, format_count, is_numeric_type};
 pub use glide::Glide;
+#[cfg(not(feature = "table-grid"))]
+pub use grid_layout::{GridHit, GridLayout, RowAlign, fitted_width};
+#[cfg(not(feature = "table-grid"))]
+pub use grid_selection::GridMove;
 pub use grid_selection::GridSelection;
 pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
 pub use name_index::{NameIndex, is_routine};
