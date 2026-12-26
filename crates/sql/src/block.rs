@@ -23,6 +23,10 @@ enum Detection {
     Start,
     AfterCreate(usize),
     Routine,
+    /// A Postgres rule, whose list of commands is one statement up to its closing parenthesis.
+    Rule {
+        parentheses: usize,
+    },
     Other,
 }
 
@@ -61,6 +65,9 @@ impl BlockTracker {
         if self.dialect == Dialect::Sqlite {
             return self.sqlite_trigger.in_body();
         }
+        if let Detection::Rule { parentheses } = self.detection {
+            return parentheses > 0;
+        }
         let closing = usize::from(self.pending == Pending::End);
         self.depth.saturating_sub(closing) > 0
     }
@@ -69,6 +76,15 @@ impl BlockTracker {
     pub(crate) fn feed(&mut self, token: &Token, source: &str) {
         if self.dialect == Dialect::Sqlite {
             self.sqlite_trigger = self.sqlite_trigger.advance(token, source);
+            return;
+        }
+        if let Detection::Rule { parentheses } = self.detection {
+            let parentheses = match token.text(source) {
+                "(" => parentheses + 1,
+                ")" => parentheses.saturating_sub(1),
+                _ => parentheses,
+            };
+            self.detection = Detection::Rule { parentheses };
             return;
         }
         let word = (token.kind == TokenKind::Word).then(|| token.text(source));
@@ -131,7 +147,9 @@ impl BlockTracker {
                 let matches_kind = |kinds: &[&str]| {
                     word.is_some_and(|w| kinds.iter().any(|k| w.eq_ignore_ascii_case(k)))
                 };
-                if matches_kind(&ROUTINE_KINDS) {
+                if self.dialect == Dialect::Postgres && matches_kind(&["RULE"]) {
+                    Detection::Rule { parentheses: 0 }
+                } else if matches_kind(&ROUTINE_KINDS) {
                     Detection::Routine
                 } else if matches_kind(&OTHER_OBJECT_KINDS) || seen >= MAX_WORDS_BEFORE_OBJECT_KIND
                 {
