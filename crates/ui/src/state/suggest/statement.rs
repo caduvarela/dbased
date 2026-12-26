@@ -13,6 +13,14 @@ fn outer_end(statement: &Statement) -> usize {
         .map_or(statement.span.end, |terminator| terminator.end)
 }
 
+/// Whether the cursor is in `statement` or only whitespace past it, so that nothing else can be
+/// the statement at the cursor.
+fn reaches(statement: &Statement, script: &str, cursor: usize) -> bool {
+    script
+        .get(outer_end(statement)..cursor)
+        .is_none_or(|gap| gap.trim().is_empty())
+}
+
 /// A blank line separates statements even without a terminator.
 fn has_blank_line(text: &str) -> bool {
     let lines: Vec<&str> = text.split('\n').collect();
@@ -37,7 +45,7 @@ pub fn statement_around(
     let found = known_start
         .filter(|start| reusable && *start <= cursor && script.is_char_boundary(*start))
         .and_then(|start| statement_from(script, start, cursor, dialect))
-        .filter(|statement| cursor <= outer_end(statement));
+        .filter(|statement| reaches(statement, script, cursor));
     let range = match found {
         Some(statement) => around(script, cursor, &[statement]),
         None => around(script, cursor, &split_statements(script, dialect)),
@@ -100,5 +108,20 @@ mod tests {
         let again = statement_around(&script, script.len(), Dialect::Postgres, &mut start);
         assert_eq!(first, again);
         assert_eq!(&script[first], "select a from t");
+    }
+
+    // @NOTE: typing a space must not make a long script be split whole again.
+    #[test]
+    fn whitespace_past_the_statement_gives_what_a_whole_split_gives() {
+        let filler = "select 1;\n".repeat(WHOLE_SPLIT_LIMIT / 10 + 1);
+        for typed in ["select ", "select a from t;\n", "select a from t\n\n  "] {
+            let script = format!("{filler}{typed}");
+            let mut remembered = Some(filler.len());
+            let from_there =
+                statement_around(&script, script.len(), Dialect::Postgres, &mut remembered);
+            let from_the_top =
+                statement_around(&script, script.len(), Dialect::Postgres, &mut None);
+            assert_eq!(from_there, from_the_top, "after {typed:?}");
+        }
     }
 }
