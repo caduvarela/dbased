@@ -60,7 +60,7 @@ pub fn run(link: UiLink, notices: Vec<StartupNotice>) {
         move |workspace, window, cx| {
             workspace.update(cx, |workspace, cx| {
                 if let Some(store) = settings::SettingsStore::in_config_dir() {
-                    workspace.use_store(store, window, cx);
+                    workspace.load_settings(&store, window, cx);
                 }
                 workspace.show_startup_notices(&notices, window, cx);
             });

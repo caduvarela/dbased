@@ -2,6 +2,7 @@ mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
 mod export_intents;
+mod setting_intents;
 
 #[cfg(test)]
 mod browse_edit_tests;
@@ -10,7 +11,7 @@ mod browse_tests;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
@@ -60,6 +61,7 @@ pub struct UiState {
     pub core_stopped: bool,
     ids: IdAllocator,
     first_tab_opened: bool,
+    setting_saves: HashSet<RequestId>,
 }
 
 impl UiState {
@@ -361,6 +363,9 @@ impl UiState {
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
             Event::RequestCompleted { request } => {
+                if self.end_setting_save(request) {
+                    return Vec::new();
+                }
                 return self.connection_request_completed(request);
             }
             Event::ChildrenLoaded {
@@ -519,6 +524,11 @@ impl UiState {
     }
 
     fn request_failed(&mut self, request: RequestId, error: ErrorInfo) {
+        if self.end_setting_save(request) {
+            let reason = crate::i18n::error_message(&error);
+            self.show_notice(tr!("settings.not_saved", error = reason));
+            return;
+        }
         if self
             .exports
             .failed(request, &crate::i18n::error_message(&error))

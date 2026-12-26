@@ -76,7 +76,6 @@ common:
   save_password: "Save password"
 
 settings:
-  not_a_table: "`%{section}` is not a table"
   title: "Settings"
   appearance: "Appearance"
   theme: "Theme"

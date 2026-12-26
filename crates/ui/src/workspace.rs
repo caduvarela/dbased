@@ -32,7 +32,7 @@ use crate::{
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
-    settings::{Settings, SettingsStore},
+    settings::Settings,
     state::{UiState, rollback_consequence},
 };
 
@@ -78,7 +78,6 @@ pub struct Workspace {
     asking_to_quit: bool,
     focus_handle: FocusHandle,
     settings: Settings,
-    settings_store: Option<SettingsStore>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -153,7 +152,6 @@ impl Workspace {
             asking_to_quit: false,
             focus_handle,
             settings: Settings::default(),
-            settings_store: None,
             subscriptions: vec![
                 observe_state,
                 observe_explorer,
