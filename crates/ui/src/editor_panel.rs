@@ -31,6 +31,7 @@ use crate::{
 
 mod error_underline;
 mod format_command;
+mod indentation;
 mod line_commands;
 mod line_edges;
 mod session_content;
@@ -150,6 +151,7 @@ pub struct EditorPanel {
     statement_start: Option<usize>,
     /// The state of the suggestions' data when it was last looked at.
     seen_revision: u64,
+    indentation: indentation::TabIndentation,
     _subscriptions: [Subscription; 6],
 }
 
@@ -167,6 +169,7 @@ impl EditorPanel {
                 .line_number(true)
         });
         let observe_state = cx.observe(&state, |panel, _, cx| {
+            panel.apply_indentation(cx);
             panel.sync_error_underline(cx);
             cx.notify();
             panel.refresh_late_suggestions(cx);
@@ -196,7 +199,7 @@ impl EditorPanel {
             .get(tab)
             .map_or(SavedTabId(0), |tab| tab.saved);
         let seen_view = session_content::view_of(editor.read(cx));
-        Self {
+        let mut panel = Self {
             tab,
             state,
             sink,
@@ -214,6 +217,7 @@ impl EditorPanel {
             open_after_accept: false,
             statement_start: None,
             seen_revision: 0,
+            indentation: Default::default(),
             _subscriptions: [
                 observe_typing,
                 observe_state,
@@ -222,7 +226,9 @@ impl EditorPanel {
                 observe_blur,
                 observe_shortcuts,
             ],
-        }
+        };
+        panel.apply_indentation(cx);
+        panel
     }
 
     pub fn tab(&self) -> TabId {
@@ -240,6 +246,7 @@ impl EditorPanel {
 
     /// Fills the editor as if it had been typed; nothing runs.
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.adopt_indentation(text, cx);
         let text = text.to_string();
         self.unfilled = None;
         self.editor
@@ -562,6 +569,7 @@ impl Render for EditorPanel {
         self.fill(window, cx);
         let popup = self.render_suggestions(window, cx);
         let editor = Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx);
+        let editor = Self::capture_indentation_actions(editor, cx);
         v_flex()
             .size_full()
             .bg(cx.theme().background)

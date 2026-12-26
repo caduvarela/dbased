@@ -47,6 +47,7 @@ mod edit_menu;
 mod export_strip;
 mod folder_actions;
 mod history;
+mod indent_status;
 mod menu_bar;
 mod palette_actions;
 mod panels;

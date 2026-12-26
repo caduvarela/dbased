@@ -8,6 +8,7 @@ use super::merge;
 use super::render::{Doc, Printer};
 use super::spacing::spaces;
 use super::tree::{self, Node};
+use crate::indentation::Indentation;
 use crate::scanner::tokenize;
 use crate::token::{Dialect, TokenKind};
 
@@ -54,6 +55,7 @@ pub(super) fn format_statement(
     text: &str,
     dialect: Dialect,
     line_ending: &'static str,
+    indentation: Indentation,
 ) -> Option<(String, bool)> {
     let atoms = atoms(text, dialect);
     if atoms.iter().any(|atom| atom.kind == TokenKind::Unknown) || is_unterminated(&atoms, dialect)
@@ -75,6 +77,7 @@ pub(super) fn format_statement(
             spaces: &spaces,
             upper: &upper,
             line_ending,
+            indentation,
         },
     };
     let doc = match kind {

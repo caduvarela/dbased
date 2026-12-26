@@ -2,6 +2,7 @@
 
 use super::atom::{Atom, atoms};
 use super::statement::format_statement;
+use crate::indentation::Indentation;
 use crate::scanner::tokenize;
 use crate::split::split_statements;
 use crate::token::{Dialect, TokenKind};
@@ -16,6 +17,7 @@ struct Writer<'a> {
     source: &'a str,
     dialect: Dialect,
     line_ending: &'static str,
+    indentation: Indentation,
     output: String,
     /// Where the source was last consumed.
     consumed: usize,
@@ -28,11 +30,17 @@ struct Writer<'a> {
     left_as_written: bool,
 }
 
-pub(super) fn format_script(source: &str, dialect: Dialect, line_ending: &'static str) -> Script {
+pub(super) fn format_script(
+    source: &str,
+    dialect: Dialect,
+    line_ending: &'static str,
+    indentation: Indentation,
+) -> Script {
     let mut writer = Writer {
         source,
         dialect,
         line_ending,
+        indentation,
         output: String::with_capacity(source.len() + source.len() / 4),
         consumed: 0,
         after_statement: false,
@@ -179,7 +187,7 @@ impl Writer<'_> {
     fn statement(&mut self, start: usize, end: usize, custom_delimiter: bool) -> Written {
         let text = &self.source[start..end];
         let formatted = (!custom_delimiter)
-            .then(|| format_statement(text, self.dialect, self.line_ending))
+            .then(|| format_statement(text, self.dialect, self.line_ending, self.indentation))
             .flatten();
         match formatted {
             Some((formatted, ends_in_comment)) => {

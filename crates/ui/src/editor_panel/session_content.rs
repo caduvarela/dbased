@@ -126,6 +126,7 @@ impl EditorPanel {
         let Some((text, view)) = self.unfilled.take() else {
             return;
         };
+        self.adopt_indentation(&text, cx);
         self.editor.update(cx, |editor, cx| {
             editor.set_value(text.to_string(), window, cx);
             let length = editor.text().len();

@@ -96,6 +96,8 @@ pub struct UiState {
     connections_listed: bool,
     setting_saves: HashSet<RequestId>,
     pub folder_requests: FolderRequests,
+    /// The settings the editor tabs indent by.
+    pub indentation: crate::settings::IndentPreference,
 }
 
 impl UiState {

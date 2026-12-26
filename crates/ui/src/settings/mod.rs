@@ -6,16 +6,20 @@ mod store;
 pub use store::SettingsStore;
 
 use dbased_commands::{SettingValue, SettingsTable};
+use dbased_sql::MAX_INDENT;
 
 use crate::{i18n, theme::ThemeChoice};
 
 pub const EDITOR_FONT_SIZES: std::ops::RangeInclusive<u16> = 10..=24;
 const DEFAULT_EDITOR_FONT_SIZE: u16 = 13;
+const DEFAULT_TAB_SIZE: u8 = 4;
 
 const LANGUAGE: &str = "language";
 const THEME: &str = "theme";
 const EDITOR_FONT_SIZE: &str = "editor_font_size";
 const INTERFACE_SIZE: &str = "interface_size";
+const TAB_SIZE: &str = "tab_size";
+const ADAPT_INDENTATION: &str = "adapt_indentation";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -23,6 +27,8 @@ pub struct Settings {
     pub theme: ThemeChoice,
     pub editor_font_size: u16,
     pub interface_size: InterfaceSize,
+    pub tab_size: u8,
+    pub adapt_indentation: bool,
 }
 
 impl Default for Settings {
@@ -32,6 +38,8 @@ impl Default for Settings {
             theme: ThemeChoice::default(),
             editor_font_size: DEFAULT_EDITOR_FONT_SIZE,
             interface_size: InterfaceSize::default(),
+            tab_size: DEFAULT_TAB_SIZE,
+            adapt_indentation: true,
         }
     }
 }
@@ -43,6 +51,22 @@ pub enum Setting {
     Theme(ThemeChoice),
     EditorFontSize(u16),
     InterfaceSize(InterfaceSize),
+    TabSize(u8),
+    AdaptIndentation(bool),
+}
+
+/// What the settings say about indenting, as the editor tabs need it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndentPreference {
+    pub tab_size: u8,
+    /// A text already indented keeps its own indentation.
+    pub adapt: bool,
+}
+
+impl Default for IndentPreference {
+    fn default() -> Self {
+        Settings::default().indentation()
+    }
 }
 
 impl Setting {
@@ -60,6 +84,16 @@ impl Setting {
             Self::InterfaceSize(size) => {
                 (SettingsTable::Appearance, INTERFACE_SIZE, text(size.name()))
             }
+            Self::TabSize(size) => (
+                SettingsTable::Appearance,
+                TAB_SIZE,
+                SettingValue::Integer(i64::from(size)),
+            ),
+            Self::AdaptIndentation(adapt) => (
+                SettingsTable::Appearance,
+                ADAPT_INDENTATION,
+                SettingValue::Boolean(adapt),
+            ),
         }
     }
 }
@@ -71,12 +105,25 @@ impl Settings {
             Setting::Theme(theme) => self.theme = theme,
             Setting::EditorFontSize(size) => self.editor_font_size = clamp_editor_font_size(size),
             Setting::InterfaceSize(size) => self.interface_size = size,
+            Setting::TabSize(size) => self.tab_size = clamp_tab_size(size),
+            Setting::AdaptIndentation(adapt) => self.adapt_indentation = adapt,
+        }
+    }
+
+    pub fn indentation(self) -> IndentPreference {
+        IndentPreference {
+            tab_size: self.tab_size,
+            adapt: self.adapt_indentation,
         }
     }
 }
 
 fn clamp_editor_font_size(size: u16) -> u16 {
     size.clamp(*EDITOR_FONT_SIZES.start(), *EDITOR_FONT_SIZES.end())
+}
+
+fn clamp_tab_size(size: u8) -> u8 {
+    size.clamp(1, MAX_INDENT)
 }
 
 /// The size of the interface text, which the spacing in rems follows.

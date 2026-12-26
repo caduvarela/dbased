@@ -5,6 +5,7 @@ mod blank_line;
 mod block;
 mod completion;
 mod formatter;
+mod indentation;
 mod keyword;
 mod params;
 mod password;
@@ -25,8 +26,10 @@ pub use completion::{
     completion_context,
 };
 pub use formatter::{
-    FormatError, OffsetMap, Replacement, format_selection, format_sql, is_same_sql,
+    FormatError, OffsetMap, Replacement, format_selection, format_selection_with, format_sql,
+    format_sql_with, is_same_sql,
 };
+pub use indentation::{Indentation, MAX_INDENT, detect_indentation};
 pub use keyword::first_keyword;
 pub use params::{Parameter, find_parameters};
 pub use password::may_hold_password;
@@ -45,6 +48,8 @@ pub use write_check::needs_write_confirmation;
 mod blank_line_tests;
 #[cfg(test)]
 mod completion_tests;
+#[cfg(test)]
+mod indentation_tests;
 #[cfg(test)]
 mod keyword_tests;
 #[cfg(test)]

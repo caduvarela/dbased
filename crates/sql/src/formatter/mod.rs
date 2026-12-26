@@ -18,8 +18,9 @@ mod verify;
 
 use std::fmt;
 
-pub use fragment::{OffsetMap, Replacement, format_selection};
+pub use fragment::{OffsetMap, Replacement, format_selection, format_selection_with};
 
+use crate::indentation::Indentation;
 use crate::token::Dialect;
 
 const BYTE_ORDER_MARK: char = '\u{feff}';
@@ -57,9 +58,18 @@ pub fn is_same_sql(before: &str, after: &str, dialect: Dialect) -> bool {
 /// Formats a script, or a selected fragment of one. The line ending of the input is kept, as is
 /// whether it ends with one.
 pub fn format_sql(source: &str, dialect: Dialect) -> Result<String, FormatError> {
+    format_sql_with(source, dialect, Indentation::default())
+}
+
+/// `format_sql` with a level of indentation other than 4 spaces.
+pub fn format_sql_with(
+    source: &str,
+    dialect: Dialect,
+    indentation: Indentation,
+) -> Result<String, FormatError> {
     let body = source.strip_prefix(BYTE_ORDER_MARK).unwrap_or(source);
     let line_ending = if body.contains("\r\n") { "\r\n" } else { "\n" };
-    let script = script::format_script(body, dialect, line_ending);
+    let script = script::format_script(body, dialect, line_ending, indentation);
     if script.not_understood {
         return Err(FormatError::NotUnderstood);
     }

@@ -19,6 +19,7 @@ mod hints;
 mod history;
 mod history_settings;
 mod i18n;
+mod indentation;
 mod menu;
 mod metadata;
 mod palette;

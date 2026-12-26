@@ -3,7 +3,8 @@
 
 use std::ops::Range;
 
-use super::{FormatError, format_sql, verify};
+use super::{FormatError, format_sql_with, verify};
+use crate::indentation::Indentation;
 use crate::scanner::tokenize;
 use crate::token::{Dialect, Token, TokenKind};
 
@@ -21,6 +22,16 @@ pub fn format_selection(
     selection: Range<usize>,
     dialect: Dialect,
 ) -> Result<Option<Replacement>, FormatError> {
+    format_selection_with(script, selection, dialect, Indentation::default())
+}
+
+/// `format_selection` with a level of indentation other than 4 spaces.
+pub fn format_selection_with(
+    script: &str,
+    selection: Range<usize>,
+    dialect: Dialect,
+    indentation: Indentation,
+) -> Result<Option<Replacement>, FormatError> {
     let Some(tokens) = touched(script, selection, dialect) else {
         return Ok(None);
     };
@@ -30,9 +41,10 @@ pub fn format_selection(
     let indent = &before[..blanks];
     let starts_line = blanks == before.len();
 
-    let formatted = format_sql(
+    let formatted = format_sql_with(
         &reindent(&script[tokens.clone()], dialect, indent, ""),
         dialect,
+        indentation,
     )?;
     let mut text = reindent(&formatted, dialect, "", indent);
     if script.contains("\r\n") {

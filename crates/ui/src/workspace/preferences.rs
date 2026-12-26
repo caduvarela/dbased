@@ -77,7 +77,18 @@ impl Workspace {
     pub(crate) fn apply_settings(&mut self, system: WindowAppearance, cx: &mut Context<Self>) {
         self.apply_language(cx);
         theme::apply(self.settings, system, cx);
+        self.apply_indentation(cx);
         cx.notify();
+    }
+
+    fn apply_indentation(&mut self, cx: &mut Context<Self>) {
+        let indentation = self.settings.indentation();
+        self.state.update(cx, |state, cx| {
+            if state.indentation != indentation {
+                state.indentation = indentation;
+                cx.notify();
+            }
+        });
     }
 
     /// Switches the texts, and writes again the ones that are kept rather than drawn.

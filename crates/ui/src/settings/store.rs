@@ -11,8 +11,8 @@ use etcetera::BaseStrategy as _;
 use toml_edit::{DocumentMut, Item};
 
 use super::{
-    EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize, LANGUAGE, Language, Settings, THEME,
-    clamp_editor_font_size,
+    ADAPT_INDENTATION, EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize, LANGUAGE, Language,
+    Settings, TAB_SIZE, THEME, clamp_editor_font_size, clamp_tab_size,
 };
 use crate::theme::ThemeChoice;
 
@@ -138,6 +138,11 @@ fn settings_in(document: &DocumentMut) -> Settings {
                 .into_iter()
                 .find(|size| size.name() == name)
         });
+    let tab_size = appearance(document, TAB_SIZE)
+        .and_then(Item::as_integer)
+        .and_then(|size| u8::try_from(size).ok())
+        .map(clamp_tab_size);
+    let adapt_indentation = appearance(document, ADAPT_INDENTATION).and_then(Item::as_bool);
     let language = document
         .get(SettingsTable::General.name())
         .and_then(Item::as_table_like)
@@ -153,6 +158,8 @@ fn settings_in(document: &DocumentMut) -> Settings {
         theme: theme.unwrap_or(defaults.theme),
         editor_font_size: editor_font_size.unwrap_or(defaults.editor_font_size),
         interface_size: interface_size.unwrap_or(defaults.interface_size),
+        tab_size: tab_size.unwrap_or(defaults.tab_size),
+        adapt_indentation: adapt_indentation.unwrap_or(defaults.adapt_indentation),
     }
 }
 
@@ -196,6 +203,8 @@ mod tests {
             Setting::Theme(ThemeChoice::System),
             Setting::EditorFontSize(18),
             Setting::InterfaceSize(InterfaceSize::Large),
+            Setting::TabSize(2),
+            Setting::AdaptIndentation(false),
         ];
         let mut document = DocumentMut::new();
         let mut expected = Settings::default();
@@ -250,6 +259,29 @@ mod tests {
         assert_eq!(loaded.settings.editor_font_size, 24);
         assert!(loaded.problem.is_none());
         assert_eq!(text(&store), config);
+    }
+
+    #[test]
+    fn a_tab_size_out_of_range_is_clamped_and_a_wrong_type_is_the_default() {
+        let table = [
+            ("tab_size = 0", 1, true),
+            ("tab_size = 1", 1, true),
+            ("tab_size = 5", 5, true),
+            ("tab_size = 90", 8, true),
+            ("tab_size = -2", 4, true),
+            ("tab_size = 1000", 4, true),
+            ("tab_size = \"2\"", 4, true),
+            ("adapt_indentation = \"no\"", 4, true),
+            ("adapt_indentation = false", 4, false),
+        ];
+        for (line, tab_size, adapt) in table {
+            let (_directory, store) = store_with(&format!("[appearance]\n{line}\n"));
+
+            let settings = store.load().settings;
+
+            assert_eq!(settings.tab_size, tab_size, "{line}");
+            assert_eq!(settings.adapt_indentation, adapt, "{line}");
+        }
     }
 
     #[test]
