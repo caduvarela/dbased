@@ -33,6 +33,17 @@ pub(super) async fn within<T>(
         )))
 }
 
+/// Whether a session being released may have left a statement running that is safe to cancel.
+// @NOTE: after a connection failure the server may have restarted and given the backend id to
+// another client, so nothing is cancelled then.
+pub(super) fn may_still_be_running(reason: CloseReason, abandoned: bool) -> bool {
+    match reason {
+        CloseReason::DrainTimeout | CloseReason::FutureDropped => true,
+        CloseReason::ClosedByCaller => abandoned,
+        CloseReason::ConnectionError | CloseReason::HealthCheckFailed => false,
+    }
+}
+
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Tells the server the connection is over. When that takes too long the socket is dropped.

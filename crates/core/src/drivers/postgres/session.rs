@@ -24,7 +24,7 @@ use super::transaction::{TransactionState, is_commit, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, SessionSettings, close_connection,
-    finish_without_running, send_best_effort, send_or_cancel,
+    finish_without_running, may_still_be_running, send_best_effort, send_or_cancel,
 };
 use crate::user_sql::assert_user_sql;
 use crate::{
@@ -80,9 +80,9 @@ impl PostgresSession {
             return;
         };
         let idle_and_wanted = reason == CloseReason::ClosedByCaller && !abandoned;
-        if !idle_and_wanted {
-            // @NOTE: an abnormal close may leave a statement running; this is the last moment
-            // the connection is held, so a late cancel cannot hit a stranger.
+        if may_still_be_running(reason, abandoned) {
+            // @NOTE: this is the last moment the connection is held, so a late cancel cannot
+            // hit a stranger.
             self.cancel_handle.cancel_while_held().await.ok();
         }
         // @NOTE: after this no handle can send a cancel, so a reused backend id is never hit.
