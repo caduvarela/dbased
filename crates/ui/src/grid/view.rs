@@ -49,6 +49,8 @@ pub(super) struct GridView {
     // @NOTE: applied by the next frame, when the rows and the viewport are the new ones.
     pending_row: Option<(usize, RowAlign)>,
     pending_column: Option<usize>,
+    // @NOTE: a grid with no room would otherwise ask for a frame after every frame.
+    waited_for_size: bool,
     pub(super) shown_rows: Range<usize>,
     pub(super) shown_columns: Range<usize>,
     pub(super) resize: super::input::Resize,
@@ -73,6 +75,7 @@ impl GridView {
             scroll: ScrollHandle::new(),
             pending_row: None,
             pending_column: None,
+            waited_for_size: false,
             shown_rows: 0..0,
             shown_columns: 0..0,
             resize: Default::default(),
@@ -219,9 +222,13 @@ impl GridView {
         }
         let viewport = self.scroll.bounds().size;
         if viewport.width <= px(0.) || viewport.height <= px(0.) {
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
+            if !self.waited_for_size {
+                self.waited_for_size = true;
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            }
             return;
         }
+        self.waited_for_size = false;
         let layout = self.layout();
         let mut offset = self.scroll.offset();
         if let Some((row, align)) = self.pending_row.take() {
