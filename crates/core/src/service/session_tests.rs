@@ -20,6 +20,7 @@ fn start(config: &Path, session_store: Option<SessionStore>) -> (UiLink, JoinHan
         secret_store: Arc::new(InMemorySecretStore::default()),
         connector: Arc::new(ScriptedConnector::default()),
         session_store,
+        history_directory: None,
     });
     (ui, tokio::spawn(core.run(link)))
 }

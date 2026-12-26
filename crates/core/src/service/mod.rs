@@ -6,6 +6,7 @@ mod connector;
 mod dispatcher;
 mod error_info;
 mod export;
+mod history_task;
 mod keychain;
 mod results;
 mod secrets;
@@ -22,6 +23,8 @@ mod execution_tests;
 mod export_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod invalidation_tests;
 #[cfg(test)]
@@ -41,6 +44,7 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use dbased_commands::CoreLink;
@@ -61,6 +65,8 @@ pub struct CoreDependencies {
     pub connector: Arc<dyn DriverConnector>,
     /// `None` refuses every save of the session.
     pub session_store: Option<SessionStore>,
+    /// `None` records nothing and fails every search.
+    pub history_directory: Option<PathBuf>,
 }
 
 pub struct Core {

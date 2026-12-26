@@ -175,7 +175,7 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
     use dbased_commands::{SessionNotice, StorageProblem};
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,
-        KeychainSecretStore, SecretStore, session,
+        KeychainSecretStore, SecretStore, history, session,
     };
 
     let _runtime_guard = runtime.enter();
@@ -222,11 +222,16 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
         }
     };
 
+    let history_directory = history::default_directory()
+        .inspect_err(|error| eprintln!("the history cannot be saved: {error}"))
+        .ok();
+
     let core = Core::new(CoreDependencies {
         connection_store,
         secret_store,
         connector: Arc::new(DefaultConnector),
         session_store,
+        history_directory,
     });
     Started {
         core_task: runtime.spawn(core.run(core_link)),

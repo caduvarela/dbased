@@ -129,6 +129,15 @@ impl HistoryStore {
         self
     }
 
+    pub(crate) fn has_directory(&self) -> bool {
+        self.directory.is_some()
+    }
+
+    /// Some run never reached the store.
+    pub(crate) fn mark_lost(&mut self) {
+        self.not_saved = Some(HistoryProblem::Busy);
+    }
+
     /// Writes the runs in one transaction, leaving out those the history never keeps.
     pub async fn record(&mut self, mut runs: Vec<NewRun>) -> Result<(), CoreError> {
         runs.retain(NewRun::is_recordable);
