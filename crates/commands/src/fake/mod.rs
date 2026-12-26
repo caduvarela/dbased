@@ -92,6 +92,8 @@ pub struct FakeCore {
     failing_object_names: Option<ConnectionId>,
     failing_columns: Option<ConnectionId>,
     folders: Vec<FolderSummary>,
+    // @NOTE: ids are never reused, like the real Core's.
+    last_connection_id: u64,
     settings: setting::SettingStore,
     session: session::SessionState,
 }
@@ -116,6 +118,7 @@ impl FakeCore {
             failing_object_names: None,
             failing_columns: None,
             folders: Vec::new(),
+            last_connection_id: 0,
             settings: setting::SettingStore::default(),
             session: session::SessionState::default(),
         }
@@ -286,6 +289,11 @@ impl FakeCore {
         vec![Event::RequestCompleted { request }]
     }
 
+    fn highest_connection_id(&self) -> u64 {
+        let listed = self.connections.iter().map(|connection| connection.id.0);
+        listed.max().unwrap_or(0).max(self.last_connection_id)
+    }
+
     fn connection_mut(&mut self, id: ConnectionId) -> Option<&mut ConnectionSummary> {
         self.connections
             .iter_mut()
@@ -337,13 +345,8 @@ impl FakeCore {
                 id
             }
             None => {
-                let next = self
-                    .connections
-                    .iter()
-                    .map(|connection| connection.id.0)
-                    .max()
-                    .unwrap_or(0)
-                    + 1;
+                let next = self.highest_connection_id() + 1;
+                self.last_connection_id = next;
                 let mut created = ConnectionSummary {
                     id: ConnectionId(next),
                     settings,
@@ -368,6 +371,7 @@ impl FakeCore {
 
     fn delete_connection(&mut self, request: RequestId, id: ConnectionId) -> Vec<Event> {
         let before = self.connections.len();
+        self.last_connection_id = self.highest_connection_id();
         self.connections.retain(|connection| connection.id != id);
         if self.connections.len() == before {
             return vec![unknown_connection(request)];

@@ -21,6 +21,8 @@ mod file_tests;
 #[cfg(test)]
 mod invalidation_tests;
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod metadata_tests;
 #[cfg(test)]
 mod object_names_tests;
@@ -42,7 +44,7 @@ pub(crate) use self::error_info::database_error;
 pub use self::error_info::error_info;
 pub use self::keychain::KeychainSecretStore;
 pub use self::secrets::{InMemorySecretStore, SecretStore};
-pub use self::store::{ConnectionStore, StoredConnection};
+pub use self::store::{ConnectionChange, ConnectionStore, Snapshot, StoredConnection};
 
 /// Everything the Core needs from the outside; nothing is a process-wide default.
 pub struct CoreDependencies {

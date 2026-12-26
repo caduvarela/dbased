@@ -1678,6 +1678,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml 1.2.1+spec-1.1.0",
+ "toml_edit 0.25.19+spec-1.1.0",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
 ]

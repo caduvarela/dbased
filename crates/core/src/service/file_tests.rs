@@ -12,7 +12,9 @@ use dbased_commands::{
 use secrecy::SecretString;
 
 use super::test_support::{Harness, ScriptedConnector, settings};
-use super::{ConnectionStore, InMemorySecretStore, SecretStore, StoredConnection};
+use super::{
+    ConnectionChange, ConnectionStore, InMemorySecretStore, SecretStore, StoredConnection,
+};
 use crate::CoreError;
 
 pub(super) fn file_settings(path: impl Into<PathBuf>) -> ConnectionSettings {
@@ -30,8 +32,27 @@ pub(super) fn file_settings(path: impl Into<PathBuf>) -> ConnectionSettings {
 fn store_with(text: &str) -> (tempfile::TempDir, ConnectionStore) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.toml");
-    std::fs::write(&path, text).unwrap();
+    // @NOTE: no text means no file; an empty one is damage.
+    if !text.is_empty() {
+        std::fs::write(&path, text).unwrap();
+    }
     (directory, ConnectionStore::new(path))
+}
+
+fn save_to_file(
+    store: &ConnectionStore,
+    id: Option<ConnectionId>,
+    settings: ConnectionSettings,
+    password_saved: bool,
+) {
+    let change = ConnectionChange {
+        id,
+        settings,
+        password_saved,
+        folder: None,
+        highest_known_id: 0,
+    };
+    store.save_connection(&change, |_| Ok(())).unwrap();
 }
 
 // @NOTE: a leading double slash is absolute on Windows too (a UNC path).
@@ -43,27 +64,24 @@ fn both_endpoints_survive_a_round_trip_through_the_config_file() {
         path: "//nas/data/archive file.sqlite".into(),
         read_only: true,
     });
-    let connections = vec![
-        StoredConnection {
-            id: ConnectionId(1),
-            settings: settings("server"),
-            password_saved: true,
-        },
-        StoredConnection {
-            id: ConnectionId(2),
-            settings: file_settings("//nas/data/shop.sqlite"),
-            password_saved: false,
-        },
-        StoredConnection {
-            id: ConnectionId(3),
-            settings: read_only,
-            password_saved: false,
-        },
+    let wanted = [
+        (settings("server"), true),
+        (file_settings("//nas/data/shop.sqlite"), false),
+        (read_only, false),
     ];
 
-    store.save(&connections).unwrap();
+    for (settings, password_saved) in &wanted {
+        save_to_file(&store, None, settings.clone(), *password_saved);
+    }
 
-    assert_eq!(store.load().unwrap(), connections);
+    let loaded: Vec<(ConnectionSettings, bool)> = store
+        .load()
+        .unwrap()
+        .connections
+        .into_iter()
+        .map(|connection| (connection.settings, connection.password_saved))
+        .collect();
+    assert_eq!(loaded, wanted);
     let text = std::fs::read_to_string(store.path()).unwrap();
     let document: toml::Table = text.parse().unwrap();
     let file = document["connections"][1].as_table().unwrap();
@@ -93,13 +111,13 @@ password_saved = true
 fn a_file_written_before_sqlite_loads_and_saves_unchanged() {
     let (_directory, store) = store_with(OLD_FORMAT);
 
-    let loaded = store.load().unwrap();
+    let loaded = store.load().unwrap().connections;
 
     let expected = StoredConnection {
         id: ConnectionId(4),
-        settings: ConnectionSettings {
-            name: "Staging".to_owned(),
-            endpoint: Endpoint::Server(ServerEndpoint {
+        settings: ConnectionSettings::new(
+            "Staging",
+            Endpoint::Server(ServerEndpoint {
                 kind: ServerKind::MySql,
                 host: "db.example".to_owned(),
                 port: 3307,
@@ -107,18 +125,14 @@ fn a_file_written_before_sqlite_loads_and_saves_unchanged() {
                 database: "shop".to_owned(),
                 tls: TlsMode::Prefer,
             }),
-            environment: None,
-            confirm_writes: false,
-        },
+        ),
         password_saved: true,
+        folder: None,
     };
-    assert_eq!(loaded, vec![expected]);
-    store.save(&loaded).unwrap();
-    let rewritten: toml::Table = std::fs::read_to_string(store.path())
-        .unwrap()
-        .parse()
-        .unwrap();
-    assert_eq!(rewritten, OLD_FORMAT.parse::<toml::Table>().unwrap());
+    assert_eq!(loaded, vec![expected.clone()]);
+    save_to_file(&store, Some(expected.id), expected.settings, true);
+    let rewritten = std::fs::read_to_string(store.path()).unwrap();
+    assert_eq!(rewritten, OLD_FORMAT);
 }
 
 #[test]
@@ -127,7 +141,7 @@ fn a_sqlite_record_defaults_to_writable_and_never_has_a_password() {
         "[[connections]]\nid = 1\nname = \"db\"\nkind = \"sqlite\"\npath = \"//nas/data/a.db\"\npassword_saved = true\n",
     );
 
-    let loaded = store.load().unwrap();
+    let loaded = store.load().unwrap().connections;
 
     assert!(!loaded[0].password_saved);
     assert_eq!(
@@ -191,7 +205,9 @@ impl SecretStore for CountingSecretStore {
 async fn counting_harness(config: &str) -> (Harness, Arc<CountingSecretStore>, tempfile::TempDir) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.toml");
-    std::fs::write(&path, config).unwrap();
+    if !config.is_empty() {
+        std::fs::write(&path, config).unwrap();
+    }
     let counting = Arc::new(CountingSecretStore::default());
     let harness = Harness::start_over(
         path,

@@ -67,13 +67,16 @@ impl SettingsStore {
 
     /// Never fails: a missing, unreadable or unknown value is its default.
     pub fn load(&self) -> Loaded {
+        // @NOTE: read first: the Core moves it into the config at startup, and reading it
+        // second could find it gone and the config not yet read.
+        let legacy = self.legacy_theme();
         let (document, problem) = match self.read() {
             Ok(document) => (document, None),
             Err(error) => (DocumentMut::new(), Some(error)),
         };
         let mut settings = settings_in(&document);
         let has_theme = appearance(&document, THEME).is_some();
-        if let Some(theme) = self.legacy_theme().filter(|_| !has_theme) {
+        if let Some(theme) = legacy.filter(|_| !has_theme) {
             settings.theme = theme;
             if problem.is_none() {
                 self.migrate(theme);

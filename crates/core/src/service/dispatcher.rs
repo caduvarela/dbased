@@ -1,5 +1,6 @@
 mod browse;
 mod connections;
+mod layout;
 mod metadata;
 
 use std::collections::{BTreeMap, HashMap};
@@ -10,8 +11,8 @@ use async_channel::{Receiver, Sender};
 use dbased_commands::BrowseId;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
-    Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, PasswordSource, RequestId, ResultId,
-    TabId,
+    Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, FolderId, FolderSummary,
+    PasswordSource, RequestId, ResultId, TabId,
 };
 use secrecy::SecretString;
 use tokio::sync::oneshot;
@@ -33,6 +34,7 @@ use crate::{CoreError, Driver};
 
 struct ConnectionEntry {
     settings: ConnectionSettings,
+    folder: Option<FolderId>,
     password_saved: bool,
     state: ConnectionState,
     driver: Option<Arc<dyn Driver>>,
@@ -51,6 +53,7 @@ impl ConnectionEntry {
     fn new(settings: ConnectionSettings, password_saved: bool) -> Self {
         Self {
             settings,
+            folder: None,
             password_saved,
             state: ConnectionState::Disconnected,
             driver: None,
@@ -133,13 +136,14 @@ pub(super) struct Dispatcher {
     connector: Arc<dyn DriverConnector>,
     events: Sender<Event>,
     connections: BTreeMap<ConnectionId, ConnectionEntry>,
+    folders: Vec<FolderSummary>,
+    // @NOTE: the display order, as last read from the config file.
+    order: Vec<ConnectionId>,
     tabs: HashMap<TabId, TabHandle>,
     exports: HashMap<RequestId, ExportEntry>,
     results: ResultStore,
     browses: HashMap<BrowseId, BrowseEntry>,
     opening: HashMap<BrowseId, PendingOpen>,
-    // @NOTE: set when the config file could not be read, so a save never overwrites it blindly.
-    storage_blocked: Option<String>,
     tasks: JoinSet<Completion>,
     roles: HashMap<TaskId, TaskRole>,
     next_generation: u64,
@@ -154,12 +158,13 @@ impl Dispatcher {
             connector: dependencies.connector,
             events,
             connections: BTreeMap::new(),
+            folders: Vec::new(),
+            order: Vec::new(),
             tabs: HashMap::new(),
             exports: HashMap::new(),
             results: ResultStore::default(),
             browses: HashMap::new(),
             opening: HashMap::new(),
-            storage_blocked: None,
             tasks: JoinSet::new(),
             roles: HashMap::new(),
             next_generation: 0,
@@ -183,17 +188,24 @@ impl Dispatcher {
 
     async fn load_connections(&mut self) {
         let store = self.store.clone();
-        let loaded = blocking(move || store.load()).await;
+        let loaded = blocking(move || {
+            // @NOTE: a failure leaves the old file, which the UI still reads.
+            store.migrate_theme().ok();
+            store.load()
+        })
+        .await;
         match loaded {
-            Ok(stored) => {
-                for connection in stored {
-                    let entry =
-                        ConnectionEntry::new(connection.settings, connection.password_saved);
+            Ok(snapshot) => {
+                for connection in &snapshot.connections {
+                    let entry = ConnectionEntry::new(
+                        connection.settings.clone(),
+                        connection.password_saved,
+                    );
                     self.connections.insert(connection.id, entry);
                 }
+                self.adopt(&snapshot);
             }
             Err(error) => {
-                self.storage_blocked = Some(error.to_string());
                 self.emit(Event::Error {
                     error: error_info(&error),
                 })
@@ -210,8 +222,11 @@ impl Dispatcher {
                 id,
                 settings,
                 password,
-                folder: _,
-            } => self.save_connection(request, id, settings, password).await,
+                folder,
+            } => {
+                self.save_connection(request, id, settings, password, folder)
+                    .await;
+            }
             Command::DeleteConnection { request, id } => self.delete_connection(request, id).await,
             Command::TestConnection {
                 request,
@@ -293,13 +308,40 @@ impl Dispatcher {
                 changes,
                 confirmed: _,
             } => self.apply_changes(request, browse, changes).await,
-            Command::SaveFolder { request, .. }
-            | Command::DeleteFolder { request, .. }
-            | Command::MoveFolder { request, .. }
-            | Command::MoveConnection { request, .. }
-            | Command::SaveSetting { request, .. }
-            | Command::SaveSession { request, .. }
-            | Command::SetSessionSaving { request, .. } => {
+            Command::SaveFolder { request, id, name } => {
+                self.arrange(request, move |store| store.save_folder(id, &name))
+                    .await;
+            }
+            Command::DeleteFolder { request, id } => {
+                self.arrange(request, move |store| store.delete_folder(id))
+                    .await;
+            }
+            Command::MoveFolder {
+                request,
+                id,
+                before,
+            } => {
+                self.arrange(request, move |store| store.move_folder(id, before))
+                    .await;
+            }
+            Command::MoveConnection {
+                request,
+                id,
+                folder,
+                before,
+            } => {
+                self.arrange(request, move |store| {
+                    store.move_connection(id, folder, before)
+                })
+                .await;
+            }
+            Command::SaveSetting {
+                request,
+                table,
+                key,
+                value,
+            } => self.save_setting(request, table, key, value).await,
+            Command::SaveSession { request, .. } | Command::SetSessionSaving { request, .. } => {
                 self.fail(request, &CoreError::NotImplemented("saving this"))
                     .await;
             }
@@ -337,18 +379,28 @@ impl Dispatcher {
     }
 
     async fn emit_connections_changed(&self) {
-        let connections = self
-            .connections
+        let listed = self
+            .order
             .iter()
-            .map(|(id, entry)| ConnectionSummary {
-                id: *id,
-                settings: entry.settings.clone(),
-                password_saved: entry.password_saved,
-                state: entry.state,
-                folder: None,
+            .filter(|id| self.connections.contains_key(id));
+        let unlisted = self
+            .connections
+            .keys()
+            .filter(|id| !self.order.contains(id));
+        let connections = listed
+            .chain(unlisted)
+            .filter_map(|id| {
+                let entry = self.connections.get(id)?;
+                Some(ConnectionSummary {
+                    id: *id,
+                    settings: entry.settings.clone(),
+                    password_saved: entry.password_saved,
+                    state: entry.state,
+                    folder: entry.folder,
+                })
             })
             .collect();
-        let folders = Vec::new();
+        let folders = self.folders.clone();
         self.emit(Event::ConnectionsChanged {
             folders,
             connections,

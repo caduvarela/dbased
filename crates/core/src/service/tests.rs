@@ -68,7 +68,8 @@ async fn connections_round_trip_through_the_config_file() {
     );
     let stored = ConnectionStore::new(restarted.config_path.clone())
         .load()
-        .unwrap();
+        .unwrap()
+        .connections;
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].id, second);
     drop(tempdir);
@@ -632,26 +633,30 @@ fn the_store_keeps_other_tables_and_leaves_no_temp_file() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("nested").join("config.toml");
     let store = ConnectionStore::new(path.clone());
-    assert!(store.load().unwrap().is_empty());
+    assert!(store.load().unwrap().connections.is_empty());
 
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "[editor]\nfont_size = 14\n").unwrap();
-    let connection = super::StoredConnection {
-        id: ConnectionId(3),
+    let change = super::ConnectionChange {
+        id: None,
         settings: settings("kept"),
         password_saved: true,
+        folder: None,
+        highest_known_id: 2,
     };
-    store.save(std::slice::from_ref(&connection)).unwrap();
+    let (id, snapshot) = store.save_connection(&change, |_| Ok(())).unwrap();
 
-    assert_eq!(store.load().unwrap(), vec![connection]);
+    assert_eq!(id, ConnectionId(3));
+    assert_eq!(store.load().unwrap(), snapshot);
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("font_size = 14"), "{text}");
     assert!(!text.contains("password ="), "{text}");
-    let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+    let mut leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();
-    assert_eq!(leftovers, vec![std::ffi::OsString::from("config.toml")]);
+    leftovers.sort();
+    assert_eq!(leftovers, ["config.lock", "config.toml"]);
 }
 
 #[test]
