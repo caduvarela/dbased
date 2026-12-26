@@ -17,7 +17,7 @@ In progress, each on its own local branch:
 1. Merge and verify the three branches above.
 2. Search box (Part 14, U1 to U3) and autocomplete popup (Part 15, A5 to A7).
 3. Keep open tabs, editor text and layout across runs.
-   Also connection environments (development, staging, production, custom; name and color shown on the connection, its tabs and the status bar) and folders for connections in the explorer (product owner, 2026-12-25; design first).
+   Also connection environments (development, staging, production, custom; name and color shown on the connection, its tabs and the status bar) and folders for connections in the explorer (product owner, 2026-12-25; design first). Production asks before running a statement that may write, on by default, with a switch per connection (decided).
 4. Read-only table details: columns, indexes, keys, triggers and DDL (design first).
 5. Warn when a MySQL `CALL` returns more result sets than shown; final code and visual review.
 6. Windows, macOS and Wayland builds and tests; installers.
