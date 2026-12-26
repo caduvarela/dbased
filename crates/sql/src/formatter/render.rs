@@ -2,10 +2,12 @@
 //! line breaks.
 
 use super::atom::Atom;
+use crate::indentation::Indentation;
 use crate::token::TokenKind;
 
 const MAX_WIDTH: usize = 100;
-const INDENT: usize = 4;
+// @NOTE: only for where lines are broken; the editor says how wide a tab is drawn.
+const TAB_WIDTH: usize = 4;
 
 pub(super) enum Doc {
     Atom(usize),
@@ -23,6 +25,7 @@ pub(super) struct Printer<'a, 'b> {
     pub spaces: &'b [bool],
     pub upper: &'b [bool],
     pub line_ending: &'static str,
+    pub indentation: Indentation,
 }
 
 #[derive(Default)]
@@ -80,9 +83,9 @@ impl Printer<'_, '_> {
                 }
             }
             Doc::Indent(content) => {
-                output.indent += INDENT;
+                output.indent += self.indent_width();
                 self.write(content, broken, output);
-                output.indent -= INDENT;
+                output.indent -= self.indent_width();
             }
             Doc::Group(content, width) => {
                 let start = output.pending_line.unwrap_or(output.column);
@@ -99,6 +102,21 @@ impl Printer<'_, '_> {
             && is_string(&self.atoms[index])
             && self.atoms[index].newline_before
             && is_string(&self.atoms[index - 1])
+    }
+
+    fn indent_width(&self) -> usize {
+        match self.indentation {
+            Indentation::Spaces(width) => usize::from(width),
+            Indentation::Tabs => TAB_WIDTH,
+        }
+    }
+
+    fn write_indent(&self, columns: usize, output: &mut Output) {
+        let (character, count) = match self.indentation {
+            Indentation::Spaces(_) => (' ', columns),
+            Indentation::Tabs => ('\t', columns / TAB_WIDTH),
+        };
+        output.text.extend(std::iter::repeat_n(character, count));
     }
 
     fn write_atom(&self, index: usize, output: &mut Output) {
@@ -140,7 +158,7 @@ impl Printer<'_, '_> {
         if let Some(indent) = output.pending_line.take() {
             if !output.text.is_empty() {
                 output.text.push_str(self.line_ending);
-                output.text.extend(std::iter::repeat_n(' ', indent));
+                self.write_indent(indent, output);
                 output.column = indent;
             }
         } else if self.spaces[index] && !output.text.is_empty() {

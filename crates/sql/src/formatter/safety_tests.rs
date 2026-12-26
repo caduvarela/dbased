@@ -2,7 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use super::{FormatError, OffsetMap, format_sql};
+use super::{FormatError, OffsetMap, format_sql, format_sql_with};
+use crate::indentation::{Indentation, MAX_INDENT};
 use crate::run_scope::{RunScope, statements_in};
 use crate::scanner::tokenize;
 use crate::token::{Dialect, TokenKind};
@@ -98,6 +99,28 @@ fn corpus_keeps_its_tokens_and_statements() {
         for dialect in DIALECTS {
             assert_safe(source, dialect);
             assert_safe(&source.replace('\n', "\r\n"), dialect);
+        }
+    }
+}
+
+#[test]
+fn every_indentation_keeps_the_corpus_safe_and_stable() {
+    let units = (1..=MAX_INDENT).map(Indentation::Spaces);
+    for indentation in units.chain([Indentation::Tabs]) {
+        for source in CORPUS {
+            for dialect in DIALECTS {
+                let formatted = match format_sql_with(source, dialect, indentation) {
+                    Ok(formatted) => formatted,
+                    Err(FormatError::NotUnderstood) => continue,
+                    Err(error) => panic!("{dialect:?} {source:?}: {error}"),
+                };
+                assert_eq!(
+                    significant(&formatted, dialect),
+                    significant(source, dialect)
+                );
+                let again = format_sql_with(&formatted, dialect, indentation);
+                assert_eq!(again.as_ref(), Ok(&formatted), "{indentation:?} {source:?}");
+            }
         }
     }
 }

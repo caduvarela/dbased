@@ -1,6 +1,7 @@
 //! The default style, one readable pair a construct.
 
-use super::{FormatError, OffsetMap, format_selection, format_sql};
+use super::{FormatError, OffsetMap, format_selection, format_sql, format_sql_with};
+use crate::indentation::Indentation;
 use crate::token::Dialect;
 
 fn check(dialect: Dialect, input: &str, expected: &str) {
@@ -356,4 +357,29 @@ fn lesser_shapes_are_whole_too() {
     let text = "with x as (select 1) merge into t using x on a when matched then delete";
     let refused = format_sql(text, Dialect::Postgres);
     assert_eq!(refused, Err(FormatError::NotUnderstood));
+}
+
+#[test]
+fn the_indentation_changes_only_the_blanks_that_open_lines() {
+    let source = "select a, case when b then 1 else 2 end from t where x = 1 and y in (select z from u where w or v)";
+    let four = format_sql(source, Dialect::Postgres).unwrap_or_default();
+    assert!(four.contains("\n    AND"), "{four}");
+    let units = [1, 2, 3, 4, 8].map(Indentation::Spaces);
+    for indentation in units.into_iter().chain([Indentation::Tabs]) {
+        let formatted = format_sql_with(source, Dialect::Postgres, indentation).unwrap_or_default();
+        let unit = match indentation {
+            Indentation::Spaces(width) => " ".repeat(usize::from(width)),
+            Indentation::Tabs => "\t".to_string(),
+        };
+        let expected: Vec<String> = four
+            .lines()
+            .map(|line| {
+                let code = line.trim_start_matches(' ');
+                unit.repeat((line.len() - code.len()) / 4) + code
+            })
+            .collect();
+        assert_eq!(formatted, expected.join("\n"), "{indentation:?}");
+        let again = format_sql_with(&formatted, Dialect::Postgres, indentation);
+        assert_eq!(again.as_deref(), Ok(formatted.as_str()));
+    }
 }
