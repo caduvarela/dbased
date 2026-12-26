@@ -1,6 +1,6 @@
 //! The default style, one readable pair a construct.
 
-use super::{FormatError, OffsetMap, format_fragment, format_sql};
+use super::{FormatError, OffsetMap, format_selection, format_sql};
 use crate::token::Dialect;
 
 fn check(dialect: Dialect, input: &str, expected: &str) {
@@ -283,20 +283,45 @@ fn no_statement_is_upper_cased_in_part() {
     postgres("begin transaction;commit", "BEGIN TRANSACTION;\n\nCOMMIT");
 }
 
+/// The script after formatting what lies between the two `|`.
+fn selection(marked: &str) -> Option<String> {
+    let start = marked.find('|').unwrap_or_default();
+    let end = marked.rfind('|').unwrap_or_default() - 1;
+    let mut script = marked.replace('|', "");
+    let found = format_selection(&script, start..end, Dialect::Postgres);
+    let replacement = found.ok().flatten()?;
+    script.replace_range(replacement.range, &replacement.text);
+    Some(script)
+}
+
 #[test]
-fn a_selection_keeps_its_indentation() {
-    let formatted = format_fragment(
-        "    select a from t\n    where b",
-        Dialect::Postgres,
-        "    ",
-        true,
-    );
-    let expected = "    SELECT a\n    FROM t\n    WHERE b";
-    assert_eq!(formatted.as_deref(), Ok(expected));
-    let again = format_fragment(expected, Dialect::Postgres, "    ", true);
-    assert_eq!(again.as_deref(), Ok(expected));
-    let string = format_fragment("  select 'a\n  b'", Dialect::Postgres, "  ", true);
-    assert_eq!(string.as_deref(), Ok("  SELECT 'a\n  b'"));
+fn a_selection_keeps_its_indentation_and_its_surroundings() {
+    let table = [
+        (
+            "x;\n    |select a from t\n    where b|\ny",
+            "x;\n    SELECT a\n    FROM t\n    WHERE b\ny",
+        ),
+        // Blanks at its ends stay, and so does what follows them.
+        (
+            "select 1|\n\nfrom t\n  |limit 1",
+            "select 1\n\nFROM t\n  limit 1",
+        ),
+        // A token is taken whole, and a dotted name with its parts.
+        ("sel|ect t.ord|er from t", "SELECT t.order from t"),
+        ("  |select 'a\n  b'|", "  SELECT 'a\n  b'"),
+        (
+            "a;\r\n|select b from c|\r\n",
+            "a;\r\nSELECT b\r\nFROM c\r\n",
+        ),
+        (
+            "|select a -- x|\r\nfrom t\r\n",
+            "SELECT a -- x\r\nfrom t\r\n",
+        ),
+    ];
+    for (marked, expected) in table {
+        assert_eq!(selection(marked).as_deref(), Some(expected), "{marked:?}");
+    }
+    assert_eq!(selection("a|  \n |b"), None);
 }
 
 #[test]

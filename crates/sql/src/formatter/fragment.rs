@@ -1,26 +1,82 @@
-//! What an editor needs to format a selection: the indentation it sits at, and where its
-//! cursor goes.
+//! What an editor needs: formatting a selection where it sits, and knowing where its cursor
+//! goes.
 
-use super::{FormatError, format_sql};
+use std::ops::Range;
+
+use super::{FormatError, format_sql, verify};
 use crate::scanner::tokenize;
 use crate::token::{Dialect, Token, TokenKind};
 
-/// Formats a part of a script that sits at `indent`. `starts_line` says whether the part
-/// begins at the start of its line, so that its first line takes the indentation too.
-pub fn format_fragment(
-    source: &str,
+/// A part of a script and what to put there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replacement {
+    pub range: Range<usize>,
+    pub text: String,
+}
+
+/// Formats the tokens a selection touches, at the indentation they sit at. A token is taken
+/// whole, and a dotted name with all its parts. `None` when the selection holds only blanks.
+pub fn format_selection(
+    script: &str,
+    selection: Range<usize>,
     dialect: Dialect,
-    indent: &str,
-    starts_line: bool,
-) -> Result<String, FormatError> {
-    // @NOTE: taking the indentation off first keeps what is left as written from drifting.
-    let flush = reindent(source, dialect, indent, "");
-    let formatted = format_sql(&flush, dialect)?;
-    let mut indented = reindent(&formatted, dialect, "", indent);
-    if starts_line {
-        indented.insert_str(0, indent);
+) -> Result<Option<Replacement>, FormatError> {
+    let Some(tokens) = touched(script, selection, dialect) else {
+        return Ok(None);
+    };
+    let line_start = script[..tokens.start].rfind('\n').map_or(0, |at| at + 1);
+    let before = &script[line_start..tokens.start];
+    let blanks = before.len() - before.trim_start().len();
+    let indent = &before[..blanks];
+    let starts_line = blanks == before.len();
+
+    let formatted = format_sql(
+        &reindent(&script[tokens.clone()], dialect, indent, ""),
+        dialect,
+    )?;
+    let mut text = reindent(&formatted, dialect, "", indent);
+    if script.contains("\r\n") {
+        text = crlf(&text, dialect);
     }
-    Ok(indented)
+    let start = if starts_line {
+        text.insert_str(0, indent);
+        line_start
+    } else {
+        tokens.start
+    };
+    // @NOTE: the part may mean something else beside what surrounds it.
+    let whole = [&script[..start], &text, &script[tokens.end..]].concat();
+    verify::check(script, &whole, dialect)?;
+    Ok(Some(Replacement {
+        range: start..tokens.end,
+        text,
+    }))
+}
+
+fn touched(script: &str, selection: Range<usize>, dialect: Dialect) -> Option<Range<usize>> {
+    let tokens = tokenize(script, dialect);
+    let inside = |token: &Token| {
+        token.kind != TokenKind::Whitespace
+            && token.span.end > selection.start
+            && token.span.start < selection.end
+    };
+    let mut first = tokens.iter().position(inside)?;
+    let mut last = tokens.iter().rposition(inside)?;
+    let dotted = |one: usize, two: usize| {
+        [one, two].iter().any(|&at| tokens[at].text(script) == ".")
+            && [one, two]
+                .iter()
+                .all(|&at| tokens[at].kind != TokenKind::Whitespace)
+    };
+    while first > 0 && dotted(first - 1, first) {
+        first -= 1;
+    }
+    while last + 1 < tokens.len() && dotted(last, last + 1) {
+        last += 1;
+    }
+    // @NOTE: a line comment holds the `\r` of its line break.
+    let end = script[..tokens[last].span.end].trim_end_matches('\r').len();
+    Some(tokens[first].span.start..end)
 }
 
 /// Replaces the indentation of every line that starts between two tokens, so that no string
@@ -31,26 +87,18 @@ fn reindent(source: &str, dialect: Dialect, from: &str, to: &str) -> String {
     let holds_data = tokens
         .iter()
         .any(|token| token.text(source).eq_ignore_ascii_case("stdin"));
-    if (from.is_empty() && to.is_empty()) || holds_data {
+    if from == to || holds_data {
         return source.to_string();
     }
     let mut output = String::with_capacity(source.len());
-    let mut strip = source.starts_with(from) && !from.is_empty();
     for token in tokens {
         let text = token.text(source);
         if token.kind != TokenKind::Whitespace {
             output.push_str(text);
-            strip = false;
             continue;
         }
         let mut lines = text.split('\n');
-        let first = lines.next().unwrap_or_default();
-        let first = strip
-            .then(|| first.strip_prefix(from))
-            .flatten()
-            .unwrap_or(first);
-        strip = false;
-        output.push_str(first);
+        output.push_str(lines.next().unwrap_or_default());
         for line in lines {
             output.push('\n');
             let line = line.strip_prefix(from).unwrap_or(line);
@@ -62,6 +110,20 @@ fn reindent(source: &str, dialect: Dialect, from: &str, to: &str) -> String {
         }
     }
     output
+}
+
+/// Gives the line breaks between tokens the `\r` the rest of the script has.
+fn crlf(source: &str, dialect: Dialect) -> String {
+    tokenize(source, dialect)
+        .iter()
+        .map(|token| {
+            let text = token.text(source);
+            match token.kind {
+                TokenKind::Whitespace => text.replace("\r\n", "\n").replace('\n', "\r\n"),
+                _ => text.to_string(),
+            }
+        })
+        .collect()
 }
 
 /// Where each token of a text went once only its whitespace and keyword case changed.
@@ -106,12 +168,11 @@ impl OffsetMap {
             return new.span.start + (offset - old.span.start).min(new.span.len());
         }
         // @NOTE: between tokens: stay with the one on the same line.
-        let line_between = self.lines.partition_point(|&start| start <= offset)
-            != self.lines.partition_point(|&start| start <= old.span.start);
-        if line_between {
-            previous()
-        } else {
+        let line_of = |at: usize| self.lines.partition_point(|&start| start <= at);
+        if line_of(offset) == line_of(old.span.start) {
             new.span.start
+        } else {
+            previous()
         }
     }
 }

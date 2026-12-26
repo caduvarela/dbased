@@ -18,7 +18,7 @@ mod verify;
 
 use std::fmt;
 
-pub use fragment::{OffsetMap, format_fragment};
+pub use fragment::{OffsetMap, Replacement, format_selection};
 
 use crate::token::Dialect;
 

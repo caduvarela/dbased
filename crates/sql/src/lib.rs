@@ -23,7 +23,7 @@ pub use completion::{
     CompletionContext, Cte, Name, Output, Place, Relation, Scope, Silence, Source,
     completion_context,
 };
-pub use formatter::{FormatError, OffsetMap, format_fragment, format_sql};
+pub use formatter::{FormatError, OffsetMap, Replacement, format_selection, format_sql};
 pub use keyword::first_keyword;
 pub use params::{Parameter, find_parameters};
 pub use quote::quote_if_needed;
