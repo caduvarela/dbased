@@ -7962,9 +7962,9 @@ out, not built upon.
    explorer. *Tests:* each thing the bars show (transaction, environment, export, window
    buttons) still updates at once; scrolling the grid draws neither.
    *Built (2026-12).* Rule for every bar: what it shows must notify the workspace when it
-   changes, or the cached bar keeps the old text. The gain is not measured yet: the runs so far
-   were on a loaded machine, with nothing to compare. Frames after a present cost 20 to 30% more
-   there, against the 45% above.
+   changes, or the cached bar keeps the old text. *Measured* on an idle machine, software rendering, three alternated
+   runs, median of frames after a present, p50 / p95 in ms: vertical 6.5 / 7.3 to 5.8 / 6.3; 18 rows
+   8.6 / 9.4 to 7.6 / 8.0; table tab 6.8 / 7.9 to 6.0 / 7.0. About a tenth, so still over the goal: G4.
 3. **G3.** No behavior change, so its gate is "not slower". Goes in before D6 starts or after it
    merges. *Tests:* the ones below, written against the old grid first.
 4. **G4.** *Tests:* the same, on both. Screenshots of the scenarios (dev/README.md), old and
