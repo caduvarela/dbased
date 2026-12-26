@@ -62,16 +62,7 @@ impl MysqlDriver {
         let pool = MySqlPoolOptions::new()
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))
-            // @NOTE: on a server with `autocommit = 0` a pooled connection would keep reading
-            // the snapshot of its first statement. Tab sessions keep the server's setting.
-            .after_connect(|connection, _| {
-                Box::pin(async move {
-                    sqlx::raw_sql("SET autocommit = 1")
-                        .execute(connection)
-                        .await?;
-                    Ok(())
-                })
-            })
+            .after_connect(|connection, _| Box::pin(prepare_pooled(connection)))
             .connect_lazy_with(options.clone());
         let canceller = Arc::new(MysqlCanceller::new(
             pool.clone(),
@@ -89,6 +80,23 @@ impl MysqlDriver {
                 health_check_timeout: config.health_check_timeout,
             },
         }))
+    }
+}
+
+async fn prepare_pooled(connection: &mut MySqlConnection) -> Result<(), sqlx::Error> {
+    // @NOTE: on a server with `autocommit = 0` a pooled connection would keep reading the
+    // snapshot of its first statement. Tab sessions keep the server's setting.
+    sqlx::raw_sql("SET autocommit = 1")
+        .execute(&mut *connection)
+        .await?;
+    // @NOTE: the catalog caches sizes and row counts for a day otherwise. A server without
+    // the variable has no such cache and must still connect.
+    match sqlx::raw_sql("SET SESSION information_schema_stats_expiry = 0")
+        .execute(connection)
+        .await
+    {
+        Ok(_) | Err(sqlx::Error::Database(_)) => Ok(()),
+        Err(error) => Err(error),
     }
 }
 
