@@ -8,6 +8,7 @@
 pub mod browse;
 pub mod details_corpus;
 pub mod details_corpus_more;
+pub mod details_server;
 pub mod mysql;
 pub mod names;
 pub mod rig;

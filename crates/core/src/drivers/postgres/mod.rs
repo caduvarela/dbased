@@ -4,6 +4,7 @@ mod browse;
 mod canceller;
 mod config;
 mod context;
+mod ddl;
 mod details;
 mod details_columns;
 mod details_indexes;

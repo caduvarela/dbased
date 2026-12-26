@@ -36,6 +36,7 @@ CREATE ACCESS METHOD dt_heap TYPE TABLE HANDLER heap_tableam_handler;
 CREATE TABLE base.customer (id integer PRIMARY KEY, region integer NOT NULL, UNIQUE (id, region));
 CREATE FUNCTION base.touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
 CREATE TABLE base.log (entry text);
+CREATE AGGREGATE base.total (integer) (sfunc = int4pl, stype = integer);
 "#;
 
 /// The roles, the tablespace and the base, in an empty database.
@@ -53,6 +54,32 @@ pub async fn build_base(connection: &mut PgConnection) {
         .ok();
     run_script(connection, BASE).await;
 }
+
+/// The functions and procedures, in the schema `routines`.
+pub const ROUTINES: &str = r#"
+CREATE FUNCTION routines.twice(value integer) RETURNS integer LANGUAGE sql IMMUTABLE STRICT AS 'select value * 2';
+CREATE FUNCTION routines.twice(value text) RETURNS text LANGUAGE sql AS $$ select value || value $$;
+CREATE FUNCTION routines."Mixed Case"(feeling base.mood DEFAULT 'ok') RETURNS SETOF base.log
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = base, pg_temp AS $body$
+BEGIN
+
+    RETURN QUERY SELECT * FROM log;
+END
+$body$;
+CREATE PROCEDURE routines.record(entry text) LANGUAGE sql BEGIN ATOMIC
+    INSERT INTO base.log VALUES (entry);
+    INSERT INTO base.log VALUES (CASE WHEN entry = '' THEN 'empty' ELSE entry END);
+END;
+CREATE FUNCTION routines.sign_of(value integer) RETURNS text LANGUAGE sql BEGIN ATOMIC
+    SELECT CASE WHEN value < 0 THEN '-' ELSE '+' END;
+END;
+COMMENT ON FUNCTION routines.twice(integer) IS 'it''s \ doubled';
+COMMENT ON PROCEDURE routines.record(text) IS 'records';
+ALTER FUNCTION routines.twice(text) OWNER TO dt_owner;
+REVOKE EXECUTE ON FUNCTION routines.twice(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION routines.twice(integer) TO dt_reader WITH GRANT OPTION;
+GRANT EXECUTE ON PROCEDURE routines.record(text) TO dt_owner;
+"#;
 
 /// One object of the corpus.
 pub struct Object {
@@ -249,6 +276,7 @@ CREATE TABLE sales.parent (
     note text DEFAULT 'parent',
     plain text DEFAULT 'kept',
     loose integer,
+    shared text DEFAULT 'shared',
     CONSTRAINT parent_id_check CHECK (id > 0)
 );
 "#;
@@ -258,9 +286,10 @@ CREATE TABLE sales.second_parent (extra integer);
 "#;
 
 const CHILD: &str = r#"
-CREATE TABLE sales.child (own text, CONSTRAINT child_own_check CHECK (own <> ''))
+CREATE TABLE sales.child (own text, shared text, CONSTRAINT child_own_check CHECK (own <> ''))
     INHERITS (sales.parent, sales.second_parent);
 ALTER TABLE sales.child ALTER COLUMN note SET DEFAULT 'child';
+ALTER TABLE sales.child ALTER COLUMN shared DROP DEFAULT;
 ALTER TABLE sales.child ALTER COLUMN plain DROP DEFAULT;
 ALTER TABLE sales.child ALTER COLUMN loose SET NOT NULL;
 "#;

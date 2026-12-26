@@ -1,11 +1,11 @@
-//! The lists of a table or view (docs/PROJECT.md Part 19).
+//! The details of a table, view or routine (docs/PROJECT.md Part 19).
 
 use dbased_commands::{DetailObject, DetailSection, DetailUnavailable, Details, TableName};
 use sqlx::postgres::{PgPool, PgRow};
 use sqlx::{Postgres, Row as _, Transaction};
 
 use super::errors::map_sqlx_error;
-use super::{details_columns, details_indexes, details_keys, details_triggers};
+use super::{ddl, details_columns, details_indexes, details_keys, details_triggers};
 use crate::{CoreError, DatabaseErrorInfo};
 
 const UNDEFINED_TABLE: &str = "42P01";
@@ -18,6 +18,10 @@ pub(super) struct Relation {
     pub oid: sqlx::postgres::types::Oid,
     pub kind: char,
     pub is_partition: bool,
+    /// Schema and name, quoted by the server.
+    pub qualified_name: String,
+    /// Whether the user may take the lock of a `SELECT` on it.
+    pub lockable: bool,
 }
 
 impl Relation {
@@ -31,11 +35,21 @@ pub(super) async fn details(
     object: &DetailObject,
     section: DetailSection,
 ) -> Result<Details, CoreError> {
-    let DetailObject::Relation(table) = object else {
-        return Err(CoreError::NotImplemented("routine details"));
+    let table = match object {
+        DetailObject::Relation(table) => table,
+        DetailObject::Routine {
+            schema,
+            name,
+            arguments,
+            procedure,
+        } => return ddl::routine(pool, schema, name, arguments, *procedure).await,
     };
     let relation = find_relation(pool, table).await?;
     let not_applicable = Details::Unavailable(DetailUnavailable::NotApplicable);
+    // @NOTE: foreign tables are not in the first version (Part 19).
+    if relation.kind == 'f' {
+        return Ok(not_applicable);
+    }
     match section {
         DetailSection::Columns => details_columns::load(pool, &relation).await,
         DetailSection::Indexes if relation.kind == 'v' => Ok(not_applicable),
@@ -45,16 +59,19 @@ pub(super) async fn details(
         // @NOTE: a materialized view cannot have triggers.
         DetailSection::Triggers if relation.kind == 'm' => Ok(not_applicable),
         DetailSection::Triggers => details_triggers::load(pool, &relation).await,
-        DetailSection::Ddl => Err(CoreError::NotImplemented("ddl")),
+        DetailSection::Ddl => ddl::relation(pool, table).await,
     }
 }
 
 // @NOTE: a plain join, because `'name'::regclass` fails without `USAGE` on the schema.
 pub(super) async fn find_relation(pool: &PgPool, table: &TableName) -> Result<Relation, CoreError> {
     let row = sqlx::query(
-        "SELECT c.oid, c.relkind::text AS kind, c.relispartition \
+        "SELECT c.oid, c.relkind::text AS kind, c.relispartition, \
+             quote_ident(n.nspname) || '.' || quote_ident(c.relname) AS qualified_name, \
+             has_schema_privilege(n.oid, 'USAGE') \
+                 AND has_table_privilege(c.oid, 'SELECT') AS lockable \
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
-         WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p', 'v', 'm')",
+         WHERE n.nspname = $1 AND c.relname = $2 AND c.relkind IN ('r', 'p', 'v', 'm', 'f')",
     )
     .bind(&table.schema)
     .bind(&table.name)
@@ -71,6 +88,8 @@ pub(super) async fn find_relation(pool: &PgPool, table: &TableName) -> Result<Re
         oid: column(&row, "oid")?,
         kind: letter(&row, "kind")?,
         is_partition: column(&row, "relispartition")?,
+        qualified_name: column(&row, "qualified_name")?,
+        lockable: column(&row, "lockable")?,
     })
 }
 

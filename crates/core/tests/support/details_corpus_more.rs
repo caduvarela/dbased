@@ -55,6 +55,7 @@ CREATE TABLE sales.events_2025 PARTITION OF sales.events FOR VALUES FROM (2025) 
 CREATE INDEX events_2025_kind ON sales.events_2025 (kind);
 ALTER TABLE sales.events_2025 ALTER COLUMN customer SET DEFAULT 5;
 ALTER TABLE sales.events_2025 DISABLE TRIGGER events_touch;
+COMMENT ON TRIGGER events_touch ON sales.events_2025 IS 'the clone';
 "#;
 
 const EVENTS_2026: &str = r#"
@@ -100,7 +101,7 @@ ALTER VIEW sales."Big Orders" OWNER TO dt_owner;
 "#;
 
 const MATERIALIZED: &str = r#"
-CREATE MATERIALIZED VIEW sales.totals WITH (fillfactor = 60) AS
+CREATE MATERIALIZED VIEW sales.totals USING dt_heap WITH (fillfactor = 60) TABLESPACE dt_space AS
     SELECT region, sum(price) AS total FROM public."Order" GROUP BY region;
 CREATE UNIQUE INDEX totals_region ON sales.totals (region);
 ALTER MATERIALIZED VIEW sales.totals ALTER COLUMN total SET STATISTICS 50;
