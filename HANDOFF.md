@@ -27,7 +27,7 @@ The fixes from the core review are merged at 06055ef (1,010 workspace and 510 in
 All 0.1 features are merged at 46395de: environments, write confirmation, folders and the saved session (1,152 workspace and 566 integration tests passed on Linux).
 The final code review found one serious defect (typing after leaving an open cell went into the cell); it and the smaller findings are fixed at f1a80c2 (1,156 workspace and 566 integration tests passed). Left for later: a tab closed before its connection is renamed reopens unbound; on Windows, starting a cell edit with a dead key or AltGr character needs a check.
 The visual review of all 61 screens is done (two theme colors fixed) and the merged release build was measured: no slower than before the merge.
-Release candidate: 98d38e5 (1,159 workspace and 566 integration tests passed). Then, in order: Windows run on `ci/installers`; README says "no releases yet" until the release; the 0.1 pull request (ask the user first).
+Release candidate: 98d38e5 (1,159 workspace and 566 integration tests passed). CI run 51938139238 passed all 11 jobs; its `dbased-release-files` is the candidate. The pull request is prepared locally in `../pr-0.1` (branch `pr/version-0.1`, not pushed). Now waiting for the owner's tests and approval. Then, in order: README says "no releases yet" until the release; the 0.1 pull request (ask the user first).
 
 ## Next steps
 #36 is merged (2026-12-25). The next pull request is version 0.1, for Linux and Windows (product owner, 2026-12-25). It holds steps 0 to 3, the menu/settings/languages branch and the installers; step 4 (table details and DDL) goes to 0.2.
