@@ -3,7 +3,7 @@
 
 use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use gpui_component::{ActiveTheme as _, table::TableDelegate as _};
+use gpui_component::ActiveTheme as _;
 
 use super::{active_editor, connection_state, dialog_open, launch, run_script, settle, tab_count};
 use crate::{registry::ActionId, search_box::SearchBox, workspace::Workspace};
@@ -281,9 +281,9 @@ fn autosize_all_columns_fits_each_column_to_its_content(cx: &mut TestAppContext)
         .expect("a grid");
     let widths = |cx: &mut VisualTestContext| -> Vec<f32> {
         table.read_with(cx, |table, cx| {
-            let count = table.delegate().columns_count(cx);
+            let count = table.delegate(cx).columns_count();
             (0..count)
-                .map(|index| f32::from(table.col_width(index).expect("a width")))
+                .map(|index| f32::from(table.col_width(index, cx).expect("a width")))
                 .collect()
         })
     };

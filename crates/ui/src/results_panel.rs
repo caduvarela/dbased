@@ -5,11 +5,10 @@ use gpui::{
     Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, FocusableExt as _, Sizable as _,
+    ActiveTheme as _, Sizable as _,
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     input::Copy,
-    table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -18,11 +17,11 @@ use crate::{
     cell_copy::CellCopy,
     client::{self, CommandSink},
     export_dialog::{self, ExportDialog},
-    grid::GridDelegate,
+    grid::{Grid, GridDelegate, GridEvent},
     menus::{self, EntryState},
     popup::Popup,
     registry::{self, ActionId},
-    smooth_scroll::{Scrolled, SmoothScroll},
+    smooth_scroll::SmoothScroll,
     state::{ResultModel, UiState},
     toolbar,
 };
@@ -33,7 +32,7 @@ pub struct ResultPanel {
     result: ResultId,
     state: Entity<UiState>,
     sink: CommandSink,
-    table: Option<Entity<TableState<GridDelegate>>>,
+    table: Option<Entity<Grid>>,
     focus_handle: FocusHandle,
     smooth_scroll: SmoothScroll,
     /// Whether this is the displayed tab of its dock group.
@@ -56,8 +55,8 @@ impl ResultPanel {
         let observe_state = cx.observe(&state, |panel, _, cx| panel.sync_from_state(cx));
         let table = grid_for(result, &state, &sink, window, cx);
         let observe_table = table.as_ref().map(|table| {
-            cx.subscribe_in(table, window, |panel, _, event: &TableEvent, window, cx| {
-                if let TableEvent::RightClickedCell(row, column) = *event {
+            cx.subscribe_in(table, window, |panel, _, event: &GridEvent, window, cx| {
+                if let GridEvent::RightClickedCell(row, column) = *event {
                     panel.open_context_menu(row, column, window, cx);
                 }
             })
@@ -92,7 +91,7 @@ impl ResultPanel {
         self.table.is_some()
     }
 
-    pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
+    pub fn table(&self) -> Option<&Entity<Grid>> {
         self.table.as_ref()
     }
 
@@ -101,12 +100,7 @@ impl ResultPanel {
         let Some(table) = &self.table else {
             return;
         };
-        table.update(cx, |table, cx| {
-            let column_count = table.delegate().columns_count(cx);
-            for column_index in 0..column_count {
-                table.fit_col(column_index, window, cx);
-            }
-        });
+        table.update(cx, |table, cx| table.autosize_columns(window, cx));
     }
 
     pub fn can_export(&self, cx: &App) -> bool {
@@ -158,12 +152,11 @@ impl ResultPanel {
         };
         let copied = self.copy.take(start, &rows, cx);
         // @NOTE: a one-row fetch of a window's first row would shrink that window in the cache.
-        if copied && table.read(cx).delegate().total_rows() > 1 {
+        if copied && table.read(cx).delegate(cx).total_rows() > 1 {
             return;
         }
         table.update(cx, |table, cx| {
-            table.delegate_mut().apply_window(start, rows);
-            cx.notify();
+            table.update_delegate(cx, |delegate, _| delegate.apply_window(start, rows));
         });
     }
 
@@ -221,11 +214,10 @@ impl ResultPanel {
         };
         if let Some(table) = &self.table {
             table.update(cx, |table, cx| {
-                if table.delegate().total_rows() == total {
+                if table.delegate(cx).total_rows() == total {
                     return;
                 }
-                table.delegate_mut().set_total_rows(total, cx);
-                cx.notify();
+                table.update_delegate(cx, |delegate, cx| delegate.set_total_rows(total, cx));
             });
         }
         cx.notify();
@@ -274,7 +266,7 @@ fn grid_for(
     sink: &CommandSink,
     window: &mut Window,
     cx: &mut Context<ResultPanel>,
-) -> Option<Entity<TableState<GridDelegate>>> {
+) -> Option<Entity<Grid>> {
     let columns = {
         let model = state.read(cx).result(result)?;
         if !model.has_grid() {
@@ -283,14 +275,7 @@ fn grid_for(
         model.columns.clone()
     };
     let delegate = GridDelegate::new(result, &columns, sink.clone(), state.clone());
-    Some(cx.new(|cx| {
-        TableState::new(delegate, window, cx)
-            .sortable(false)
-            .col_movable(false)
-            .loop_selection(false)
-            .cell_selectable(true)
-            .row_header(false)
-    }))
+    Some(cx.new(|cx| Grid::new(delegate, window, cx)))
 }
 
 impl EventEmitter<PanelEvent> for ResultPanel {}
@@ -358,16 +343,11 @@ impl Render for ResultPanel {
                 .flex_1()
                 .min_h_0()
                 .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
-                .child(
-                    self.smooth_scroll.wrap(
-                        Scrolled::table(table, cx),
-                        table.entity_id(),
-                        DataTable::new(table)
-                            .stripe(true)
-                            .bordered(false)
-                            .focus_ring(false),
-                    ),
-                )
+                .child(self.smooth_scroll.wrap(
+                    table.read(cx).scrolled(cx),
+                    table.read(cx).view_id(),
+                    table.read(cx).element(),
+                ))
                 .into_any_element(),
             None => message_body(&model, cx).into_any_element(),
         };

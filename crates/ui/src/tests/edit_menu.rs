@@ -1,7 +1,6 @@
 //! The clipboard and history entries of the Edit menu, and Ctrl+C on the grids.
 
 use gpui::{ClipboardItem, Entity, Focusable as _, TestAppContext, VisualTestContext};
-use gpui_component::table::TableDelegate as _;
 
 use super::{
     active_editor, browse_ids, launch, open_public, open_with_enter, panel, run_script, settle,
@@ -100,7 +99,7 @@ fn ctrl_c_on_a_result_cell_copies_its_value(cx: &mut TestAppContext) {
         table.focus_handle(cx).focus(window, cx);
     });
     settle(cx);
-    let shown = table.read_with(cx, |table, cx| table.delegate().cell_text(1, 0, cx));
+    let shown = table.read_with(cx, |table, cx| table.delegate(cx).cell_text(1, 0, cx));
 
     assert_eq!(enabled(&workspace, cx), [ActionId::Copy]);
     cx.simulate_keystrokes("ctrl-c");

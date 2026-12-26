@@ -272,7 +272,7 @@ fn grid_rows(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> u64 {
             .table()
             .expect("a grid")
             .read(cx)
-            .delegate()
+            .delegate(cx)
             .total_rows()
     })
 }

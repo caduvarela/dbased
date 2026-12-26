@@ -6,15 +6,12 @@ use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
     VisualTestContext, point, px, size,
 };
-use gpui_component::{
-    Size,
-    table::{TableDelegate as _, TableState},
-};
+use gpui_component::Size;
 
 use super::{Sent, browse_ids, launch_on, open_public, open_with_enter, panel, run_script, settle};
-use crate::{browse_panel::BrowsePanel, grid::GridDelegate, workspace::Workspace};
+use crate::{browse_panel::BrowsePanel, grid, workspace::Workspace};
 
-type Grid = Entity<TableState<GridDelegate>>;
+type Grid = Entity<grid::Grid>;
 
 /// Opens `public.users` in a window small enough for its grid to scroll both ways.
 fn users(
@@ -40,15 +37,15 @@ fn grid(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> Grid {
 }
 
 fn selected_cell(grid: &Grid, cx: &mut VisualTestContext) -> Option<(usize, usize)> {
-    grid.read_with(cx, |grid, _| grid.selected_cell())
+    grid.read_with(cx, |grid, cx| grid.selected_cell(cx))
 }
 
 fn selected_row(grid: &Grid, cx: &mut VisualTestContext) -> Option<usize> {
-    grid.read_with(cx, |grid, _| grid.selected_row())
+    grid.read_with(cx, |grid, cx| grid.selected_row(cx))
 }
 
 fn column_width(grid: &Grid, column: usize, cx: &mut VisualTestContext) -> Pixels {
-    grid.read_with(cx, |grid, _| grid.col_width(column).expect("a column"))
+    grid.read_with(cx, |grid, cx| grid.col_width(column, cx).expect("a column"))
 }
 
 fn scroll_to(grid: &Grid, row: usize, column: usize, cx: &mut VisualTestContext) {
@@ -71,13 +68,12 @@ fn cell_origin(
     cx: &mut VisualTestContext,
 ) -> Point<Pixels> {
     let left: Pixels = (0..column).map(|index| column_width(grid, index, cx)).sum();
-    grid.read_with(cx, |grid, _| {
-        let vertical = grid.vertical_scroll_handle.0.borrow().base_handle.clone();
-        let origin = vertical.bounds().origin;
-        let offset_x = grid.horizontal_scroll_handle.offset().x;
+    grid.read_with(cx, |grid, cx| {
+        let origin = grid.viewport(cx).origin;
+        let offset = grid.scroll_position(cx);
         point(
-            origin.x + left + offset_x,
-            origin.y + row_height() * row as f32 + vertical.offset().y,
+            origin.x + left + offset.x,
+            origin.y + row_height() * row as f32 + offset.y,
         )
     })
 }
@@ -162,10 +158,7 @@ fn a_click_selects_the_cell_under_it_after_scrolling_both_ways(cx: &mut TestAppC
     let grid = grid(&panel, cx);
     scroll_to(&grid, 40, 2, cx);
     let (row, column) = (43, 1);
-    let scrolled = grid.read_with(cx, |grid, _| {
-        let vertical = grid.vertical_scroll_handle.0.borrow().base_handle.offset();
-        point(grid.horizontal_scroll_handle.offset().x, vertical.y)
-    });
+    let scrolled = grid.read_with(cx, |grid, cx| grid.scroll_position(cx));
     assert!(scrolled.x < px(0.) && scrolled.y < px(0.), "{scrolled:?}");
     let origin = cell_origin(&grid, row, column, cx);
     let width = column_width(&grid, column, cx);
@@ -291,14 +284,14 @@ fn the_field_stays_on_its_cell_through_scrolling_resizing_and_new_rows(cx: &mut 
     assert!(field_is_on(&grid, 2, 1, cx));
     panel.update_in(cx, |panel, window, cx| panel.commit_edit(window, cx));
     settle(cx);
-    let text = grid.read_with(cx, |grid, cx| grid.delegate().cell_text(2, 1, cx));
+    let text = grid.read_with(cx, |grid, cx| grid.delegate(cx).cell_text(2, 1, cx));
     assert!(text.ends_with('!'), "{text}");
 
     panel.update_in(cx, |panel, window, cx| panel.add_row(window, cx));
     settle(cx);
     double_click(cell_center(&grid, 3, 1, cx), cx);
     assert!(field_is_on(&grid, 3, 1, cx));
-    let text = grid.read_with(cx, |grid, cx| grid.delegate().cell_text(3, 1, cx));
+    let text = grid.read_with(cx, |grid, cx| grid.delegate(cx).cell_text(3, 1, cx));
     assert!(text.ends_with('!'), "{text}");
 }
 
@@ -319,9 +312,7 @@ fn end_and_home_keep_the_selected_cell_on_screen_on_a_thousand_columns(cx: &mut 
         settle(cx);
         assert_eq!(selected_cell(&grid, cx), Some((1, column)));
         let center = cell_center(&grid, 1, column, cx);
-        let viewport = grid.read_with(cx, |grid, _| {
-            grid.vertical_scroll_handle.0.borrow().base_handle.bounds()
-        });
+        let viewport = grid.read_with(cx, |grid, cx| grid.viewport(cx));
         assert!(
             center.x > viewport.left() && center.x < px(800.),
             "{center:?}"

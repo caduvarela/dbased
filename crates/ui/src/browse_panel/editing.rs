@@ -73,8 +73,7 @@ impl BrowsePanel {
         let editing = self.is_editing();
         if let Some((_, table)) = &self.table {
             table.update(cx, |table, cx| {
-                table.delegate_mut().set_editing(editing);
-                cx.notify();
+                table.update_delegate(cx, |delegate, _| delegate.set_editing(editing));
             });
         }
     }
@@ -90,11 +89,11 @@ impl BrowsePanel {
     fn selected_target(&self, cx: &Context<Self>) -> Option<(RowRef, u32)> {
         let (_, table) = self.table.as_ref()?;
         let table = table.read(cx);
-        let (grid_row, column) = match table.selected_cell() {
+        let (grid_row, column) = match table.selected_cell(cx) {
             Some(cell) => cell,
-            None => (table.selected_row()?, 0),
+            None => (table.selected_row(cx)?, 0),
         };
-        let row = table.delegate().row_ref(grid_row, cx);
+        let row = table.delegate(cx).row_ref(grid_row, cx);
         Some((row, column as u32))
     }
 
@@ -306,12 +305,10 @@ impl BrowsePanel {
             },
         );
         let touched = seed.is_some();
-        let grid_row = table.read(cx).delegate().grid_row(row, cx);
+        let grid_row = table.read(cx).delegate(cx).grid_row(row, cx);
+        let editor = (grid_row, column as usize, input.clone());
         table.update(cx, |table, cx| {
-            table
-                .delegate_mut()
-                .set_editor(Some((grid_row, column as usize, input.clone())));
-            cx.notify();
+            table.update_delegate(cx, |delegate, _| delegate.set_editor(Some(editor)));
         });
         input.update(cx, |input, cx| input.focus(window, cx));
         self.editor = Some(CellEditor {
@@ -330,7 +327,9 @@ impl BrowsePanel {
     fn close_editor(&mut self, cx: &mut Context<Self>) -> Option<CellEditor> {
         let editor = self.editor.take()?;
         if let Some((_, table)) = &self.table {
-            table.update(cx, |table, _| table.delegate_mut().set_editor(None));
+            table.update(cx, |table, cx| {
+                table.update_delegate(cx, |delegate, _| delegate.set_editor(None));
+            });
         }
         self.sync_load_hold(cx);
         Some(editor)

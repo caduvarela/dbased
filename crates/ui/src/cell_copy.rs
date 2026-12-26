@@ -3,11 +3,10 @@
 
 use dbased_commands::{Command, EditValue, Value};
 use gpui::{App, ClipboardItem, Entity};
-use gpui_component::table::TableState;
 
 use crate::{
     client::{self, CommandSink},
-    grid::GridDelegate,
+    grid::Grid,
     state::{RowRef, UiState, copy_text},
 };
 
@@ -20,16 +19,16 @@ pub struct CellCopy {
 impl CellCopy {
     pub fn copy_selected(
         &mut self,
-        table: &Entity<TableState<GridDelegate>>,
+        table: &Entity<Grid>,
         sink: &CommandSink,
         state: &Entity<UiState>,
         cx: &mut App,
     ) {
         let table = table.read(cx);
-        let Some((grid_row, column)) = table.selected_cell() else {
+        let Some((grid_row, column)) = table.selected_cell(cx) else {
             return;
         };
-        let delegate = table.delegate();
+        let delegate = table.delegate(cx);
         let row = delegate.row_ref(grid_row, cx);
         let staged = delegate.staged_value(row, column, cx);
         let result = delegate.result();

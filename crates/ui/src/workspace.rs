@@ -9,8 +9,6 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _,
     Subscription, Task, WeakEntity, Window, div, px,
 };
-#[cfg(test)]
-use gpui_component::table::TableState;
 use gpui_component::{
     ActiveTheme as _,
     dock::{DockArea, DockEvent, DockPlacement, DockSkin, PanelStyle, panel_handle},
@@ -18,7 +16,7 @@ use gpui_component::{
 };
 
 #[cfg(test)]
-use crate::grid::GridDelegate;
+use crate::grid::Grid;
 use crate::{
     actions::{
         CancelExecution, CloseActiveTab, NewTab, NextTab, PreviousTab, RUNNING_CONTEXT, RunAll,
@@ -730,7 +728,7 @@ impl Workspace {
         &self.explorer
     }
 
-    pub fn result_tables(&self, cx: &App) -> Vec<Entity<TableState<GridDelegate>>> {
+    pub fn result_tables(&self, cx: &App) -> Vec<Entity<Grid>> {
         let tables = self
             .results
             .iter()

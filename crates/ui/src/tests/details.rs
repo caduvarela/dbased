@@ -204,7 +204,7 @@ fn a_view_is_asked_once_and_data_keeps_its_place_and_changes(cx: &mut TestAppCon
     let panel = panel(&workspace, browse, cx);
     let (selected, focused) = panel.update_in(cx, |panel, window, cx| {
         let grid = panel.table().expect("a grid").read(cx);
-        (grid.selected_cell(), panel.is_focused(window, cx))
+        (grid.selected_cell(cx), panel.is_focused(window, cx))
     });
     assert_eq!(selected, Some((1, 2)));
     assert!(focused);

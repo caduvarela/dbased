@@ -160,8 +160,8 @@ fn visible_cells(workspace: &Workspace, cx: &App) -> Option<(usize, usize)> {
             .first()
             .and_then(|panel| panel.read(cx).table().cloned()),
     }?;
-    let visible = table.read(cx).visible_range();
-    Some((visible.rows().len(), visible.cols().len()))
+    let (rows, columns) = table.read(cx).visible_range(cx);
+    Some((rows.len(), columns.len()))
 }
 
 fn report_size(
