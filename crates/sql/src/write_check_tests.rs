@@ -99,6 +99,7 @@ fn everything_else_asks() {
         "with a as (delete from t returning *) select * from a",
         "select * into u from t",
         "explain analyze delete from t",
+        "explain analyze refresh materialized view v",
         "set search_path to public",
         "use shop",
         "call p()",

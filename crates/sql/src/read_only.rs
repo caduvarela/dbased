@@ -8,9 +8,9 @@ const READING_STARTS: [&str; 8] = [
 ];
 
 // @NOTE: `update` also covers `FOR UPDATE`, which only costs reading such a result to its end.
-const WRITING_WORDS: [&str; 18] = [
+const WRITING_WORDS: [&str; 19] = [
     "alter", "call", "copy", "create", "delete", "do", "drop", "execute", "grant", "insert",
-    "into", "lock", "merge", "nextval", "revoke", "setval", "truncate", "update",
+    "into", "lock", "merge", "nextval", "refresh", "revoke", "setval", "truncate", "update",
 ];
 
 /// Whether the text is one statement that is plainly a read, so stopping it half way loses
