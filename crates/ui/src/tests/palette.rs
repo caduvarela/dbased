@@ -61,7 +61,7 @@ fn the_shortcut_opens_the_palette_listing_every_action(cx: &mut TestAppContext) 
     let (workspace, cx) = launch(cx);
     let palette = open_palette(&workspace, cx);
     let titles = visible(&palette, cx);
-    assert_eq!(titles.len(), 36);
+    assert_eq!(titles.len(), 40);
     assert_eq!(titles.first(), Some(&"New tab"));
     assert!(!titles.contains(&"Command palette"));
 }

@@ -21,6 +21,7 @@ use crate::{
     grid::GridDelegate,
     popup::Popup,
     registry::ActionId,
+    smooth_scroll::{Scrolled, SmoothScroll},
     state::UiState,
     toolbar,
 };
@@ -50,6 +51,7 @@ pub struct BrowsePanel {
     /// The right-click menu of the grid, while it is up.
     context_menu: Option<Popup>,
     focus_handle: FocusHandle,
+    smooth_scroll: SmoothScroll,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
 }
@@ -76,6 +78,7 @@ impl BrowsePanel {
             preview_open: false,
             context_menu: None,
             focus_handle: cx.focus_handle(),
+            smooth_scroll: SmoothScroll::new(cx),
             _observe_state: observe_state,
             _observe_table: None,
         };
@@ -561,10 +564,14 @@ impl Render for BrowsePanel {
                     panel.on_grid_key(event, window, cx);
                 }))
                 .child(
-                    DataTable::new(table)
-                        .stripe(true)
-                        .bordered(false)
-                        .focus_ring(false),
+                    self.smooth_scroll.wrap(
+                        Scrolled::table(table, cx),
+                        table.entity_id(),
+                        DataTable::new(table)
+                            .stripe(true)
+                            .bordered(false)
+                            .focus_ring(false),
+                    ),
                 )
                 .into_any_element(),
             None => {

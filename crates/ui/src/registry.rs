@@ -7,12 +7,13 @@ use gpui_component::kbd::Kbd;
 
 use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
-    DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
-    EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, NewConnection,
-    NewTab, OpenCommandPalette, OpenSelectedTable, OpenSettings, PreviewChanges, Quit,
-    RUNNING_CONTEXT, RefreshMetadata, RevertRow, RunAll, RunCurrent, SelectNextStatement,
-    SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer, ToggleTheme,
-    UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
+    CopyLineDown, CopyLineUp, DeleteRow, DeleteSelectedConnection, DiscardChanges,
+    DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
+    FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette,
+    OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
+    RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement, SetCellDefault,
+    SetCellNull, ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
+    UseSystemTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,10 @@ pub enum ActionId {
     Cancel,
     SelectPreviousStatement,
     SelectNextStatement,
+    MoveLineUp,
+    MoveLineDown,
+    CopyLineUp,
+    CopyLineDown,
     ExportCsv,
     AutosizeColumns,
     NewConnection,
@@ -69,6 +74,17 @@ macro_rules! secondary {
         concat!("ctrl-", $keys)
     };
 }
+
+// @NOTE: the one line command that differs from VS Code, which moves with Alt: here
+// Alt+Up/Down select statements. On macOS Ctrl+arrows belong to the system.
+#[cfg(target_os = "macos")]
+const MOVE_LINE_UP: &str = "ctrl-cmd-up";
+#[cfg(target_os = "macos")]
+const MOVE_LINE_DOWN: &str = "ctrl-cmd-down";
+#[cfg(not(target_os = "macos"))]
+const MOVE_LINE_UP: &str = "ctrl-up";
+#[cfg(not(target_os = "macos"))]
+const MOVE_LINE_DOWN: &str = "ctrl-down";
 
 /// A default binding.
 #[derive(Debug, Clone, Copy)]
@@ -203,6 +219,26 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::SelectNextStatement,
         "Select next statement",
         bound("alt-down", IN_EDITOR),
+    ),
+    spec::<MoveLineUp>(
+        ActionId::MoveLineUp,
+        "Move line up",
+        bound(MOVE_LINE_UP, IN_EDITOR),
+    ),
+    spec::<MoveLineDown>(
+        ActionId::MoveLineDown,
+        "Move line down",
+        bound(MOVE_LINE_DOWN, IN_EDITOR),
+    ),
+    spec::<CopyLineUp>(
+        ActionId::CopyLineUp,
+        "Copy line up",
+        bound("shift-alt-up", IN_EDITOR),
+    ),
+    spec::<CopyLineDown>(
+        ActionId::CopyLineDown,
+        "Copy line down",
+        bound("shift-alt-down", IN_EDITOR),
     ),
     spec::<ExportCsv>(
         ActionId::ExportCsv,

@@ -18,6 +18,7 @@ mod registry;
 mod results_panel;
 mod settings;
 mod settings_dialog;
+mod smooth_scroll;
 mod state;
 mod theme;
 mod toolbar;

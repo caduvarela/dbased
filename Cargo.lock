@@ -1692,6 +1692,7 @@ dependencies = [
  "dbased-commands",
  "dbased-sql",
  "etcetera",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",

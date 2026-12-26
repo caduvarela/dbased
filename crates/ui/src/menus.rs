@@ -45,6 +45,11 @@ pub const MENUS: &[MenuSpec] = &[
         title: "Edit",
         selector: "menu-edit",
         entries: &[
+            Action(Id::MoveLineUp),
+            Action(Id::MoveLineDown),
+            Action(Id::CopyLineUp),
+            Action(Id::CopyLineDown),
+            Separator,
             Action(Id::EditCell),
             Action(Id::SetCellNull),
             Action(Id::SetCellDefault),

@@ -2481,6 +2481,28 @@ such a session, rolling the transaction back.
 
 ---
 
+### 6.5 Wheel scrolling *(new 2026-12, product owner)*
+
+On Linux a wheel notch arrives as one event of three lines and the toolkit
+applies it in one jump; neither gpui nor gpui-component 0.9.1 eases it. The grids
+(results and browse) and the explorer tree do, through one small piece in `ui`
+that listens in the capture phase and moves the public scroll handles:
+
+- A notch adds to a target; the offset eases out towards it (exponential, time
+  constant 40 ms, so the path is the same at any frame rate), is clamped to the
+  content, ends exactly on the target and asks for no further frames.
+- Input that is already fine-grained is applied by the toolkit as before and
+  ends the motion: pixel deltas, and line deltas under one line (X11 reports
+  touchpads and high-resolution wheels as lines).
+- A key press, a mouse button (cell, scrollbar) or any other change of the
+  offset (`scroll_to_row`, a reload) ends the motion: it never pulls the view
+  back.
+- The system's reduced-motion setting turns it off.
+
+The SQL editor is not covered. Its offset can only be set for the next layout
+and its content height is not public, so it would need its own variant of this;
+it is revisited if the upstream input exposes a scroll handle.
+
 ## Part 7 — Testing *(revised 2026-11)*
 
 **Decision.** The Core is tested with (a) unit tests using a mock `Driver` impl
@@ -2642,6 +2664,13 @@ the built-in close button off and draws its own. Editing a connection asks
 nothing: saving settings leaves open sessions, and their transactions, as
 they are.
 
+**Staged row changes** *(new 2026-12)*. Closing the window and deleting a
+connection also drop staged edits (13.4), so the same confirmation covers them:
+one dialog that names the tables with changes, how many there are and the
+transactions to be rolled back, never one dialog after another. Text still
+being typed in a cell is staged first, so it is counted, and it stays staged
+if the user says no.
+
 **Limits.**
 
 - Nothing can ask when the process is killed, crashes or loses the
@@ -2728,7 +2757,7 @@ remapped. Presets are needed because the same shortcut collides across tools:
 VS Code Alt+Up/Down *moves lines*, DBeaver Alt+Up/Down *navigates between query
 blocks*. In the default preset block navigation (which reuses the statement
 boundaries from 9.2) takes Alt+Up/Down *(2026-12, product owner: statements
-matter more here than moving lines; move line has no binding until it is built)*,
+matter more here than moving lines, which is on Ctrl+Up/Down)*,
 and is always in the command palette. DBased's bindings live in its own
 `bind_keys` in the editor's `"Input"` key context.
 
@@ -2737,8 +2766,8 @@ Default preset (Linux and Windows; macOS uses Cmd for Ctrl, as VS Code does):
 | Action | Binding | Upstream (gpui-base 0.9.1) |
 |---|---|---|
 | Select previous / next statement | Alt+Up / Down | built |
-| Move line(s) up / down | none yet | build |
-| Copy line(s) up / down | Shift+Alt+Up / Down | build |
+| Move line(s) up / down | Ctrl+Up / Down (macOS: Ctrl+Cmd+Up / Down) | built |
+| Copy line(s) up / down | Shift+Alt+Up / Down | built |
 | Add cursor above / below | Ctrl+Alt+Up / Down | exists; rebind on Linux; smart by default (9.4.1) |
 | Add cursor at click | Alt+click, also Ctrl+Alt+click | Alt+click exists; Ctrl+Alt+click to verify |
 | Select next occurrence | Ctrl+D | build on `add_selection` |
@@ -2802,6 +2831,25 @@ does nothing is most likely grabbed by the desktop: every action stays
 reachable from the command palette and remappable. DBased never defaults to
 Ctrl+Alt+D or Ctrl+Alt+L (common desktop "show desktop" / "lock screen").
 
+**Up and Down at the ends** *(new 2026-12, product owner)*. Up on the first
+line goes to its start and Down on the last line to its end, from any column,
+and Shift extends the selection the same way; the next vertical move aims for
+the new column, as in VS Code. "Line" is the row on screen, so a soft-wrapped
+line has several. An open completion or code action menu takes the arrows
+first. With more than one cursor the arrows are left to the input: it has no
+public cursor count, so the editor takes "several" from the add-cursor keys and
+Alt+click until Escape or a plain click.
+
+**Move and copy line** *(new 2026-12, product owner)*. They behave as in VS
+Code: every line the selection touches goes, a selection ending at column 0
+leaves that line out, the selection stays on the moved text (on the lower copy
+after copying down, the upper one after copying up), nothing moves past an end
+of the text, and one undo takes back one press. Only the move keys differ:
+Alt+Up/Down already select statements here, so lines move with Ctrl+Up/Down
+(Ctrl+Cmd on macOS, where Ctrl+Up belongs to the system and Cmd+Up goes to the
+document start). With several cursors the commands act on the active one and
+drop the others, because the input has no public list of them.
+
 **What upstream gives and what DBased builds.** Upstream has add cursor
 above/below, Alt+click, column selection (Alt+Shift+drag, Ctrl+Alt+drag on
 Linux), undo/redo, search/replace, indent/outdent, word movement, and the
@@ -2809,7 +2857,7 @@ public `add_selection`, `set_selected_range`, `selected_range`, `cursor`
 and `selected_text`. Select all occurrences is built on `add_selection`
 (5,000 selections in about 75 ms in the spike). The selection list, the undo
 manager and `add_cursor_at` are private and there is no public selection-count
-getter, so multi-selection-aware move and copy line with one undo step, skip
+getter, so multi-selection-aware move and copy line, skip
 occurrence, undo last cursor and smart multi-cursor need upstream API first
 (OPEN-6: upstream-first, a pinned fork only until the PR merges).
 
@@ -4444,9 +4492,9 @@ nothing is written until Apply.
   through, new rows are pinned **above** the loaded rows (appends from
   `BrowseMore` never move them), and the tab title and status bar show a
   count of pending changes.
-- **Revert row** and **Discard all** undo staging. Closing a browse tab
-  with staged changes asks Apply / Discard / Cancel; so does quitting the
-  app.
+- **Revert row** and **Discard all** undo staging. Closing a browse tab,
+  quitting the app and deleting its connection ask before dropping staged
+  changes (9.1).
 - The Core is stateless about staging: preview and apply both receive the
   full change set, and the Core reads the loaded (original) values from its
   own buffer, never from the UI.
@@ -5852,8 +5900,7 @@ the programmatic equivalent of Alt-clicking another cursor.
    atomicity across cursors and multi-cursor painting.
 2. Build **select-next-occurrence** (Ctrl+D) and **select-all-occurrences**
    (Ctrl+Shift+L) in `ui` on top of `add_selection`, as keymap-layer actions
-   (9.4), then skip occurrence, undo last cursor, move and copy line, and
-   toggle line comment. *(Revised 2026-11, editor UX.)* The full default
+   (9.4), then skip occurrence, undo last cursor and toggle line comment. *(Revised 2026-11, editor UX.)* The full default
    mapping and what each command needs from upstream are in 9.4.
 3. Smart multi-cursor (9.4.1), on by default.
 4. Multi-cursor-aware completion (primary-cursor only until then).

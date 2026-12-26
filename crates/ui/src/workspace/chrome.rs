@@ -6,8 +6,8 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    ActiveTheme as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
@@ -15,7 +15,7 @@ use gpui_kit_assets::IconName;
 
 use super::Workspace;
 use crate::{
-    client, connection_dialog,
+    client, connection_dialog, discard_alert,
     icons::with_hint,
     password_dialog,
     registry::{self, ActionId},
@@ -66,30 +66,26 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.commit_open_edits(Some(connection), window, cx);
         let Some(confirmation) = self.state.read(cx).delete_confirmation(connection) else {
             return;
         };
-        let message = confirmation.message();
         let state = self.state.clone();
         let sink = self.sink.clone();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let state = state.clone();
-            let sink = sink.clone();
-            alert
-                .title("Delete connection")
-                .description(message.clone())
-                .confirm()
-                .ok_text("Delete")
-                .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, _, cx| {
-                    let commands = state.update(cx, |state, cx| {
-                        cx.notify();
-                        state.delete_connection(connection)
-                    });
-                    client::dispatch(&sink, &state, commands, cx);
-                    true
-                })
-        });
+        discard_alert::confirm(
+            "Delete connection",
+            confirmation.message(),
+            "Delete",
+            move |_, cx| {
+                let commands = state.update(cx, |state, cx| {
+                    cx.notify();
+                    state.delete_connection(connection)
+                });
+                client::dispatch(&sink, &state, commands, cx);
+            },
+            window,
+            cx,
+        );
     }
 
     /// Asks before retrying a connection without TLS; confirming changes only that connection.

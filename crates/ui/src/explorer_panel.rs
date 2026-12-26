@@ -23,6 +23,7 @@ use crate::{
     icons::with_hint,
     menus::{self, EntryState},
     registry::{self, ActionId},
+    smooth_scroll::{Scrolled, SmoothScroll},
     state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, UiState, kind_label},
     toolbar,
 };
@@ -67,6 +68,7 @@ pub struct ExplorerPanel {
     owners: HashMap<SharedString, ConnectionId>,
     rows: RowTable,
     focus_handle: FocusHandle,
+    smooth_scroll: SmoothScroll,
     _observe_state: Subscription,
     _observe_tree: Subscription,
     _observe_selection: Subscription,
@@ -89,6 +91,7 @@ impl ExplorerPanel {
             owners: HashMap::new(),
             rows: Rc::new(RefCell::new(HashMap::new())),
             focus_handle: cx.focus_handle(),
+            smooth_scroll: SmoothScroll::new(cx),
             _observe_state: observe_state,
             _observe_tree: observe_tree,
             _observe_selection: observe_selection,
@@ -228,32 +231,39 @@ impl ExplorerPanel {
         let menu_tree = self.tree.clone();
         let menu_focus = self.focus_handle.clone();
         let panel = cx.weak_entity();
-        self.tree_element(cx)
-            .context_menu(move |index, entry, menu, window, cx| {
-                let key = menu_rows
-                    .borrow()
-                    .get(&entry.item().id)
-                    .and_then(|row| row.key.clone());
-                let Some(key) = key else {
-                    return menu;
-                };
-                // @NOTE: a right click does not select, and the actions work on the
-                // selection. Deferred, because the tree is borrowed while it builds.
-                let tree = menu_tree.clone();
-                window.defer(cx, move |_, cx| {
-                    tree.update(cx, |tree, cx| tree.set_selected_index(Some(index), cx));
+        let scrolled = Scrolled {
+            vertical: Rc::new(self.tree.read(cx).scroll_handle().clone()),
+            horizontal: None,
+        };
+        let rows_tree =
+            self.tree_element(cx)
+                .context_menu(move |index, entry, menu, window, cx| {
+                    let key = menu_rows
+                        .borrow()
+                        .get(&entry.item().id)
+                        .and_then(|row| row.key.clone());
+                    let Some(key) = key else {
+                        return menu;
+                    };
+                    // @NOTE: a right click does not select, and the actions work on the
+                    // selection. Deferred, because the tree is borrowed while it builds.
+                    let tree = menu_tree.clone();
+                    window.defer(cx, move |_, cx| {
+                        tree.update(cx, |tree, cx| tree.set_selected_index(Some(index), cx));
+                    });
+                    let connection = key.connection();
+                    let state = menu_state.read(cx).connections.state_of(Some(connection));
+                    let target = RowMenu {
+                        connection,
+                        connected: state == Some(ConnectionState::Connected),
+                        disconnected: state == Some(ConnectionState::Disconnected),
+                        focus: menu_focus.clone(),
+                        panel: panel.clone(),
+                    };
+                    target.build(menu, &key)
                 });
-                let connection = key.connection();
-                let state = menu_state.read(cx).connections.state_of(Some(connection));
-                let target = RowMenu {
-                    connection,
-                    connected: state == Some(ConnectionState::Connected),
-                    disconnected: state == Some(ConnectionState::Disconnected),
-                    focus: menu_focus.clone(),
-                    panel: panel.clone(),
-                };
-                target.build(menu, &key)
-            })
+        self.smooth_scroll
+            .wrap(scrolled, self.tree.entity_id(), rows_tree)
             .into_any_element()
     }
 
