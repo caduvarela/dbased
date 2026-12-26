@@ -2,6 +2,7 @@
 
 mod browse;
 mod config;
+mod context;
 mod create;
 mod dialect;
 mod errors;

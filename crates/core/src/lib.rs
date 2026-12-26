@@ -11,8 +11,8 @@ mod user_sql;
 
 pub use driver::{
     CancelHandle, CancelOutcome, CancelReason, Canceller, CloseReason, Column, Driver,
-    DriverFactory, Routine, RoutineKind, RowSink, RowSinkMessage, Schema, Session, SessionHealth,
-    SessionId, SessionLimits, StatementOutcome, StatementStatus, TableRef, ViewRef,
+    DriverFactory, Routine, RoutineKind, RowSink, RowSinkMessage, Schema, Session, SessionContext,
+    SessionHealth, SessionId, SessionLimits, StatementOutcome, StatementStatus, TableRef, ViewRef,
 };
 pub use error::{CoreError, DatabaseErrorInfo};
 pub use service::{

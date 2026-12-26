@@ -2,7 +2,7 @@
 
 use dbased_commands::{BrowseReadOnly, ChangeCounts, ChangeRejection, ColumnReadOnly};
 use sqlx::mysql::{MySqlDatabaseError, MySqlPool, MySqlRow};
-use sqlx::{Connection as _, MySql, MySqlConnection, Row as _};
+use sqlx::{MySql, MySqlConnection, Row as _};
 
 use super::dialect::DIALECT;
 use super::errors::{database_error_info, map_sqlx_error};
@@ -12,7 +12,12 @@ use crate::browse::{
     ShapeIdentity, TableKind, TableShape, choose_identity, finish_page, page_template,
 };
 use crate::drivers::binding::query_builder;
+use crate::drivers::session_support::close_connection;
+use crate::drivers::session_support::{browse_stopped, run_stoppable};
 use crate::service::database_error;
+use tokio_util::sync::CancellationToken;
+
+use crate::{Canceller, SessionId};
 use crate::{CoreError, DatabaseErrorInfo, TableRef};
 
 const LOCK_WAIT_TIMEOUT_DETAIL: &str = "MySQL error 1205";
@@ -289,17 +294,26 @@ async fn identity_candidates(
 
 pub(super) async fn fetch_page(
     pool: &MySqlPool,
+    canceller: &dyn Canceller,
     shape: &TableShape,
     cursor: &PageCursor,
     limit: u64,
+    stop: &CancellationToken,
 ) -> Result<BrowsePage, CoreError> {
-    let template = page_template(&DIALECT, shape, cursor, limit);
-    let mut builder = query_builder::<MySql>(&template);
-    let rows = builder
-        .build()
-        .fetch_all(pool)
+    let mut connection = pool.acquire().await.map_err(map_sqlx_error)?;
+    let backend = sqlx::query_scalar::<_, u64>("SELECT CONNECTION_ID()")
+        .fetch_one(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;
+    let session = SessionId(backend);
+    let template = page_template(&DIALECT, shape, cursor, limit);
+    let mut builder = query_builder::<MySql>(&template);
+    let fetching = builder.build().fetch_all(&mut *connection);
+    let Some(fetched) = run_stoppable(fetching, stop, canceller, session).await else {
+        drop(connection.detach());
+        return Err(browse_stopped());
+    };
+    let rows = fetched.map_err(map_sqlx_error)?;
     let mut decoded = Vec::with_capacity(rows.len());
     for row in &rows {
         decoded.push(BrowseRow {
@@ -334,7 +348,7 @@ pub(super) async fn apply_edits(
 ) -> Result<ApplyReport, CoreError> {
     let mut connection = pool.acquire().await.map_err(map_sqlx_error)?.detach();
     let report = run_transaction(&mut connection, plan).await;
-    connection.close().await.ok();
+    close_connection(connection).await;
     report
 }
 

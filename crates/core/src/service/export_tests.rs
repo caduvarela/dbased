@@ -6,12 +6,13 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionId, CsvOptions, ErrorKind, Event, ExportStatus, PasswordSource, RequestId,
+    Command, ConnectionId, CsvOptions, ErrorKind, Event, ExportStatus, PasswordSource,
+    PasswordUpdate, RequestId, TabId,
 };
 use tempfile::TempDir;
 
 use super::scripted_session::SessionLog;
-use super::test_support::{Harness, failed_kind};
+use super::test_support::{Harness, failed_kind, settings};
 
 struct Fixture {
     harness: Harness,
@@ -51,6 +52,7 @@ impl Fixture {
             .send(Command::ExportCsv {
                 request: RequestId(request),
                 connection: self.connection,
+                tab: None,
                 sql: sql.to_owned(),
                 path: path.to_owned(),
                 options,
@@ -321,6 +323,54 @@ async fn bad_paths_and_delimiters_fail_before_any_query() {
 }
 
 #[tokio::test]
+async fn an_unconfirmed_writing_export_from_a_tab_is_refused() {
+    let harness = Harness::new().await;
+    let log = harness.connector.sessions.clone();
+    let connection = ConnectionId(1);
+    let mut careful = settings("db");
+    careful.confirm_writes = true;
+    harness
+        .request(
+            Command::SaveConnection {
+                request: RequestId(1),
+                id: None,
+                settings: careful,
+                password: PasswordUpdate::Keep,
+                folder: None,
+            },
+            RequestId(1),
+        )
+        .await;
+    harness.connect(2, connection, PasswordSource::None).await;
+    let tab = TabId(1);
+    harness.send(Command::OpenTab { tab, connection }).await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("gone.csv");
+
+    let events = harness
+        .request(
+            Command::ExportCsv {
+                request: RequestId(3),
+                connection,
+                tab: Some(tab),
+                sql: "delete from t returning *".to_owned(),
+                path: path.clone(),
+                options: CsvOptions::default(),
+                confirmed: false,
+            },
+            RequestId(3),
+        )
+        .await;
+
+    assert_eq!(
+        events.last().map(failed_kind),
+        Some(ErrorKind::WriteNotConfirmed)
+    );
+    assert_eq!(log.opens.load(Ordering::SeqCst), 0);
+    assert!(!path.exists());
+}
+
+#[tokio::test]
 async fn export_needs_a_known_open_connection() {
     let fixture = Fixture::disconnected().await;
 
@@ -332,6 +382,7 @@ async fn export_needs_a_known_open_connection() {
         .send(Command::ExportCsv {
             request: RequestId(11),
             connection: ConnectionId(99),
+            tab: None,
             sql: "rows 1".into(),
             path: fixture.path("c.csv"),
             options: CsvOptions::default(),

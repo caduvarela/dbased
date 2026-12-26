@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use dbased_commands::{Command, CsvOptions, RequestId, ResultId};
+use dbased_commands::{Command, CsvOptions, RequestId, ResultId, SessionState};
 use dbased_sql::is_clearly_read_only;
 
 use super::UiState;
@@ -19,6 +19,13 @@ impl UiState {
             .connection_dialect(origin.connection)
             .is_some_and(|dialect| is_clearly_read_only(&origin.sql, dialect));
         let mut risks = Vec::new();
+        let in_transaction = origin
+            .tab
+            .and_then(|tab| self.tabs.get(tab))
+            .is_some_and(|tab| tab.session == SessionState::InTransaction);
+        if in_transaction {
+            risks.push(crate::i18n::text("export.open_transaction"));
+        }
         if !read_only {
             risks.push(crate::i18n::text("export.not_read_only"));
         }
@@ -39,6 +46,7 @@ impl UiState {
         let command = Command::ExportCsv {
             request,
             connection: origin.connection,
+            tab: origin.tab,
             sql: origin.sql,
             path,
             options,

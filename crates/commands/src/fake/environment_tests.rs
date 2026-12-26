@@ -81,6 +81,7 @@ fn an_export_of_a_possible_write_needs_the_confirmation() {
     let export = |confirmed| Command::ExportCsv {
         request: REQUEST,
         connection: PRODUCTION,
+        tab: None,
         sql: "delete from t returning *".to_owned(),
         path: PathBuf::from("out.csv"),
         options: CsvOptions::default(),

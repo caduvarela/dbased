@@ -168,6 +168,8 @@ impl Canceller for NoCancel {
 #[derive(Default)]
 struct ScriptedSession {
     in_transaction: bool,
+    /// A statement failed inside the block, as Postgres counts it.
+    aborted: bool,
 }
 
 fn outcome(status: StatementStatus, rows: u64) -> StatementOutcome {
@@ -238,6 +240,7 @@ impl Session for ScriptedSession {
             }
             "begin" | "commit" | "rollback" | "create" | "set" => {
                 self.in_transaction = text.starts_with("begin");
+                self.aborted = false;
                 sink.send(RowSinkMessage::Columns(Vec::new()))
                     .await
                     .unwrap();
@@ -255,7 +258,12 @@ impl Session for ScriptedSession {
         };
         let mut result = result;
         if self.in_transaction {
-            result.session = SessionHealth::InTransaction;
+            self.aborted |= result.status == StatementStatus::Failed;
+            result.session = if self.aborted {
+                SessionHealth::TransactionAborted
+            } else {
+                SessionHealth::InTransaction
+            };
         }
         sink.send(RowSinkMessage::Outcome(result.clone()))
             .await
@@ -822,6 +830,7 @@ async fn play_guard(
             path: csv.to_path_buf(),
             options: CsvOptions::default(),
             confirmed: false,
+            tab: None,
         })
         .await;
     vec![

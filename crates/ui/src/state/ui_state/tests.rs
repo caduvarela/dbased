@@ -668,6 +668,7 @@ fn export_risks_name_writes_and_replaced_files() {
     let risks = |connection: u64, sql: &str, replaces_file: bool| {
         let origin = ResultOrigin {
             connection: ConnectionId(connection),
+            tab: None,
             sql: sql.to_string(),
         };
         harness.state.export_risks(&origin, replaces_file).len()
@@ -705,6 +706,7 @@ fn a_running_export_can_be_cancelled() {
     harness.execute("select 1");
     let origin = ResultOrigin {
         connection: ConnectionId(1),
+        tab: None,
         sql: "sleep".to_string(),
     };
     let (request, command) =
@@ -728,6 +730,7 @@ fn a_refused_export_fails_without_a_status_bar_notice() {
     // @NOTE: nothing ran, so the connection is still closed.
     let origin = ResultOrigin {
         connection: ConnectionId(1),
+        tab: None,
         sql: "select 1".to_string(),
     };
     let (_, command) =
@@ -1167,6 +1170,38 @@ fn an_open_transaction_blocks_pointing_the_connection_elsewhere() {
     };
     let mut form = crate::state::connection_form::ConnectionForm::from_summary(&summary);
     form.database = "elsewhere".to_string();
+
+    let commands = harness.state.save_connection(&form);
+
+    assert!(commands.is_ok_and(|commands| commands.is_empty()));
+    assert!(harness.state.notice.is_some());
+}
+
+#[test]
+fn exporting_from_an_open_transaction_is_announced_as_a_risk() {
+    let mut harness = Harness::new();
+    let tab = harness.execute("begin");
+    let origin = ResultOrigin {
+        connection: ConnectionId(1),
+        tab: Some(tab),
+        sql: "select 1".to_string(),
+    };
+
+    let risks = harness.state.export_risks(&origin, false);
+
+    assert_eq!(risks, [crate::i18n::text("export.open_transaction")]);
+}
+
+#[test]
+fn an_open_transaction_blocks_changing_the_connections_tls_mode() {
+    let mut harness = Harness::new();
+    harness.execute("begin");
+    let Some(summary) = harness.state.connections.get(ConnectionId(1)).cloned() else {
+        panic!("the connection exists");
+    };
+    let mut form = crate::state::connection_form::ConnectionForm::from_summary(&summary);
+    assert_ne!(form.tls, dbased_commands::TlsMode::Disable);
+    form.tls = dbased_commands::TlsMode::Disable;
 
     let commands = harness.state.save_connection(&form);
 

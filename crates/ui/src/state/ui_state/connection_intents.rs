@@ -67,7 +67,7 @@ impl UiState {
         let repointed = self
             .connections
             .get(connection)
-            .is_some_and(|summary| !summary.settings.same_target(settings));
+            .is_some_and(|summary| !summary.settings.same_connection(settings));
         repointed && self.transaction_count_of(connection) > 0
     }
 

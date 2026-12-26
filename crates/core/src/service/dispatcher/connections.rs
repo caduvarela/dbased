@@ -70,6 +70,10 @@ impl Dispatcher {
             .connections
             .get(&id)
             .is_some_and(|entry| !entry.settings.same_target(&settings));
+        let reopen = self
+            .connections
+            .get(&id)
+            .is_some_and(|entry| !entry.settings.same_connection(&settings));
         match self.connections.get_mut(&id) {
             Some(entry) => {
                 entry.settings = settings;
@@ -81,10 +85,12 @@ impl Dispatcher {
             }
         }
         self.adopt(&snapshot);
-        // @NOTE: the open driver still leads to the old target, which the settings no longer
-        // name; nothing may keep reading or writing there.
-        if repointed {
+        // @NOTE: the open driver still leads to the old target, or in the old way, such as in
+        // plaintext; nothing may keep reading or writing through it.
+        if reopen {
             self.close_connection(id, None).await;
+        }
+        if repointed {
             self.invalidate_browses_of(id).await;
         }
         self.emit_connections_changed().await;
@@ -145,8 +151,14 @@ impl Dispatcher {
             waiting_executes: waiting,
             joined_connects: joined,
             waiting_children: children,
+            attempt,
+            abandoning,
             ..
         } = entry;
+        attempt.cancel();
+        for request in abandoning {
+            self.emit(Event::RequestCompleted { request }).await;
+        }
         for pending in waiting {
             self.fail(pending.request, &CoreError::UnknownConnection)
                 .await;

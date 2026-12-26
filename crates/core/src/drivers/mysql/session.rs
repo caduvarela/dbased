@@ -5,13 +5,12 @@ use dbased_commands::ColumnMeta;
 use dbased_sql::{Dialect, is_clearly_read_only};
 use futures_util::StreamExt as _;
 use sqlx::mysql::MySqlRow;
-use sqlx::{
-    Column as _, Connection as _, Executor as _, MySqlConnection, Row as _, Statement as _,
-};
+use sqlx::{Column as _, Executor as _, MySqlConnection, Row as _, Statement as _};
 use sqlx::{Either, TypeInfo as _};
 use tokio::time::{sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
+use super::context;
 use super::errors::{
     database_error_info, error_means_session_lost, error_number, is_interruption, map_sqlx_error,
 };
@@ -19,16 +18,14 @@ use super::sql::{looks_row_returning, may_return_several_results};
 use super::transaction::{TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::drivers::session_support::{
-    CancelContext, CancelState, Lifecycle, SessionSettings, finish_without_running,
-    send_best_effort, send_or_cancel,
+    CancelContext, CancelState, Lifecycle, SessionSettings, close_connection,
+    finish_without_running, may_still_be_running, send_best_effort, send_or_cancel,
 };
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
+    Session, SessionContext, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
 };
-
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct MysqlSession {
     id: SessionId,
@@ -45,13 +42,14 @@ impl MysqlSession {
         connection: MySqlConnection,
         cancel_handle: CancelHandle,
         settings: SessionSettings,
+        autocommit: bool,
     ) -> Self {
         Self {
             id,
             connection: Some(connection),
             lifecycle: Lifecycle::Open,
             cancel_handle,
-            transaction: TransactionTracker::new(),
+            transaction: TransactionTracker::new(autocommit),
             settings,
         }
     }
@@ -62,23 +60,28 @@ impl MysqlSession {
     /// happens on the next call or on `close()`. A session dropped without `close()` leaves the
     /// abandoned statement running until the server notices the disconnect.
     async fn release_connection(&mut self, reason: CloseReason) {
+        let abandoned = self.lifecycle == Lifecycle::Busy;
         if matches!(self.lifecycle, Lifecycle::Open | Lifecycle::Busy) {
             self.lifecycle = Lifecycle::Closed(reason);
         }
         let Some(connection) = self.connection.take() else {
             return;
         };
-        if reason != CloseReason::ClosedByCaller {
-            // @NOTE: an abnormal close may leave a statement running; this is the last moment
-            // the connection is held, so a late cancel cannot hit a stranger.
+        let idle_and_wanted = reason == CloseReason::ClosedByCaller && !abandoned;
+        if may_still_be_running(reason, abandoned) {
+            // @NOTE: this is the last moment the connection is held, so a late cancel cannot
+            // hit a stranger.
             self.cancel_handle.cancel_while_held().await.ok();
         }
         // @NOTE: after this no handle can send a cancel, so a reused backend id is never hit.
         self.cancel_handle.mark_released().await;
-        // @NOTE: closing a TLS stream waits for the peer, so a stuck server must not stall the
-        // caller; the socket is dropped when the timeout elapses.
-        let closing = connection.close_hard();
-        timeout(CLOSE_TIMEOUT, closing).await.ok();
+        if idle_and_wanted {
+            close_connection(connection).await;
+            return;
+        }
+        // @NOTE: a goodbye would first flush whatever an abandoned statement left unsent, so
+        // any other connection is only dropped.
+        drop(connection);
     }
 
     async fn ensure_open(&mut self) -> Result<(), CoreError> {
@@ -175,7 +178,10 @@ impl Session for MysqlSession {
             },
             settings: &self.settings,
         };
+        let was_in_transaction = self.transaction.protects_user_work();
         let mut report = run_statement(&context, connection, &sql, &sink, &token).await;
+        report.rolled_back =
+            was_in_transaction && report.server_error_number == Some(DEADLOCK_ERROR);
 
         if let Some(error) = report.fatal.take() {
             self.release_connection(CloseReason::ConnectionError).await;
@@ -216,6 +222,42 @@ impl Session for MysqlSession {
         Ok(outcome)
     }
 
+    async fn session_context(&mut self) -> Result<SessionContext, CoreError> {
+        self.ensure_open().await?;
+        self.lifecycle = Lifecycle::Busy;
+        let Some(connection) = self.connection.as_mut() else {
+            self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let limit = self.settings.health_check_timeout;
+        let reason = match timeout(limit, context::read(connection)).await {
+            Ok(Ok(context)) => {
+                self.finish_operation();
+                return Ok(context);
+            }
+            Ok(Err(error @ sqlx::Error::Database(_))) => {
+                self.finish_operation();
+                return Err(map_sqlx_error(error));
+            }
+            Ok(Err(_)) => CloseReason::ConnectionError,
+            Err(_) => CloseReason::HealthCheckFailed,
+        };
+        self.release_connection(reason).await;
+        Err(CoreError::SessionClosed(reason))
+    }
+
+    async fn adopt_context(&mut self, context: &SessionContext) -> Result<(), CoreError> {
+        self.ensure_open().await?;
+        let Some(connection) = self.connection.as_mut() else {
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let limit = self.settings.health_check_timeout;
+        timeout(limit, context::adopt(connection, context))
+            .await
+            .map_err(|_| CoreError::Timeout("preparing the session"))?
+            .map_err(map_sqlx_error)
+    }
+
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError> {
         if self.lifecycle == Lifecycle::Busy {
             self.lifecycle = Lifecycle::Closed(CloseReason::FutureDropped);
@@ -234,6 +276,9 @@ impl Session for MysqlSession {
         self.release_connection(CloseReason::ClosedByCaller).await;
     }
 }
+
+/// The server breaks a deadlock by rolling one of the whole transactions back.
+const DEADLOCK_ERROR: u16 = 1213;
 
 /// `SELECT 1`, retried once because a kill that arrived late may be absorbed by it.
 async fn probe_connection(connection: &mut MySqlConnection, limit: Duration) -> SessionHealth {
@@ -270,6 +315,7 @@ struct RunReport {
     server_error_number: Option<u16>,
     extra_statements: bool,
     drain_timed_out: bool,
+    rolled_back: bool,
     describe_timed_out: bool,
     /// A failure of the session itself (not a server error); the session must close.
     fatal: Option<CoreError>,
@@ -312,7 +358,7 @@ impl RunReport {
             server_error: self.server_error,
             cancel_error: self.cancel_error,
             extra_statements_discarded: self.extra_statements,
-            transaction_rolled_back: false,
+            transaction_rolled_back: self.rolled_back,
             session,
         }
     }

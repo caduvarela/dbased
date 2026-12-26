@@ -8,7 +8,7 @@ use dbased_commands::{
     COMMAND_CAPACITY, Command, ConnectionId, ConnectionState, EVENT_CAPACITY, Event, bridge,
     fake::FakeCore,
 };
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use gpui_component::Root;
 
 use super::{active_editor, browse_ids, connection_state, dialog_open, launch, run_script, settle};
@@ -581,4 +581,28 @@ fn a_name_of_another_connection_is_not_offered_for_insertion(cx: &mut TestAppCon
 
     assert!(dialog_open(cx));
     assert_eq!(editor_text(&workspace, cx), "");
+}
+
+#[gpui::test]
+fn a_resting_pointer_does_not_take_the_highlight(cx: &mut TestAppContext) {
+    let (workspace, _core, cx) = launch_with(FakeCore::new(), cx);
+    let over_the_rows = cx.update(|window, _| {
+        let width = window.viewport_size().width;
+        point(width / 2.0, px(250.0))
+    });
+    cx.simulate_mouse_move(over_the_rows, None, Modifiers::none());
+    let search_box = open(&workspace, "ctrl-k", cx);
+    type_text("o", cx);
+    // @NOTE: the window repeats the last move when what is under the pointer changes.
+    cx.simulate_mouse_move(over_the_rows, None, Modifiers::none());
+    settle(cx);
+    let first = titles(&search_box, cx).first().cloned();
+    assert_eq!(highlighted(&search_box, cx), first);
+
+    let moved = over_the_rows + point(px(3.0), px(0.0));
+    cx.simulate_mouse_move(moved, None, Modifiers::none());
+    settle(cx);
+    cx.simulate_mouse_move(moved + point(px(3.0), px(0.0)), None, Modifiers::none());
+    settle(cx);
+    assert_ne!(highlighted(&search_box, cx), first);
 }
