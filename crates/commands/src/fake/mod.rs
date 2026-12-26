@@ -13,6 +13,7 @@ mod export;
 mod folders;
 mod guard;
 mod history;
+mod limits;
 mod object_names;
 mod rows;
 mod script;
@@ -47,11 +48,11 @@ use std::path::PathBuf;
 use dbased_sql::{SchemaChangeTracker, first_keyword};
 
 use crate::{
-    COPY_LIMIT_BYTES_DEFAULT, Command, ConnectionId, ConnectionSettings, ConnectionState,
-    ConnectionSummary, CoreLink, DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind,
-    Event, ExecuteTarget, ExecutionStatus, FileEndpoint, FolderId, FolderSummary, MetadataNode,
-    PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus,
-    SessionState, StatementSpan, TabId, TlsMode, Value,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
+    DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
+    ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, PasswordSource,
+    PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
+    StatementSpan, TabId, TlsMode, Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
@@ -98,6 +99,7 @@ pub struct FakeCore {
     results: HashMap<ResultId, ResultState>,
     // @NOTE: exports that stay running until cancelled, with the connection they belong to.
     exports: HashMap<RequestId, ConnectionId>,
+    source_table: Option<String>,
     // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
     created_files: HashSet<PathBuf>,
     browsing: BrowseStore,
@@ -118,6 +120,7 @@ pub struct FakeCore {
     // @NOTE: a copy that stays running until something cancels it.
     pending_copy: Option<copy::PendingCopy>,
     copy_limit_bytes: u64,
+    limits: Limits,
 }
 
 impl Default for FakeCore {
@@ -133,6 +136,7 @@ impl FakeCore {
             tabs: HashMap::new(),
             results: HashMap::new(),
             exports: HashMap::new(),
+            source_table: None,
             created_files: HashSet::new(),
             browsing: BrowseStore::default(),
             overlays: HashMap::new(),
@@ -147,7 +151,8 @@ impl FakeCore {
             session: session::SessionState::default(),
             history: history::HistoryState::default(),
             pending_copy: None,
-            copy_limit_bytes: COPY_LIMIT_BYTES_DEFAULT,
+            copy_limit_bytes: Limits::default().copy_bytes(),
+            limits: Limits::default(),
         }
     }
 
@@ -253,16 +258,17 @@ impl FakeCore {
                 changes,
                 confirmed,
             } => self.apply_changes(request, browse, &changes, confirmed),
-            Command::ExportCsv {
+            Command::Export {
                 request,
                 connection,
                 tab: _,
                 sql,
-                options,
+                format,
                 confirmed,
                 ..
-            } => self.export_csv(request, connection, &sql, options, confirmed),
+            } => self.export(request, connection, &sql, &format, confirmed),
             Command::CancelExport { request } => self.cancel_export(request),
+            Command::LoadSourceTable { request, result } => self.load_source_table(request, result),
             Command::LoadChildren {
                 request,
                 connection,
@@ -299,6 +305,10 @@ impl FakeCore {
                 folder,
                 before,
             } => self.move_connection(request, id, folder, before),
+            Command::CountHistoryOverLimits { request, limits } => {
+                self.count_history_over(request, limits)
+            }
+            Command::SetLimits { request, changes } => self.set_limits(request, &changes),
             Command::SaveSetting {
                 request,
                 table,

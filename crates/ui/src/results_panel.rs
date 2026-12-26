@@ -1,4 +1,4 @@
-use dbased_commands::{ResultId, Value};
+use dbased_commands::{LimitKey, ResultId, Value};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
@@ -155,7 +155,10 @@ impl ResultPanel {
             return;
         }
         table.update(cx, |table, cx| {
-            table.update_delegate(cx, |delegate, _| delegate.apply_window(start, rows));
+            let characters = self.state.read(cx).limits.count(LimitKey::CellCharacters);
+            table.update_delegate(cx, |delegate, _| {
+                delegate.apply_window(start, rows, characters)
+            });
         });
     }
 
@@ -408,6 +411,14 @@ impl Panel for ResultsPlaceholder {
 
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         crate::i18n::text("result.panel")
+    }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(result_bar::empty_bar())
     }
 }
 

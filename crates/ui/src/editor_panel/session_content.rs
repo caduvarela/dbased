@@ -8,7 +8,6 @@ use gpui::{App, Context, Pixels, Point, Window, point, px};
 use gpui_component::{Rope, RopeExt as _, input::EditorState};
 
 use super::{EditorPanel, EditorPanelEvent};
-use crate::state::TEXT_LIMIT;
 
 /// A tab's text without copying it: making a string of it is left to whoever saves it.
 #[derive(Debug, Clone)]
@@ -97,7 +96,7 @@ impl EditorPanel {
 
     /// Holds `text` until the tab is first shown, so that restoring many stays quick.
     pub fn restore_content(&mut self, text: Arc<str>, view: EditorView, cx: &mut Context<Self>) {
-        self.oversized = text.len() > TEXT_LIMIT;
+        self.oversized = text.len() > self.state.read(cx).limits.saved_tab_bytes();
         self.unfilled = Some((text, view));
         cx.notify();
     }
@@ -139,7 +138,8 @@ impl EditorPanel {
 
     /// Tells the workspace that the text changed.
     pub(super) fn text_was_edited(&mut self, cx: &mut Context<Self>) {
-        let oversized = self.editor.read(cx).text().len() > TEXT_LIMIT;
+        let limit = self.state.read(cx).limits.saved_tab_bytes();
+        let oversized = self.editor.read(cx).text().len() > limit;
         if oversized != self.oversized {
             self.oversized = oversized;
             cx.notify();

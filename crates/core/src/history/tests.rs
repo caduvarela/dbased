@@ -14,7 +14,7 @@ use sqlx::{ConnectOptions, Row, SqliteConnection};
 use tempfile::TempDir;
 
 use super::queries::{CONNECTIONS, FIND_REPEAT, page_ids, sql_hash};
-use super::{HistoryStore, Limits, NewRun};
+use super::{HistoryStore, NewRun, Retention};
 use crate::CoreError;
 
 pub(super) const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -336,15 +336,16 @@ async fn a_restart_keeps_everything() {
 #[tokio::test]
 async fn each_limit_removes_the_oldest() {
     let day = Duration::from_secs(24 * 60 * 60);
-    let wide = Limits {
+    let wide = Retention {
         age: day,
         entries: 100,
         sql_bytes: 1_000_000,
+        text_bytes: 1024,
     };
     let cases = [
         wide,
-        Limits { entries: 2, ..wide },
-        Limits {
+        Retention { entries: 2, ..wide },
+        Retention {
             sql_bytes: 17,
             ..wide
         },
@@ -352,7 +353,7 @@ async fn each_limit_removes_the_oldest() {
     let mut kept = Vec::new();
     for limits in cases {
         let directory = TempDir::new().unwrap();
-        let mut store = store(&directory).with_limits(limits);
+        let mut store = store(&directory).with_retention(limits);
         let now = now_ms();
         let runs = vec![
             run("select 0", now - 25 * HOUR_MS),
@@ -372,11 +373,11 @@ async fn each_limit_removes_the_oldest() {
 #[tokio::test]
 async fn the_limits_are_applied_again_after_a_hundred_writes() {
     let directory = TempDir::new().unwrap();
-    let limits = Limits {
+    let limits = Retention {
         entries: 1,
-        ..Limits::default()
+        ..Retention::default()
     };
-    let mut store = store(&directory).with_limits(limits);
+    let mut store = store(&directory).with_retention(limits);
 
     for index in 0..100 {
         add(&mut store, &format!("select {index}"), now_ms() + index).await;

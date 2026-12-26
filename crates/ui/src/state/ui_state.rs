@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
-    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, MetadataItem, MetadataNode,
+    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, Limits, MetadataItem, MetadataNode,
     RequestId, ResultId, ResultOutcome, SavedNode, SessionState, StatementSpan, TabId,
 };
 use dbased_sql::Dialect;
@@ -98,6 +98,8 @@ pub struct UiState {
     pub folder_requests: FolderRequests,
     /// The settings the editor tabs indent by.
     pub indentation: crate::settings::IndentPreference,
+    /// The numbers in force (docs/PROJECT.md Part 24).
+    pub limits: Limits,
 }
 
 impl UiState {
@@ -520,6 +522,8 @@ impl UiState {
             Event::RowsCopied { .. } => {}
             // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
+            // @NOTE: the view layer asks before it deletes anything.
+            Event::HistoryOverLimits { .. } => {}
             Event::ColumnsLoaded {
                 request,
                 connection,
@@ -538,9 +542,13 @@ impl UiState {
                 status,
                 rows_written,
                 bytes_written,
+                // @TODO: the dialog that offers other formats says what they left out.
+                notes: _,
             } => self
                 .exports
                 .finished(request, status, rows_written, bytes_written),
+            // @NOTE: asked only by the export dialog, which does not offer `INSERT` yet.
+            Event::SourceTableLoaded { .. } => {}
             Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
         }
         Vec::new()

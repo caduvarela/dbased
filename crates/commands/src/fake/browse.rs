@@ -9,8 +9,8 @@ use super::{FakeCore, error_info, failed, guard, unknown_connection};
 use crate::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts, ChangeKind,
     ChangeRejection, ChangeSet, ConnectionId, ConnectionState, DatabaseError, EditValue, ErrorInfo,
-    ErrorKind, Event, KeyMode, LoadedRows, RequestId, ResultId, RowChange, RowIdentity, TableName,
-    Value,
+    ErrorKind, Event, KeyMode, LimitKey, LoadedRows, RequestId, ResultId, RowChange, RowIdentity,
+    TableName, Value,
 };
 
 /// Rows per portion (docs/PROJECT.md 2.4).
@@ -131,6 +131,7 @@ impl FakeCore {
         connection: ConnectionId,
         name: TableName,
     ) -> Vec<Event> {
+        let portion = self.limits.count(LimitKey::RowsPerLoad);
         let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
             return vec![unknown_connection(request)];
         };
@@ -164,7 +165,7 @@ impl FakeCore {
             .tables
             .entry((connection, table))
             .or_insert_with(|| TableData::new(table));
-        browse.load(data, BROWSE_PORTION);
+        browse.load(data, portion);
         let Shape {
             columns,
             identity,
@@ -186,6 +187,7 @@ impl FakeCore {
     }
 
     pub(super) fn browse_more(&mut self, request: RequestId, id: BrowseId) -> Vec<Event> {
+        let portion = self.limits.count(LimitKey::RowsPerLoad);
         let connected = self.browse_is_connected(id);
         let browse = match idle(&mut self.browsing.browses, id) {
             Ok(browse) => browse,
@@ -201,7 +203,7 @@ impl FakeCore {
         let Some(data) = self.browsing.tables.get(&(browse.connection, browse.table)) else {
             return vec![missing_table(request)];
         };
-        browse.load(data, BROWSE_PORTION);
+        browse.load(data, portion);
         vec![Event::BrowseRows {
             request,
             browse: id,
@@ -243,6 +245,7 @@ impl FakeCore {
         changes: &ChangeSet,
         confirmed: bool,
     ) -> Vec<Event> {
+        let portion = self.limits.count(LimitKey::RowsPerLoad);
         if !confirmed && self.browse_asks_before_writing(id) {
             return vec![guard::Refusal::UNCONFIRMED.into_event(request)];
         }
@@ -268,7 +271,7 @@ impl FakeCore {
                 error: error_info(ErrorKind::Connection, "the connection was lost"),
             }
         } else {
-            apply(browse, data, changes)
+            apply(browse, data, changes, portion)
         };
         // @NOTE: an apply reloads the buffer, so a copy of the old rows ends first.
         let mut events = match outcome {
@@ -422,7 +425,12 @@ fn loses_the_answer(changes: &ChangeSet) -> bool {
 }
 
 /// All or nothing: every change is checked before the first one is written.
-fn apply(browse: &mut Browse, data: &mut TableData, changes: &ChangeSet) -> ApplyOutcome {
+fn apply(
+    browse: &mut Browse,
+    data: &mut TableData,
+    changes: &ChangeSet,
+    portion: usize,
+) -> ApplyOutcome {
     let order = execution_order(&changes.changes);
     let ordered = || {
         order
@@ -459,7 +467,7 @@ fn apply(browse: &mut Browse, data: &mut TableData, changes: &ChangeSet) -> Appl
         }
     }
     // @NOTE: the reload covers what was loaded, and at least the first portion.
-    let reload = browse.rows.len().max(BROWSE_PORTION);
+    let reload = browse.rows.len().max(portion);
     browse.rows.clear();
     browse.load(data, reload);
     ApplyOutcome::Applied {

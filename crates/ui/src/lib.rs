@@ -19,6 +19,7 @@ mod folder_dialog;
 mod grid;
 mod history_dialog;
 mod icons;
+mod limits_page;
 mod menus;
 mod modal;
 mod password_dialog;
@@ -30,6 +31,7 @@ mod search_box;
 mod settings;
 mod settings_dialog;
 mod smooth_scroll;
+mod sql_highlight;
 mod startup;
 mod state;
 mod theme;
@@ -59,6 +61,7 @@ use workspace::Workspace;
 /// Registers what the UI needs at app level: components, key bindings.
 fn init(cx: &mut gpui::App) {
     gpui_component::init(cx);
+    sql_highlight::install();
     theme::install(cx);
     modal::install(cx);
     actions::bind_keys(cx);

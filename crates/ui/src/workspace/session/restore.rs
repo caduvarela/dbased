@@ -34,6 +34,8 @@ impl Workspace {
             .collect();
         self.session.started = true;
         self.session.tracker = SessionTracker::new(saving);
+        let limits = self.state.read(cx).limits;
+        self.session.tracker.set_limits(limits);
         self.restore_sizes(&layout, window, cx);
         self.restore_closed(&layout, &texts, cx);
         self.restore_tabs(&layout, &texts, window, cx);

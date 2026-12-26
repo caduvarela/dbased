@@ -1,49 +1,49 @@
-//! CSV export (docs/PROJECT.md 3.3): a fresh run of one statement on its own dedicated session,
-//! streamed to disk without ever holding the result. Rows are encoded into small chunks and a
-//! blocking writer task appends them to a temporary file next to the target; the file only
+//! Export (docs/PROJECT.md 3.3, 25.2): a fresh run of one statement on its own dedicated session,
+//! streamed to disk without ever holding the result. Rows go in small batches to a
+//! blocking task that encodes them into a temporary file next to the target; the file only
 //! takes the target's name once the statement completed, so a failed or cancelled export never
 //! leaves a partial file behind.
+
+mod encode;
+mod streamer;
+mod writer;
 
 #[cfg(test)]
 mod encoder_tests;
 #[cfg(test)]
 mod write_failure_tests;
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::Sender;
-use dbased_commands::{ColumnMeta, CsvOptions, Event, ExportStatus, RequestId, Value};
+use dbased_commands::{DatabaseKind, Event, ExportFormat, ExportNote, ExportStatus, RequestId};
 use dbased_sql::{Dialect, is_clearly_read_only, split_statements};
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
-use tokio::time::Instant;
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use super::csv::CsvEncoder;
+use self::encode::{SqlForms, check_format};
+use self::streamer::{Counts, Streamer, TableLookup};
+use self::writer::FileWriter;
 use super::error_info::error_info;
 use crate::{
-    CoreError, Driver, RowSink, RowSinkMessage, SessionContext, StatementOutcome, StatementStatus,
-    UserSql,
+    CoreError, Driver, RowSink, SessionContext, StatementOutcome, StatementStatus, UserSql,
 };
 
 const SINK_CAPACITY: usize = 1_024;
-const CHUNK_BYTES: usize = 64 * 1024;
-/// Chunks in flight between the encoder and the blocking writer; this bounds memory.
-const CHUNKS_IN_FLIGHT: usize = 4;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The answer of the tab the export was started from.
 pub(super) type PendingContext = oneshot::Receiver<Result<SessionContext, CoreError>>;
 
-/// One accepted `ExportCsv` request.
+/// One accepted `Export` request.
 pub(super) struct ExportJob {
     pub(super) request: RequestId,
     pub(super) sql: String,
     pub(super) path: PathBuf,
-    pub(super) options: CsvOptions,
+    pub(super) format: ExportFormat,
+    pub(super) kind: DatabaseKind,
     pub(super) dialect: Dialect,
     /// `None` when the export was not started from a tab.
     pub(super) context: Option<PendingContext>,
@@ -52,16 +52,26 @@ pub(super) struct ExportJob {
     pub(super) events: Sender<Event>,
 }
 
+impl ExportJob {
+    fn forms(&self, driver: &dyn Driver) -> SqlForms {
+        SqlForms {
+            kind: self.kind,
+            dialect: driver.edit_dialect(),
+        }
+    }
+}
+
 /// Runs the export and returns its single terminal event: `ExportFinished` or `RequestFailed`.
 pub(super) async fn run_export(driver: Arc<dyn Driver>, mut job: ExportJob) -> Event {
     let request = job.request;
     let pending = job.context.take();
-    match export(driver.as_ref(), &job, pending).await {
+    match export(&driver, &job, pending).await {
         Ok(finished) => Event::ExportFinished {
             request,
             status: finished.status,
             rows_written: finished.rows_written,
             bytes_written: finished.bytes_written,
+            notes: finished.notes,
         },
         Err(error) => Event::RequestFailed {
             request,
@@ -74,10 +84,11 @@ struct Finished {
     status: ExportStatus,
     rows_written: u64,
     bytes_written: u64,
+    notes: Vec<ExportNote>,
 }
 
 async fn export(
-    driver: &dyn Driver,
+    driver: &Arc<dyn Driver>,
     job: &ExportJob,
     pending: Option<PendingContext>,
 ) -> Result<Finished, CoreError> {
@@ -87,7 +98,8 @@ async fn export(
         () = job.token.cancelled() => return Ok(Finished::cancelled_before_start()),
     };
     check_temporary_objects(&context, statement.as_str())?;
-    let encoder = CsvEncoder::new(&job.options)?;
+    let forms = job.forms(driver.as_ref());
+    check_format(&job.format, forms)?;
     let temporary = temporary_path(&job.path, job.request)?;
 
     // @NOTE: the file is created before the query starts, so a bad path fails fast.
@@ -96,11 +108,13 @@ async fn export(
         move || std::fs::File::create(temporary)
     }))
     .await?;
-    let writer = FileWriter::start(file);
     let _unwind_guard = RemoveOnPanic(temporary.clone());
 
-    let result = stream_to_file(driver, job, &context, statement, encoder, writer).await;
-    let finished = match result {
+    let result = match FileWriter::start(file, &job.format, forms) {
+        Ok(writer) => stream_to_file(driver, job, &context, statement, writer).await,
+        Err(error) => Err(error),
+    };
+    let finished = match result.and_then(finished_from) {
         Ok(finished) => finished,
         Err(error) => {
             remove_file(&temporary).await;
@@ -129,8 +143,21 @@ impl Finished {
             status: ExportStatus::Cancelled,
             rows_written: 0,
             bytes_written: 0,
+            notes: Vec::new(),
         }
     }
+}
+
+fn finished_from((status, counts): (ExportStatus, Counts)) -> Result<Finished, CoreError> {
+    if status == ExportStatus::Completed && !counts.has_columns {
+        return Err(CoreError::Unsupported("the statement returns no rows"));
+    }
+    Ok(Finished {
+        status,
+        rows_written: counts.rows,
+        bytes_written: counts.bytes,
+        notes: counts.notes,
+    })
 }
 
 async fn tab_context(pending: Option<PendingContext>) -> Result<SessionContext, CoreError> {
@@ -217,13 +244,12 @@ fn temporary_path(target: &Path, request: RequestId) -> Result<PathBuf, CoreErro
 }
 
 async fn stream_to_file(
-    driver: &dyn Driver,
+    driver: &Arc<dyn Driver>,
     job: &ExportJob,
     context: &SessionContext,
     statement: UserSql,
-    encoder: CsvEncoder,
     writer: FileWriter,
-) -> Result<Finished, CoreError> {
+) -> Result<(ExportStatus, Counts), CoreError> {
     let mut session = match driver.open_export_session().await {
         Ok(session) => session,
         Err(error) => {
@@ -244,7 +270,13 @@ async fn stream_to_file(
     // is cancelled for it; anything else is read to its end while its rows are discarded.
     let cancellable = is_clearly_read_only(statement.as_str(), job.dialect);
     let on_write_failure = cancellable.then(|| stop.clone());
-    let mut streamer = Streamer::new(job, encoder, writer, on_write_failure);
+    let lookup = TableLookup {
+        statement: Arc::from(statement.as_str()),
+        forms: job.forms(driver.as_ref()),
+        driver: Arc::downgrade(driver),
+    };
+    let mut streamer = Streamer::new(job.request, job.events.clone(), writer, on_write_failure)
+        .looking_up_the_table(&job.format, lookup);
     // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
     let (executed, ()) = tokio::join!(
         session.execute(statement, sink, stop),
@@ -253,221 +285,30 @@ async fn stream_to_file(
     // @NOTE: a dedicated session is never reused, and callers always close (3.2.4).
     session.close().await;
 
-    let streamed = streamer.finish().await;
-    let outcome = executed?;
-    let counts = streamed?;
-    finished_from(outcome, counts)
+    let completed = executed.as_ref().is_ok_and(|outcome| {
+        outcome.status == StatementStatus::Completed && !outcome.extra_statements_discarded
+    });
+    let streamed = streamer.finish(completed).await;
+    let status = export_status(executed?)?;
+    Ok((status, streamed?))
 }
 
-fn finished_from(outcome: StatementOutcome, counts: Counts) -> Result<Finished, CoreError> {
+fn export_status(outcome: StatementOutcome) -> Result<ExportStatus, CoreError> {
     if outcome.extra_statements_discarded {
         return Err(CoreError::Internal(
             "an export statement carried more than one statement".into(),
         ));
     }
-    let status = match outcome.status {
-        StatementStatus::Completed => ExportStatus::Completed,
-        StatementStatus::Cancelled => ExportStatus::Cancelled,
-        StatementStatus::Failed => {
-            return Err(match outcome.server_error {
-                Some(info) => CoreError::Database(info),
-                None => CoreError::Protocol("the statement failed without an error".into()),
-            });
-        }
-        StatementStatus::Truncated => {
-            return Err(CoreError::Internal(
-                "an export session applied a result cap".into(),
-            ));
-        }
-    };
-    if status == ExportStatus::Completed && !counts.has_columns {
-        return Err(CoreError::Unsupported("the statement returns no rows"));
-    }
-    Ok(Finished {
-        status,
-        rows_written: counts.rows,
-        bytes_written: counts.bytes,
-    })
-}
-
-struct Counts {
-    rows: u64,
-    bytes: u64,
-    has_columns: bool,
-}
-
-/// Encodes sink rows into chunks for the writer and reports progress.
-struct Streamer {
-    request: RequestId,
-    events: Sender<Event>,
-    encoder: CsvEncoder,
-    options: CsvOptions,
-    writer: FileWriter,
-    /// Cancels the statement when the file cannot be written; absent when it may write data.
-    on_write_failure: Option<CancellationToken>,
-    pending: Vec<u8>,
-    rows: u64,
-    bytes: u64,
-    has_columns: bool,
-    write_failed: bool,
-    last_progress: Option<Instant>,
-}
-
-impl Streamer {
-    fn new(
-        job: &ExportJob,
-        encoder: CsvEncoder,
-        writer: FileWriter,
-        on_write_failure: Option<CancellationToken>,
-    ) -> Self {
-        Self {
-            request: job.request,
-            events: job.events.clone(),
-            encoder,
-            options: job.options,
-            writer,
-            on_write_failure,
-            pending: Vec::with_capacity(CHUNK_BYTES * 2),
-            rows: 0,
-            bytes: 0,
-            has_columns: false,
-            write_failed: false,
-            last_progress: None,
-        }
-    }
-
-    /// Reads until the outcome. After a write failure it keeps reading and discarding, so the
-    /// driver is never blocked on a full sink while the statement drains.
-    async fn run(&mut self, receiver: &mut mpsc::Receiver<RowSinkMessage>) {
-        while let Some(message) = receiver.recv().await {
-            match message {
-                RowSinkMessage::Columns(columns) => self.start(&columns),
-                RowSinkMessage::Row(row) => self.append(&row).await,
-                RowSinkMessage::Origins(_) => {}
-                RowSinkMessage::Outcome(_) => return,
-            }
-        }
-    }
-
-    fn start(&mut self, columns: &[ColumnMeta]) {
-        if columns.is_empty() || self.has_columns {
-            return;
-        }
-        self.has_columns = true;
-        if self.options.bom {
-            self.encoder.write_byte_order_mark(&mut self.pending);
-        }
-        if self.options.header {
-            self.encoder.write_header(columns, &mut self.pending);
-        }
-    }
-
-    async fn append(&mut self, row: &[Value]) {
-        if self.write_failed {
-            return;
-        }
-        self.encoder.write_row(row, &mut self.pending);
-        self.rows += 1;
-        if self.pending.len() >= CHUNK_BYTES {
-            self.flush().await;
-        }
-        self.report_progress();
-    }
-
-    async fn flush(&mut self) {
-        if self.pending.is_empty() || self.write_failed {
-            return;
-        }
-        let chunk = std::mem::replace(&mut self.pending, Vec::with_capacity(CHUNK_BYTES * 2));
-        let length = chunk.len() as u64;
-        if self.writer.send(chunk).await {
-            self.bytes += length;
-            return;
-        }
-        // @NOTE: the writer stopped on an I/O error; its error surfaces in `finish`.
-        self.write_failed = true;
-        if let Some(stop) = &self.on_write_failure {
-            stop.cancel();
-        }
-    }
-
-    /// First rows at once, then at most every 100 ms; dropped when the event channel is full.
-    fn report_progress(&mut self) {
-        let now = Instant::now();
-        let due = self
-            .last_progress
-            .is_none_or(|last| now.duration_since(last) >= PROGRESS_INTERVAL);
-        if !due {
-            return;
-        }
-        self.last_progress = Some(now);
-        self.events
-            .try_send(Event::ExportProgress {
-                request: self.request,
-                rows_written: self.rows,
-                bytes_written: self.bytes,
-            })
-            .ok();
-    }
-
-    /// Flushes the tail, waits for the writer and returns what was written.
-    async fn finish(mut self) -> Result<Counts, CoreError> {
-        self.flush().await;
-        self.writer.finish().await?;
-        Ok(Counts {
-            rows: self.rows,
-            bytes: self.bytes,
-            has_columns: self.has_columns,
-        })
-    }
-}
-
-/// A blocking task that appends chunks to the file, so disk latency never stalls the runtime.
-struct FileWriter {
-    chunks: Option<mpsc::Sender<Vec<u8>>>,
-    task: JoinHandle<std::io::Result<()>>,
-}
-
-impl FileWriter {
-    fn start(mut file: std::fs::File) -> Self {
-        let (chunks, mut incoming) = mpsc::channel::<Vec<u8>>(CHUNKS_IN_FLIGHT);
-        let task = tokio::task::spawn_blocking(move || {
-            while let Some(chunk) = incoming.blocking_recv() {
-                file.write_all(&chunk)?;
-            }
-            file.flush()?;
-            file.sync_all()
-        });
-        Self {
-            chunks: Some(chunks),
-            task,
-        }
-    }
-
-    /// `false` once the writer task has stopped, which only happens after an I/O error.
-    async fn send(&self, chunk: Vec<u8>) -> bool {
-        match &self.chunks {
-            Some(chunks) => chunks.send(chunk).await.is_ok(),
-            None => false,
-        }
-    }
-
-    async fn finish(mut self) -> Result<(), CoreError> {
-        self.chunks.take();
-        match self.task.await {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(CoreError::Storage(format!(
-                "could not write the export file: {error}"
-            ))),
-            Err(error) => Err(CoreError::Internal(format!(
-                "the export writer failed: {error}"
-            ))),
-        }
-    }
-
-    async fn abandon(mut self) {
-        self.chunks.take();
-        self.task.await.ok();
+    match outcome.status {
+        StatementStatus::Completed => Ok(ExportStatus::Completed),
+        StatementStatus::Cancelled => Ok(ExportStatus::Cancelled),
+        StatementStatus::Failed => Err(match outcome.server_error {
+            Some(info) => CoreError::Database(info),
+            None => CoreError::Protocol("the statement failed without an error".into()),
+        }),
+        StatementStatus::Truncated => Err(CoreError::Internal(
+            "an export session applied a result cap".into(),
+        )),
     }
 }
 

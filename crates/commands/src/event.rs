@@ -1,6 +1,6 @@
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
-    ConnectionSummary, CopyOutcome, Details, ErrorInfo, ExecutionStatus, ExportStatus,
+    ConnectionSummary, CopyOutcome, Details, ErrorInfo, ExecutionStatus, ExportNote, ExportStatus,
     FolderSummary, HistoryPage, LoadedRows, MetadataItem, MetadataNode, ObjectNames, RequestId,
     ResultId, ResultOutcome, SessionState, StatementSpan, TabId, TableColumns, Value,
 };
@@ -143,12 +143,25 @@ pub enum Event {
         status: ExportStatus,
         rows_written: u64,
         bytes_written: u64,
+        notes: Vec<ExportNote>,
+    },
+    /// Terminal event of a `LoadSourceTable` that did not fail.
+    SourceTableLoaded {
+        request: RequestId,
+        /// `schema.name` as `ExportFormat::SqlInsert` takes it; `None` when no single table
+        /// is certain.
+        table: Option<String>,
     },
     /// Statements run on the connection may have changed its schema, so metadata loaded
     /// before is stale. At most one per execution, sent before `ExecutionFinished`; also sent
     /// when a commit publishes a change made earlier in the same tab (docs/PROJECT.md 4.2).
     MetadataInvalidated {
         connection: ConnectionId,
+    },
+    /// Terminal event of a `CountHistoryOverLimits` that did not fail.
+    HistoryOverLimits {
+        request: RequestId,
+        entries: u64,
     },
     /// Terminal event of a `SearchHistory` that did not fail.
     HistoryLoaded {

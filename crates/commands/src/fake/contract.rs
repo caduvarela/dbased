@@ -20,8 +20,10 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::DetailsLoaded { request: other, .. }
         | Event::RowsCopied { request: other, .. }
         | Event::HistoryLoaded { request: other, .. }
+        | Event::HistoryOverLimits { request: other, .. }
         | Event::ExecutionFinished { request: other, .. }
         | Event::ExportFinished { request: other, .. }
+        | Event::SourceTableLoaded { request: other, .. }
         | Event::BrowseOpened { request: other, .. }
         | Event::BrowseRows { request: other, .. }
         | Event::ChangesPreview { request: other, .. }
@@ -145,6 +147,7 @@ pub fn event_shape(event: &Event) -> String {
         Event::RowsWindow { .. } => "RowsWindow".to_string(),
         Event::RowsCopied { outcome, .. } => format!("RowsCopied({})", copy_shape(outcome)),
         Event::ExportProgress { .. } => "ExportProgress".to_string(),
+        Event::SourceTableLoaded { .. } => "SourceTableLoaded".to_string(),
         Event::ExportFinished { status, .. } => format!("ExportFinished({status:?})"),
         Event::ChildrenLoaded { .. } => "ChildrenLoaded".to_string(),
         Event::MetadataInvalidated { .. } => "MetadataInvalidated".to_string(),
@@ -159,6 +162,7 @@ pub fn event_shape(event: &Event) -> String {
             format!("SearchPathChanged({})", schemas.join(","))
         }
         Event::HistoryLoaded { page, .. } => format!("HistoryLoaded({})", page.entries.len()),
+        Event::HistoryOverLimits { entries, .. } => format!("HistoryOverLimits({entries})"),
         Event::Error { error } => format!("Error({:?})", error.kind),
         Event::BrowseOpened { rows, .. } => format!("BrowseOpened({:?})", rows.end),
         Event::BrowseRows { rows, .. } => format!("BrowseRows({:?})", rows.end),

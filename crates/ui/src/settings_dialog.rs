@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup},
+    button::{Button, ButtonGroup, ButtonVariants as _},
     h_flex,
     switch::Switch,
     v_flex,
@@ -16,6 +16,7 @@ use gpui_kit_assets::IconName;
 
 use crate::{
     history_dialog::texts,
+    limits_page::LimitsPage,
     modal,
     settings::{EDITOR_FONT_SIZES, InterfaceSize, Language, Setting, Settings},
     state::HistoryModel,
@@ -25,9 +26,12 @@ use crate::{
 };
 
 const WIDTH: f32 = 520.0;
+const LIMITS_WIDTH: f32 = 620.0;
 
 pub struct SettingsDialog {
     workspace: Entity<Workspace>,
+    /// Shown in place of the usual settings.
+    limits: Option<Entity<LimitsPage>>,
     _observe_workspace: Subscription,
 }
 
@@ -35,16 +39,81 @@ pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     let dialog = cx.new(|cx| SettingsDialog {
         _observe_workspace: cx.observe(&workspace, |_, _, cx| cx.notify()),
         workspace,
+        limits: None,
     });
-    modal::open(window, cx, move |shell, _, _| {
+    modal::open(window, cx, move |shell, _, cx| {
+        let on_limits = dialog.read(cx).limits.is_some();
+        let title = title(&dialog, on_limits);
+        let width = if on_limits { LIMITS_WIDTH } else { WIDTH };
+        let closing = dialog.clone();
         shell
-            .title(crate::i18n::text("settings.title"))
-            .w(px(WIDTH))
+            .title(title)
+            .w(px(width))
+            // @NOTE: Enter in a field takes its value and must not close the dialog.
+            .on_ok(move |_, _, _| !on_limits)
+            .on_close(move |_, window, cx| {
+                closing.update(cx, |dialog, cx| dialog.commit_limits(window, cx));
+            })
             .child(dialog.clone())
     });
 }
 
+fn title(dialog: &Entity<SettingsDialog>, on_limits: bool) -> Div {
+    if !on_limits {
+        return div().child(crate::i18n::text("settings.title"));
+    }
+    let dialog = dialog.clone();
+    let back = Button::new("limits-back")
+        .icon(IconName::ChevronLeft)
+        .ghost()
+        .small()
+        .tooltip(crate::i18n::text("limits.back"))
+        .on_click(move |_, window, cx| {
+            dialog.update(cx, |dialog, cx| dialog.close_limits(window, cx));
+        });
+    h_flex()
+        .gap_2()
+        .items_center()
+        .child(toolbar::tagged("limits-back", back))
+        .child(crate::i18n::text("limits.title"))
+}
+
 impl SettingsDialog {
+    fn open_limits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        self.limits = Some(cx.new(|cx| LimitsPage::new(workspace, window, cx)));
+        cx.notify();
+        window.refresh();
+    }
+
+    fn close_limits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_limits(window, cx);
+        self.limits = None;
+        cx.notify();
+        window.refresh();
+    }
+
+    fn commit_limits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(page) = &self.limits {
+            page.update(cx, |page, cx| page.commit_all(window, cx));
+        }
+    }
+
+    fn limits_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let open = Button::new("settings-limits")
+            .label(crate::i18n::text("limits.open"))
+            .outline()
+            .small()
+            .on_click(cx.listener(|dialog, _, window, cx| dialog.open_limits(window, cx)));
+        v_flex()
+            .gap_1()
+            .child(section(crate::i18n::text("limits.title"), cx))
+            .child(row(
+                crate::i18n::text("limits.summary"),
+                toolbar::tagged("settings-limits", open),
+            ))
+    }
+
     fn change(&mut self, setting: Setting, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace.update(cx, |workspace, cx| {
             workspace.change_setting(setting, window, cx);
@@ -247,6 +316,9 @@ fn row(label: &'static str, control: impl IntoElement) -> Div {
 
 impl Render for SettingsDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(page) = &self.limits {
+            return div().child(page.clone());
+        }
         let settings = self.workspace.read(cx).settings();
         let languages = Language::ALL.map(|language| (language, language.label()));
         let language = self.choices(
@@ -276,7 +348,8 @@ impl Render for SettingsDialog {
         let restore_session = self.restore_session_row(cx);
         let history = self.history_rows(cx);
         let indentation = self.indentation_rows(settings, cx);
-        v_flex()
+        let limits = self.limits_row(cx);
+        let general = v_flex()
             .gap_3()
             .text_sm()
             .child(row(crate::i18n::text("settings.language"), language))
@@ -290,5 +363,7 @@ impl Render for SettingsDialog {
             .child(indentation)
             .child(restore_session)
             .child(history)
+            .child(limits);
+        div().child(general)
     }
 }

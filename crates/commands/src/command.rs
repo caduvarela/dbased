@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
 use crate::{
-    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CsvOptions,
-    DetailObject, DetailSection, ExecuteTarget, FolderId, HistoryId, HistoryQuery, MetadataNode,
-    PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText, SessionLayout, SettingValue,
-    SettingsTable, TabId, TableName,
+    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, DetailObject,
+    DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery, LimitKey,
+    Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText,
+    SessionLayout, SettingValue, SettingsTable, TabId, TableName,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -105,19 +105,25 @@ pub enum Command {
     },
     /// Streams a fresh run of ONE statement to `path` (docs/PROJECT.md 3.3). The terminal event
     /// is `ExportFinished` or `RequestFailed`.
-    ExportCsv {
+    Export {
         request: RequestId,
         connection: ConnectionId,
         /// The tab the statement was run from, whose schema and settings the export takes.
         tab: Option<TabId>,
         sql: String,
         path: PathBuf,
-        options: CsvOptions,
+        format: ExportFormat,
         confirmed: bool,
     },
-    /// `request` is the `ExportCsv` request to stop; a no-op when it is not running.
+    /// `request` is the `Export` request to stop; a no-op when it is not running.
     CancelExport {
         request: RequestId,
+    },
+    /// The table all columns of a result come from, to fill in the name of an `INSERT`
+    /// (docs/PROJECT.md 22.5). The terminal event is `SourceTableLoaded` or `RequestFailed`.
+    LoadSourceTable {
+        request: RequestId,
+        result: ResultId,
     },
     LoadChildren {
         request: RequestId,
@@ -177,6 +183,19 @@ pub enum Command {
         id: ConnectionId,
         folder: Option<FolderId>,
         before: Option<ConnectionId>,
+    },
+    /// How many history entries `limits` would delete. The terminal event is
+    /// `HistoryOverLimits` or `RequestFailed`.
+    CountHistoryOverLimits {
+        request: RequestId,
+        limits: Limits,
+    },
+    /// Ends with `RequestCompleted` or `RequestFailed`.
+    SetLimits {
+        request: RequestId,
+        /// The values that changed. They apply from the next action on and are written to
+        /// `[limits]` (docs/PROJECT.md Part 24); a default removes its key.
+        changes: Vec<(LimitKey, u64)>,
     },
     /// Writes one key of the config file. The terminal event is `RequestCompleted` or
     /// `RequestFailed`.

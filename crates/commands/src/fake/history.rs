@@ -11,8 +11,8 @@ use super::{FakeCore, Running, failed};
 use crate::{
     ConnectionId, DatabaseKind, Endpoint, ErrorKind, Event, ExecuteTarget, ExecutionStatus,
     HistoryCursor, HistoryEntry, HistoryId, HistoryNotice, HistoryOutcome, HistoryPage,
-    HistoryProblem, HistoryQuery, HistoryRows, LocalTime, RequestId, ResultStatus, SavedConnection,
-    StorageProblem, TabId,
+    HistoryProblem, HistoryQuery, HistoryRows, LimitKey, Limits, LocalTime, RequestId,
+    ResultStatus, SavedConnection, StorageProblem, TabId,
 };
 
 /// 2026-12-26 09:00, taking the fake's local time for UTC.
@@ -23,7 +23,6 @@ const RUN_TIME: Duration = Duration::from_millis(5);
 
 const PAGE_ENTRIES: usize = 100;
 const PAGE_BYTES: usize = 1024 * 1024;
-const TEXT_BYTES: usize = 256 * 1024;
 const SEARCH_CHARACTERS: usize = 500;
 const MESSAGE_CHARACTERS: usize = 1_000;
 
@@ -150,6 +149,23 @@ impl HistoryState {
         }
     }
 
+    /// How many of the newest entries are within every history limit.
+    fn fitting(&self, limits: &Limits) -> usize {
+        let age_ms = i64::try_from(limits.history_age().as_millis()).unwrap_or(i64::MAX);
+        let oldest_ms = self.now_ms.saturating_sub(age_ms);
+        let mut newest: Vec<&Kept> = self.entries.iter().collect();
+        newest.sort_by_key(|kept| std::cmp::Reverse(kept.position()));
+        let mut bytes = 0;
+        newest
+            .into_iter()
+            .take(limits.count(LimitKey::HistoryEntries))
+            .take_while(|kept| {
+                bytes += u64::try_from(kept.entry.sql.len()).unwrap_or(u64::MAX);
+                kept.ran_at_ms >= oldest_ms && bytes <= limits.history_bytes()
+            })
+            .count()
+    }
+
     /// Every connection with entries, the latest used first.
     fn connections(&self) -> Vec<SavedConnection> {
         let mut newest: Vec<&Kept> = self.entries.iter().collect();
@@ -165,6 +181,19 @@ impl HistoryState {
 }
 
 impl FakeCore {
+    /// How many entries the history limits of `limits` would delete.
+    pub(super) fn history_over(&self, limits: &Limits) -> u64 {
+        let over = self.history.entries.len() - self.history.fitting(limits);
+        u64::try_from(over).unwrap_or(u64::MAX)
+    }
+
+    pub(super) fn trim_history(&mut self) {
+        let kept = self.history.fitting(&self.limits);
+        let entries = &mut self.history.entries;
+        entries.sort_by_key(|kept| std::cmp::Reverse(kept.position()));
+        entries.truncate(kept);
+    }
+
     /// Eight entries over two days, for screenshots; the first connection is Production.
     pub fn with_history() -> Self {
         let mut core = Self::new().marked_production();
@@ -317,7 +346,7 @@ impl FakeCore {
 
     fn record(&mut self, draft: Draft, outcome: HistoryOutcome, rows: Option<HistoryRows>) {
         let excluded = !self.history.keeping
-            || draft.sql.len() > TEXT_BYTES
+            || draft.sql.len() > self.limits.history_entry_bytes()
             || may_hold_password(&draft.sql, draft.dialect);
         if excluded {
             return;

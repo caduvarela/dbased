@@ -3,13 +3,38 @@
 
 use dbased_commands::ResultStatus;
 use gpui::{
-    Context, Div, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div,
+    Context, Div, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Styled as _,
+    div, px,
 };
 use gpui_component::{ActiveTheme as _, Sizable as _, h_flex};
 use gpui_kit_assets::IconName;
 
 use super::ResultPanel;
 use crate::{registry::ActionId, state::ResultModel, toolbar};
+
+/// Room for "5,000,000 rows" and for the two buttons.
+const STATUS_WIDTH: f32 = 112.0;
+const ACTIONS_WIDTH: f32 = 44.0;
+
+/// What a tab without a result shows in place of the bar.
+// @NOTE: the dock scrolls to a new tab by the width the tabs had one frame earlier, so a bar
+// that appears or grows with that tab would cover it.
+pub(super) fn empty_bar() -> Div {
+    bar().child(status_slot()).child(actions_slot())
+}
+
+fn bar() -> Div {
+    // @NOTE: tabs scroll and give way; nothing here may shrink or wrap.
+    h_flex().flex_shrink_0().gap_2().whitespace_nowrap()
+}
+
+fn status_slot() -> Div {
+    div().min_w(px(STATUS_WIDTH)).text_xs().text_right()
+}
+
+fn actions_slot() -> Div {
+    h_flex().min_w(px(ACTIONS_WIDTH)).justify_end().gap_1()
+}
 
 impl ResultPanel {
     /// The dock draws this in the tab row, for the displayed result of an open dock only.
@@ -18,19 +43,14 @@ impl ResultPanel {
         let color = status_color(model, cx);
         let exportable = model.exportable_origin().is_some();
         let status = SharedString::from(model.status_line());
-        // @NOTE: tabs scroll and give way; nothing here may shrink or wrap.
-        let bar = h_flex()
+        let bar = bar()
             .debug_selector(|| "result-bar".to_string())
-            .flex_shrink_0()
-            .gap_2()
-            .whitespace_nowrap()
             .child(
-                div()
+                status_slot()
                     .debug_selector({
                         let status = status.clone();
                         move || format!("result-status:{status}")
                     })
-                    .text_xs()
                     .text_color(color)
                     .child(status),
             )
@@ -59,7 +79,7 @@ impl ResultPanel {
                 .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx))),
             )
         });
-        h_flex().gap_1().children(autosize).children(export)
+        actions_slot().children(autosize).children(export)
     }
 
     /// The long texts, each present only while there is something to say.

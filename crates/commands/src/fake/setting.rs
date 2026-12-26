@@ -6,7 +6,7 @@ use crate::{ErrorKind, Event, RequestId, SettingValue, SettingsTable};
 #[derive(Default)]
 pub(super) struct SettingStore {
     saved: Vec<(SettingsTable, String, SettingValue)>,
-    refuses: bool,
+    pub(super) refuses: bool,
 }
 
 impl FakeCore {

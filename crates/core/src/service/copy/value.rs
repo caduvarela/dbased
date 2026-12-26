@@ -8,7 +8,7 @@ use crate::service::csv::{float_text, hex_text};
 
 /// What a column's type says about the values in it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct ColumnClass {
+pub(in crate::service) struct ColumnClass {
     pub number: bool,
     pub boolean: bool,
 }
@@ -20,7 +20,7 @@ impl ColumnClass {
     }
 }
 
-pub(super) fn column_class(kind: DatabaseKind, type_name: &str) -> ColumnClass {
+pub(in crate::service) fn column_class(kind: DatabaseKind, type_name: &str) -> ColumnClass {
     let name = type_name.to_ascii_uppercase();
     let (number, boolean) = match kind {
         DatabaseKind::Postgres => (
@@ -61,7 +61,7 @@ pub(super) fn column_class(kind: DatabaseKind, type_name: &str) -> ColumnClass {
 
 /// Whether the text is `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`, so it can be written
 /// bare: `007` and `$1.00` are not numbers.
-pub(super) fn is_number(text: &str) -> bool {
+pub(in crate::service) fn is_number(text: &str) -> bool {
     let unsigned = text.strip_prefix('-').unwrap_or(text);
     let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
         Some((mantissa, exponent)) => (mantissa, Some(exponent)),

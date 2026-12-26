@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, CsvOptions, Endpoint, ErrorKind, Event,
-    ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, MetadataItemKind, MetadataNode,
-    PasswordSource, PasswordUpdate, RequestId, SessionState, TabId, Value,
+    ExecuteTarget, ExecutionStatus, ExportFormat, ExportStatus, FileEndpoint, MetadataItemKind,
+    MetadataNode, PasswordSource, PasswordUpdate, RequestId, SessionState, TabId, Value,
 };
 use support::rig::Rig;
 use tempfile::TempDir;
@@ -97,13 +97,13 @@ impl Service {
 
     fn export(&mut self, sql: &str, path: &Path) -> (RequestId, Command) {
         let request = self.request_id();
-        let command = Command::ExportCsv {
+        let command = Command::Export {
             request,
             connection: self.connection,
             tab: None,
             sql: sql.to_owned(),
             path: path.to_owned(),
-            options: CsvOptions::default(),
+            format: ExportFormat::Csv(CsvOptions::default()),
             confirmed: false,
         };
         (request, command)

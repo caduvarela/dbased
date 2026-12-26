@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, CsvOptions, Endpoint, ErrorKind, Event,
-    ExportStatus, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TlsMode,
+    ExportFormat, ExportStatus, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint,
+    ServerKind, TlsMode,
 };
 use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver};
 use dbased_core::{CoreError, Driver, DriverConnector, DriverFactory, SessionLimits};
@@ -33,6 +34,7 @@ impl DriverConnector for CappedConnector {
         &self,
         settings: &ConnectionSettings,
         password: Option<SecretString>,
+        _timeout: std::time::Duration,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         let Endpoint::Server(server) = &settings.endpoint else {
             return Err(CoreError::Unsupported(
@@ -128,13 +130,13 @@ impl Service {
 
     async fn start_export(&mut self, sql: &str, path: &Path, options: CsvOptions) -> RequestId {
         let request = self.request_id();
-        self.send(Command::ExportCsv {
+        self.send(Command::Export {
             request,
             connection: self.connection,
             tab: None,
             sql: sql.to_owned(),
             path: path.to_owned(),
-            options,
+            format: ExportFormat::Csv(options),
             confirmed: false,
         })
         .await;

@@ -88,7 +88,7 @@ impl WindowCache {
         self.requests_around(range)
     }
 
-    pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>) {
+    pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>, characters: usize) {
         if !start.is_multiple_of(WINDOW_ROWS) {
             return;
         }
@@ -96,7 +96,11 @@ impl WindowCache {
         self.in_flight.remove(&window);
         let cells = rows
             .iter()
-            .map(|row| row.iter().map(display_value).collect())
+            .map(|row| {
+                row.iter()
+                    .map(|value| display_value(value, characters))
+                    .collect()
+            })
             .collect();
         self.windows.insert(window, cells);
         self.touch(window);
@@ -214,6 +218,25 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_draws_as_many_characters_as_the_limit() {
+        let mut cache = WindowCache::default();
+        cache.set_total_rows(400);
+        let row = vec![vec![Value::Text("x".repeat(100))]];
+
+        cache.apply_window(0, row.clone(), 64);
+        cache.apply_window(200, row, 128);
+
+        assert_eq!(
+            text_at(&cache, 0).map(|text| text.chars().count()),
+            Some(65)
+        );
+        assert_eq!(
+            text_at(&cache, 200).map(|text| text.chars().count()),
+            Some(100)
+        );
+    }
+
+    #[test]
     fn first_view_requests_the_visible_and_the_next_window() {
         let mut cache = WindowCache::default();
         cache.set_total_rows(1_000);
@@ -250,7 +273,7 @@ mod tests {
         cache.set_total_rows(1_000);
         cache.visible_changed(0..30);
         assert_eq!(cache.cell(3, 0), CellLookup::Loading);
-        cache.apply_window(0, rows(0, 200));
+        cache.apply_window(0, rows(0, 200), 512);
         assert_eq!(text_at(&cache, 3).as_deref(), Some("3"));
         assert_eq!(text_at(&cache, 199).as_deref(), Some("199"));
         assert_eq!(text_at(&cache, 200), None);
@@ -261,7 +284,7 @@ mod tests {
         let mut cache = WindowCache::default();
         cache.set_total_rows(10);
         cache.visible_changed(0..10);
-        cache.apply_window(0, rows(0, 10));
+        cache.apply_window(0, rows(0, 10), 512);
         assert_eq!(cache.cell(0, 5), CellLookup::Loading);
     }
 
@@ -272,7 +295,7 @@ mod tests {
         for step in 0..100_u64 {
             let first = step * 3 * WINDOW_ROWS;
             for request in cache.visible_changed(first..first + 40) {
-                cache.apply_window(request.start, rows(request.start, 200));
+                cache.apply_window(request.start, rows(request.start, 200), 512);
             }
         }
         assert!(cache.cached_windows() <= MAX_WINDOWS);
@@ -286,7 +309,7 @@ mod tests {
         for step in 0..60_u64 {
             let first = step * 2 * WINDOW_ROWS;
             for request in cache.visible_changed(first..first + 40) {
-                cache.apply_window(request.start, rows(request.start, 200));
+                cache.apply_window(request.start, rows(request.start, 200), 512);
             }
         }
         let last_first = 59 * 2 * WINDOW_ROWS;
@@ -298,7 +321,7 @@ mod tests {
         let mut cache = WindowCache::default();
         cache.set_total_rows(50);
         cache.visible_changed(0..30);
-        cache.apply_window(0, rows(0, 50));
+        cache.apply_window(0, rows(0, 50), 512);
         assert!(cache.visible_changed(0..30).is_empty());
         let requests = cache.set_total_rows(120);
         assert_eq!(
@@ -315,8 +338,8 @@ mod tests {
         let mut cache = WindowCache::default();
         cache.set_total_rows(400);
         cache.visible_changed(0..30);
-        cache.apply_window(0, rows(0, 200));
-        cache.apply_window(200, rows(200, 200));
+        cache.apply_window(0, rows(0, 200), 512);
+        cache.apply_window(200, rows(200, 200), 512);
         assert!(
             cache
                 .set_total_rows(900)
@@ -330,8 +353,8 @@ mod tests {
         let mut cache = WindowCache::default();
         cache.set_total_rows(400);
         cache.visible_changed(0..30);
-        cache.apply_window(0, rows(0, 200));
-        cache.apply_window(200, rows(200, 200));
+        cache.apply_window(0, rows(0, 200), 512);
+        cache.apply_window(200, rows(200, 200), 512);
         let requests = cache.reset(250);
         assert_eq!(cache.cell(3, 0), CellLookup::Loading);
         assert_eq!(cache.total_rows(), 250);
@@ -343,7 +366,7 @@ mod tests {
     fn an_unaligned_window_is_ignored() {
         let mut cache = WindowCache::default();
         cache.set_total_rows(1_000);
-        cache.apply_window(7, rows(7, 10));
+        cache.apply_window(7, rows(7, 10), 512);
         assert_eq!(cache.cached_windows(), 0);
     }
 }

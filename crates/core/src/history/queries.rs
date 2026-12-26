@@ -12,7 +12,7 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{Connection, QueryBuilder, Row, Sqlite, SqliteConnection};
 
 use super::schema::history_error;
-use super::{Limits, NewRun};
+use super::{NewRun, Retention};
 use crate::CoreError;
 
 const PAGE_ENTRIES: usize = 100;
@@ -37,7 +37,7 @@ pub(super) const CONNECTIONS: &str = "select connection_id, connection_name from
 pub(super) async fn write(
     connection: &mut SqliteConnection,
     runs: &[NewRun],
-    trim: Option<Limits>,
+    trim: Option<Retention>,
 ) -> Result<u64, CoreError> {
     let mut transaction = connection
         .begin_with("begin immediate")
@@ -50,6 +50,43 @@ pub(super) async fn write(
         Some(limits) => remove_over(&mut transaction, limits).await?,
         None => 0,
     };
+    transaction.commit().await.map_err(history_error)?;
+    Ok(removed)
+}
+
+/// How many entries `remove_over` would delete. Each limit cuts the oldest, so together they
+/// keep the newest entries that fit all three.
+pub(super) async fn count_over(
+    connection: &mut SqliteConnection,
+    limits: Retention,
+) -> Result<u64, CoreError> {
+    let age_ms = i64::try_from(limits.age.as_millis()).unwrap_or(i64::MAX);
+    let sql_bytes = i64::try_from(limits.sql_bytes).unwrap_or(i64::MAX);
+    let count: i64 = sqlx::query_scalar(
+        "select count(*) from (select ran_at,
+         row_number() over (order by ran_at desc, id desc) as place,
+         sum(size) over (order by ran_at desc, id desc rows unbounded preceding) as total
+         from runs) where ran_at < ? or place > ? or total > ?",
+    )
+    .bind(now_ms().saturating_sub(age_ms))
+    .bind(i64::from(limits.entries))
+    .bind(sql_bytes)
+    .fetch_one(connection)
+    .await
+    .map_err(history_error)?;
+    Ok(count.unsigned_abs())
+}
+
+/// The limits alone, for when they were just lowered.
+pub(super) async fn trim(
+    connection: &mut SqliteConnection,
+    limits: Retention,
+) -> Result<u64, CoreError> {
+    let mut transaction = connection
+        .begin_with("begin immediate")
+        .await
+        .map_err(history_error)?;
+    let removed = remove_over(&mut transaction, limits).await?;
     transaction.commit().await.map_err(history_error)?;
     Ok(removed)
 }
@@ -129,7 +166,10 @@ pub(super) fn sql_hash(sql: &str) -> i64 {
 }
 
 /// The oldest go first: by age, then by count, then by the size of their SQL.
-async fn remove_over(connection: &mut SqliteConnection, limits: Limits) -> Result<u64, CoreError> {
+async fn remove_over(
+    connection: &mut SqliteConnection,
+    limits: Retention,
+) -> Result<u64, CoreError> {
     let age_ms = i64::try_from(limits.age.as_millis()).unwrap_or(i64::MAX);
     let oldest_ms = now_ms().saturating_sub(age_ms);
     let sql_bytes = i64::try_from(limits.sql_bytes).unwrap_or(i64::MAX);

@@ -7962,9 +7962,9 @@ out, not built upon.
    explorer. *Tests:* each thing the bars show (transaction, environment, export, window
    buttons) still updates at once; scrolling the grid draws neither.
    *Built (2026-12).* Rule for every bar: what it shows must notify the workspace when it
-   changes, or the cached bar keeps the old text. The gain is not measured yet: the runs so far
-   were on a loaded machine, with nothing to compare. Frames after a present cost 20 to 30% more
-   there, against the 45% above.
+   changes, or the cached bar keeps the old text. *Measured* on an idle machine, software rendering, three alternated
+   runs, median of frames after a present, p50 / p95 in ms: vertical 6.5 / 7.3 to 5.8 / 6.3; 18 rows
+   8.6 / 9.4 to 7.6 / 8.0; table tab 6.8 / 7.9 to 6.0 / 7.0. About a tenth, so still over the goal: G4.
 3. **G3.** No behavior change, so its gate is "not slower". Goes in before D6 starts or after it
    merges. *Tests:* the ones below, written against the old grid first.
 4. **G4.** *Tests:* the same, on both. Screenshots of the scenarios (dev/README.md), old and
@@ -8750,6 +8750,9 @@ columns, export) sit at the right end of the tab row, through `Panel::title_suff
   error, a truncated result, a rolled back transaction) is a band above the grid, present only
   while there is something to say.
 - The tab row is drawn by the dock, not by the panel: a change of the count must redraw it.
+- The bar has a minimum width, also over the empty tab: the dock scrolls to a new tab by the width of
+  the frame before, so a bar that grows with it would cover the tab. A running result says "1,500
+  rows..."; the run toolbar already says that it is running.
 - A table tab keeps its own toolbar: its buttons need the room, and it has no row of result tabs.
 
 **Rejected.** The bottom: it would be a second bar right above the status bar.
@@ -8778,11 +8781,23 @@ cancel, no whole result in memory.
 - *Long values:* a cell holds 32,767 characters. A longer one is cut, and the end message counts
   them: "3 values were cut: Excel holds 32,767 characters per cell". Never silently.
 - Over 16,384 columns the export is refused before the query runs again, when they are known.
-- Header bold and frozen; column widths from the header and the first rows.
+- Header bold and frozen; column widths from the header and the first 100 rows, or fewer once they take
+  4 MB, because they are held until the widths are known.
+- NULL and empty text are the same empty cell. Cut header names count too.
 
 **SQL INSERT.** The table name is a field, filled in when 22.5 knows it. Otherwise it is empty and
 Export waits for it: a file full of `<table>` helps nobody. The user's text is split at dots
-and quoted by the dialect, never pasted raw.
+and quoted by the dialect, never pasted raw. A name that itself has a dot cannot be typed.
+
+- When the typed name is the table the columns come from, the file uses that table's column names and
+  leaves out generated columns, as a copy does; otherwise the names of the result.
+- MySQL's comment on backslashes stands before the first statement that has one: a stream cannot go
+  back to the top.
+- **JSON Lines:** a line break inside a JSON value becomes a space, so one row stays one line.
+
+*Contract:* `Command::Export { format: ExportFormat }` replaces `ExportCsv`; `ExportFinished` carries
+`notes` (values cut, generated columns left out); `LoadSourceTable` gives the name for the field. The
+dialog passes the result's column count, for the refusal before the query runs.
 
 ### 25.3 The dialog
 

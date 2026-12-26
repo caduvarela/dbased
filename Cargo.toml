@@ -17,11 +17,15 @@ dbased-ui = { path = "crates/ui" }
 
 async-channel = "2"
 async-trait = "0.1"
+# @NOTE: tests only: reads exported workbooks back.
+calamine = "0.41"
 etcetera = "0.11"
 flate2 = "1.1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 keyring-core = "1.0"
+# @NOTE: `streaming` writes a workbook as its rows come, without a temporary file of its own.
+rust_xlsxwriter = { version = "=0.107.0", default-features = false, features = ["streaming"] }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

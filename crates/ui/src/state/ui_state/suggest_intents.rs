@@ -1,7 +1,7 @@
 use std::{collections::HashMap, time::Instant};
 
 use dbased_commands::{
-    Command, ConnectionId, ConnectionState, ErrorInfo, MetadataItem, MetadataItemKind,
+    Command, ConnectionId, ConnectionState, ErrorInfo, LimitKey, MetadataItem, MetadataItemKind,
     MetadataNode, RequestId, TabId, TableColumns,
 };
 
@@ -76,6 +76,8 @@ impl UiState {
             names_error: self.names.error(connection),
             columns: self.suggest.columns.get(&connection).unwrap_or(&none),
             search_path,
+            row_limit: self.limits.count(LimitKey::Suggestions),
+            object_limit: self.limits.count(LimitKey::IndexedObjects),
         };
         Some(suggest(cursor, statement_start, &sources))
     }

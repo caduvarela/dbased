@@ -15,10 +15,10 @@ use dbased_commands::fake::FakeCore;
 use dbased_commands::fake::contract::{check_execution_order, check_one_terminal, event_shape};
 use dbased_commands::{
     BrowseId, ChangeSet, ColumnMeta, Command, ConnectionId, ConnectionSettings, CsvOptions,
-    Endpoint, Event, ExecuteTarget, FileEndpoint, FolderId, KeyMode, MetadataNode, ObjectNames,
-    PasswordSource, PasswordUpdate, RequestId, SavedEditor, SavedTab, SavedTabId, SavedText,
-    ServerEndpoint, ServerKind, SessionLayout, SettingValue, SettingsTable, TabId, TableName,
-    TlsMode, Value, bridge,
+    Endpoint, Event, ExecuteTarget, ExportFormat, FileEndpoint, FolderId, KeyMode, MetadataNode,
+    ObjectNames, PasswordSource, PasswordUpdate, RequestId, SavedEditor, SavedTab, SavedTabId,
+    SavedText, ServerEndpoint, ServerKind, SessionLayout, SettingValue, SettingsTable, TabId,
+    TableName, TlsMode, Value, bridge,
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, CoreError, DatabaseErrorInfo, Driver, DriverConnector,
@@ -113,6 +113,7 @@ impl DriverConnector for ScriptedConnector {
         &self,
         _settings: &ConnectionSettings,
         _password: Option<SecretString>,
+        _timeout: std::time::Duration,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         Ok(Arc::new(ScriptedDriver))
     }
@@ -823,12 +824,12 @@ async fn play_guard(
         })
         .await;
     let export = rig
-        .ask(|request| Command::ExportCsv {
+        .ask(|request| Command::Export {
             request,
             connection,
             sql: "delete from kept returning id".into(),
             path: csv.to_path_buf(),
-            options: CsvOptions::default(),
+            format: ExportFormat::Csv(CsvOptions::default()),
             confirmed: false,
             tab: None,
         })

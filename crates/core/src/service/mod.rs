@@ -34,6 +34,8 @@ mod invalidation_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod limits_tests;
+#[cfg(test)]
 mod metadata_tests;
 #[cfg(test)]
 mod object_names_tests;
@@ -51,7 +53,7 @@ mod tests;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use dbased_commands::CoreLink;
+use dbased_commands::{CoreLink, Limits};
 
 use crate::session::SessionStore;
 
@@ -71,6 +73,8 @@ pub struct CoreDependencies {
     pub session_store: Option<SessionStore>,
     /// `None` records nothing and fails every search.
     pub history_directory: Option<PathBuf>,
+    /// The numbers in force at the start; `SetLimits` changes them (Part 24).
+    pub limits: Limits,
 }
 
 pub struct Core {

@@ -2,18 +2,20 @@ mod browse;
 mod connections;
 mod copy;
 mod layout;
+mod limits;
 mod metadata;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use dbased_commands::BrowseId;
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
-    Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, FolderId, FolderSummary,
-    HistoryProblem, PasswordSource, RequestId, ResultId, TabId,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, Endpoint,
+    ErrorInfo, Event, ExecuteTarget, ExportFormat, FileEndpoint, FolderId, FolderSummary,
+    HistoryProblem, Limits, PasswordSource, RequestId, ResultId, TabId,
 };
 use dbased_sql::split_statements;
 use secrecy::SecretString;
@@ -37,17 +39,17 @@ use super::tab::{
 use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
-use crate::history::HistoryStore;
+use crate::history::{HistoryStore, Retention};
 use crate::session::SessionStore;
-use crate::{CoreError, Driver};
+use crate::{CoreError, Driver, SessionLimits};
 
-/// What an `ExportCsv` asks for.
+/// What an `Export` asks for.
 struct ExportOrder {
     connection: ConnectionId,
     tab: Option<TabId>,
     sql: String,
     path: PathBuf,
-    options: CsvOptions,
+    format: ExportFormat,
     confirmed: bool,
 }
 
@@ -162,6 +164,8 @@ pub(super) struct Dispatcher {
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,
     events: Sender<Event>,
+    /// The numbers in force (docs/PROJECT.md Part 24), passed on to whatever starts next.
+    limits: Limits,
     /// Taken at shutdown, which ends the session task once its jobs are done.
     session: Option<UnboundedSender<SessionJob>>,
     session_start: Option<(UnboundedReceiver<SessionJob>, Option<SessionStore>)>,
@@ -194,12 +198,14 @@ impl Dispatcher {
         let (session, jobs) = unbounded_channel();
         let (history, mailbox) = history_task::channel();
         let records_history = dependencies.history_directory.is_some();
-        let history_store = HistoryStore::new(dependencies.history_directory);
+        let history_store = HistoryStore::new(dependencies.history_directory)
+            .with_retention(Retention::from(&dependencies.limits));
         Self {
             store: Arc::new(dependencies.connection_store),
             secrets: dependencies.secret_store,
             connector: dependencies.connector,
             events,
+            limits: dependencies.limits,
             session: Some(session),
             session_start: Some((jobs, dependencies.session_store)),
             history: Some(history),
@@ -372,13 +378,13 @@ impl Dispatcher {
                 self.execute(request, tab, script, target, confirmed).await;
             }
             Command::Cancel { tab, request } => self.cancel(tab, request).await,
-            Command::ExportCsv {
+            Command::Export {
                 request,
                 connection,
                 tab,
                 sql,
                 path,
-                options,
+                format,
                 confirmed,
             } => {
                 let export = ExportOrder {
@@ -386,15 +392,18 @@ impl Dispatcher {
                     tab,
                     sql,
                     path,
-                    options,
+                    format,
                     confirmed,
                 };
-                self.export_csv(request, export).await;
+                self.export(request, export).await;
             }
             Command::CancelExport { request } => {
                 if let Some(entry) = self.exports.get(&request) {
                     entry.token.cancel();
                 }
+            }
+            Command::LoadSourceTable { request, result } => {
+                self.load_source_table(request, result).await;
             }
             Command::FetchRows {
                 result,
@@ -460,6 +469,10 @@ impl Dispatcher {
                     store.move_connection(id, folder, before)
                 })
                 .await;
+            }
+            Command::SetLimits { request, changes } => self.set_limits(request, changes).await,
+            Command::CountHistoryOverLimits { request, limits } => {
+                self.count_history_over(request, limits).await;
             }
             Command::SaveSetting {
                 request,
@@ -735,6 +748,7 @@ impl Dispatcher {
         let token = CancellationToken::new();
         handle.running.begin(request, token.clone())?;
         let pending = PendingExecute {
+            limits: SessionLimits::from(&self.limits),
             request,
             tab,
             script,
@@ -832,11 +846,14 @@ impl Dispatcher {
     ) {
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
+        let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let saved = id.and_then(|id| self.saved_password_of(id));
         let task = async move {
             let outcome = async {
-                let opening = open_driver(secrets, connector, &events, saved, &settings, password);
+                let opening = open_driver(
+                    secrets, connector, &events, saved, &settings, password, timeout,
+                );
                 let driver = opening.await?;
                 driver.close().await;
                 Ok::<(), CoreError>(())
@@ -895,9 +912,12 @@ impl Dispatcher {
 
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
+        let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let task = async move {
-            let opening = open_driver(secrets, connector, &events, saved, &settings, password);
+            let opening = open_driver(
+                secrets, connector, &events, saved, &settings, password, timeout,
+            );
             let result = tokio::select! {
                 () = attempt.cancelled() => Err(abandoned_attempt()),
                 result = opening => result,
@@ -966,13 +986,13 @@ impl Dispatcher {
         self.spawn_task(TaskRole::Request(request), task);
     }
 
-    async fn export_csv(&mut self, request: RequestId, export: ExportOrder) {
+    async fn export(&mut self, request: RequestId, export: ExportOrder) {
         let ExportOrder {
             connection,
             tab,
             sql,
             path,
-            options,
+            format,
             confirmed,
         } = export;
         if self.exports.contains_key(&request) {
@@ -997,7 +1017,8 @@ impl Dispatcher {
                 return;
             }
         };
-        let dialect = dialect_of(entry.settings.kind());
+        let kind = entry.settings.kind();
+        let dialect = dialect_of(kind);
         let context = match tab.map(|tab| self.ask_context(tab, connection)).transpose() {
             Ok(context) => context,
             Err(error) => {
@@ -1019,7 +1040,8 @@ impl Dispatcher {
             request,
             sql,
             path,
-            options,
+            format,
+            kind,
             dialect,
             context,
             token,
@@ -1318,6 +1340,7 @@ async fn open_driver(
     saved: Option<ConnectionId>,
     settings: &ConnectionSettings,
     source: PasswordSource,
+    timeout: Duration,
 ) -> Result<Arc<dyn Driver>, CoreError> {
     if let Endpoint::File(file) = &settings.endpoint {
         check_file(file)?;
@@ -1327,7 +1350,7 @@ async fn open_driver(
     } else {
         None
     };
-    connector.connect(settings, password).await
+    connector.connect(settings, password, timeout).await
 }
 
 fn terminal_event(request: RequestId, outcome: Result<(), CoreError>) -> Event {

@@ -33,6 +33,10 @@ pub struct Sources<'a> {
     pub names_error: Option<&'a ErrorInfo>,
     pub columns: &'a ColumnStore,
     pub search_path: &'a [String],
+    /// `suggestions`: how many rows are offered.
+    pub row_limit: usize,
+    /// `indexed_objects`, to say how many names are known.
+    pub object_limit: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -177,7 +181,7 @@ fn status(
     if sources.index.is_some_and(|index| index.truncated) {
         return Some(Status::Truncated {
             connection: connection(),
-            limit: dbased_commands::OBJECT_NAME_LIMIT,
+            limit: sources.object_limit,
         });
     }
     if !asked {

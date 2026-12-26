@@ -1,7 +1,5 @@
 use dbased_commands::{EditValue, Value};
 
-/// Longest text shown in a cell; the full value stays in the Core.
-const MAX_CELL_CHARS: usize = 512;
 const MAX_BYTES_SHOWN: usize = 32;
 
 /// A cell as the grid draws it: display-ready, nothing left to format at paint time.
@@ -11,7 +9,9 @@ pub struct DisplayCell {
     pub is_null: bool,
 }
 
-pub fn display_value(value: &Value) -> DisplayCell {
+/// `characters` is the most one cell draws (`cell_characters`); the full value stays in the
+/// Core.
+pub fn display_value(value: &Value, characters: usize) -> DisplayCell {
     match value {
         Value::Null => DisplayCell {
             text: "NULL".to_string(),
@@ -28,7 +28,7 @@ pub fn display_value(value: &Value) -> DisplayCell {
         | Value::Time(text)
         | Value::Uuid(text)
         | Value::Json(text)
-        | Value::Unknown(text) => text_cell(single_line(text)),
+        | Value::Unknown(text) => text_cell(single_line(text, characters)),
     }
 }
 
@@ -52,7 +52,7 @@ pub fn copy_text(value: &Value) -> String {
 }
 
 /// A staged value as the grid draws it.
-pub fn display_edit_value(value: &EditValue) -> DisplayCell {
+pub fn display_edit_value(value: &EditValue, characters: usize) -> DisplayCell {
     match value {
         EditValue::Null => DisplayCell {
             text: "NULL".to_string(),
@@ -62,7 +62,7 @@ pub fn display_edit_value(value: &EditValue) -> DisplayCell {
             text: "DEFAULT".to_string(),
             is_null: true,
         },
-        EditValue::Text(text) => text_cell(single_line(text)),
+        EditValue::Text(text) => text_cell(single_line(text, characters)),
     }
 }
 
@@ -89,10 +89,10 @@ fn hex_preview(bytes: &[u8]) -> String {
     text
 }
 
-fn single_line(text: &str) -> String {
+fn single_line(text: &str, characters: usize) -> String {
     let mut shown: String = text
         .chars()
-        .take(MAX_CELL_CHARS)
+        .take(characters)
         .map(|character| {
             if character.is_control() {
                 ' '
@@ -101,7 +101,7 @@ fn single_line(text: &str) -> String {
             }
         })
         .collect();
-    if text.chars().count() > MAX_CELL_CHARS {
+    if text.chars().count() > characters {
         shown.push('…');
     }
     shown
@@ -169,37 +169,42 @@ pub fn format_bytes(bytes: u64) -> String {
 mod tests {
     use super::*;
 
+    const CHARACTERS: usize = 512;
+
     #[test]
     fn null_is_flagged_and_spelled_out() {
-        let cell = display_value(&Value::Null);
+        let cell = display_value(&Value::Null, CHARACTERS);
         assert!(cell.is_null);
         assert_eq!(cell.text, "NULL");
     }
 
     #[test]
     fn text_with_newlines_stays_on_one_line() {
-        let cell = display_value(&Value::Text("a\nb\tc".to_string()));
+        let cell = display_value(&Value::Text("a\nb\tc".to_string()), CHARACTERS);
         assert_eq!(cell.text, "a b c");
         assert!(!cell.is_null);
     }
 
     #[test]
     fn long_text_is_cut() {
-        let cell = display_value(&Value::Text("x".repeat(MAX_CELL_CHARS + 10)));
-        assert_eq!(cell.text.chars().count(), MAX_CELL_CHARS + 1);
+        let cell = display_value(&Value::Text("x".repeat(CHARACTERS + 10)), CHARACTERS);
+        assert_eq!(cell.text.chars().count(), CHARACTERS + 1);
         assert!(cell.text.ends_with('…'));
     }
 
     #[test]
     fn bytes_show_a_hex_prefix() {
-        assert_eq!(display_value(&Value::Bytes(vec![0, 255])).text, "\\x00ff");
-        let long = display_value(&Value::Bytes(vec![1; 40])).text;
+        assert_eq!(
+            display_value(&Value::Bytes(vec![0, 255]), CHARACTERS).text,
+            "\\x00ff"
+        );
+        let long = display_value(&Value::Bytes(vec![1; 40]), CHARACTERS).text;
         assert!(long.ends_with('…'));
     }
 
     #[test]
     fn a_copied_value_is_whole_and_null_is_empty() {
-        let long = "a\n".repeat(MAX_CELL_CHARS);
+        let long = "a\n".repeat(CHARACTERS);
         assert_eq!(copy_text(&Value::Text(long.clone())), long);
         assert_eq!(copy_text(&Value::Null), "");
         assert_eq!(

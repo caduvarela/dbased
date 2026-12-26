@@ -4,10 +4,6 @@ use std::ops::Range;
 
 use crate::RowChange;
 
-/// The most text one copy puts on the clipboard, in bytes, unless the user says otherwise
-/// (docs/PROJECT.md 22.6).
-pub const COPY_LIMIT_BYTES_DEFAULT: u64 = 10 * 1024 * 1024;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CopyFormat {
     Text,

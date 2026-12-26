@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use dbased_commands::SettingsTable;
+use dbased_commands::{Correction, FileValue, LIMITS_TABLE, Limits, SettingsTable};
 use etcetera::BaseStrategy as _;
 use toml_edit::{DocumentMut, Item};
 
@@ -44,6 +44,10 @@ pub struct Loaded {
     pub settings: Settings,
     /// `[history] keep`: the Core owns it, the UI only has to know it before the first frame.
     pub keep_history: bool,
+    /// `[limits]`: written by the Core, needed here before the first frame.
+    pub limits: Limits,
+    /// The keys of `[limits]` that are not used as the file writes them.
+    pub corrections: Vec<Correction>,
     pub problem: Option<SettingsError>,
 }
 
@@ -79,9 +83,12 @@ impl SettingsStore {
         if let Some(theme) = legacy.filter(|_| !has_theme) {
             settings.theme = theme;
         }
+        let (limits, corrections) = limits_in(&document);
         Loaded {
             settings,
             keep_history: keeps_history(&document),
+            limits,
+            corrections,
             problem,
         }
     }
@@ -113,6 +120,16 @@ fn keeps_history(document: &DocumentMut) -> bool {
         .and_then(|history| history.get(HISTORY_KEEP))
         .and_then(Item::as_bool)
         .unwrap_or(true)
+}
+
+fn limits_in(document: &DocumentMut) -> (Limits, Vec<Correction>) {
+    let table = document.get(LIMITS_TABLE).and_then(Item::as_table_like);
+    Limits::read(|name| match table.and_then(|table| table.get(name)) {
+        None => FileValue::Missing,
+        Some(item) => item
+            .as_integer()
+            .map_or(FileValue::Other, FileValue::Integer),
+    })
 }
 
 fn appearance<'a>(document: &'a DocumentMut, key: &str) -> Option<&'a Item> {
@@ -167,7 +184,7 @@ fn settings_in(document: &DocumentMut) -> Settings {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use dbased_commands::SettingValue;
+    use dbased_commands::{LimitKey, SettingValue};
 
     use super::super::Setting;
     use super::*;
@@ -238,6 +255,22 @@ mod tests {
 
             assert_eq!(store.load().keep_history, keep, "{config}");
         }
+    }
+
+    // @NOTE: the Core reads and writes the same section; this is the reading side.
+    #[test]
+    fn the_limits_are_read_and_a_bad_one_is_told_without_touching_the_file() {
+        let config = "[limits]\ncopy_mb = 25\nmax_rows = 1\nsearch_results = \"many\"\n";
+        let (_directory, store) = store_with(config);
+
+        let loaded = store.load();
+
+        assert_eq!(loaded.limits.get(LimitKey::CopyMb), 25);
+        assert_eq!(loaded.limits.get(LimitKey::MaxRows), 1_000);
+        assert_eq!(loaded.limits.get(LimitKey::SearchResults), 50);
+        let told: Vec<_> = loaded.corrections.iter().map(|one| one.key).collect();
+        assert_eq!(told, [LimitKey::MaxRows, LimitKey::SearchResults]);
+        assert_eq!(text(&store), config);
     }
 
     #[test]

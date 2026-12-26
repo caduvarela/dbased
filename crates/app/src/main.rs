@@ -214,6 +214,7 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
     };
 
     let restore = connection_store.restores_session();
+    let limits = connection_store.limits();
     let (session_store, restored) = match session::default_directory() {
         Ok(directory) => {
             let (store, restored) = session::open(directory, restore);
@@ -242,6 +243,7 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
         connector: Arc::new(DefaultConnector),
         session_store,
         history_directory,
+        limits,
     });
     Started {
         core_task: runtime.spawn(core.run(core_link)),
