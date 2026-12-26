@@ -14,9 +14,9 @@ use crate::actions::{
     CopyLineDown, CopyLineUp, DeleteFolder, DeleteRow, DeleteSelectedConnection, DiscardChanges,
     DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
     FocusResults, FormatSql, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder,
-    NewConnection, NewConnectionHere, NewFolder, NewTab, OpenCommandPalette, OpenHistory,
-    OpenSearch, OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT,
-    RefreshMetadata, RenameFolder, ReopenClosedTab, RevertRow, RunAll, RunCurrent,
+    NewConnection, NewConnectionHere, NewFolder, NewTab, NextTab, OpenCommandPalette, OpenHistory,
+    OpenSearch, OpenSelectedTable, OpenSettings, PreviewChanges, PreviousTab, Quit,
+    RUNNING_CONTEXT, RefreshMetadata, RenameFolder, ReopenClosedTab, RevertRow, RunAll, RunCurrent,
     SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout,
     SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
     WORKSPACE_CONTEXT,
@@ -25,6 +25,7 @@ use crate::actions::{
     CopyDdl, CopyDefinition, OpenDdlInQuery, ShowStructure, ViewColumns, ViewData, ViewDdl,
     ViewIndexes, ViewKeys, ViewTriggers,
 };
+use crate::actions::{ResetZoom, ZoomIn, ZoomOut};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionId {
@@ -34,6 +35,11 @@ pub enum ActionId {
     CloseTab,
     ReopenTab,
     History,
+    NextTab,
+    PreviousTab,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
     RunCurrent,
     RunAll,
     Cancel,
@@ -248,6 +254,7 @@ const EDITOR_AND_WORKSPACE: &[&str] = &["Input", WORKSPACE_CONTEXT];
 // @NOTE: scoped to inputs inside the workspace, so dialog inputs keep their own keys.
 const ANYWHERE_IN_WORKSPACE: &[&str] = &["Workspace > Input", WORKSPACE_CONTEXT];
 const IN_EDITOR: &[&str] = &["Workspace > Input"];
+const IN_SQL_EDITOR: &[&str] = &["SqlEditor > Input"];
 // @NOTE: deeper than the tree's own "Tree" context, so Enter reaches this action first; it
 // passes the key on when the selected row is not a table.
 const IN_EXPLORER_TREE: &[&str] = &["Explorer > Tree"];
@@ -319,7 +326,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec::<CloseActiveTab>(
         ActionId::CloseTab,
         "action.close_tab",
-        bound(secondary!("w"), WORKSPACE),
+        bound_also(secondary!("w"), &[secondary!("shift-w")], WORKSPACE),
     ),
     spec::<ReopenClosedTab>(
         ActionId::ReopenTab,
@@ -330,6 +337,38 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::History,
         "action.history",
         bound(secondary!("shift-h"), ANYWHERE_IN_WORKSPACE),
+    ),
+    // @NOTE: Ctrl on macOS too, where Cmd+Tab switches applications.
+    spec::<NextTab>(
+        ActionId::NextTab,
+        "action.next_tab",
+        bound("ctrl-tab", ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<PreviousTab>(
+        ActionId::PreviousTab,
+        "action.previous_tab",
+        bound("ctrl-shift-tab", ANYWHERE_IN_WORKSPACE),
+    ),
+    // @NOTE: "+" is shifted on US and ABNT2, and arrives as "+" or "=" without the shift;
+    // Windows calls the keypad keys by their characters, Linux "add" and "subtract".
+    spec::<ZoomIn>(
+        ActionId::ZoomIn,
+        "action.zoom_in",
+        bound_also(
+            secondary!("+"),
+            &[secondary!("="), secondary!("shift-+"), secondary!("add")],
+            IN_SQL_EDITOR,
+        ),
+    ),
+    spec::<ZoomOut>(
+        ActionId::ZoomOut,
+        "action.zoom_out",
+        bound_also(secondary!("-"), &[secondary!("subtract")], IN_SQL_EDITOR),
+    ),
+    spec::<ResetZoom>(
+        ActionId::ResetZoom,
+        "action.reset_zoom",
+        bound(secondary!("0"), IN_SQL_EDITOR),
     ),
     spec::<RunCurrent>(
         ActionId::RunCurrent,
@@ -649,6 +688,8 @@ mod tests {
             "Run current statement  Ctrl+Enter"
         );
         assert_eq!(tooltip(ActionId::AddRow), "Add row  Alt+Insert");
+        assert_eq!(tooltip(ActionId::ZoomIn), "Zoom in editor  Ctrl++");
+        assert_eq!(tooltip(ActionId::ZoomOut), "Zoom out editor  Ctrl+-");
         assert_eq!(tooltip(ActionId::AutosizeColumns), "Autosize all columns");
     }
 

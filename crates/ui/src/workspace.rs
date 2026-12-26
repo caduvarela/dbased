@@ -7,7 +7,7 @@ use dbased_commands::{
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _,
-    Subscription, WeakEntity, Window, div, px,
+    Subscription, Task, WeakEntity, Window, div, px,
 };
 #[cfg(test)]
 use gpui_component::table::TableState;
@@ -21,8 +21,8 @@ use gpui_component::{
 use crate::grid::GridDelegate;
 use crate::{
     actions::{
-        CancelExecution, CloseActiveTab, NewTab, RUNNING_CONTEXT, RunAll, RunCurrent,
-        WORKSPACE_CONTEXT,
+        CancelExecution, CloseActiveTab, NewTab, NextTab, PreviousTab, RUNNING_CONTEXT, RunAll,
+        RunCurrent, WORKSPACE_CONTEXT,
     },
     browse_panel::BrowsePanel,
     client::{self, CommandSink},
@@ -54,6 +54,7 @@ mod panels;
 mod preferences;
 mod search_targets;
 mod session;
+mod tab_cycle;
 pub use menu_bar::install_native_menus;
 #[cfg(all(feature = "perf", target_os = "linux"))]
 mod perf;
@@ -66,6 +67,7 @@ mod scenario_details;
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
 pub(crate) mod scenario_sessions;
 mod title_bar;
+mod zoom;
 #[cfg(all(feature = "perf", target_os = "linux"))]
 pub use perf::PerfRun;
 #[cfg(feature = "scenarios")]
@@ -102,6 +104,8 @@ pub struct Workspace {
     asking_to_quit: bool,
     focus_handle: FocusHandle,
     settings: Settings,
+    /// A zoom not yet written; dropping it cancels the wait.
+    pending_zoom_save: Option<Task<()>>,
     session: session::Session,
     subscriptions: Vec<Subscription>,
     /// Frames drawn, for the benchmark: the root view renders on every one.
@@ -195,6 +199,7 @@ impl Workspace {
             asking_to_quit: false,
             focus_handle,
             settings: Settings::default(),
+            pending_zoom_save: None,
             session,
             #[cfg(feature = "perf")]
             draws: 0,
@@ -531,6 +536,19 @@ impl Workspace {
     }
 
     pub fn close_active_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // @NOTE: in a split, the tab being typed in may not be the last one picked.
+        let mut editors = self.editors.iter();
+        let typed_in = editors.find(|panel| panel.read(cx).is_focused(window, cx));
+        if let Some(tab) = typed_in.map(|panel| panel.read(cx).tab()) {
+            self.close_tab_asking(tab, window, cx);
+            return;
+        }
+        let mut browses = self.browses.iter();
+        let typed_in = browses.find(|panel| panel.read(cx).has_keyboard(window, cx));
+        if let Some(browse) = typed_in.map(|panel| panel.read(cx).browse()) {
+            self.close_browse_asking(browse, window, cx);
+            return;
+        }
         if let Some(browse) = self.state.read(cx).browses.active() {
             self.close_browse_asking(browse, window, cx);
             return;
@@ -577,6 +595,7 @@ impl Workspace {
         if self.asking_to_quit || self.is_saving_to_quit() {
             return false;
         }
+        self.flush_zoom_save(cx);
         self.commit_open_edits(None, window, cx);
         let mut at_risk = self.state.read(cx).work_at_risk(None);
         at_risk.unsaved_texts = self.texts_lost_by_quitting(cx);
@@ -695,6 +714,14 @@ impl Workspace {
 
     pub fn state(&self) -> &Entity<UiState> {
         &self.state
+    }
+
+    pub fn is_available_for_test(&self, id: crate::registry::ActionId, cx: &App) -> bool {
+        self.is_available(id, cx)
+    }
+
+    pub fn dock(&self) -> &Entity<DockArea> {
+        &self.dock
     }
 
     pub fn explorer(&self) -> &Entity<ExplorerPanel> {
@@ -841,8 +868,15 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &NewTab, _, cx| workspace.new_tab(cx)))
             .on_action(cx.listener(|workspace, _: &CloseActiveTab, window, cx| {
                 workspace.close_active_tab(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &NextTab, window, cx| {
+                workspace.cycle_tab(tab_cycle::Step::Next, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &PreviousTab, window, cx| {
+                workspace.cycle_tab(tab_cycle::Step::Previous, window, cx);
             }));
         let root = Self::register_menu_actions(root, cx);
+        let root = Self::register_zoom_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);
         let root = Self::register_detail_actions(root, cx);
         Self::register_palette_actions(root, cx)

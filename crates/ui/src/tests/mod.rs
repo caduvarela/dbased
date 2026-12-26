@@ -29,10 +29,12 @@ mod settings;
 mod smooth_scroll;
 mod sqlite;
 mod suggestions;
+mod tab_keys;
 mod theme_choice;
 mod title_bar;
 mod transaction;
 mod workspace;
+mod zoom;
 
 use std::{
     sync::{Arc, Mutex},

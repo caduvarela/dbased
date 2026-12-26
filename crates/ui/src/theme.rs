@@ -47,6 +47,12 @@ pub fn apply(settings: Settings, system: WindowAppearance, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Only the editor text size, without loading the theme again: a held zoom key repeats fast.
+pub fn apply_editor_font(size: u16, cx: &mut App) {
+    Theme::update(cx, |theme| theme.mono_font_size = px(f32::from(size)));
+    cx.refresh_windows();
+}
+
 /// What the user picked. `System` follows the appearance the OS reports.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ThemeChoice {

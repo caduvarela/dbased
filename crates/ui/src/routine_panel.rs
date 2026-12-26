@@ -59,6 +59,12 @@ impl RoutinePanel {
         &self.details
     }
 
+    /// Whether the keyboard is anywhere in this tab.
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.details.read(cx).is_focused(window, cx)
+            || self.focus_handle.contains_focused(window, cx)
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.details
             .update(cx, |details, cx| details.focus(window, cx));

@@ -58,7 +58,7 @@ fn the_shortcut_opens_the_palette_listing_every_action(cx: &mut TestAppContext) 
     let (workspace, cx) = launch(cx);
     let palette = open_palette(&workspace, cx);
     let titles = visible(&palette, cx);
-    assert_eq!(titles.len(), 60);
+    assert_eq!(titles.len(), 65);
     assert_eq!(titles.first().map(String::as_str), Some("New tab"));
     assert!(!titles.iter().any(|title| title == "Command palette"));
     assert!(!titles.iter().any(|title| title == "Search everything"));

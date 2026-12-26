@@ -10,8 +10,8 @@ use dbased_sql::MAX_INDENT;
 
 use crate::{i18n, theme::ThemeChoice};
 
-pub const EDITOR_FONT_SIZES: std::ops::RangeInclusive<u16> = 10..=24;
-const DEFAULT_EDITOR_FONT_SIZE: u16 = 13;
+pub const EDITOR_FONT_SIZES: std::ops::RangeInclusive<u16> = 8..=40;
+pub const DEFAULT_EDITOR_FONT_SIZE: u16 = 13;
 const DEFAULT_TAB_SIZE: u8 = 4;
 
 const LANGUAGE: &str = "language";

@@ -256,7 +256,7 @@ mod tests {
         let loaded = store.load();
 
         assert_eq!(loaded.settings.theme, ThemeChoice::Dark);
-        assert_eq!(loaded.settings.editor_font_size, 24);
+        assert_eq!(loaded.settings.editor_font_size, 40);
         assert!(loaded.problem.is_none());
         assert_eq!(text(&store), config);
     }

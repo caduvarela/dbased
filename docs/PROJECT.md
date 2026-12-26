@@ -2367,7 +2367,7 @@ language = "system"        # "system", "en" or "pt-BR"
 
 [appearance]
 theme = "dark"             # "light", "dark" or "system"
-editor_font_size = 13      # 10 to 24
+editor_font_size = 13      # 8 to 40
 interface_size = "default" # "small", "default" or "large"
 ```
 
@@ -3116,13 +3116,15 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 |---|---|
 | Search everything (Part 14) | Ctrl+P, also Ctrl+K |
 | Command palette | Ctrl+Shift+P |
+| Zoom the query editor in / out / back to the default (editor focused; sets the editor font size) | Ctrl++ / Ctrl+- / Ctrl+0, also Ctrl+= and the keypad |
 | Focus explorer | Ctrl+Shift+E |
 | Focus editor | Ctrl+1 |
 | Focus results | Ctrl+2 |
 | Run current statement or selection | Ctrl+Enter |
 | Run all statements | Ctrl+Shift+Enter |
 | Cancel the running statement | Esc |
-| New tab / close tab | Ctrl+T / Ctrl+W |
+| New tab / close tab | Ctrl+T / Ctrl+W, also Ctrl+Shift+W |
+| Next / previous tab, in the order of the strip, wrapping | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl on macOS too |
 | New connection | Ctrl+Shift+N |
 | Connect / disconnect the selected connection | Ctrl+Shift+O / Ctrl+Alt+O |
 | Edit the selected connection | F4 |

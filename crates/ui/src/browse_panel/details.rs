@@ -310,7 +310,6 @@ impl DetailsPane {
             })
     }
 
-    #[cfg(test)]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         let editor = self.ddl_editor(cx);
         editor.is_some_and(|editor| editor.focus_handle(cx).is_focused(window))

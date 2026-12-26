@@ -4,7 +4,7 @@ use dbased_commands::{ConnectionId, ConnectionState};
 use gpui::{App, Context, Entity, InteractiveElement, Window};
 use gpui_component::ActiveTheme as _;
 
-use super::Workspace;
+use super::{Workspace, zoom::Zoom};
 use crate::{
     actions::{
         AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, CopyLineDown, CopyLineUp,
@@ -217,7 +217,7 @@ impl Workspace {
 
     /// The editor an editing command acts on; none while a browse tab is in front, whose
     /// cell editor binds the same keys.
-    fn editor_on_screen(&self, cx: &App) -> Option<Entity<EditorPanel>> {
+    pub(super) fn editor_on_screen(&self, cx: &App) -> Option<Entity<EditorPanel>> {
         if self.state.read(cx).browses.active().is_some() {
             return None;
         }
@@ -270,6 +270,10 @@ impl Workspace {
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
             ActionId::ReopenTab => self.has_closed_tabs(),
+            ActionId::NextTab | ActionId::PreviousTab => self.can_cycle_tabs(),
+            ActionId::ZoomIn => self.can_zoom(Zoom::In, cx),
+            ActionId::ZoomOut => self.can_zoom(Zoom::Out, cx),
+            ActionId::ResetZoom => self.can_zoom(Zoom::Reset, cx),
             ActionId::FocusEditor => active.is_some(),
             ActionId::SelectPreviousStatement
             | ActionId::SelectNextStatement

@@ -5,8 +5,8 @@ use dbased_commands::{
 };
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -20,6 +20,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use crate::{
+    actions::SQL_EDITOR_CONTEXT,
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::{self, CommandSink},
     environment,
@@ -269,7 +270,6 @@ impl EditorPanel {
             .update(cx, |editor, cx| editor.focus(window, cx));
     }
 
-    #[cfg(test)]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.editor.read(cx).focus_handle(cx).is_focused(window)
     }
@@ -572,6 +572,7 @@ impl Render for EditorPanel {
         let editor = Self::capture_indentation_actions(editor, cx);
         v_flex()
             .size_full()
+            .key_context(SQL_EDITOR_CONTEXT)
             .bg(cx.theme().background)
             .children(environment::production_rule(
                 self.environment(cx).as_ref(),
