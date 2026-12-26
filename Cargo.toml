@@ -18,6 +18,7 @@ dbased-ui = { path = "crates/ui" }
 async-channel = "2"
 async-trait = "0.1"
 etcetera = "0.11"
+flate2 = "1.1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 keyring-core = "1.0"

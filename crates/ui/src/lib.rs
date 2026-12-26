@@ -35,6 +35,9 @@ mod theme;
 mod toolbar;
 mod toolbar_actions;
 mod unencrypted_alert;
+// @TODO: drop the allowance when the value panel (docs/PROJECT.md 23.10, V4) uses this.
+#[allow(dead_code)]
+mod value_view;
 mod workspace;
 
 #[cfg(test)]

@@ -1695,6 +1695,7 @@ dependencies = [
  "dbased-commands",
  "dbased-sql",
  "etcetera",
+ "flate2",
  "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
