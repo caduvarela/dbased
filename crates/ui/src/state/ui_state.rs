@@ -37,6 +37,7 @@ use dbased_commands::{
 use dbased_sql::Dialect;
 
 use super::{
+    ViewerState,
     browse::BrowsesModel,
     connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
     connections::{ConnectionsModel, kind_label},
@@ -100,6 +101,8 @@ pub struct UiState {
     pub indentation: crate::settings::IndentPreference,
     /// The numbers in force (docs/PROJECT.md Part 24).
     pub limits: Limits,
+    /// The value viewer, one for every grid.
+    pub viewer: ViewerState,
 }
 
 impl UiState {
@@ -470,6 +473,9 @@ impl UiState {
                 if let Some(commands) = self.history_failed(request, &error) {
                     return commands;
                 }
+                if self.viewer.failed(request, &error) {
+                    return Vec::new();
+                }
                 self.request_failed(request, error);
             }
             // @NOTE: a close the UI asked for was already applied when it was sent.
@@ -518,6 +524,13 @@ impl UiState {
             } => self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
+            // @NOTE: answered by the value panel, which the workspace hands them to.
+            Event::ValueLoaded { .. } => {}
+            Event::ValueSaved {
+                request,
+                path,
+                bytes,
+            } => self.viewer.saved(request, path, bytes),
             // @TODO: the view layer writes the clipboard (22.9, S2).
             Event::RowsCopied { .. } => {}
             // @NOTE: the view layer builds the index off the UI thread and installs it.
@@ -537,8 +550,6 @@ impl UiState {
                 rows_written,
                 bytes_written,
             } => self.exports.progress(request, rows_written, bytes_written),
-            // @NOTE: the value viewer's, which is not built yet.
-            Event::ValueLoaded { .. } | Event::ValueSaved { .. } => {}
             Event::ExportFinished {
                 request,
                 status,

@@ -59,6 +59,8 @@ impl BrowsePanel {
         let view = vec![
             entry(ActionId::Copy, true),
             entry(ActionId::AutosizeColumns, true),
+            entry(ActionId::ShowValue, true),
+            entry(ActionId::SaveValueAs, true),
         ];
         let Some(model) = state.browse(self.browse).filter(|model| model.can_edit()) else {
             return vec![view];

@@ -28,6 +28,8 @@ pub mod suggest;
 mod tabs;
 mod tracked;
 mod ui_state;
+mod value_follow;
+mod value_viewer;
 mod window_cache;
 
 pub use at_risk::{WorkAtRisk, rollback_consequence, staged_consequence};
@@ -40,7 +42,7 @@ pub use connections::{kind_label, state_label};
 pub use details::{DetailView, Routine, table_is_locked};
 pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind, RevealTarget};
 pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
-pub use format::{copy_text, display_edit_value, format_count, is_numeric_type};
+pub use format::{copy_text, display_edit_value, format_bytes, format_count, is_numeric_type};
 pub use glide::Glide;
 #[cfg(not(feature = "table-grid"))]
 pub use grid_layout::{GridHit, GridLayout, RowAlign, fitted_width};
@@ -61,4 +63,6 @@ pub use ui_state::{
     Direction, ExplorerItem, FolderSaveStatus, SearchStatus, SendFailure, UiState, WriteQuestion,
     WriteStatement,
 };
+pub use value_follow::{CellKey, ValueFollow};
+pub use value_viewer::{SaveKind, VIEWER_WIDTH, ValueNotice, ViewerState};
 pub use window_cache::{CellLookup, FetchRequest, WindowCache};

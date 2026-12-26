@@ -1,6 +1,6 @@
 use dbased_commands::{LimitKey, ResultId, Value};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Subscription, WeakEntity, Window, div,
 };
@@ -11,6 +11,7 @@ use gpui_component::{
     v_flex,
 };
 
+use crate::value_panel::{Host, Source, ValuePanel, ViewerSlot};
 use crate::{
     cell_copy::CellCopy,
     client::{self, CommandSink},
@@ -39,6 +40,7 @@ pub struct ResultPanel {
     export_dialog: WeakEntity<ExportDialog>,
     copy: CellCopy,
     context_menu: Option<Popup>,
+    viewer: ViewerSlot,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
 }
@@ -71,6 +73,7 @@ impl ResultPanel {
             export_dialog: WeakEntity::new_invalid(),
             copy: CellCopy::default(),
             context_menu: None,
+            viewer: ViewerSlot::default(),
             _observe_state: observe_state,
             _observe_table: observe_table,
         };
@@ -192,6 +195,8 @@ impl ResultPanel {
             EntryState::new(ActionId::Copy, true),
             EntryState::new(ActionId::AutosizeColumns, true),
             EntryState::new(ActionId::ExportCsv, self.can_export(cx)),
+            EntryState::new(ActionId::ShowValue, true),
+            EntryState::new(ActionId::SaveValueAs, true),
         ];
         let target = focus.clone();
         let popup = Popup::open(
@@ -281,8 +286,11 @@ impl BasePanel for ResultPanel {
         false
     }
 
-    fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = active;
+        if !active {
+            self.viewer.drop_panel(window, cx);
+        }
     }
 
     fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -316,7 +324,7 @@ impl Panel for ResultPanel {
 }
 
 impl Render for ResultPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(model) = self.state.read(cx).result(self.result).cloned() else {
             return v_flex().size_full().into_any_element();
         };
@@ -333,6 +341,7 @@ impl Render for ResultPanel {
                 .into_any_element(),
             None => message_body(&model, cx).into_any_element(),
         };
+        let body = self.beside_value(body, window, cx);
         let notices = self.render_notices(&model, cx);
         let mut root = v_flex().size_full().bg(cx.theme().background);
         // @NOTE: a grid tracks its own focus; without one the panel has to.
@@ -344,6 +353,48 @@ impl Render for ResultPanel {
             .child(body)
             .children(context_menu)
             .into_any_element()
+    }
+}
+
+impl ResultPanel {
+    fn beside_value(
+        &mut self,
+        body: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(grid) = &self.table else {
+            return body;
+        };
+        let host = Host {
+            source: Source::Result(self.result),
+            grid,
+            state: &self.state,
+            sink: &self.sink,
+        };
+        self.viewer.wrap(host, body, window, cx)
+    }
+
+    pub fn value_panel(&self) -> Option<&Entity<ValuePanel>> {
+        self.viewer.panel()
+    }
+
+    pub fn focus_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel
+                .clone()
+                .update(cx, |panel, cx| panel.focus(window, cx)),
+            None => self.viewer.focus_when_shown(),
+        }
+        cx.notify();
+    }
+
+    pub fn save_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel.update(cx, |panel, cx| panel.save_when_ready(window, cx)),
+            None => self.viewer.save_when_shown(),
+        }
+        cx.notify();
     }
 }
 

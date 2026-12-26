@@ -55,6 +55,7 @@ mod preferences;
 mod search_targets;
 mod session;
 mod tab_cycle;
+mod value_viewer;
 pub use menu_bar::install_native_menus;
 #[cfg(all(feature = "perf", target_os = "linux"))]
 mod perf;
@@ -275,6 +276,9 @@ impl Workspace {
             if self.session_answered(&event, window, cx) {
                 continue;
             }
+            if self.value_answered(&event, window, cx) {
+                continue;
+            }
             if let Event::HistoryOverLimits { request, entries } = event {
                 self.history_over_limits(request, entries, window, cx);
                 continue;
@@ -304,6 +308,7 @@ impl Workspace {
             });
             commands.extend(produced);
         }
+        self.open_saved_values(cx);
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
         cx.notify();
@@ -365,7 +370,9 @@ impl Workspace {
             return;
         }
         if let Some(panel) = self.browse_panel_of_result(result, cx) {
-            panel.update(cx, |panel, cx| panel.apply_window(start, rows, whole, window, cx));
+            panel.update(cx, |panel, cx| {
+                panel.apply_window(start, rows, whole, window, cx)
+            });
         }
     }
 
@@ -895,7 +902,7 @@ impl Render for Workspace {
         let root = Self::register_zoom_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);
         let root = Self::register_detail_actions(root, cx);
-        Self::register_palette_actions(root, cx)
+        self.register_value_actions(Self::register_palette_actions(root, cx), cx)
             .child(self.bars.top())
             .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)

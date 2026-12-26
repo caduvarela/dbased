@@ -47,7 +47,8 @@ impl LibraryGrid {
             }
             _ => {}
         });
-        (Self { table }, events)
+        let changes = cx.observe(&table, |_, _, cx| cx.notify());
+        (Self { table }, Subscription::join(events, changes))
     }
 
     pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {

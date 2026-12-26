@@ -92,7 +92,7 @@ fn short_statement(sql: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn default_directory() -> PathBuf {
+pub(crate) fn default_directory() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
 

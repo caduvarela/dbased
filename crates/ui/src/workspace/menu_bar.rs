@@ -114,6 +114,7 @@ impl Workspace {
             ActionId::DarkTheme => self.settings.theme == ThemeChoice::Dark,
             ActionId::SystemTheme => self.settings.theme == ThemeChoice::System,
             ActionId::ToggleExplorer => self.explorer_shown,
+            ActionId::ShowValue => self.state.read(cx).viewer.open,
             ActionId::ViewData
             | ActionId::ViewColumns
             | ActionId::ViewIndexes
