@@ -46,6 +46,12 @@ use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
 
 const POSTGRES: ConnectionId = ConnectionId(1);
+// @NOTE: enough result tabs to overflow the tab row.
+const THIRTY_SELECTS: &str = concat!(
+    "select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;",
+    "select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;",
+    "select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;"
+);
 const STEP_PAUSE: Duration = Duration::from_millis(350);
 const SETTLE_PAUSE: Duration = Duration::from_millis(1200);
 
@@ -107,6 +113,8 @@ pub enum Scenario {
     SuggestTables,
     SuggestColumns,
     SuggestMissing,
+    ResultMany,
+    ResultTruncated,
     SessionRestored,
     SessionUnknown,
     SessionNotLoaded,
@@ -193,6 +201,8 @@ impl Scenario {
         "suggest-tables",
         "suggest-columns",
         "suggest-missing",
+        "result-many",
+        "result-truncated",
         "session-restored",
         "session-unknown",
         "session-not-loaded",
@@ -280,6 +290,8 @@ impl Scenario {
             "suggest-tables" => Self::SuggestTables,
             "suggest-columns" => Self::SuggestColumns,
             "suggest-missing" => Self::SuggestMissing,
+            "result-many" => Self::ResultMany,
+            "result-truncated" => Self::ResultTruncated,
             "session-restored" => Self::SessionRestored,
             "session-unknown" => Self::SessionUnknown,
             "session-not-loaded" => Self::SessionNotLoaded,
@@ -582,6 +594,8 @@ impl Scenario {
             Self::SuggestTables => typing("select * from u"),
             Self::SuggestColumns => typing("select * from users u where u."),
             Self::SuggestMissing => typing("select * from tmp_x t where t."),
+            Self::ResultMany => vec![Connect, ExpandPublic, Sql(THIRTY_SELECTS), RunAll],
+            Self::ResultTruncated => vec![Connect, Sql("select 9000000"), RunAll],
         }
     }
 }

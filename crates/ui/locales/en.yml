@@ -246,9 +246,7 @@ result:
   running:
     one: "Running... %{count} row"
     other: "Running... %{count} rows"
-  truncated:
-    one: "%{count} row (truncated at the row limit)"
-    other: "%{count} rows (truncated at the row limit)"
+  truncated_notice: "Truncated at the row limit: only the first rows were loaded."
   cancelled_after:
     one: "Cancelled after %{count} row"
     other: "Cancelled after %{count} rows"

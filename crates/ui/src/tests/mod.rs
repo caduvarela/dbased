@@ -27,6 +27,7 @@ mod indentation;
 mod menu;
 mod metadata;
 mod palette;
+mod result_bar;
 mod search;
 mod session;
 mod settings;

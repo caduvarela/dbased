@@ -127,7 +127,8 @@ fn a_failing_statement_stops_the_run_and_keeps_the_error() {
     assert_eq!(model.results.len(), 2);
     let failed = harness.state.result(model.results[1]).expect("result");
     assert_eq!(failed.status(), Some(ResultStatus::Failed));
-    assert!(failed.status_line().starts_with("Failed: syntax error"));
+    let notice = failed.notice().expect("the error");
+    assert!(notice.starts_with("Failed: syntax error"));
 }
 
 #[test]

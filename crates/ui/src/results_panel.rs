@@ -1,17 +1,15 @@
-use dbased_commands::{ResultId, ResultStatus, Value};
+use dbased_commands::{ResultId, Value};
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, WeakEntity, Window, div, px,
+    Subscription, WeakEntity, Window, div,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
+    ActiveTheme as _,
     dock::{BasePanel, Panel, PanelEvent},
-    h_flex,
     input::Copy,
     v_flex,
 };
-use gpui_kit_assets::IconName;
 
 use crate::{
     cell_copy::CellCopy,
@@ -23,11 +21,12 @@ use crate::{
     registry::{self, ActionId},
     smooth_scroll::SmoothScroll,
     state::{ResultModel, UiState},
-    toolbar,
 };
 
-/// One result tab: a status strip over a virtual grid, or a message for statements
-/// that return no rows (docs/PROJECT.md 9.2).
+mod result_bar;
+
+/// One result tab: a virtual grid, or a message for statements that return no rows
+/// (docs/PROJECT.md 9.2). Its status and buttons sit in the tab row (25.1).
 pub struct ResultPanel {
     result: ResultId,
     state: Entity<UiState>,
@@ -237,29 +236,6 @@ impl ResultPanel {
     }
 }
 
-impl ResultPanel {
-    fn render_actions(&self, exportable: bool, cx: &mut Context<Self>) -> Div {
-        let export = exportable.then(|| {
-            toolbar::tagged(
-                "export-csv",
-                toolbar::icon_button("export-csv", IconName::Download, ActionId::ExportCsv)
-                    .xsmall()
-                    .on_click(cx.listener(|panel, _, window, cx| panel.open_export(window, cx))),
-            )
-        });
-        let autosize = self.has_grid().then(|| {
-            toolbar::icon_button(
-                "autosize-columns",
-                IconName::MoveHorizontal,
-                ActionId::AutosizeColumns,
-            )
-            .xsmall()
-            .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx)))
-        });
-        h_flex().gap_1().children(autosize).children(export)
-    }
-}
-
 fn grid_for(
     result: ResultId,
     state: &Entity<UiState>,
@@ -316,6 +292,14 @@ impl Panel for ResultPanel {
         SharedString::from(self.tab_title(cx))
     }
 
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        self.render_bar(cx)
+    }
+
     fn inner_padding(&self, _cx: &App) -> bool {
         false
     }
@@ -326,18 +310,6 @@ impl Render for ResultPanel {
         let Some(model) = self.state.read(cx).result(self.result).cloned() else {
             return v_flex().size_full().into_any_element();
         };
-        let status_color = match model.status() {
-            Some(ResultStatus::Failed) => cx.theme().danger,
-            Some(ResultStatus::Cancelled | ResultStatus::Truncated) => cx.theme().warning,
-            _ => cx.theme().muted_foreground,
-        };
-        let strip = toolbar::strip(cx)
-            .h(px(30.0))
-            .px_2()
-            .text_color(status_color)
-            .justify_between()
-            .child(SharedString::from(model.status_line()))
-            .child(self.render_actions(model.exportable_origin().is_some(), cx));
         let body = match &self.table {
             Some(table) => div()
                 .flex_1()
@@ -351,30 +323,14 @@ impl Render for ResultPanel {
                 .into_any_element(),
             None => message_body(&model, cx).into_any_element(),
         };
-        let rollback = self
-            .state
-            .read(cx)
-            .rollback_notice(self.result)
-            .map(|notice| {
-                div()
-                    .debug_selector(|| "rolled-back-notice".to_string())
-                    .px_3()
-                    .py_1()
-                    .flex_shrink_0()
-                    .text_xs()
-                    .text_color(cx.theme().warning)
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(SharedString::from(notice))
-            });
+        let notices = self.render_notices(&model, cx);
         let mut root = v_flex().size_full().bg(cx.theme().background);
         // @NOTE: a grid tracks its own focus; without one the panel has to.
         if self.table.is_none() {
             root = root.track_focus(&self.focus_handle);
         }
         let context_menu = self.context_menu.as_ref().map(|popup| popup.element(cx));
-        root.child(strip)
-            .children(rollback)
+        root.children(notices)
             .child(body)
             .children(context_menu)
             .into_any_element()
@@ -388,7 +344,8 @@ fn message_body(model: &ResultModel, cx: &App) -> impl IntoElement {
         .as_ref()
         .and_then(|outcome| outcome.error.as_ref())
     {
-        lines.push(error.message.clone());
+        // @NOTE: the whole line, since the tab row only says that it failed.
+        lines.push(model.notice().unwrap_or_else(|| error.message.clone()));
         lines.extend(error.detail.clone());
         lines.extend(
             error

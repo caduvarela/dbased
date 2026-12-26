@@ -61,6 +61,7 @@ impl ResultModel {
         tr!("result.title", number = self.id.statement + 1)
     }
 
+    /// The few words the tab row has room for.
     pub fn status_line(&self) -> String {
         let Some(outcome) = &self.outcome else {
             return tr_count!("result.running", self.rows_buffered);
@@ -68,9 +69,19 @@ impl ResultModel {
         let rows = outcome.rows_received;
         match outcome.status {
             ResultStatus::Completed => completed_line(outcome, rows, self.has_grid()),
-            ResultStatus::Truncated => tr_count!("result.truncated", rows),
+            ResultStatus::Truncated => tr_count!("result.rows", rows),
             ResultStatus::Cancelled => tr_count!("result.cancelled_after", rows),
+            ResultStatus::Failed => tr!("result.failed"),
+        }
+    }
+
+    /// What is too long for the tab row, if there is anything to add to it.
+    pub fn notice(&self) -> Option<String> {
+        let outcome = self.outcome.as_ref()?;
+        match outcome.status {
+            ResultStatus::Truncated => Some(tr!("result.truncated_notice")),
             ResultStatus::Failed => failed_line(outcome),
+            ResultStatus::Completed | ResultStatus::Cancelled => None,
         }
     }
 }
@@ -85,11 +96,9 @@ fn completed_line(outcome: &ResultOutcome, rows: u64, has_grid: bool) -> String 
     }
 }
 
-fn failed_line(outcome: &ResultOutcome) -> String {
-    let Some(error) = &outcome.error else {
-        return tr!("result.failed");
-    };
-    match error.position {
+fn failed_line(outcome: &ResultOutcome) -> Option<String> {
+    let error = outcome.error.as_ref()?;
+    let line = match error.position {
         Some(position) => tr!(
             "result.failed_at",
             message = error.message,
@@ -101,7 +110,8 @@ fn failed_line(outcome: &ResultOutcome) -> String {
             message = error.message,
             sqlstate = error.sqlstate
         ),
-    }
+    };
+    Some(line)
 }
 
 #[cfg(test)]
@@ -198,12 +208,14 @@ mod tests {
     fn truncated_and_cancelled_results_say_so() {
         let mut result = model(1);
         result.outcome = Some(outcome(ResultStatus::Truncated, 5_000_000));
+        assert_eq!(result.status_line(), "5,000,000 rows");
         assert_eq!(
-            result.status_line(),
-            "5,000,000 rows (truncated at the row limit)"
+            result.notice().as_deref(),
+            Some("Truncated at the row limit: only the first rows were loaded.")
         );
         result.outcome = Some(outcome(ResultStatus::Cancelled, 40));
         assert_eq!(result.status_line(), "Cancelled after 40 rows");
+        assert_eq!(result.notice(), None);
     }
 
     #[test]
@@ -218,9 +230,10 @@ mod tests {
             position: Some(6),
         });
         result.outcome = Some(failed);
+        assert_eq!(result.status_line(), "Failed");
         assert_eq!(
-            result.status_line(),
-            "Failed: syntax error (SQLSTATE 42601, position 6)"
+            result.notice().as_deref(),
+            Some("Failed: syntax error (SQLSTATE 42601, position 6)")
         );
     }
 }
