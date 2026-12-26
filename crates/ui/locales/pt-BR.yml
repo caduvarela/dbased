@@ -160,7 +160,7 @@ search:
   failed: "Não foi possível carregar os nomes de `%{connection}`: %{message}"
   outdated: "Os nomes de `%{connection}` podem estar desatualizados: %{message}"
   routines_failed: "Não foi possível carregar as funções de `%{connection}`: %{message}"
-  truncated: "Só os primeiros %{count} nomes de `%{connection}` são pesquisados"
+  truncated: "Só os primeiros %{count} nomes de `%{connection}` são pesquisados (Configurações > Limites)"
   not_connected:
     one: "%{count} conexão não está conectada"
     other: "%{count} conexões não estão conectadas"
@@ -246,7 +246,7 @@ result:
   running:
     one: "Executando... %{count} linha"
     other: "Executando... %{count} linhas"
-  truncated_notice: "Cortado no limite de linhas: só as primeiras linhas foram carregadas."
+  truncated_notice: "Cortado no limite de linhas ou de memória (Configurações > Limites): só as primeiras linhas foram carregadas."
   cancelled_after:
     one: "Cancelado após %{count} linha"
     other: "Cancelado após %{count} linhas"
@@ -501,8 +501,8 @@ browse:
     one: "%{count} linha carregada, role para ver mais"
     other: "%{count} linhas carregadas, role para ver mais"
   limit_reached:
-    one: "%{count} linha (limite atingido: refine a consulta ou exporte)"
-    other: "%{count} linhas (limite atingido: refine a consulta ou exporte)"
+    one: "%{count} linha (limite atingido, veja Configurações > Limites: refine a consulta ou exporte)"
+    other: "%{count} linhas (limite atingido, veja Configurações > Limites: refine a consulta ou exporte)"
   applied: "Alterações aplicadas. Linhas atualizadas: %{updated}, inseridas: %{inserted}, excluídas: %{deleted}."
   changed_since: "A linha foi excluída ou alterada desde que foi carregada."
   several_match: "%{count} linhas correspondem; não é possível distinguir esta linha das outras."
@@ -569,7 +569,7 @@ suggest:
   names_loading: "Carregando os nomes de %{connection}…"
   names_failed: "Não foi possível carregar os nomes de %{connection}: %{message}"
   outdated: "Os nomes podem estar desatualizados: %{message}"
-  truncated: "Só os primeiros %{limit} nomes de %{connection} são conhecidos"
+  truncated: "Só os primeiros %{limit} nomes de %{connection} são conhecidos (Configurações > Limites)"
   columns_loading: "Carregando as colunas de %{table}…"
   columns_failed: "Não foi possível carregar as colunas de %{table}: %{message}"
   table_not_found: "%{table} não foi encontrada (tabelas temporárias não são listadas)"
@@ -592,7 +592,7 @@ session:
   unknown_connection: "Conexão desconhecida"
   tab_not_saved: "%{title} (não salva)"
   not_saving: "O texto SQL não está sendo salvo: %{reason}"
-  too_large: "“%{title}” passa de 5 MB: o texto dela não está sendo salvo"
+  too_large: "“%{title}” passa de %{limit} MB (Configurações > Limites): o texto dela não está sendo salvo"
   quit_unsaved: "As últimas alterações no seu texto SQL não puderam ser salvas (%{reason}). Sair agora faz você perdê-las."
   quit_anyway: "Sair e perder o texto"
   turn_off_title: "Parar de manter as abas entre sessões?"

@@ -40,6 +40,11 @@ pub enum CoreError {
     TlsUnsupported,
     #[error("timed out: {0}")]
     Timeout(&'static str),
+    /// The limit in force, in seconds, and where to change it (docs/PROJECT.md Part 24).
+    #[error(
+        "timed out: the server did not answer within {0} s while connecting (Settings > Limits)"
+    )]
+    ConnectTimeout(u64),
     #[error("invalid configuration: {0}")]
     Configuration(String),
     #[error("{} (SQLSTATE {})", .0.message, .0.sqlstate)]

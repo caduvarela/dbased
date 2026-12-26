@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use dbased_commands::{
     HistoryId, HistoryNotice, HistoryOutcome, HistoryPage, HistoryProblem, HistoryQuery,
-    HistoryRows, SavedConnection, StorageProblem,
+    HistoryRows, LimitKey, Limits, SavedConnection, StorageProblem,
 };
 use dbased_sql::{Dialect, may_hold_password};
 use etcetera::BaseStrategy;
@@ -27,7 +27,6 @@ use sqlx::{Connection, SqliteConnection};
 use crate::CoreError;
 
 const FILE_NAME: &str = "history.db";
-const TEXT_BYTES: usize = 256 * 1024;
 /// Writes between two passes of the limits.
 const TRIM_EVERY: u32 = 100;
 
@@ -57,26 +56,36 @@ pub struct NewRun {
 
 impl NewRun {
     /// Long texts are left out whole, never cut, and so is what seems to hold a password.
-    fn is_recordable(&self) -> bool {
-        self.sql.len() <= TEXT_BYTES && !may_hold_password(&self.sql, self.dialect)
+    fn is_recordable(&self, text_bytes: usize) -> bool {
+        self.sql.len() <= text_bytes && !may_hold_password(&self.sql, self.dialect)
     }
 }
 
-/// What is kept before the oldest go.
+/// What is kept (docs/PROJECT.md 20.5, Part 24): the oldest go first, and a longer text is
+/// never written.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Limits {
+pub(crate) struct Retention {
     pub(crate) age: Duration,
     pub(crate) entries: u32,
     pub(crate) sql_bytes: u64,
+    pub(crate) text_bytes: usize,
 }
 
-impl Default for Limits {
-    fn default() -> Self {
+impl From<&Limits> for Retention {
+    fn from(limits: &Limits) -> Self {
+        let entries = limits.get(LimitKey::HistoryEntries);
         Self {
-            age: Duration::from_secs(365 * 24 * 60 * 60),
-            entries: 10_000,
-            sql_bytes: 50 * 1024 * 1024,
+            age: limits.history_age(),
+            entries: u32::try_from(entries).unwrap_or(u32::MAX),
+            sql_bytes: limits.history_bytes(),
+            text_bytes: limits.history_entry_bytes(),
         }
+    }
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Self::from(&Limits::default())
     }
 }
 
@@ -100,7 +109,7 @@ pub struct HistoryStore {
     /// `None` when the system names no directory for state.
     directory: Option<PathBuf>,
     connection: Option<SqliteConnection>,
-    limits: Limits,
+    retention: Retention,
     writes_until_trim: u32,
     /// Deleted text may still be in the write-ahead log.
     checkpoint_due: bool,
@@ -117,7 +126,7 @@ impl HistoryStore {
         Self {
             directory,
             connection: None,
-            limits: Limits::default(),
+            retention: Retention::default(),
             writes_until_trim: 0,
             checkpoint_due: false,
             refused: None,
@@ -127,10 +136,28 @@ impl HistoryStore {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_limits(mut self, limits: Limits) -> Self {
-        self.limits = limits;
+    pub(crate) fn with_retention(mut self, retention: Retention) -> Self {
+        self.retention = retention;
         self
+    }
+
+    /// Applies from the next write on.
+    pub(crate) fn retain(&mut self, retention: Retention) {
+        self.retention = retention;
+    }
+
+    /// Removes now what is over the limits, without waiting for a write.
+    pub(crate) async fn trim(&mut self) -> Result<(), CoreError> {
+        if !self.has_file()? {
+            return Ok(());
+        }
+        let retention = self.retention;
+        let removed = on_history!(self, connection => queries::trim(connection, retention))?;
+        self.checkpoint_due |= removed > 0;
+        if self.checkpoint_due {
+            self.checkpoint().await;
+        }
+        Ok(())
     }
 
     pub(crate) fn has_directory(&self) -> bool {
@@ -144,7 +171,8 @@ impl HistoryStore {
 
     /// Writes the runs in one transaction, leaving out those the history never keeps.
     pub async fn record(&mut self, mut runs: Vec<NewRun>) -> Result<(), CoreError> {
-        runs.retain(NewRun::is_recordable);
+        let text_bytes = self.retention.text_bytes;
+        runs.retain(|run| run.is_recordable(text_bytes));
         if runs.is_empty() {
             return Ok(());
         }
@@ -160,7 +188,7 @@ impl HistoryStore {
     }
 
     async fn write(&mut self, runs: &[NewRun]) -> Result<(), CoreError> {
-        let trim = (self.writes_until_trim == 0).then_some(self.limits);
+        let trim = (self.writes_until_trim == 0).then_some(self.retention);
         let removed = on_history!(self, connection => queries::write(connection, runs, trim))?;
         self.writes_until_trim = match trim {
             Some(_) => TRIM_EVERY - 1,

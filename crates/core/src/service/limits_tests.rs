@@ -1,6 +1,10 @@
 //! `[limits]` in the config file and `SetLimits` in the running Core (docs/PROJECT.md Part 24).
 
-use dbased_commands::{Command, ErrorKind, Event, LIMIT_SPECS, LimitKey, Limits, RequestId};
+use std::time::Duration;
+
+use dbased_commands::{
+    Command, ErrorKind, Event, LIMIT_SPECS, LimitKey, Limits, PasswordSource, RequestId,
+};
 
 use super::ConnectionStore;
 use super::test_support::{Harness, failed_kind};
@@ -89,5 +93,40 @@ async fn an_invalid_file_refuses_the_change_and_stays_as_it_is() {
     assert_eq!(failed_kind(events.last().unwrap()), ErrorKind::Storage);
     let written = std::fs::read_to_string(&harness.config_path).unwrap();
     assert_eq!(written, "[limits\n");
+    harness.shut_down().await;
+}
+
+#[tokio::test]
+async fn a_new_connection_time_applies_to_the_next_connect() {
+    let harness = Harness::new().await;
+    let id = harness.save(1, None, "shop").await;
+    harness.connect(2, id, PasswordSource::None).await;
+    let change = [(LimitKey::ConnectSeconds, 90)];
+    harness.request(set(3, &change), RequestId(3)).await;
+    let other = harness.save(4, None, "other").await;
+    harness.connect(5, other, PasswordSource::None).await;
+
+    let given = harness.connector.timeouts_given.lock().unwrap().clone();
+
+    assert_eq!(given, [Duration::from_secs(15), Duration::from_secs(90)]);
+    harness.shut_down().await;
+}
+
+#[tokio::test]
+async fn the_names_asked_for_follow_the_limit() {
+    let harness = Harness::new().await;
+    let id = harness.save(1, None, "shop").await;
+    harness.connect(2, id, PasswordSource::None).await;
+    let change = [(LimitKey::IndexedObjects, 2_000)];
+    harness.request(set(3, &change), RequestId(3)).await;
+
+    let command = Command::LoadObjectNames {
+        request: RequestId(4),
+        connection: id,
+    };
+    harness.request(command, RequestId(4)).await;
+
+    let asked = harness.connector.names.limits_asked.lock().unwrap().clone();
+    assert_eq!(asked, [2_000]);
     harness.shut_down().await;
 }

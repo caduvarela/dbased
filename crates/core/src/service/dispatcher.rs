@@ -8,6 +8,7 @@ mod metadata;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use dbased_commands::BrowseId;
@@ -38,9 +39,9 @@ use super::tab::{
 use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
-use crate::history::HistoryStore;
+use crate::history::{HistoryStore, Retention};
 use crate::session::SessionStore;
-use crate::{CoreError, Driver};
+use crate::{CoreError, Driver, SessionLimits};
 
 /// What an `ExportCsv` asks for.
 struct ExportOrder {
@@ -197,7 +198,8 @@ impl Dispatcher {
         let (session, jobs) = unbounded_channel();
         let (history, mailbox) = history_task::channel();
         let records_history = dependencies.history_directory.is_some();
-        let history_store = HistoryStore::new(dependencies.history_directory);
+        let history_store = HistoryStore::new(dependencies.history_directory)
+            .with_retention(Retention::from(&dependencies.limits));
         Self {
             store: Arc::new(dependencies.connection_store),
             secrets: dependencies.secret_store,
@@ -740,6 +742,7 @@ impl Dispatcher {
         let token = CancellationToken::new();
         handle.running.begin(request, token.clone())?;
         let pending = PendingExecute {
+            limits: SessionLimits::from(&self.limits),
             request,
             tab,
             script,
@@ -837,11 +840,14 @@ impl Dispatcher {
     ) {
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
+        let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let saved = id.and_then(|id| self.saved_password_of(id));
         let task = async move {
             let outcome = async {
-                let opening = open_driver(secrets, connector, &events, saved, &settings, password);
+                let opening = open_driver(
+                    secrets, connector, &events, saved, &settings, password, timeout,
+                );
                 let driver = opening.await?;
                 driver.close().await;
                 Ok::<(), CoreError>(())
@@ -900,9 +906,12 @@ impl Dispatcher {
 
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
+        let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let task = async move {
-            let opening = open_driver(secrets, connector, &events, saved, &settings, password);
+            let opening = open_driver(
+                secrets, connector, &events, saved, &settings, password, timeout,
+            );
             let result = tokio::select! {
                 () = attempt.cancelled() => Err(abandoned_attempt()),
                 result = opening => result,
@@ -1323,6 +1332,7 @@ async fn open_driver(
     saved: Option<ConnectionId>,
     settings: &ConnectionSettings,
     source: PasswordSource,
+    timeout: Duration,
 ) -> Result<Arc<dyn Driver>, CoreError> {
     if let Endpoint::File(file) = &settings.endpoint {
         check_file(file)?;
@@ -1332,7 +1342,7 @@ async fn open_driver(
     } else {
         None
     };
-    connector.connect(settings, password).await
+    connector.connect(settings, password, timeout).await
 }
 
 fn terminal_event(request: RequestId, outcome: Result<(), CoreError>) -> Event {

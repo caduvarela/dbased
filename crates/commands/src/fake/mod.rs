@@ -48,11 +48,11 @@ use std::path::PathBuf;
 use dbased_sql::{SchemaChangeTracker, first_keyword};
 
 use crate::{
-    COPY_LIMIT_BYTES_DEFAULT, Command, ConnectionId, ConnectionSettings, ConnectionState,
-    ConnectionSummary, CoreLink, DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind,
-    Event, ExecuteTarget, ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits,
-    MetadataNode, PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome,
-    ResultStatus, SessionState, StatementSpan, TabId, TlsMode, Value,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
+    DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
+    ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, PasswordSource,
+    PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
+    StatementSpan, TabId, TlsMode, Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
@@ -149,7 +149,7 @@ impl FakeCore {
             session: session::SessionState::default(),
             history: history::HistoryState::default(),
             pending_copy: None,
-            copy_limit_bytes: COPY_LIMIT_BYTES_DEFAULT,
+            copy_limit_bytes: Limits::default().copy_bytes(),
             limits: Limits::default(),
         }
     }

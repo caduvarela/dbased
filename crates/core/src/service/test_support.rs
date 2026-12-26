@@ -157,6 +157,8 @@ pub(super) struct ScriptedConnector {
     pub(super) names: ScriptedNames,
     /// `None` leaves the driver without details, like one that has not implemented them.
     pub(super) details: Option<Details>,
+    /// One entry per connect: how long it was given.
+    pub(super) timeouts_given: Mutex<Vec<Duration>>,
     /// One entry per connect: whether a password came with it.
     pub(super) passwords_given: Mutex<Vec<bool>>,
 }
@@ -167,11 +169,13 @@ impl DriverConnector for ScriptedConnector {
         &self,
         _settings: &ConnectionSettings,
         password: Option<SecretString>,
+        timeout: Duration,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         self.passwords_given
             .lock()
             .unwrap()
             .push(password.is_some());
+        self.timeouts_given.lock().unwrap().push(timeout);
         self.connects.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(self.connect_delay).await;
         assert!(!self.panic_on_connect, "scripted panic on connect");

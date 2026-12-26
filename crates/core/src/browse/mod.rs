@@ -23,9 +23,6 @@ pub use preview::render_preview;
 pub use shape::{ShapeColumn, ShapeIdentity, TableKind, TableShape, choose_identity};
 pub use validate::validate_changes;
 
-/// Rows per portion, shared with the ad-hoc page size (docs/PROJECT.md 2.4).
-pub const BROWSE_PORTION: u64 = 200;
-
 /// Added to a lock timeout during an apply, because the likeliest holder is a transaction left
 /// open in an editor tab (docs/PROJECT.md 13.6).
 pub const LOCK_TIMEOUT_HINT: &str =

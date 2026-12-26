@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::test_support::{Harness, ScriptedConnector, failed_kind, settings};
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ErrorKind, Event, ExecuteTarget, ExecutionStatus,
-    HistoryEntry, HistoryOutcome, HistoryPage, HistoryQuery, HistoryRows, PasswordSource,
+    HistoryEntry, HistoryOutcome, HistoryPage, HistoryQuery, HistoryRows, LimitKey, PasswordSource,
     PasswordUpdate, RequestId, ServerKind, TabId,
 };
 
@@ -304,4 +304,49 @@ async fn a_rename_takes_the_entries_along() {
     .await;
 
     assert_eq!(fixture.entries().await[0].connection.name, "shop-prod");
+}
+
+async fn set_limit(fixture: &mut Fixture, key: LimitKey, value: u64) {
+    let request = fixture.id();
+    let command = Command::SetLimits {
+        request,
+        changes: vec![(key, value)],
+    };
+    let events = fixture.harness.request(command, request).await;
+    assert!(matches!(
+        events.last(),
+        Some(Event::RequestCompleted { .. })
+    ));
+}
+
+#[tokio::test]
+async fn a_lower_history_limit_deletes_the_older_entries_at_once() {
+    let root = tempfile::tempdir().unwrap();
+    let mut fixture = Fixture::new(root.path()).await;
+    for number in 1..=102 {
+        fixture.run(&format!("rows {number}")).await;
+    }
+
+    set_limit(&mut fixture, LimitKey::HistoryEntries, 100).await;
+
+    let texts = fixture.texts().await;
+    assert_eq!(texts.first().map(String::as_str), Some("rows 102"));
+    let page = fixture.page().await;
+    assert_eq!(page.entries.len(), 100);
+    assert!(page.next.is_none(), "the two oldest are gone");
+}
+
+#[tokio::test]
+async fn the_longest_text_kept_follows_the_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let mut fixture = Fixture::new(root.path()).await;
+    let long = format!("rows 1 -- {}", "x".repeat(2_000));
+
+    set_limit(&mut fixture, LimitKey::HistoryEntryKb, 1).await;
+    fixture.run(&long).await;
+    assert!(fixture.entries().await.is_empty());
+
+    set_limit(&mut fixture, LimitKey::HistoryEntryKb, 4).await;
+    fixture.run(&long).await;
+    assert_eq!(fixture.entries().await.len(), 1);
 }

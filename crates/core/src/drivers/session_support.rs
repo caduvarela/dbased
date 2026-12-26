@@ -28,9 +28,7 @@ pub(super) async fn within<T>(
 ) -> Result<T, CoreError> {
     tokio::time::timeout(limit, opening)
         .await
-        .unwrap_or(Err(CoreError::Timeout(
-            "the server did not answer while connecting",
-        )))
+        .unwrap_or(Err(CoreError::ConnectTimeout(limit.as_secs())))
 }
 
 /// Whether a session being released may have left a statement running that is safe to cancel.

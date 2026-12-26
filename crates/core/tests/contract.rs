@@ -113,6 +113,7 @@ impl DriverConnector for ScriptedConnector {
         &self,
         _settings: &ConnectionSettings,
         _password: Option<SecretString>,
+        _timeout: std::time::Duration,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         Ok(Arc::new(ScriptedDriver))
     }

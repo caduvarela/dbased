@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use dbased_commands::{
     ColumnInfo, ConnectionId, ConnectionState, DetailObject, DetailSection, DetailUnavailable,
-    Details, ErrorInfo, Event, MetadataItem, MetadataItemKind, MetadataNode, OBJECT_NAME_LIMIT,
-    RequestId, TableColumns, TableName,
+    Details, ErrorInfo, Event, LimitKey, MetadataItem, MetadataItemKind, MetadataNode, RequestId,
+    TableColumns, TableName,
 };
 
 use super::{Completion, Dispatcher, TaskRole};
@@ -75,8 +75,9 @@ impl Dispatcher {
                 return;
             }
         };
+        let limit = self.limits.count(LimitKey::IndexedObjects);
         let answer = async move {
-            let names = driver.object_names(OBJECT_NAME_LIMIT).await?;
+            let names = driver.object_names(limit).await?;
             Ok(Event::ObjectNamesLoaded {
                 request,
                 connection,

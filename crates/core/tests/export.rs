@@ -33,6 +33,7 @@ impl DriverConnector for CappedConnector {
         &self,
         settings: &ConnectionSettings,
         password: Option<SecretString>,
+        _timeout: std::time::Duration,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         let Endpoint::Server(server) = &settings.endpoint else {
             return Err(CoreError::Unsupported(

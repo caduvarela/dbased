@@ -1,5 +1,6 @@
 //! What the status bar and the notices say about the session.
 
+use dbased_commands::LimitKey;
 use dbased_commands::{SavedTabId, SessionNotice};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -44,7 +45,8 @@ impl Workspace {
             .iter()
             .find(|panel| panel.read(cx).is_oversized())?;
         let title = self.tab_title(oversized.read(cx).saved_tab(), cx);
-        Some(tr!("session.too_large", title = title))
+        let limit = self.state.read(cx).limits.get(LimitKey::SavedTabMb);
+        Some(tr!("session.too_large", title = title, limit = limit))
     }
 
     /// Good news, so it is told apart from the errors and in no alarming color.

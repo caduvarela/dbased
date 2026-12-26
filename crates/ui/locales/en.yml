@@ -160,7 +160,7 @@ search:
   failed: "Names of `%{connection}` could not be loaded: %{message}"
   outdated: "Names of `%{connection}` may be outdated: %{message}"
   routines_failed: "Functions of `%{connection}` could not be loaded: %{message}"
-  truncated: "Only the first %{count} names of `%{connection}` are searched"
+  truncated: "Only the first %{count} names of `%{connection}` are searched (Settings > Limits)"
   not_connected:
     one: "%{count} connection is not connected"
     other: "%{count} connections are not connected"
@@ -246,7 +246,7 @@ result:
   running:
     one: "Running... %{count} row"
     other: "Running... %{count} rows"
-  truncated_notice: "Truncated at the row limit: only the first rows were loaded."
+  truncated_notice: "Truncated at the row or memory limit (Settings > Limits): only the first rows were loaded."
   cancelled_after:
     one: "Cancelled after %{count} row"
     other: "Cancelled after %{count} rows"
@@ -501,8 +501,8 @@ browse:
     one: "%{count} row loaded, scroll for more"
     other: "%{count} rows loaded, scroll for more"
   limit_reached:
-    one: "%{count} row (limit reached: refine the query or export instead)"
-    other: "%{count} rows (limit reached: refine the query or export instead)"
+    one: "%{count} row (limit reached, see Settings > Limits: refine the query or export instead)"
+    other: "%{count} rows (limit reached, see Settings > Limits: refine the query or export instead)"
   applied: "Applied: %{updated} updated, %{inserted} inserted, %{deleted} deleted."
   changed_since: "The row was deleted or changed since it was loaded."
   several_match: "%{count} rows match; this row cannot be told apart from others."
@@ -569,7 +569,7 @@ suggest:
   names_loading: "Loading names of %{connection}…"
   names_failed: "Names of %{connection} could not be loaded: %{message}"
   outdated: "Names may be outdated: %{message}"
-  truncated: "Only the first %{limit} names of %{connection} are known"
+  truncated: "Only the first %{limit} names of %{connection} are known (Settings > Limits)"
   columns_loading: "Loading columns of %{table}…"
   columns_failed: "Columns of %{table} could not be loaded: %{message}"
   table_not_found: "%{table} was not found (temporary tables are not listed)"
@@ -592,7 +592,7 @@ session:
   unknown_connection: "Unknown connection"
   tab_not_saved: "%{title} (not saved)"
   not_saving: "SQL text is not being saved: %{reason}"
-  too_large: "“%{title}” is over 5 MB: its text is not being saved"
+  too_large: "“%{title}” is over %{limit} MB (Settings > Limits): its text is not being saved"
   quit_unsaved: "The last changes to your SQL text could not be saved (%{reason}). Quitting now loses them."
   quit_anyway: "Quit and lose the text"
   turn_off_title: "Stop keeping tabs between sessions?"

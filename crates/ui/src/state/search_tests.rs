@@ -97,6 +97,7 @@ fn sources() -> SearchSources {
             index_source(PROD, "prod", shop),
         ],
         active: Some(PROD),
+        result_limit: RESULT_LIMIT,
         recents: Vec::new(),
     }
 }
@@ -108,6 +109,8 @@ fn names(results: &SearchResults) -> Vec<&str> {
 fn details(results: &SearchResults) -> Vec<&str> {
     results.rows().map(|row| row.detail.as_str()).collect()
 }
+
+const RESULT_LIMIT: usize = 50;
 
 #[test]
 fn the_best_tier_comes_first_and_tables_beat_routines() {
@@ -304,4 +307,26 @@ fn search_stays_within_budget_with_50_000_names() {
         }
     }
     assert!(over_budget.is_empty(), "over budget: {over_budget:?}");
+}
+
+#[test]
+fn the_number_of_matches_listed_follows_the_limit() {
+    let tables: Vec<String> = (0..120)
+        .map(|number| format!("table_{number:03}"))
+        .collect();
+    let objects: Vec<(ObjectKind, &str)> = tables
+        .iter()
+        .map(|name| (ObjectKind::Table, name.as_str()))
+        .collect();
+    let mut sources = sources();
+    sources.indexes = vec![index_source(PROD, "prod", index(&[("public", &objects)]))];
+
+    for limit in [10, 500] {
+        sources.result_limit = limit;
+
+        let found = search(&sources, "table");
+
+        assert_eq!(found.shown(), limit.min(120));
+        assert_eq!(found.total, 120);
+    }
 }

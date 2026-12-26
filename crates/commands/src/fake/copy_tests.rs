@@ -262,7 +262,7 @@ fn an_apply_cancels_the_copy_of_the_rows_it_reloads() {
 #[test]
 fn a_refusal_names_the_limit_in_force() {
     let mut core = with_result(200_000, 1);
-    for (request, limit) in [(2, crate::COPY_LIMIT_BYTES_DEFAULT), (3, 42)] {
+    for (request, limit) in [(2, crate::Limits::default().copy_bytes()), (3, 42)] {
         core.set_copy_limit(limit);
         let events = copy(
             &mut core,

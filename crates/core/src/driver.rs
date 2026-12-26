@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dbased_commands::{ColumnMeta, DetailObject, DetailSection, Details, ObjectNames, Value};
+use dbased_commands::{
+    ColumnMeta, DetailObject, DetailSection, Details, LimitKey, Limits, ObjectNames, Value,
+};
 use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -61,7 +63,8 @@ pub struct SessionContext {
     pub temporary_objects: Vec<String>,
 }
 
-/// The two result caps of docs/PROJECT.md 2.3; whichever is reached first wins.
+/// The two result caps of docs/PROJECT.md 2.3; whichever is reached first wins. A driver's
+/// own are its ceiling; the user's `max_rows` and `max_result_mb` apply below it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionLimits {
     pub max_rows: u64,
@@ -69,10 +72,30 @@ pub struct SessionLimits {
 }
 
 impl Default for SessionLimits {
+    /// The most the user can ask for, so that no ceiling lies below a setting.
     fn default() -> Self {
+        let mut highest = Limits::default();
+        highest.set(LimitKey::MaxRows, u64::MAX);
+        highest.set(LimitKey::MaxResultMb, u64::MAX);
+        Self::from(&highest)
+    }
+}
+
+impl From<&Limits> for SessionLimits {
+    fn from(limits: &Limits) -> Self {
         Self {
-            max_rows: 200_000,
-            max_bytes: 512 * 1024 * 1024,
+            max_rows: limits.get(LimitKey::MaxRows),
+            max_bytes: limits.max_result_bytes(),
+        }
+    }
+}
+
+impl SessionLimits {
+    /// The lower of each cap.
+    pub(crate) fn within(self, ceiling: Self) -> Self {
+        Self {
+            max_rows: self.max_rows.min(ceiling.max_rows),
+            max_bytes: self.max_bytes.min(ceiling.max_bytes),
         }
     }
 }
@@ -343,6 +366,9 @@ pub trait DriverFactory {
 #[async_trait]
 pub trait Session: Send {
     fn session_id(&self) -> SessionId;
+
+    /// The caps of the statements run from now on.
+    fn set_limits(&mut self, _limits: SessionLimits) {}
 
     /// A cloneable handle that cancels this session's running statement from a separate
     /// connection. It stops working once the session releases its connection (3.2).
