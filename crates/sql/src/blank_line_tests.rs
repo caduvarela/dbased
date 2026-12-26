@@ -72,6 +72,82 @@ const SEPARATED: &[(&[Dialect], &[&str])] = &[
     (MY, &["set @a = 1", "select @a"]),
     (LITE, &["pragma foreign_keys", "vacuum"]),
     (PG_LITE, &["create table t as select 1", "select * from t"]),
+    (
+        &[Postgres, MySql],
+        &[
+            "select * from information_schema.tables",
+            "select * from information_schema.columns",
+            "create schema teste",
+            "create table teste.tabela (\n  id serial primary key,\n  nome text \n)",
+            "drop table teste.tabela",
+        ],
+    ),
+    (
+        PG,
+        &[
+            "create schema if not exists s authorization u",
+            "create view s.v as select 1",
+        ],
+    ),
+    (
+        ALL,
+        &[
+            "alter table t add column a int",
+            "select * from t",
+            "alter table t drop column a",
+            "drop table t",
+            "alter table u rename to v",
+            "alter /* c */ table v add b int",
+            "truncate table v",
+        ],
+    ),
+    (
+        PG,
+        &[
+            "alter table t owner to u",
+            "comment on table t is 'x'",
+            "select 1",
+        ],
+    ),
+    (
+        ALL,
+        &[
+            "create view v as select 1",
+            "select * from v",
+            "drop view v",
+        ],
+    ),
+    (
+        ALL,
+        &[
+            "create view v as with a as (select 1) select * from a",
+            "select * from v",
+        ],
+    ),
+    (
+        PG,
+        &[
+            "create materialized view v as select 1",
+            "refresh materialized view v",
+        ],
+    ),
+    (
+        &[Postgres, MySql],
+        &[
+            "grant select on t to u",
+            "revoke select on t from u",
+            "select 1",
+        ],
+    ),
+    (
+        PG,
+        &[
+            "create or replace function f() returns trigger language plpgsql as $$ begin\n\nreturn new end $$",
+            "create trigger x before insert or update on t for each row execute function f()",
+            "insert into t values (1)",
+        ],
+    ),
+    (PG, &["do $$ begin end $$", "select 1"]),
 ];
 
 /// Texts that hold a blank line and must stay one statement.
@@ -137,7 +213,12 @@ const WHOLE: &[(&[Dialect], &str)] = &[
         "create trigger x before\n\nupdate on t execute function f()",
     ),
     (PG, "create policy p on t for\n\nselect using (true)"),
-    (PG, "create schema s\n\ncreate table t (a int)"),
+    (
+        PG,
+        "create schema s create table t (a int)\n\ncreate table u (a int)",
+    ),
+    (PG, "create schema\n\ncreate table t (a int)"),
+    (PG, "create schema authorization\n\nselect"),
     (PG, "create table t (a int) on commit\n\ndrop"),
     (MY, "create procedure p()\n\ndelete from t"),
     (
@@ -217,7 +298,33 @@ const WHOLE: &[(&[Dialect], &str)] = &[
     (PG, "copy t from stdin\n\nwith (format csv)"),
     // ALTER actions.
     (ALL, "alter table t\n\ndrop column a"),
-    (ALL, "alter table t add column a int\n\ndrop table u"),
+    (ALL, "alter table t add column a int,\n\ndrop column b"),
+    (ALL, "alter table t\n\nalter column a set default 1"),
+    (
+        PG,
+        "alter table t add foreign key (a) references u on delete\n\nset null",
+    ),
+    (
+        PG,
+        "alter default privileges in schema s\n\ngrant select on tables to u",
+    ),
+    (PG, "alter extension e\n\ndrop table t"),
+    (MY, "alter table t\n\ncomment 'x'"),
+    (ALL, "grant select on t to u\n\nwith grant option"),
+    (
+        ALL,
+        "create view v as with a as (select 1)\n\nselect * from a",
+    ),
+    (ALL, "create view v as select 1\n\nwith check option"),
+    (PG, "comment on table t is\n\n'x'"),
+    (
+        PG,
+        "create function f() returns int language sql as $$ select 1 $$\n\nset search_path = s",
+    ),
+    (
+        PG,
+        "create function f() returns int language sql\n\nselect 1",
+    ),
     (MY, "alter table t\n\ntruncate partition p"),
     (MY, "alter event e do\n\ndelete from t"),
     // Unfinished endings and continuations.
