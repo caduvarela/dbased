@@ -9,10 +9,18 @@ menu:
   help: "Ajuda"
 
 action:
+  new_folder: "Nova pasta"
+  new_connection_here: "Nova conexão aqui"
+  rename_folder: "Renomear pasta"
+  delete_folder: "Excluir pasta"
+  move_to_folder: "Mover para pasta…"
+  move_up: "Mover para cima"
+  move_down: "Mover para baixo"
   command_palette: "Paleta de comandos"
   search: "Buscar em tudo"
   new_tab: "Nova aba"
   close_tab: "Fechar aba"
+  reopen_tab: "Reabrir aba fechada"
   run_current: "Executar comando atual"
   run_all: "Executar tudo"
   cancel: "Cancelar execução"
@@ -78,8 +86,9 @@ common:
   save_password: "Salvar senha"
 
 settings:
-  not_a_table: "`%{section}` não é uma tabela"
   title: "Configurações"
+  session: "Sessão"
+  restore_session: "Manter as abas abertas e seu texto entre sessões"
   appearance: "Aparência"
   theme: "Tema"
   theme_light: "Claro"
@@ -174,7 +183,55 @@ result:
   failed_at: "Falhou: %{message} (SQLSTATE %{sqlstate}, posição %{position})"
   failed_with: "Falhou: %{message} (SQLSTATE %{sqlstate})"
 
+environment:
+  field: "Ambiente"
+  none: "Nenhum"
+  development: "Desenvolvimento"
+  staging: "Homologação"
+  production: "Produção"
+  custom: "Personalizado…"
+  name_placeholder: "Nome do ambiente, por exemplo QA"
+  custom_name: "Nome"
+  color_field: "Cor"
+  color:
+    red: "Vermelho"
+    orange: "Laranja"
+    yellow: "Amarelo"
+    green: "Verde"
+    teal: "Verde-azulado"
+    blue: "Azul"
+    purple: "Roxo"
+    gray: "Cinza"
+  name_required: "Dê um nome ao ambiente"
+  name_too_long: "No máximo 24 caracteres"
+  confirm_writes: "Perguntar antes de executar um comando que possa alterar dados"
+  confirm_writes_help: "Evita acidentes, mas não é uma permissão: um SELECT que chama uma função que grava continua rodando sem perguntar. Para proteger de verdade, conecte com um usuário somente leitura do banco."
+
+confirm_write:
+  title: "Executar em %{name}?"
+  summary:
+    one: "1 de %{total} comandos pode alterar dados"
+    other: "%{count} de %{total} comandos podem alterar dados"
+  line: "Linha %{line}"
+  run: "Executar"
+  run_all: "Executar %{count} comandos"
+  more_characters: "… e mais %{count} caracteres que não aparecem aqui"
+  more_statements: "… e mais %{count} comandos que podem alterar dados e não aparecem aqui"
+
+folder:
+  new_title: "Nova pasta"
+  rename_title: "Renomear pasta"
+  move_title: "Mover “%{name}” para"
+  name: "Nome"
+  name_required: "Dê um nome à pasta"
+  name_too_long: "No máximo 60 caracteres"
+  name_taken: "Já existe uma pasta com esse nome"
+
 explorer:
+  folder_empty: "Nenhuma conexão"
+  delete_folder_keeps: "Excluir pasta (mantém as conexões)"
+  no_folder: "Sem pasta"
+  new_folder_item: "Nova pasta…"
   title: "Explorador"
   new_query_tab: "Nova aba de consulta"
   read_only_badge: "somente leitura"
@@ -191,6 +248,7 @@ explorer:
   procedures: "Procedures"
 
 node:
+  user_folder: "Pasta"
   connection: "Conexão · %{kind} · %{state}"
   schema: "Schema"
   table: "Tabela"
@@ -304,6 +362,9 @@ confirm:
   delete_tabs:
     one: "%{count} aba aberta será fechada."
     other: "%{count} abas abertas serão fechadas."
+  unsaved_texts:
+    one: "O texto SQL de %{count} aba não está salvo e será perdido."
+    other: "O texto SQL de %{count} abas não está salvo e será perdido."
   rollback:
     one: "A transação aberta será desfeita (rollback)."
     other: "%{count} transações abertas serão desfeitas (rollback)."
@@ -316,6 +377,9 @@ confirm:
 
 browse:
   all_columns: "Editar usando todas as colunas como chave…"
+  not_loaded: "Não carregada"
+  load: "Carregar"
+  load_tooltip: "Conectar, se preciso, e carregar as linhas"
   all_columns_tooltip: "Localiza a linha por todas as colunas; edições que atingem várias linhas são desfeitas (rollback)"
   all_columns_title: "Editar usando todas as colunas como chave?"
   all_columns_explanation: "Esta tabela não tem chave primária nem índice único, então a linha é localizada por todas as colunas. Uma edição que atinge várias linhas alteraria todas elas, por isso é desfeita (rollback). Vale só para esta aba."
@@ -396,6 +460,7 @@ error:
   unknown_browse: "tabela aberta desconhecida"
   browse_busy: "já há uma solicitação em andamento nesta tabela"
   stale_browse: "a tabela está desatualizada; atualize"
+  write_not_confirmed: "não executado: confirme antes"
   invalid_change: "conjunto de alterações inválido: %{detail}"
   storage: "falha de armazenamento: %{detail}"
   secret_store: "falha no cofre de senhas: %{detail}"
@@ -444,3 +509,27 @@ suggest:
   kind_schema: "Esquema"
   kind_column: "Coluna"
   kind_alias: "Apelido"
+
+session:
+  unknown_connection: "Conexão desconhecida"
+  tab_not_saved: "%{title} (não salva)"
+  not_saving: "O texto SQL não está sendo salvo: %{reason}"
+  too_large: "“%{title}” passa de 5 MB: o texto dela não está sendo salvo"
+  quit_unsaved: "As últimas alterações no seu texto SQL não puderam ser salvas (%{reason}). Sair agora faz você perdê-las."
+  quit_anyway: "Sair e perder o texto"
+  turn_off_title: "Parar de manter as abas entre sessões?"
+  turn_off_explanation: "As abas salvas e seu texto serão excluídos. As abas abertas continuam abertas até você sair."
+  turn_off_ok: "Excluir e parar de salvar"
+  list_unreadable: "Não foi possível ler a lista de abas salvas; cada texto voltou em uma aba própria. A lista foi guardada em %{path}."
+  left_untouched: "Uma sessão salva foi deixada como estava, em %{path}: um DBased mais novo a gravou, ou não foi possível lê-la."
+  text_unreadable: "Não foi possível ler o texto de “%{title}”; ele foi guardado em %{path}."
+  text_missing: "O texto de “%{title}” não foi encontrado."
+  recovered: "%{title} foi recuperada: o texto dela ainda estava salvo de uma sessão anterior."
+  problem:
+    disk_full: "o disco está cheio"
+    permission_denied: "sem permissão para escrever na pasta da sessão"
+    read_only: "o disco está somente para leitura"
+    no_directory: "não há uma pasta onde salvar"
+    system: "o sistema não conseguiu gravar o arquivo (erro %{code})"
+    unknown: "não foi possível gravar o arquivo"
+    internal: "um erro interno"

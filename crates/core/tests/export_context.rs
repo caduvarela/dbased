@@ -45,6 +45,7 @@ impl Tab {
                 tab: TAB,
                 script: script.to_owned(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             })
             .await;
         assert!(
@@ -68,6 +69,7 @@ impl Tab {
                 sql: sql.to_owned(),
                 path: target,
                 options: CsvOptions::default(),
+                confirmed: false,
             })
             .await;
         let written = std::fs::read_to_string(path).unwrap_or_default();

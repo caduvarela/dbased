@@ -9,12 +9,14 @@ mod params;
 mod quote;
 mod read_only;
 mod reserved;
+mod run_scope;
 mod scanner;
 mod schema_effect;
 mod search_path;
 mod split;
 mod token;
 mod trigger;
+mod write_check;
 
 pub use completion::{
     CompletionContext, Cte, Name, Output, Place, Relation, Scope, Silence, Source,
@@ -25,11 +27,13 @@ pub use params::{Parameter, find_parameters};
 pub use quote::quote_if_needed;
 pub use read_only::is_clearly_read_only;
 pub use reserved::is_reserved;
+pub use run_scope::{RunScope, statements_in};
 pub use scanner::{Scanner, tokenize};
 pub use schema_effect::{SchemaChangeTracker, SchemaEffect, schema_effect};
 pub use search_path::{SearchPathChange, SearchPathTracker};
 pub use split::{Statement, split_statements, statement_at, statement_from};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
+pub use write_check::needs_write_confirmation;
 
 #[cfg(test)]
 mod blank_line_tests;
@@ -49,3 +53,5 @@ mod search_path_tests;
 mod sqlite_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod write_check_tests;

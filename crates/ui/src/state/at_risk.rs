@@ -5,11 +5,13 @@ pub struct WorkAtRisk {
     pub staged_changes: usize,
     /// The tables with staged changes.
     pub staged_tables: Vec<String>,
+    /// Editor tabs whose text is not saved and would not come back.
+    pub unsaved_texts: usize,
 }
 
 impl WorkAtRisk {
     pub fn is_empty(&self) -> bool {
-        self.open_transactions == 0 && self.staged_changes == 0
+        self.open_transactions == 0 && self.staged_changes == 0 && self.unsaved_texts == 0
     }
 
     /// One sentence for each kind of loss, empty when there is none.
@@ -18,12 +20,21 @@ impl WorkAtRisk {
             .then(|| staged_consequence(self.staged_changes, &self.staged_tables));
         let rolled_back =
             (self.open_transactions > 0).then(|| rollback_consequence(self.open_transactions));
-        let sentences: Vec<String> = staged.into_iter().chain(rolled_back).collect();
+        let unsaved = (self.unsaved_texts > 0)
+            .then(|| tr_count!("confirm.unsaved_texts", self.unsaved_texts));
+        let sentences: Vec<String> = staged
+            .into_iter()
+            .chain(rolled_back)
+            .chain(unsaved)
+            .collect();
         sentences.join(" ")
     }
 
     /// The button that quits and loses it.
     pub fn quit_label(&self) -> &'static str {
+        if self.unsaved_texts > 0 {
+            return crate::i18n::text("session.quit_anyway");
+        }
         match (self.staged_changes > 0, self.open_transactions > 0) {
             (true, true) => crate::i18n::text("confirm.quit_both"),
             (true, false) => crate::i18n::text("confirm.quit_discard"),
@@ -55,6 +66,7 @@ mod tests {
             open_transactions,
             staged_changes,
             staged_tables: tables.map(String::from).into(),
+            unsaved_texts: 0,
         }
     }
 

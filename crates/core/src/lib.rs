@@ -4,7 +4,9 @@ pub mod browse;
 mod driver;
 pub mod drivers;
 mod error;
+mod files;
 mod service;
+pub mod session;
 mod user_sql;
 
 pub use driver::{
@@ -14,7 +16,7 @@ pub use driver::{
 };
 pub use error::{CoreError, DatabaseErrorInfo};
 pub use service::{
-    ConnectionStore, Core, CoreDependencies, DefaultConnector, DriverConnector,
-    InMemorySecretStore, KeychainSecretStore, SecretStore, StoredConnection, error_info,
+    ConnectionChange, ConnectionStore, Core, CoreDependencies, DefaultConnector, DriverConnector,
+    InMemorySecretStore, KeychainSecretStore, SecretStore, Snapshot, StoredConnection, error_info,
 };
 pub use user_sql::UserSql;

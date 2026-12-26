@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::browse_tables::{FakeTable, KeyedRow, Shape, TableData};
-use super::{FakeCore, error_info, failed, unknown_connection};
+use super::{FakeCore, error_info, failed, guard, unknown_connection};
 use crate::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts, ChangeKind,
     ChangeRejection, ChangeSet, ConnectionId, ConnectionState, DatabaseError, EditValue, ErrorInfo,
@@ -231,7 +231,11 @@ impl FakeCore {
         request: RequestId,
         id: BrowseId,
         changes: &ChangeSet,
+        confirmed: bool,
     ) -> Vec<Event> {
+        if !confirmed && self.browse_asks_before_writing(id) {
+            return vec![guard::Refusal::UNCONFIRMED.into_event(request)];
+        }
         let connected = self.browse_is_connected(id);
         let browse = match idle(&mut self.browsing.browses, id) {
             Ok(browse) => browse,
@@ -260,6 +264,17 @@ impl FakeCore {
             browse: id,
             outcome,
         }]
+    }
+
+    fn browse_asks_before_writing(&self, id: BrowseId) -> bool {
+        self.browsing
+            .browses
+            .get(&id)
+            .and_then(|browse| {
+                let owner = browse.connection;
+                self.connections.iter().find(|known| known.id == owner)
+            })
+            .is_some_and(|known| known.settings.confirm_writes)
     }
 
     /// Loaded rows stay readable after a disconnect; only requests in flight end.

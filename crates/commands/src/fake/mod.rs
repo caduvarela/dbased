@@ -7,17 +7,27 @@ mod catalog;
 mod columns;
 pub mod contract;
 mod export;
+mod folders;
+mod guard;
 mod object_names;
 mod rows;
 mod script;
 mod search_path;
+mod session;
+mod setting;
 
 #[cfg(test)]
 mod browse_tests;
 #[cfg(test)]
 mod columns_tests;
 #[cfg(test)]
+mod environment_tests;
+#[cfg(test)]
+mod folder_tests;
+#[cfg(test)]
 mod object_names_tests;
+#[cfg(test)]
+mod session_tests;
 #[cfg(test)]
 mod tests;
 
@@ -29,9 +39,9 @@ use dbased_sql::{SchemaChangeTracker, first_keyword};
 use crate::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
     DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
-    ExecutionStatus, FileEndpoint, MetadataNode, PasswordSource, PasswordUpdate, PathProblem,
-    RequestId, ResultId, ResultOutcome, ResultStatus, SessionState, StatementSpan, TabId, TlsMode,
-    Value,
+    ExecutionStatus, FileEndpoint, FolderId, FolderSummary, MetadataNode, PasswordSource,
+    PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
+    StatementSpan, TabId, TlsMode, Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
@@ -83,6 +93,11 @@ pub struct FakeCore {
     generated_tables: usize,
     failing_object_names: Option<ConnectionId>,
     failing_columns: Option<ConnectionId>,
+    folders: Vec<FolderSummary>,
+    // @NOTE: ids are never reused, like the real Core's.
+    last_connection_id: u64,
+    settings: setting::SettingStore,
+    session: session::SessionState,
 }
 
 impl Default for FakeCore {
@@ -104,6 +119,10 @@ impl FakeCore {
             generated_tables: 0,
             failing_object_names: None,
             failing_columns: None,
+            folders: Vec::new(),
+            last_connection_id: 0,
+            settings: setting::SettingStore::default(),
+            session: session::SessionState::default(),
         }
     }
 
@@ -143,7 +162,8 @@ impl FakeCore {
                 id,
                 settings,
                 password,
-            } => self.save_connection(request, id, settings, password),
+                folder,
+            } => self.save_connection(request, id, settings, password, folder),
             Command::DeleteConnection { request, id } => self.delete_connection(request, id),
             Command::TestConnection {
                 request,
@@ -164,7 +184,8 @@ impl FakeCore {
                 tab,
                 script,
                 target,
-            } => self.execute(request, tab, &script, target),
+                confirmed,
+            } => self.execute(request, tab, &script, target, confirmed),
             Command::Cancel { tab, request } => self.cancel(tab, request),
             Command::FetchRows {
                 result,
@@ -192,15 +213,17 @@ impl FakeCore {
                 request,
                 browse,
                 changes,
-            } => self.apply_changes(request, browse, &changes),
+                confirmed,
+            } => self.apply_changes(request, browse, &changes, confirmed),
             Command::ExportCsv {
                 request,
                 connection,
                 tab: _,
                 sql,
                 options,
+                confirmed,
                 ..
-            } => self.export_csv(request, connection, &sql, options),
+            } => self.export_csv(request, connection, &sql, options, confirmed),
             Command::CancelExport { request } => self.cancel_export(request),
             Command::LoadChildren {
                 request,
@@ -218,6 +241,33 @@ impl FakeCore {
             } => self.load_columns(request, connection, tables),
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database_file(request, path)
+            }
+            Command::SaveFolder { request, id, name } => self.save_folder(request, id, &name),
+            Command::DeleteFolder { request, id } => self.delete_folder(request, id),
+            Command::MoveFolder {
+                request,
+                id,
+                before,
+            } => self.move_folder(request, id, before),
+            Command::MoveConnection {
+                request,
+                id,
+                folder,
+                before,
+            } => self.move_connection(request, id, folder, before),
+            Command::SaveSetting {
+                request,
+                table,
+                key,
+                value,
+            } => self.save_setting(request, table, key, value),
+            Command::SaveSession {
+                request,
+                layout,
+                texts,
+            } => self.save_session(request, *layout, texts),
+            Command::SetSessionSaving { request, enabled } => {
+                self.set_session_saving(request, enabled)
             }
         }
     }
@@ -242,10 +292,9 @@ impl FakeCore {
         vec![Event::RequestCompleted { request }]
     }
 
-    fn connections_changed(&self) -> Event {
-        Event::ConnectionsChanged {
-            connections: self.connections.clone(),
-        }
+    fn highest_connection_id(&self) -> u64 {
+        let listed = self.connections.iter().map(|connection| connection.id.0);
+        listed.max().unwrap_or(0).max(self.last_connection_id)
     }
 
     fn connection_mut(&mut self, id: ConnectionId) -> Option<&mut ConnectionSummary> {
@@ -260,6 +309,7 @@ impl FakeCore {
         id: Option<ConnectionId>,
         settings: ConnectionSettings,
         password: PasswordUpdate,
+        folder: Option<FolderId>,
     ) -> Vec<Event> {
         if let Some(message) = file_problem(&settings) {
             return vec![failed(request, ErrorKind::Configuration, message)];
@@ -267,6 +317,13 @@ impl FakeCore {
         if !settings.needs_password() && matches!(password, PasswordUpdate::Save(_)) {
             let message = "a database file has no password to save";
             return vec![failed(request, ErrorKind::Configuration, message)];
+        }
+        let settings = match guard::checked_environment(settings) {
+            Ok(settings) => settings,
+            Err(message) => return vec![failed(request, ErrorKind::Configuration, message)],
+        };
+        if id.is_none() && !self.has_folder_or_root(folder) {
+            return vec![failed(request, ErrorKind::Configuration, "unknown folder")];
         }
         let mut invalidated = Vec::new();
         let saved_id = match id {
@@ -292,18 +349,14 @@ impl FakeCore {
                 id
             }
             None => {
-                let next = self
-                    .connections
-                    .iter()
-                    .map(|connection| connection.id.0)
-                    .max()
-                    .unwrap_or(0)
-                    + 1;
+                let next = self.highest_connection_id() + 1;
+                self.last_connection_id = next;
                 let mut created = ConnectionSummary {
                     id: ConnectionId(next),
                     settings,
                     password_saved: false,
                     state: ConnectionState::Disconnected,
+                    folder,
                 };
                 apply_password_update(&mut created, &password);
                 self.connections.push(created);
@@ -322,6 +375,7 @@ impl FakeCore {
 
     fn delete_connection(&mut self, request: RequestId, id: ConnectionId) -> Vec<Event> {
         let before = self.connections.len();
+        self.last_connection_id = self.highest_connection_id();
         self.connections.retain(|connection| connection.id != id);
         if self.connections.len() == before {
             return vec![unknown_connection(request)];
@@ -518,6 +572,7 @@ impl FakeCore {
         tab: TabId,
         script: &str,
         target: ExecuteTarget,
+        confirmed: bool,
     ) -> Vec<Event> {
         let Some(state) = self.tabs.get(&tab) else {
             return vec![failed(request, ErrorKind::UnknownTab, "unknown tab")];
@@ -545,6 +600,10 @@ impl FakeCore {
                 ErrorKind::EmptyScript,
                 "nothing to execute",
             )];
+        }
+        let texts = statements.iter().map(|statement| statement.text.as_str());
+        if let Some(refusal) = guard::refusal(&connection.settings, confirmed, texts) {
+            return vec![refusal.into_event(request)];
         }
         let needs_connect = connection.state != ConnectionState::Connected;
 

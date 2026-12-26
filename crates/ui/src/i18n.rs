@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use dbased_commands::{ErrorInfo, ErrorKind};
+use dbased_commands::{ErrorInfo, ErrorKind, StorageProblem};
 
 pub const ENGLISH: &str = "en";
 pub const PORTUGUESE: &str = "pt-BR";
@@ -104,6 +104,7 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ),
         ErrorKind::InvalidChange => ("error.invalid_change", "invalid change set: "),
         ErrorKind::Storage => ("error.storage", "storage failure: "),
+        ErrorKind::SessionStorage(problem) => return storage_problem(problem),
         ErrorKind::SecretStore => ("error.secret_store", "secret store failure: "),
         ErrorKind::Internal => ("error.internal", "internal error: "),
         ErrorKind::TlsUnsupported => return fixed(error, "error.tls_unsupported"),
@@ -115,11 +116,26 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::UnknownBrowse => return fixed(error, "error.unknown_browse"),
         ErrorKind::BrowseBusy => return fixed(error, "error.browse_busy"),
         ErrorKind::StaleBrowse => return fixed(error, "error.stale_browse"),
+        ErrorKind::WriteNotConfirmed => return fixed(error, "error.write_not_confirmed"),
         ErrorKind::Database => return error.message.clone(),
     };
     match error.message.strip_prefix(prefix) {
         Some(detail) => tr!(key, detail = detail),
         None => error.message.clone(),
+    }
+}
+
+/// Why the saved session cannot be written, without the Core's English.
+pub fn storage_problem(problem: StorageProblem) -> String {
+    match problem {
+        StorageProblem::DiskFull => tr!("session.problem.disk_full"),
+        StorageProblem::PermissionDenied => tr!("session.problem.permission_denied"),
+        StorageProblem::ReadOnly => tr!("session.problem.read_only"),
+        StorageProblem::NoDirectory => tr!("session.problem.no_directory"),
+        StorageProblem::Other { code: Some(code) } => {
+            tr!("session.problem.system", code = code)
+        }
+        StorageProblem::Other { code: None } => tr!("session.problem.unknown"),
     }
 }
 

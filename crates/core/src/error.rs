@@ -64,6 +64,9 @@ pub enum CoreError {
     TabBusy,
     #[error("there is no statement to run")]
     EmptyScript,
+    /// A connection that confirms writes got a possible write without the confirmation.
+    #[error("the statement may write and was not confirmed")]
+    WriteNotConfirmed,
     #[error("unknown browse")]
     UnknownBrowse,
     #[error("the browse already has a request in flight")]
@@ -74,6 +77,12 @@ pub enum CoreError {
     StaleBrowse,
     #[error("invalid change set: {0}")]
     InvalidChange(&'static str),
+    /// The saved session could not be read or written (18.3).
+    #[error("storage failure: {context}")]
+    SessionStorage {
+        problem: dbased_commands::StorageProblem,
+        context: String,
+    },
     #[error("storage failure: {0}")]
     Storage(String),
     #[error("secret store failure: {0}")]

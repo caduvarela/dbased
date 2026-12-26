@@ -106,6 +106,7 @@ fn tables_created_and_dropped_by_scripts_are_reflected() {
         tab: TabId(1),
         script: "create table audit; drop table sales.invoices".into(),
         target: ExecuteTarget::All,
+        confirmed: false,
     });
 
     let names = names(&mut core, POSTGRES);

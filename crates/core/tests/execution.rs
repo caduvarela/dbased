@@ -92,6 +92,8 @@ impl Service {
                 database: database.name.clone(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         // @NOTE: saved so that running connects on its own (11.2).
         let password = PasswordUpdate::Save(SecretString::from(PASSWORD));
@@ -116,6 +118,7 @@ impl Service {
             tab: TAB,
             script: script.to_owned(),
             target,
+            confirmed: false,
         })
         .await;
         request

@@ -4,9 +4,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionId, ConnectionState, Endpoint, ErrorKind, Event, ExecuteTarget,
-    ExecutionStatus, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate,
-    RequestId, TabId, TlsMode, bridge,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, Endpoint, Environment, ErrorKind,
+    Event, ExecuteTarget, ExecutionStatus, MetadataItem, MetadataItemKind, MetadataNode,
+    PasswordSource, PasswordUpdate, RequestId, TabId, TlsMode, bridge,
 };
 use secrecy::{ExposeSecret, SecretString};
 
@@ -59,7 +59,7 @@ async fn connections_round_trip_through_the_config_file() {
         .await;
     assert!(matches!(
         &events[0],
-        Event::ConnectionsChanged { connections } if connections.len() == 1
+        Event::ConnectionsChanged { connections, .. } if connections.len() == 1
     ));
     assert_eq!(
         events[1],
@@ -69,7 +69,8 @@ async fn connections_round_trip_through_the_config_file() {
     );
     let stored = ConnectionStore::new(restarted.config_path.clone())
         .load()
-        .unwrap();
+        .unwrap()
+        .connections;
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].id, second);
     drop(tempdir);
@@ -85,6 +86,7 @@ async fn save_validates_and_rejects_unknown_ids() {
                 id: Some(ConnectionId(99)),
                 settings: settings("x"),
                 password: PasswordUpdate::Keep,
+                folder: None,
             },
             RequestId(1),
         )
@@ -100,6 +102,7 @@ async fn save_validates_and_rejects_unknown_ids() {
                 id: None,
                 settings: nameless,
                 password: PasswordUpdate::Keep,
+                folder: None,
             },
             RequestId(2),
         )
@@ -127,13 +130,14 @@ async fn saved_passwords_drive_the_password_required_path() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordUpdate::Save(SecretString::from("hunter2")),
+                folder: None,
             },
             RequestId(3),
         )
         .await;
     assert!(matches!(
         &events[0],
-        Event::ConnectionsChanged { connections } if connections[0].password_saved
+        Event::ConnectionsChanged { connections, .. } if connections[0].password_saved
     ));
     assert_eq!(
         harness.secrets.get(id).unwrap().unwrap().expose_secret(),
@@ -169,13 +173,14 @@ async fn saved_passwords_drive_the_password_required_path() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordUpdate::Forget,
+                folder: None,
             },
             RequestId(7),
         )
         .await;
     assert!(matches!(
         &forgotten[0],
-        Event::ConnectionsChanged { connections } if !connections[0].password_saved
+        Event::ConnectionsChanged { connections, .. } if !connections[0].password_saved
     ));
     assert!(harness.secrets.get(id).unwrap().is_none());
 }
@@ -478,6 +483,7 @@ async fn execute_on_an_unknown_tab_ends_the_request() {
                 tab: TabId(1),
                 script: "select 1".into(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             },
             RequestId(1),
         )
@@ -516,6 +522,7 @@ async fn every_request_ends_with_exactly_one_terminal_event() {
             tab: TabId(1),
             script: "select 1".into(),
             target: ExecuteTarget::All,
+            confirmed: false,
         },
         Command::Disconnect {
             request: RequestId(7),
@@ -593,12 +600,15 @@ async fn an_unreadable_config_is_reported_and_never_overwritten() {
         connection_store: ConnectionStore::new(path.clone()),
         secret_store: Arc::new(InMemorySecretStore::default()),
         connector: Arc::new(ScriptedConnector::default()),
+        session_store: None,
     });
     let core = tokio::spawn(core.run(link));
     let first = ui.events.recv().await.unwrap();
     assert!(matches!(first, Event::Error { error } if error.kind == ErrorKind::Storage));
     let second = ui.events.recv().await.unwrap();
-    assert!(matches!(second, Event::ConnectionsChanged { connections } if connections.is_empty()));
+    assert!(
+        matches!(second, Event::ConnectionsChanged { connections, .. } if connections.is_empty())
+    );
 
     ui.commands
         .send(Command::SaveConnection {
@@ -606,6 +616,7 @@ async fn an_unreadable_config_is_reported_and_never_overwritten() {
             id: None,
             settings: settings("x"),
             password: PasswordUpdate::Keep,
+            folder: None,
         })
         .await
         .unwrap();
@@ -624,26 +635,30 @@ fn the_store_keeps_other_tables_and_leaves_no_temp_file() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("nested").join("config.toml");
     let store = ConnectionStore::new(path.clone());
-    assert!(store.load().unwrap().is_empty());
+    assert!(store.load().unwrap().connections.is_empty());
 
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "[editor]\nfont_size = 14\n").unwrap();
-    let connection = super::StoredConnection {
-        id: ConnectionId(3),
+    let change = super::ConnectionChange {
+        id: None,
         settings: settings("kept"),
         password_saved: true,
+        folder: None,
+        highest_known_id: 2,
     };
-    store.save(std::slice::from_ref(&connection)).unwrap();
+    let (id, snapshot) = store.save_connection(&change, |_| Ok(())).unwrap();
 
-    assert_eq!(store.load().unwrap(), vec![connection]);
+    assert_eq!(id, ConnectionId(3));
+    assert_eq!(store.load().unwrap(), snapshot);
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("font_size = 14"), "{text}");
     assert!(!text.contains("password ="), "{text}");
-    let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+    let mut leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
         .collect();
-    assert_eq!(leftovers, vec![std::ffi::OsString::from("config.toml")]);
+    leftovers.sort();
+    assert_eq!(leftovers, ["config.lock", "config.toml"]);
 }
 
 #[test]
@@ -685,6 +700,7 @@ fn every_core_error_maps_to_its_error_kind() {
         (CoreError::UnknownTab, ErrorKind::UnknownTab),
         (CoreError::TabBusy, ErrorKind::TabBusy),
         (CoreError::EmptyScript, ErrorKind::EmptyScript),
+        (CoreError::WriteNotConfirmed, ErrorKind::WriteNotConfirmed),
         (CoreError::UnknownBrowse, ErrorKind::UnknownBrowse),
         (CoreError::BrowseBusy, ErrorKind::BrowseBusy),
         (CoreError::InvalidChange("x"), ErrorKind::InvalidChange),
@@ -875,6 +891,7 @@ async fn save_with_tls(harness: &Harness, request: u64, id: ConnectionId, tls: T
             id: Some(id),
             settings: changed,
             password: PasswordUpdate::Keep,
+            folder: None,
         })
         .await;
 }
@@ -895,6 +912,43 @@ async fn changing_the_tls_mode_closes_the_open_connection() {
         }),
         "{events:?}"
     );
+}
+
+#[tokio::test]
+async fn a_tls_only_save_keeps_the_environment_and_closes_the_driver() {
+    let harness = Harness::new().await;
+    let mut marked = settings("db");
+    marked.environment = Some(Environment::Production);
+    marked.confirm_writes = true;
+    let id = ConnectionId(1);
+    let save = |request: u64, id: Option<ConnectionId>, settings: ConnectionSettings| {
+        Command::SaveConnection {
+            request: RequestId(request),
+            id,
+            settings,
+            password: PasswordUpdate::Keep,
+            folder: None,
+        }
+    };
+    harness
+        .request(save(1, None, marked.clone()), RequestId(1))
+        .await;
+    harness.connect(2, id, PasswordSource::None).await;
+    let mut encrypted = marked;
+    if let Endpoint::Server(server) = &mut encrypted.endpoint {
+        server.tls = TlsMode::Require;
+    }
+
+    let events = harness
+        .request(save(3, Some(id), encrypted.clone()), RequestId(3))
+        .await;
+
+    assert_eq!(harness.connector.closes.load(Ordering::SeqCst), 1);
+    let listed = events.iter().find_map(|event| match event {
+        Event::ConnectionsChanged { connections, .. } => connections.first(),
+        _ => None,
+    });
+    assert_eq!(listed.map(|summary| &summary.settings), Some(&encrypted));
 }
 
 #[tokio::test]
@@ -987,6 +1041,7 @@ async fn cancelling_an_execute_abandons_the_session_it_is_opening() {
             tab,
             script: "select 1".into(),
             target: ExecuteTarget::All,
+            confirmed: false,
         })
         .await;
     while harness.connector.sessions.opens.load(Ordering::SeqCst) == 0 {
@@ -1076,6 +1131,7 @@ async fn a_locked_keychain_asks_for_the_password_and_says_why() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordUpdate::Save(SecretString::from("secret")),
+                folder: None,
             },
             RequestId(2),
         )

@@ -14,9 +14,11 @@ use async_trait::async_trait;
 use dbased_commands::fake::FakeCore;
 use dbased_commands::fake::contract::{check_execution_order, check_one_terminal, event_shape};
 use dbased_commands::{
-    ColumnMeta, Command, ConnectionId, ConnectionSettings, Endpoint, Event, ExecuteTarget,
-    FileEndpoint, MetadataNode, ObjectNames, PasswordSource, PasswordUpdate, RequestId,
-    ServerEndpoint, ServerKind, TabId, TableName, TlsMode, Value, bridge,
+    BrowseId, ChangeSet, ColumnMeta, Command, ConnectionId, ConnectionSettings, CsvOptions,
+    Endpoint, Event, ExecuteTarget, FileEndpoint, FolderId, KeyMode, MetadataNode, ObjectNames,
+    PasswordSource, PasswordUpdate, RequestId, SavedEditor, SavedTab, SavedTabId, SavedText,
+    ServerEndpoint, ServerKind, SessionLayout, SettingValue, SettingsTable, TabId, TableName,
+    TlsMode, Value, bridge,
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, CoreError, DatabaseErrorInfo, Driver, DriverConnector,
@@ -338,6 +340,8 @@ impl Harness {
                 database: "d".into(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         Self::real(Flavor::Scripted, Arc::new(ScriptedConnector), settings).await
     }
@@ -349,6 +353,8 @@ impl Harness {
                 path,
                 read_only: false,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         Self::real(
             Flavor::Sqlite,
@@ -436,6 +442,7 @@ impl Harness {
             tab: TAB,
             script: render(steps, self.flavor),
             target,
+            confirmed: false,
         })
         .await;
         request
@@ -719,6 +726,283 @@ async fn the_sqlite_core_matches_the_fake() {
     compare(Flavor::Sqlite, real, Harness::fake(FAKE_SQLITE).await).await;
 }
 
+/// The guard of 16.5: every command that runs SQL is refused, and nothing runs.
+#[tokio::test]
+async fn the_sqlite_core_refuses_unconfirmed_writes_like_the_fake() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("guard.db");
+    std::fs::File::create(&database).unwrap();
+    let csv = directory.path().join("export.csv");
+    let mut real = Rig::start().await;
+    let settings = ConnectionSettings {
+        confirm_writes: true,
+        ..ConnectionSettings::new(
+            "guard",
+            Endpoint::File(FileEndpoint {
+                path: database,
+                read_only: false,
+            }),
+        )
+    };
+    let connection = real.save(settings, PasswordUpdate::Keep).await;
+    let (ui, link) = bridge(256, 1024);
+    let task = tokio::spawn(FakeCore::with_production().serve(link));
+    let mut fake = Rig::from_parts(ui, task, None);
+    fake.expect_connections_changed().await;
+
+    let real_log = play_guard(&mut real, connection, &csv, "main", "kept").await;
+    let fake_log = play_guard(&mut fake, FAKE_SERVER, &csv, "public", "users").await;
+
+    assert_eq!(real_log, fake_log);
+    let refused = vec!["RequestFailed(WriteNotConfirmed)".to_owned()];
+    for (name, shapes) in &real_log {
+        assert_eq!(shapes, &refused, "{name}");
+    }
+    assert!(!csv.exists(), "a refused export writes no file");
+    let tables = read_only_query(
+        &mut real,
+        connection,
+        "select count(*) from sqlite_master where name = 'made'",
+    )
+    .await;
+    assert_eq!(tables, Value::Int(0));
+    real.close().await;
+    fake.close().await;
+}
+
+/// Creates the table to browse with a confirmed run, then tries every unconfirmed one.
+async fn play_guard(
+    rig: &mut Rig,
+    connection: ConnectionId,
+    csv: &std::path::Path,
+    schema: &str,
+    table: &str,
+) -> Vec<(&'static str, Vec<String>)> {
+    rig.send(Command::OpenTab {
+        tab: TabId(7),
+        connection,
+    })
+    .await;
+    let browse = BrowseId(1);
+    rig.ask(|request| Command::Connect {
+        request,
+        id: connection,
+        password: PasswordSource::Saved,
+    })
+    .await;
+    if schema == "main" {
+        let events = execute(rig, "create table kept (id integer)", true).await;
+        let finished = shapes(&events);
+        assert!(
+            finished.iter().any(|shape| shape.contains("Completed")),
+            "{finished:?}"
+        );
+    }
+    rig.ask(|request| Command::OpenBrowse {
+        request,
+        browse,
+        connection,
+        table: TableName {
+            schema: schema.into(),
+            name: table.into(),
+        },
+    })
+    .await;
+    // @NOTE: one write among reads refuses the whole run.
+    let script = "select 1; create table made (id integer)";
+    let run = execute(rig, script, false).await;
+    let apply = rig
+        .ask(|request| Command::ApplyChanges {
+            request,
+            browse,
+            changes: ChangeSet {
+                key: KeyMode::Identity,
+                changes: Vec::new(),
+            },
+            confirmed: false,
+        })
+        .await;
+    let export = rig
+        .ask(|request| Command::ExportCsv {
+            request,
+            connection,
+            sql: "delete from kept returning id".into(),
+            path: csv.to_path_buf(),
+            options: CsvOptions::default(),
+            confirmed: false,
+            tab: None,
+        })
+        .await;
+    vec![
+        ("execute", shapes(&run)),
+        ("apply", shapes(&apply)),
+        ("export", shapes(&export)),
+    ]
+}
+
+async fn execute(rig: &mut Rig, sql: &str, confirmed: bool) -> Vec<Event> {
+    rig.ask(|request| Command::Execute {
+        request,
+        tab: TabId(7),
+        script: sql.into(),
+        target: ExecuteTarget::All,
+        confirmed,
+    })
+    .await
+}
+
+/// A read runs on a connection that confirms writes without any confirmation.
+async fn read_only_query(rig: &mut Rig, connection: ConnectionId, sql: &str) -> Value {
+    let request = rig.request_id();
+    rig.send(Command::OpenTab {
+        tab: TabId(8),
+        connection,
+    })
+    .await;
+    rig.send(Command::Execute {
+        request,
+        tab: TabId(8),
+        script: sql.into(),
+        target: ExecuteTarget::All,
+        confirmed: false,
+    })
+    .await;
+    let events = rig.until_terminal(request).await;
+    let Some(Event::ResultStarted { result, .. }) = events
+        .iter()
+        .find(|event| matches!(event, Event::ResultStarted { .. }))
+    else {
+        panic!("the read did not run: {events:?}");
+    };
+    rig.send(Command::FetchRows {
+        result: *result,
+        start: 0,
+        count: 1,
+    })
+    .await;
+    loop {
+        if let Event::RowsWindow { rows, .. } = rig.next_event().await {
+            return rows[0][0].clone();
+        }
+    }
+}
+
+/// Folders, settings and the saved session answer alike (docs/PROJECT.md 17.3, 18.7).
+#[tokio::test]
+async fn the_core_arranges_and_saves_the_session_like_the_fake() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut real = Rig::start_with_session(directory.path()).await;
+    let server = ConnectionSettings::new("arranged", guard_endpoint(directory.path()));
+    let connection = real.save(server, PasswordUpdate::Keep).await;
+    let (ui, link) = bridge(256, 1024);
+    let task = tokio::spawn(FakeCore::new().serve(link));
+    let mut fake = Rig::from_parts(ui, task, None);
+    fake.expect_connections_changed().await;
+
+    let real_log = play_arrangement(&mut real, connection).await;
+    let fake_log = play_arrangement(&mut fake, FAKE_SERVER).await;
+
+    assert_eq!(real_log, fake_log);
+    real.close().await;
+    fake.close().await;
+}
+
+fn guard_endpoint(directory: &std::path::Path) -> Endpoint {
+    Endpoint::File(FileEndpoint {
+        path: directory.join("arranged.db"),
+        read_only: false,
+    })
+}
+
+async fn play_arrangement(rig: &mut Rig, connection: ConnectionId) -> Vec<Vec<String>> {
+    let folder = FolderId(1);
+    let mut log = Vec::new();
+    for name in ["Client", "client", " "] {
+        let events = rig
+            .ask(|request| Command::SaveFolder {
+                request,
+                id: None,
+                name: name.into(),
+            })
+            .await;
+        log.push(shapes(&events));
+    }
+    let events = rig
+        .ask(|request| Command::MoveConnection {
+            request,
+            id: connection,
+            folder: Some(folder),
+            before: None,
+        })
+        .await;
+    log.push(shapes(&events));
+    let events = rig
+        .ask(|request| Command::MoveFolder {
+            request,
+            id: folder,
+            before: Some(FolderId(9)),
+        })
+        .await;
+    log.push(shapes(&events));
+    for id in [folder, folder] {
+        let events = rig
+            .ask(|request| Command::DeleteFolder { request, id })
+            .await;
+        log.push(shapes(&events));
+    }
+    let events = rig
+        .ask(|request| Command::SaveSetting {
+            request,
+            table: SettingsTable::General,
+            key: "language".into(),
+            value: SettingValue::Text("en".into()),
+        })
+        .await;
+    log.push(shapes(&events));
+
+    let text = SavedText {
+        tab: SavedTabId(1),
+        text: "select 'a secret'".into(),
+    };
+    let debugged = format!("{text:?}");
+    assert!(!debugged.contains("secret"), "{debugged}");
+    let layout = SessionLayout {
+        tabs: vec![SavedTab::Editor(SavedEditor {
+            id: SavedTabId(1),
+            connection: None,
+            number: 1,
+            anchor: 0,
+            cursor: 0,
+            scroll: (0.0, 0.0),
+        })],
+        ..SessionLayout::default()
+    };
+    // @NOTE: first without its text, which is refused; then with it; then unchanged.
+    for texts in [Vec::new(), vec![text], Vec::new()] {
+        log.push(save_session(rig, &layout, texts).await);
+    }
+    let events = rig
+        .ask(|request| Command::SetSessionSaving {
+            request,
+            enabled: false,
+        })
+        .await;
+    log.push(shapes(&events));
+    log.push(save_session(rig, &layout, Vec::new()).await);
+    log
+}
+
+async fn save_session(rig: &mut Rig, layout: &SessionLayout, texts: Vec<SavedText>) -> Vec<String> {
+    let events = rig
+        .ask(|request| Command::SaveSession {
+            request,
+            layout: Box::new(layout.clone()),
+            texts,
+        })
+        .await;
+    shapes(&events)
+}
+
 #[cfg(feature = "integration")]
 #[tokio::test]
 async fn the_postgres_core_matches_the_fake() {
@@ -733,6 +1017,8 @@ async fn the_postgres_core_matches_the_fake() {
             database: database.name.clone(),
             tls: TlsMode::Disable,
         }),
+        environment: None,
+        confirm_writes: false,
     };
     let real = Harness::real(
         Flavor::Postgres,
@@ -746,9 +1032,7 @@ async fn the_postgres_core_matches_the_fake() {
 #[cfg(feature = "integration")]
 mod browse {
     use super::*;
-    use dbased_commands::{
-        BrowseId, CellEdit, ChangeSet, EditValue, KeyMode, RowChange, TableName,
-    };
+    use dbased_commands::{CellEdit, EditValue, RowChange};
     use sqlx::Connection as _;
 
     const BROWSE: BrowseId = BrowseId(1);
@@ -803,6 +1087,7 @@ mod browse {
             request,
             browse: BROWSE,
             changes,
+            confirmed: false,
         })
         .await
     }
@@ -895,12 +1180,15 @@ mod browse {
                 database: "elsewhere".into(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         let save = ask(rig, |request| Command::SaveConnection {
             request,
             id: Some(connection),
             settings: elsewhere,
             password: PasswordUpdate::Keep,
+            folder: None,
         })
         .await;
         log.push(("save another database", save));
@@ -932,6 +1220,8 @@ mod browse {
                 database: database.name.clone(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         let mut real = Harness::real(
             Flavor::Postgres,

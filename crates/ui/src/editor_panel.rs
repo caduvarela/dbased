@@ -1,4 +1,8 @@
-use dbased_commands::{ConnectionId, ConnectionState, ExecuteTarget, TabId};
+use std::sync::Arc;
+
+use dbased_commands::{
+    ConnectionId, ConnectionState, Environment, ExecuteTarget, SavedTabId, TabId,
+};
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
     FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
@@ -18,6 +22,7 @@ use gpui_kit_assets::IconName;
 use crate::{
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::{self, CommandSink},
+    environment,
     icons::with_hint,
     registry::ActionId,
     state::{TabStatus, UiState, kind_label, state_label},
@@ -27,17 +32,22 @@ use crate::{
 mod error_underline;
 mod line_commands;
 mod line_edges;
+mod session_content;
 mod statement_selection;
 mod suggestions;
 mod word_motion;
 
 pub use line_commands::LineCommand;
+pub use session_content::{EditorView, TabText};
 pub use statement_selection::Step;
 
 /// The connection dot colour, label and engine shown by the selector.
 struct ConnectionRow {
     id: ConnectionId,
+    /// The explorer folder it is in.
+    folder: Option<SharedString>,
     name: String,
+    environment: Option<Environment>,
     engine: &'static str,
     state: ConnectionState,
 }
@@ -58,6 +68,11 @@ impl ConnectionRow {
                 div().size(px(8.0)).rounded_full().bg(dot),
             ))
             .child(SharedString::from(self.name.clone()))
+            .children(
+                self.environment
+                    .as_ref()
+                    .map(|environment| environment::environment_badge(environment, cx).text_xs()),
+            )
             .child(
                 div()
                     .text_xs()
@@ -74,7 +89,12 @@ fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
         .iter()
         .map(|connection| ConnectionRow {
             id: connection.id,
+            folder: state
+                .connections
+                .folder_name(connection.id)
+                .map(|name| name.to_string().into()),
             name: connection.settings.name.clone(),
+            environment: connection.settings.environment.clone(),
             engine: kind_label(connection.settings.kind()),
             state: connection.state,
         })
@@ -86,6 +106,10 @@ pub enum EditorPanelEvent {
     ConnectionPicked(ConnectionId),
     /// The close button of a tab in a transaction, which must ask first.
     CloseRequested,
+    /// The text changed.
+    Edited,
+    /// The cursor, selection or scroll moved.
+    Moved,
 }
 
 /// Which part of the script a run covers.
@@ -102,6 +126,13 @@ pub struct EditorPanel {
     state: Entity<UiState>,
     sink: CommandSink,
     editor: Entity<EditorState>,
+    /// The tab's name in the saved session, kept when it moves to another connection.
+    saved_tab: SavedTabId,
+    /// The text of a restored tab that has not been shown yet.
+    unfilled: Option<(Arc<str>, EditorView)>,
+    /// The text is too long to be saved.
+    oversized: bool,
+    seen_view: session_content::SeenView,
     /// Serial of the error marker last applied to the editor.
     shown_error: Option<u64>,
     /// Set by the ways of adding a cursor, until one that leaves a single one.
@@ -136,6 +167,7 @@ impl EditorPanel {
         });
         let observe_state = cx.observe(&state, |panel, _, cx| {
             panel.sync_error_underline(cx);
+            cx.notify();
             panel.refresh_late_suggestions(cx);
         });
         let observe_typing = cx.subscribe_in(&editor, window, |panel, _, event, window, cx| {
@@ -144,7 +176,10 @@ impl EditorPanel {
         let observe_edits = cx.subscribe(&editor, |panel, _, event, cx| {
             panel.on_editor_event(event, cx);
         });
-        let observe_cursor = cx.observe(&editor, |panel, _, cx| panel.follow_cursor(cx));
+        let observe_cursor = cx.observe(&editor, |panel, _, cx| {
+            panel.follow_cursor(cx);
+            panel.follow_view(cx);
+        });
         let observe_blur = cx.on_blur(&editor.read(cx).focus_handle(cx), window, |panel, _, cx| {
             panel.close_suggestions(cx)
         });
@@ -154,11 +189,21 @@ impl EditorPanel {
                 .update(cx, |panel, cx| panel.close_on_shortcut(event, window, cx))
                 .ok();
         });
+        let saved_tab = state
+            .read(cx)
+            .tabs
+            .get(tab)
+            .map_or(SavedTabId(0), |tab| tab.saved);
+        let seen_view = session_content::view_of(editor.read(cx));
         Self {
             tab,
             state,
             sink,
             editor,
+            saved_tab,
+            unfilled: None,
+            oversized: false,
+            seen_view,
             shown_error: None,
             may_have_cursors: false,
             popup: None,
@@ -195,8 +240,10 @@ impl EditorPanel {
     #[cfg(any(test, feature = "scenarios"))]
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_string();
+        self.unfilled = None;
         self.editor
             .update(cx, |editor, cx| editor.set_value(text, window, cx));
+        self.text_was_edited(cx);
     }
 
     /// Replaces the selection with `text`, as one step to undo, and takes the keyboard.
@@ -243,10 +290,15 @@ impl EditorPanel {
 
     fn connection_picker(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state.read(cx);
-        let current = state.tabs.get(self.tab).map(|tab| tab.connection);
+        let tab = state.tabs.get(self.tab);
+        let current = tab.map(|tab| tab.connection);
         let selected = connection_rows(state)
             .into_iter()
             .find(|row| Some(row.id) == current);
+        let without_one = tab.filter(|tab| tab.unbound.is_some()).map_or_else(
+            || crate::i18n::text("connection.none").to_string(),
+            |tab| state.tab_connection_name(tab),
+        );
         let blocked = state.connection_switch_block(self.tab);
         let button = Button::new(("connection-picker", self.tab.0))
             .small()
@@ -254,7 +306,7 @@ impl EditorPanel {
             .dropdown_caret(true)
             .map(|button| match &selected {
                 Some(row) => button.child(row.render(cx)),
-                None => button.label(crate::i18n::text("connection.none")),
+                None => button.label(SharedString::from(without_one)),
             });
         if let Some(reason) = blocked {
             return button.disabled(true).tooltip(reason).into_any_element();
@@ -265,9 +317,17 @@ impl EditorPanel {
             .tooltip(crate::i18n::text("connection.tab_tooltip"))
             .dropdown_menu(move |menu, _window, cx| {
                 let rows = connection_rows(app_state.read(cx));
+                // @NOTE: the list is in explorer order, so each folder is named once.
+                let mut heading: Option<SharedString> = None;
                 rows.into_iter().fold(menu, |menu, row| {
                     let panel = panel.clone();
                     let id = row.id;
+                    let menu = match (&row.folder, &heading) {
+                        (folder, shown) if folder == shown => menu,
+                        (Some(folder), _) => menu.label(folder.clone()),
+                        (None, _) => menu.separator(),
+                    };
+                    heading = row.folder.clone();
                     menu.item(
                         PopupMenuItem::element(move |_, cx| row.render(cx))
                             .checked(Some(id) == current)
@@ -300,6 +360,26 @@ impl EditorPanel {
         });
     }
 
+    /// A tab whose text is not saved says so on the tab itself.
+    fn marked_title(&self, title: &str) -> String {
+        if self.oversized {
+            return tr!("session.tab_not_saved", title = title);
+        }
+        title.to_string()
+    }
+
+    /// The environment of the connection this tab runs on.
+    fn environment(&self, cx: &App) -> Option<Environment> {
+        let state = self.state.read(cx);
+        let connection = state.tabs.get(self.tab)?.connection;
+        state
+            .connections
+            .get(connection)?
+            .settings
+            .environment
+            .clone()
+    }
+
     /// Only for states that need attention: the selector's dot already says "connected".
     fn status_chip(&self, cx: &App) -> Option<Div> {
         let status = self.state.read(cx).tab_status(self.tab)?;
@@ -326,7 +406,8 @@ impl EditorPanel {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
         let state = self.state.read(cx);
-        let blank = self.editor.read(cx).value().trim().is_empty();
+        // @NOTE: `value` would copy the whole text on every draw.
+        let blank = self.tab_text(cx).is_blank();
         let can_run = state.can_run(self.tab) && !blank;
         let can_cancel = state.can_cancel(self.tab);
         let last_run = state
@@ -425,13 +506,17 @@ impl BasePanel for EditorPanel {
 
 impl Panel for EditorPanel {
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
+        // @NOTE: the dock draws a name as plain text, so a tab with a badge has none.
+        if self.environment(cx).is_some() {
+            return None;
+        }
         let state = self.state.read(cx);
         // @NOTE: without a name the dock draws `title`, which carries the close button.
         state
             .tabs
             .get(self.tab)
             .filter(|tab| !tab.in_transaction())
-            .map(|tab| SharedString::from(tab.title.clone()))
+            .map(|tab| SharedString::from(self.marked_title(&tab.title)))
     }
 
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -455,10 +540,14 @@ impl Panel for EditorPanel {
                     })),
             )
         });
+        let badge = self
+            .environment(cx)
+            .map(|environment| environment::tab_badge(&environment, self.tab.0, cx));
         h_flex()
             .gap_1()
             .items_center()
-            .child(SharedString::from(title))
+            .children(badge)
+            .child(SharedString::from(self.marked_title(&title)))
             .children(close)
     }
 
@@ -469,11 +558,16 @@ impl Panel for EditorPanel {
 
 impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fill(window, cx);
         let popup = self.render_suggestions(window, cx);
         let editor = Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx);
         v_flex()
             .size_full()
             .bg(cx.theme().background)
+            .children(environment::production_rule(
+                self.environment(cx).as_ref(),
+                cx,
+            ))
             .child(self.render_toolbar(cx))
             .child(
                 self.capture_suggestion_keys(editor, cx)

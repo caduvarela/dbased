@@ -23,6 +23,7 @@ use gpui_kit_assets::IconName;
 use crate::{
     actions::{InsertSelectedName, OpenSearch, SEARCH_CONTEXT},
     client::{self, CommandSink},
+    environment,
     icons::with_hint,
     registry::{self, ActionId, INSERT_NAME_KEYS},
     state::{
@@ -442,6 +443,12 @@ fn item(serial: usize, row: &SearchRow) -> CommandItem {
                         .truncate()
                         .child(StyledText::new(drawn.name.clone()).with_highlights(highlights)),
                 )
+                .children(drawn.environment.as_ref().map(|environment| {
+                    environment::environment_badge(environment, cx)
+                        .debug_selector(|| "search-environment".to_string())
+                        .flex_shrink_0()
+                        .text_xs()
+                }))
                 .child(
                     div()
                         .max_w(px(WIDTH / 2.0))

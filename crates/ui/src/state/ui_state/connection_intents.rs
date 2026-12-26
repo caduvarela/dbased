@@ -52,6 +52,7 @@ impl UiState {
             id: form.editing(),
             settings,
             password: form.password_update(),
+            folder: form.folder,
         }])
     }
 
@@ -129,6 +130,7 @@ impl UiState {
             id: Some(connection),
             settings,
             password: PasswordUpdate::Keep,
+            folder: None,
         }]
     }
 
@@ -247,6 +249,7 @@ impl UiState {
                 id: Some(connection),
                 settings,
                 password: PasswordUpdate::Save(password),
+                folder: None,
             });
         }
         commands
@@ -259,12 +262,13 @@ impl UiState {
 
     pub(super) fn connection_request_completed(&mut self, request: RequestId) -> Vec<Command> {
         match self.flow.completed(request) {
-            Outcome::Replay(execute) => self.execute(execute.tab, execute.script, execute.target),
+            Outcome::Replay(execute) => self.start_run(execute),
             Outcome::Expand(connection) => {
                 let mut commands = self.explorer.connected(connection, &mut self.ids);
                 commands.extend(self.explorer.continue_reveal(&mut self.ids));
                 commands
             }
+            Outcome::LoadBrowse(browse) => self.load_restored_browse(browse),
             Outcome::Notice(message) => {
                 self.show_notice(message);
                 Vec::new()

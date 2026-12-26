@@ -17,11 +17,15 @@ impl Workspace {
         self.settings
     }
 
-    /// Applies what `store` holds and saves later changes there.
-    pub fn use_store(&mut self, store: SettingsStore, window: &mut Window, cx: &mut Context<Self>) {
+    /// Applies what the config file holds.
+    pub fn load_settings(
+        &mut self,
+        store: &SettingsStore,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let loaded = store.load();
         self.settings = loaded.settings;
-        self.settings_store = Some(store);
         self.apply_settings(window.appearance(), cx);
         if let Some(problem) = loaded.problem {
             self.notify_user(tr!("settings.not_loaded", problem = problem), cx);
@@ -52,12 +56,10 @@ impl Workspace {
     ) {
         self.settings.apply(setting);
         self.apply_settings(window.appearance(), cx);
-        let Some(store) = &self.settings_store else {
-            return;
-        };
-        if let Err(error) = store.save(setting) {
-            self.notify_user(tr!("settings.not_saved", error = error), cx);
-        }
+        let command = self
+            .state
+            .update(cx, |state, _| state.save_setting(setting));
+        self.dispatch(vec![command], cx);
     }
 
     pub fn choose_theme(

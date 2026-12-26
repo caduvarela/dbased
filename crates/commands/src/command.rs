@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use crate::{
-    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CsvOptions, ExecuteTarget, MetadataNode,
-    PasswordSource, PasswordUpdate, RequestId, ResultId, TabId, TableName,
+    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CsvOptions, ExecuteTarget, FolderId,
+    MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText, SessionLayout,
+    SettingValue, SettingsTable, TabId, TableName,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -13,6 +14,8 @@ pub enum Command {
         id: Option<ConnectionId>,
         settings: ConnectionSettings,
         password: PasswordUpdate,
+        /// Used only for a new connection.
+        folder: Option<FolderId>,
     },
     DeleteConnection {
         request: RequestId,
@@ -45,6 +48,8 @@ pub enum Command {
         tab: TabId,
         script: String,
         target: ExecuteTarget,
+        /// The user agreed to the writes; a connection that asks refuses them otherwise (16.5).
+        confirmed: bool,
     },
     /// `request` is the `Execute` request to stop.
     Cancel {
@@ -83,6 +88,7 @@ pub enum Command {
         request: RequestId,
         browse: BrowseId,
         changes: ChangeSet,
+        confirmed: bool,
     },
     /// Streams a fresh run of ONE statement to `path` (docs/PROJECT.md 3.3). The terminal event
     /// is `ExportFinished` or `RequestFailed`.
@@ -94,6 +100,7 @@ pub enum Command {
         sql: String,
         path: PathBuf,
         options: CsvOptions,
+        confirmed: bool,
     },
     /// `request` is the `ExportCsv` request to stop; a no-op when it is not running.
     CancelExport {
@@ -124,5 +131,49 @@ pub enum Command {
     CreateDatabaseFile {
         request: RequestId,
         path: PathBuf,
+    },
+    /// `id: None` creates one, last. This and the three below end with `ConnectionsChanged`,
+    /// then `RequestCompleted`; or with `RequestFailed` and nothing changed.
+    SaveFolder {
+        request: RequestId,
+        id: Option<FolderId>,
+        name: String,
+    },
+    /// Its connections move to the end of the root; none is deleted.
+    DeleteFolder {
+        request: RequestId,
+        id: FolderId,
+    },
+    /// `before: None` means last.
+    MoveFolder {
+        request: RequestId,
+        id: FolderId,
+        before: Option<FolderId>,
+    },
+    /// `before: None` means last in `folder`.
+    MoveConnection {
+        request: RequestId,
+        id: ConnectionId,
+        folder: Option<FolderId>,
+        before: Option<ConnectionId>,
+    },
+    /// Writes one key of the config file. The terminal event is `RequestCompleted` or
+    /// `RequestFailed`.
+    SaveSetting {
+        request: RequestId,
+        table: SettingsTable,
+        key: String,
+        value: SettingValue,
+    },
+    /// Only the changed texts, and always the whole layout.
+    SaveSession {
+        request: RequestId,
+        layout: Box<SessionLayout>,
+        texts: Vec<SavedText>,
+    },
+    /// Turning it off also deletes the saved files (18.6).
+    SetSessionSaving {
+        request: RequestId,
+        enabled: bool,
     },
 }

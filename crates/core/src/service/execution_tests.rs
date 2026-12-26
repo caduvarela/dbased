@@ -42,6 +42,7 @@ impl Fixture {
                     id: None,
                     settings: settings("db"),
                     password: PasswordUpdate::Save(SecretString::from("secret")),
+                    folder: None,
                 },
                 RequestId(900),
             )
@@ -86,6 +87,7 @@ impl Fixture {
                 tab,
                 script: script.to_owned(),
                 target,
+                confirmed: false,
             })
             .await;
     }
@@ -509,6 +511,7 @@ async fn editing_a_connection_leaves_its_tab_sessions_open() {
                 id: Some(fixture.connection),
                 settings: settings("renamed"),
                 password: PasswordUpdate::Keep,
+                folder: None,
             },
             RequestId(2),
         )
@@ -601,6 +604,7 @@ async fn auto_connect_without_a_saved_password_asks_for_one() {
             tab: TAB,
             script: "rows 1".into(),
             target: ExecuteTarget::All,
+            confirmed: false,
         })
         .await;
     let events = harness.until_terminal(RequestId(2)).await;

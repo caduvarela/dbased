@@ -8,6 +8,7 @@ mod support;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use dbased_commands::{
@@ -21,6 +22,7 @@ use support::rig::Rig;
 use support::{PASSWORD, TestDatabase};
 
 const ROW_COUNT: u64 = 200_000;
+const BACKEND_EXIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// Builds the Postgres driver with small result caps, to prove exports ignore them.
 struct CappedConnector;
@@ -90,6 +92,8 @@ impl Service {
                 database: database.name.clone(),
                 tls: TlsMode::Disable,
             }),
+            environment: None,
+            confirm_writes: false,
         };
         let password = PasswordUpdate::Save(SecretString::from(PASSWORD));
         let connection = rig.save(settings, password).await;
@@ -131,6 +135,7 @@ impl Service {
             sql: sql.to_owned(),
             path: path.to_owned(),
             options,
+            confirmed: false,
         })
         .await;
         request
@@ -356,15 +361,24 @@ async fn cancel_mid_export_removes_the_partial_file_and_frees_the_server() {
 
     // @NOTE: the cancelled backend is gone, and the next export works.
     let mut admin = database.admin().await;
-    let running: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND query LIKE '%100000000%' \
-         AND pid <> pg_backend_pid() AND state = 'active'",
-    )
-    .bind(&database.name)
-    .fetch_one(&mut admin)
-    .await
-    .unwrap();
-    assert_eq!(running, 0);
+    // @NOTE: the server ends the backend a moment after the cancel is answered, and a loaded
+    // machine stretches that moment.
+    let deadline = Instant::now() + BACKEND_EXIT_LIMIT;
+    loop {
+        let running: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND query LIKE \
+             '%100000000%' AND pid <> pg_backend_pid() AND state = 'active'",
+        )
+        .bind(&database.name)
+        .fetch_one(&mut admin)
+        .await
+        .unwrap();
+        if running == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{running} backends still run");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let again = service.path("after.csv");
     let request = service
         .start_export("SELECT 1 AS one", &again, CsvOptions::default())

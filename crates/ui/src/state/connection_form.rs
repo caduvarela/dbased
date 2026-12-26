@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use dbased_commands::{
-    ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, Endpoint, FileEndpoint,
-    PasswordSource, PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode,
+    ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, ENVIRONMENT_NAME_LIMIT,
+    Endpoint, Environment, EnvironmentColor, FileEndpoint, FolderId, PasswordSource,
+    PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 
@@ -41,6 +42,17 @@ pub fn may_be_unencrypted(tls: TlsMode) -> bool {
     tls != TlsMode::Require
 }
 
+/// Which environment the dialog has picked (docs/PROJECT.md 16.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EnvironmentChoice {
+    #[default]
+    None,
+    Development,
+    Staging,
+    Production,
+    Custom,
+}
+
 /// The connection dialog's fields as the user typed them. The password is a
 /// `SecretString`, so `Debug` never prints it (docs/PROJECT.md 5.1).
 #[derive(Debug, Clone)]
@@ -61,7 +73,15 @@ pub struct ConnectionForm {
     /// The driver whose default the port may still be following.
     port_driver: DatabaseKind,
     editing: Option<ConnectionId>,
+    /// Where a new connection goes; an existing one is moved in the explorer.
+    pub folder: Option<FolderId>,
     password_was_saved: bool,
+    pub environment: EnvironmentChoice,
+    /// The name of a custom environment, as typed.
+    pub custom_name: String,
+    pub custom_color: EnvironmentColor,
+    pub confirm_writes: bool,
+    loaded_environment: Option<Environment>,
 }
 
 /// One message per invalid field.
@@ -72,6 +92,7 @@ pub struct FormErrors {
     pub port: Option<&'static str>,
     pub user: Option<&'static str>,
     pub path: Option<&'static str>,
+    pub environment: Option<&'static str>,
 }
 
 impl FormErrors {
@@ -104,7 +125,13 @@ impl ConnectionForm {
             read_only: false,
             port_driver: DatabaseKind::Postgres,
             editing: None,
+            folder: None,
             password_was_saved: false,
+            environment: EnvironmentChoice::None,
+            custom_name: String::new(),
+            custom_color: EnvironmentColor::Blue,
+            confirm_writes: false,
+            loaded_environment: None,
         }
     }
 
@@ -117,9 +144,13 @@ impl ConnectionForm {
             kind: settings.kind(),
             save_password: summary.password_saved,
             editing: Some(summary.id),
+            folder: summary.folder,
             password_was_saved: summary.password_saved,
+            confirm_writes: settings.confirm_writes,
+            loaded_environment: settings.environment.clone(),
             ..Self::new()
         };
+        form.fill_environment(settings.environment.as_ref());
         match &settings.endpoint {
             Endpoint::Server(server) => form.fill_server(server),
             Endpoint::File(file) => form.fill_file(file),
@@ -142,6 +173,67 @@ impl ConnectionForm {
         // @NOTE: a stored path is always valid UTF-8 (the Core refuses any other).
         self.path = file.path.to_string_lossy().into_owned();
         self.read_only = file.read_only;
+    }
+
+    fn fill_environment(&mut self, environment: Option<&Environment>) {
+        self.environment = match environment {
+            None => EnvironmentChoice::None,
+            Some(Environment::Development) => EnvironmentChoice::Development,
+            Some(Environment::Staging) => EnvironmentChoice::Staging,
+            Some(Environment::Production) => EnvironmentChoice::Production,
+            Some(Environment::Custom { name, color }) => {
+                self.custom_name = name.clone();
+                self.custom_color = *color;
+                EnvironmentChoice::Custom
+            }
+        };
+    }
+
+    /// Picks an environment. Another one brings its own answer to whether writes are
+    /// confirmed, which the user may then change.
+    pub fn set_environment(&mut self, choice: EnvironmentChoice) {
+        if self.environment == choice {
+            return;
+        }
+        self.environment = choice;
+        self.confirm_writes = choice == EnvironmentChoice::Production;
+    }
+
+    /// Picks a custom environment another connection already has.
+    pub fn use_custom(&mut self, name: &str, color: EnvironmentColor) {
+        self.set_environment(EnvironmentChoice::Custom);
+        self.custom_name = name.to_string();
+        self.custom_color = color;
+    }
+
+    /// The environment the form stands for.
+    pub fn chosen_environment(&self) -> Option<Environment> {
+        Some(match self.environment {
+            EnvironmentChoice::None => return None,
+            EnvironmentChoice::Development => Environment::Development,
+            EnvironmentChoice::Staging => Environment::Staging,
+            EnvironmentChoice::Production => Environment::Production,
+            EnvironmentChoice::Custom => Environment::Custom {
+                name: self.custom_name.trim().to_string(),
+                color: self.custom_color,
+            },
+        })
+    }
+
+    fn environment_error(&self) -> Option<&'static str> {
+        let chosen = self.chosen_environment();
+        // @NOTE: a name typed into the file by hand must not block saving anything else.
+        if chosen == self.loaded_environment {
+            return None;
+        }
+        let Some(Environment::Custom { name, .. }) = chosen else {
+            return None;
+        };
+        if name.is_empty() {
+            return Some(crate::i18n::text("environment.name_required"));
+        }
+        (name.chars().count() > ENVIRONMENT_NAME_LIMIT)
+            .then(|| crate::i18n::text("environment.name_too_long"))
     }
 
     pub fn editing(&self) -> Option<ConnectionId> {
@@ -178,6 +270,7 @@ impl ConnectionForm {
             return FormErrors {
                 name,
                 path: self.path_error(),
+                environment: self.environment_error(),
                 ..FormErrors::default()
             };
         }
@@ -187,6 +280,7 @@ impl ConnectionForm {
             port: self.port_error(),
             user: required(&self.user, crate::i18n::text("form.user_required")),
             path: None,
+            environment: self.environment_error(),
         }
     }
 
@@ -235,6 +329,8 @@ impl ConnectionForm {
         Ok(ConnectionSettings {
             name: self.name.trim().to_string(),
             endpoint,
+            environment: self.chosen_environment(),
+            confirm_writes: self.confirm_writes,
         })
     }
 

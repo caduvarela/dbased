@@ -1,6 +1,6 @@
-use dbased_commands::{BrowseId, ConnectionId, ResultId, Value};
+use dbased_commands::{BrowseId, ConnectionId, Environment, ResultId, Value};
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
     Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -8,6 +8,7 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
+    h_flex,
     input::{Copy, Escape},
     table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
@@ -18,7 +19,7 @@ use crate::{
     actions::BROWSE_GRID_CONTEXT,
     cell_copy::CellCopy,
     client::{self, CommandSink},
-    discard_alert,
+    discard_alert, environment,
     grid::GridDelegate,
     popup::Popup,
     registry::ActionId,
@@ -93,6 +94,18 @@ impl BrowsePanel {
         self.browse
     }
 
+    /// The environment of the connection the table is read from.
+    fn environment(&self, cx: &App) -> Option<Environment> {
+        let state = self.state.read(cx);
+        let connection = state.browse(self.browse)?.connection;
+        state
+            .connections
+            .get(connection)?
+            .settings
+            .environment
+            .clone()
+    }
+
     /// The result the grid reads, once the browse is open.
     pub fn result(&self) -> Option<ResultId> {
         self.table.as_ref().map(|(result, _)| *result)
@@ -117,6 +130,19 @@ impl BrowsePanel {
                 table.fit_col(column_index, window, cx);
             }
         });
+    }
+
+    /// The table's name, with how many changes wait to be applied.
+    fn tab_title(&self, cx: &App) -> SharedString {
+        let state = self.state.read(cx);
+        let title = state
+            .browse(self.browse)
+            .map(|model| model.title())
+            .unwrap_or_default();
+        match state.staged_change_count(self.browse) {
+            0 => title.into(),
+            pending => format!("{title} ({pending})").into(),
+        }
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -167,6 +193,41 @@ impl BrowsePanel {
             table.delegate_mut().apply_window(start, rows);
             cx.notify();
         });
+    }
+
+    /// The "Load" of a restored tab, and `Enter` on it (docs/PROJECT.md 18.4).
+    pub fn load(&mut self, cx: &mut Context<Self>) {
+        let browse = self.browse;
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.load_restored_browse(browse)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+
+    fn is_not_loaded(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        state
+            .browse(self.browse)
+            .is_some_and(|model| model.not_loaded.is_some())
+    }
+
+    fn render_load_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.state.read(cx);
+        let known = state
+            .browse(self.browse)
+            .is_some_and(|model| state.connections.get(model.connection).is_some());
+        toolbar::tagged(
+            "browse-load",
+            Button::new("browse-load")
+                .label(crate::i18n::text("browse.load"))
+                .tooltip(crate::i18n::text("browse.load_tooltip"))
+                .small()
+                .primary()
+                .disabled(!known)
+                .on_click(cx.listener(|panel, _, _, cx| panel.load(cx))),
+        )
+        .into_any_element()
     }
 
     /// Reloads the table. A reload moves rows, so staged changes are discarded first, after
@@ -292,6 +353,10 @@ impl BrowsePanel {
             cx.theme().muted_foreground
         };
         let key_label = model.key_label();
+        let unknown_connection = model
+            .not_loaded
+            .as_ref()
+            .map(|_| state.browse_connection_name(model));
         let key_missing = model.info.is_some() && model.key_columns().is_empty();
         let read_only = model.read_only_reason();
         let status = model.status_line();
@@ -308,6 +373,12 @@ impl BrowsePanel {
                     .text_color(status_color)
                     .child(SharedString::from(status)),
             )
+            .children(unknown_connection.map(|name| {
+                div()
+                    .debug_selector(|| "browse-saved-connection".to_string())
+                    .text_color(muted)
+                    .child(SharedString::from(name))
+            }))
             .children(read_only.map(|reason| {
                 div()
                     .debug_selector(|| "browse-read-only".to_string())
@@ -368,6 +439,9 @@ impl BrowsePanel {
         let Some(model) = state.browse(self.browse) else {
             return bar;
         };
+        if model.not_loaded.is_some() {
+            return bar.child(self.render_load_button(cx));
+        }
         let connection = model.connection;
         let busy = model.is_busy();
         let editable = model.can_edit();
@@ -524,23 +598,22 @@ impl BasePanel for BrowsePanel {
 
 impl Panel for BrowsePanel {
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
-        let state = self.state.read(cx);
-        let title = state.browse(self.browse)?.title();
-        let pending = state.staged_change_count(self.browse);
-        if pending == 0 {
-            return Some(title.into());
+        // @NOTE: the dock draws a name as plain text, so a tab with a badge has none.
+        if self.environment(cx).is_some() {
+            return None;
         }
-        Some(format!("{title} ({pending})").into())
+        Some(self.tab_title(cx))
     }
 
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self
-            .state
-            .read(cx)
-            .browse(self.browse)
-            .map(|model| model.title())
-            .unwrap_or_default();
-        SharedString::from(title)
+        let badge = self
+            .environment(cx)
+            .map(|environment| environment::tab_badge(&environment, self.browse.0, cx));
+        h_flex()
+            .gap_1()
+            .items_center()
+            .children(badge)
+            .child(self.tab_title(cx))
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {
@@ -601,10 +674,21 @@ impl Render for BrowsePanel {
         if self.table.is_none() {
             root = root.track_focus(&self.focus_handle);
         }
+        if self.is_not_loaded(cx) {
+            root = root.on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "enter" {
+                    panel.load(cx);
+                }
+            }));
+        }
         let context_menu = self.context_menu.as_ref().map(|popup| popup.element(cx));
-        root.child(toolbar)
-            .child(strip)
-            .child(body)
-            .children(context_menu)
+        root.children(environment::production_rule(
+            self.environment(cx).as_ref(),
+            cx,
+        ))
+        .child(toolbar)
+        .child(strip)
+        .child(body)
+        .children(context_menu)
     }
 }

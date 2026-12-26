@@ -11,8 +11,7 @@ use dbased_commands::{
     StatementSpan, TabId, Value,
 };
 use dbased_sql::{
-    Dialect, SchemaChangeTracker, SearchPathChange, SearchPathTracker, Span, split_statements,
-    statement_at,
+    Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker, statements_in,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
@@ -614,30 +613,14 @@ pub(super) fn plan_statements(
     target: ExecuteTarget,
     dialect: Dialect,
 ) -> Result<Vec<StatementSpan>, CoreError> {
-    let spans: Vec<Span> = match target {
-        ExecuteTarget::All => split_statements(script, dialect)
-            .iter()
-            .map(|statement| statement.span)
-            .collect(),
-        ExecuteTarget::Current { cursor } => {
-            let statements = split_statements(script, dialect);
-            statement_at(&statements, cursor)
-                .map(|statement| vec![statement.span])
-                .unwrap_or_default()
-        }
-        ExecuteTarget::Selection { start, end } => {
-            let selected = script.get(start..end).ok_or_else(|| {
-                CoreError::Configuration("the selection is not a valid range of the script".into())
-            })?;
-            split_statements(selected, dialect)
-                .iter()
-                .map(|statement| Span {
-                    start: statement.span.start + start,
-                    end: statement.span.end + start,
-                })
-                .collect()
-        }
+    let scope = match target {
+        ExecuteTarget::All => RunScope::All,
+        ExecuteTarget::Current { cursor } => RunScope::Current { cursor },
+        ExecuteTarget::Selection { start, end } => RunScope::Selection { start, end },
     };
+    let spans = statements_in(script, scope, dialect).ok_or_else(|| {
+        CoreError::Configuration("the selection is not a valid range of the script".into())
+    })?;
     if spans.is_empty() {
         return Err(CoreError::EmptyScript);
     }

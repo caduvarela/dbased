@@ -157,6 +157,10 @@ reasoning kept, rather than deleted.
   typed SQL survive a crash, in plain files), all **(new 2026-12)**. The Core becomes
   the only writer of `config.toml` (5.2). Three product calls are listed as OPEN-23
   to OPEN-25.
+- **2026-12 — Core side of Parts 16 to 18 (E1 to E4 of 18.8).** OPEN-23 to OPEN-25
+  follow their recommendations. A connection id is never reused (11.1), an empty
+  `config.toml` is damage (5.2), and `session::open` takes the restore setting
+  (18.7). Smaller refinements are marked where they apply.
 - **2026-12 — Table details and DDL.** Product owner, for version 0.2. New Part 19
   **(new 2026-12)**: the browse tab gains Columns, Indexes, Keys, Triggers and DDL views,
   loaded one by one. MySQL and SQLite return their own DDL; Postgres DDL is rebuilt from
@@ -2326,7 +2330,15 @@ write at once.
 - **Two running instances** take turns: an exclusive lock on `config.lock` beside the
   file (`File::try_lock`, retried for 2 s, then `Storage`) covers the three steps. The
   other instance shows the change at its next start.
-- **An invalid file is never overwritten,** by any command.
+- **An invalid file is never overwritten,** by any command. *(2026-12)* A file of zero
+  bytes counts as invalid: DBased never writes one, so it is a lost write, and reading
+  it as "no connections" would hide that.
+- *(2026-12)* The temporary file is synced before the rename, and on Unix the directory
+  after it. A replaced file keeps its permissions, and a symbolic link to the file is
+  followed, not replaced.
+- **A connection id is never used again** *(2026-12)*: `[ids] last_connection` records
+  the highest ever given, so a secret left in the keychain cannot pass to a new
+  connection. Existing ids do not change.
 - The earlier `<config dir>/dbased/theme` file is moved into `[appearance]` by the Core
   at startup and removed once that is saved. `ui` reads that file *before*
   `config.toml` and uses it when the key is absent, so it never falls between the two.
@@ -3452,7 +3464,7 @@ Ids. Who allocates an id is fixed so neither side waits for the other:
 
 | Id | Allocated by | Shape | Lifetime |
 |---|---|---|---|
-| `ConnectionId` | Core (next = max + 1 in the config file) | `u64` | persistent |
+| `ConnectionId` | Core (above every id ever given, 5.2) | `u64` | persistent |
 | `TabId` | UI (process-wide counter) | `u64` | process |
 | `RequestId` | UI (process-wide counter) | `u64` | process |
 | `ResultId` | derived | `{ request: RequestId, statement: u32 }` | until released |
@@ -6235,6 +6247,11 @@ Computed against the page, sidebar, tab bar, popover, secondary, hover and selec
 row colors of both Ayu themes, the lowest contrast is 5.09:1 in dark and 5.23:1 in
 light. A unit test keeps every pair at 4.5:1 or more.
 
+*(Implemented.)* A Production tab, editor or browse, also has a 2 px rule in the
+environment's color across its top, so it cannot be taken for another even with the
+badge out of sight. A server connection's explorer row with a badge leaves the engine
+out (it stays in the icon's tooltip), so the name is not cut to make room for it.
+
 *Library fact (gpui-base 0.9.1).* The tab bar draws `tab_name()` as plain text when
 it is `Some`, and the panel's `title()` element otherwise. A tab with an environment
 returns `None` there and draws badge and title in `title()`.
@@ -6256,8 +6273,11 @@ returns `None` there and draws badge and title in `title()`.
 - `dbased_sql::needs_write_confirmation(statement, dialect)` holds the first three
   rows. Transaction control is a whitelist of whole statements: only those words with
   their standard modifiers (`WORK`, `TRANSACTION`, isolation levels, `READ ONLY`,
+  `READ WRITE`, `DEFERRABLE`, MySQL's `WITH CONSISTENT SNAPSHOT` and `RELEASE`, SQLite's
+  `IMMEDIATE`, `DEFERRED` and `EXCLUSIVE`,
   `AND CHAIN`, `TO`, a savepoint name). `COMMIT PREPARED` and anything else asks. It
   is safe to skip because every write inside the transaction already asked.
+- A MariaDB `/*M! ... */` comment asks too: the server runs its body.
 - `SET`, `USE`, `CALL`, `EXPLAIN ANALYZE` of a write, and statements the scanner does
   not understand all ask: doubt counts as a write.
 - A run that waited for a password is not asked about twice: the answer travels with
@@ -6289,18 +6309,21 @@ connection's own checkbox, a deliberate act away from the moment of running.
   does nothing there, so running twice in a hurry confirms nothing.
 - Cancel changes nothing: the previous results, the cursor and the focus stay.
 
-*Library fact.* gpui-base binds `Enter` to `Confirm` in every dialog, which calls
-`on_ok`. This dialog is a plain `open_dialog` with its own footer and an `on_ok` that
-returns `false`. The preview (13.5) and the export dialog do the same on such a
-connection. Whether `Enter` on a focused Run button reaches the button was not
-verified; both outcomes are acceptable, since the focus was moved on purpose.
+*Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, and the
+binding takes the key before the focused button sees it: `Enter` on a focused button does
+nothing by itself. `Space` presses it. So this dialog's `on_ok` answers `true`, closing,
+only while Cancel has the focus, and `false` otherwise; `Enter` never runs anything, from
+any focus. The preview (13.5) does the same with its Close button on such a connection,
+and the export dialog moves the focus to Cancel when it shows what must be accepted,
+because "Export anyway" appears where "Export" was.
 
 ### 16.5 Where it is enforced: both sides
 
 **Decision.** The UI asks; **the Core refuses** what was not confirmed.
 
-- The UI asks *before* `UiState::execute`, because that call already drops the old
-  results. It uses the same functions as the Core.
+- The UI asks *before* `UiState::start_run`, because that call already drops the old
+  results. It uses the same functions as the Core. The answer is kept with the run, so
+  the replay after a password prompt carries it.
 - `Execute`, `ApplyChanges` and `ExportCsv` gain `confirmed: bool`. When the
   connection asks, the statement needs it and `confirmed` is false, the Core answers
   `RequestFailed` with `ErrorKind::WriteNotConfirmed`, before it claims the tab, opens
@@ -6425,6 +6448,12 @@ belongs to the saved session (Part 18). Without one, folders are open.
   accepts it.
 - `Alt+Up` and `Alt+Down` are bound in the explorer's context only; in the editor they
   still move lines.
+
+*(Implemented.)* Right-click "Move to folder…" opens the same dialog as the palette
+and the menu (arrows and `Enter`, or a click) rather than a submenu: the tree's menu
+builder cannot make one, and one list for mouse and keyboard reads the same. No
+`Shift+F10` or menu key is bound. A selected folder is no connection, so the
+connection actions are off while it is selected.
 
 **Drag and drop.** Only connection rows and folder rows can be dragged.
 
@@ -6621,7 +6650,8 @@ case in which text would be lost. The last version under the limit is kept.
 - The automatic first tab opens only when there is nothing to restore.
 - Cursor and scroll are limited to the text. The selection is set first, then the
   scroll offset, which the editor applies at its next layout.
-- **A connection is matched by id and name.** Ids can be used again after a deletion,
+- **A connection is matched by id and name.** DBased does not reuse ids (5.2), but a
+  file edited by hand or copied from another machine can,
   and a tab must never return bound to another server. Without a match the tab keeps its
   text and shows "unknown connection", until the user picks one.
 - **The window** returns if at least 100 x 100 of it is on a connected display,
@@ -6661,6 +6691,7 @@ system frees the lock when a process dies.
 | A listed text is missing | The tab opens empty with a notice |
 | A text no list names | Opened as "Recovered" |
 | Directory cannot be read or created | Starts empty; the "not being saved" status |
+| Directory can be read but not written | Tabs and texts are shown; the "not being saved" status. Nothing in it is renamed, rewritten or deleted, and quitting asks |
 
 `.broken` files are never removed by restoring or saving.
 
@@ -6738,11 +6769,19 @@ SetSessionSaving { request: RequestId, enabled: bool },
 
 - `SavedTabId` is not `TabId`: picking another connection gives a tab a new `TabId`
   (9.1), and its file must stay the same.
+- *(2026-12, implemented)* `SavedNode` is a connection and a `MetadataNode`: a path of
+  names cannot tell a schema's functions folder from a table. A `SavedPanel` of size
+  zero means the default size, and a panel is open by default. `SessionNotice` is
+  `ListUnreadable`, `LeftUntouched`, `TextUnreadable`, `TextMissing`, `Recovered` or
+  `NotSaving`.
 - No serde in `commands`: `core` maps these to its own file types, which are versioned.
 - `SaveSession` while saving is off is `Configuration`. A layout that names a text
   never sent is `Internal`: a bug, which the contract test looks for.
-- `dbased_core::session::open(directory) -> (SessionStore, RestoredSession)` never
-  fails: every problem is a notice. `app` gives the store to `CoreDependencies`.
+- `dbased_core::session::open(directory, restore) -> (SessionStore, RestoredSession)`
+  never fails: every problem is a notice. `restore` is `[session] restore`, read with
+  `ConnectionStore::restores_session`. `app` gives the store to `CoreDependencies`,
+  where it is optional: until restoring exists (E10) `app` gives none and every save
+  fails, so no earlier session can be overwritten by a UI that has not read it.
 - **FakeCore** keeps the last session in memory, `saved_session()` returns it for a
   second UI in the same test, and `FakeCore::with_failing_session()` refuses saves.
 
@@ -6766,6 +6805,17 @@ SetSessionSaving { request: RequestId, enabled: bool },
   taken over; `Debug` of a command does not contain the text.
 - Manual, Linux and Windows: kill the process while typing; cut the power of a virtual
   machine while typing; two instances; a display unplugged between runs.
+
+**As implemented in the UI** *(2026-12)*:
+
+- Quitting also asks, "Quit and lose the text", when the last save fails, cannot be
+  sent, or gets no answer while an earlier failure still stands.
+- The switch sends `SetSessionSaving`, not `SaveSetting`: only the former deletes the
+  files, and `SaveSetting` has no table for `[session]`.
+- The results dock is always saved as open, since nothing lets the user close it.
+- Two restored tabs with the same "Query N" number are renumbered. A tab saved without
+  a connection (a recovered one) shows "unknown connection".
+- A long notice or save warning is cut in the status bar and shown whole on hover.
 
 ### 18.8 Implementation plan for Parts 16 to 18
 

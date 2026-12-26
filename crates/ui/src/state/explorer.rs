@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use dbased_commands::{
-    Command, ConnectionId, ConnectionState, DatabaseKind, Endpoint, ErrorInfo, MetadataItem,
-    MetadataItemKind, MetadataNode, PasswordSource, RequestId, TlsMode,
+    Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseKind, Endpoint, ErrorInfo,
+    FolderId, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, RequestId, TlsMode,
 };
 
 use super::{
@@ -69,7 +69,7 @@ impl NodeKey {
         }
     }
 
-    fn from_node(connection: ConnectionId, node: &MetadataNode) -> Self {
+    pub fn from_node(connection: ConnectionId, node: &MetadataNode) -> Self {
         match node {
             MetadataNode::Connection => NodeKey::Connection(connection),
             MetadataNode::Schema { schema } => NodeKey::Schema {
@@ -100,6 +100,10 @@ impl NodeKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeKind {
+    /// A folder of connections (docs/PROJECT.md Part 17).
+    Folder {
+        id: FolderId,
+    },
     Connection {
         database: DatabaseKind,
         state: ConnectionState,
@@ -140,6 +144,7 @@ impl ExplorerNode {
     /// What the row's icon stands for; `None` for a row that has no icon.
     pub fn description(&self) -> Option<String> {
         let description = match &self.kind {
+            NodeKind::Folder { .. } => crate::i18n::text("node.user_folder").to_string(),
             NodeKind::Connection {
                 database, state, ..
             } => tr!(
@@ -233,11 +238,78 @@ pub struct ExplorerModel {
     // @NOTE: requests whose answer is no longer wanted, so their failure raises no notice.
     superseded: HashSet<RequestId>,
     reveal: Option<RevealTarget>,
+    /// What was open last time, opened again once its connection is.
+    remembered: HashSet<NodeKey>,
+    // @NOTE: folders are open unless the user closed them.
+    closed_folders: HashSet<FolderId>,
 }
 
 impl ExplorerModel {
     pub fn is_expanded(&self, key: &NodeKey) -> bool {
         self.expanded.contains(key)
+    }
+
+    /// Keeps a node of the last session without connecting anything (docs/PROJECT.md 18.4).
+    pub fn remember(&mut self, key: NodeKey) {
+        self.remembered.insert(key);
+    }
+
+    /// What the session saves: the open nodes and those still waiting for their connection.
+    pub fn nodes_to_save(&self) -> Vec<NodeKey> {
+        let mut keys: Vec<NodeKey> = self.expanded.union(&self.remembered).cloned().collect();
+        keys.sort_by_cached_key(NodeKey::tree_id);
+        keys
+    }
+
+    /// Opens what was remembered of a connection that is now open, and loads what shows.
+    pub fn open_remembered(
+        &mut self,
+        connection: ConnectionId,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        let of_connection: Vec<NodeKey> = self
+            .remembered
+            .iter()
+            .filter(|key| key.connection() == connection)
+            .cloned()
+            .collect();
+        if of_connection.is_empty() {
+            return Vec::new();
+        }
+        for key in of_connection {
+            self.remembered.remove(&key);
+            self.expanded.insert(key);
+        }
+        self.reloads_under(&NodeKey::Connection(connection), ids)
+    }
+
+    /// Loads the open nodes under one whose children just arrived.
+    pub fn load_expanded_under(
+        &mut self,
+        connection: ConnectionId,
+        node: &MetadataNode,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        self.reloads_under(&NodeKey::from_node(connection, node), ids)
+    }
+
+    pub fn is_folder_open(&self, folder: FolderId) -> bool {
+        !self.closed_folders.contains(&folder)
+    }
+
+    /// In a stable order, so that the saved session only changes when a folder does.
+    pub fn closed_folders(&self) -> Vec<FolderId> {
+        let mut folders: Vec<FolderId> = self.closed_folders.iter().copied().collect();
+        folders.sort_by_key(|folder| folder.0);
+        folders
+    }
+
+    pub fn set_folder_open(&mut self, folder: FolderId, open: bool) {
+        if open {
+            self.closed_folders.remove(&folder);
+        } else {
+            self.closed_folders.insert(folder);
+        }
     }
 
     /// Expands or collapses a node; expanding loads (or reloads) what is on screen under it.
@@ -575,33 +647,81 @@ impl ExplorerModel {
         }
         self.expanded
             .retain(|key| connections.get(key.connection()).is_some());
+        self.remembered
+            .retain(|key| connections.get(key.connection()).is_some());
         self.loads
             .retain(|key, _| connections.get(key.connection()).is_some());
         self.default_schema_opened
             .retain(|connection| connections.get(*connection).is_some());
+        self.closed_folders.retain(|folder| {
+            let mut folders = connections.folders().iter();
+            folders.any(|known| known.id == *folder)
+        });
     }
 
-    /// The whole tree, ready to draw.
+    /// The whole tree, ready to draw: folders first, then the connections in none.
     pub fn nodes(&self, connections: &ConnectionsModel) -> Vec<ExplorerNode> {
+        let folders = connections.folders().iter();
+        let mut nodes: Vec<ExplorerNode> = folders
+            .map(|folder| self.folder_node(folder.id, &folder.name, connections))
+            .collect();
+        nodes.extend(self.connections_in(None, connections));
+        nodes
+    }
+
+    fn folder_node(
+        &self,
+        id: FolderId,
+        name: &str,
+        connections: &ConnectionsModel,
+    ) -> ExplorerNode {
+        let node_id = folder_tree_id(id);
+        let mut children = self.connections_in(Some(id), connections);
+        // @NOTE: the tree treats a node as a folder only when it has children.
+        if children.is_empty() {
+            children.push(placeholder_node(
+                &node_id,
+                crate::i18n::text("explorer.folder_empty"),
+            ));
+        }
+        ExplorerNode {
+            id: node_id,
+            key: None,
+            label: name.to_string(),
+            detail: None,
+            kind: NodeKind::Folder { id },
+            expanded: self.is_folder_open(id),
+            activity: NodeActivity::Idle,
+            children,
+        }
+    }
+
+    fn connections_in(
+        &self,
+        folder: Option<FolderId>,
+        connections: &ConnectionsModel,
+    ) -> Vec<ExplorerNode> {
         connections
-            .items()
-            .iter()
-            .map(|connection| {
-                let key = NodeKey::Connection(connection.id);
-                let mut node = self.expandable(
-                    key,
-                    connection.settings.name.clone(),
-                    NodeKind::Connection {
-                        database: connection.settings.kind(),
-                        state: connection.state,
-                        read_only: is_read_only(&connection.settings.endpoint),
-                        unencrypted: is_unencrypted(&connection.settings.endpoint),
-                    },
-                );
-                node.detail = Some(endpoint_detail(&connection.settings.endpoint));
-                node
-            })
+            .ids_in(folder)
+            .filter_map(|id| connections.get(id))
+            .map(|connection| self.connection_node(connection))
             .collect()
+    }
+
+    fn connection_node(&self, connection: &ConnectionSummary) -> ExplorerNode {
+        let key = NodeKey::Connection(connection.id);
+        let mut node = self.expandable(
+            key,
+            connection.settings.name.clone(),
+            NodeKind::Connection {
+                database: connection.settings.kind(),
+                state: connection.state,
+                read_only: is_read_only(&connection.settings.endpoint),
+                unencrypted: is_unencrypted(&connection.settings.endpoint),
+            },
+        );
+        node.detail = Some(endpoint_detail(&connection.settings.endpoint));
+        node
     }
 
     fn expandable(&self, key: NodeKey, label: String, kind: NodeKind) -> ExplorerNode {
@@ -632,18 +752,7 @@ impl ExplorerModel {
     }
 
     fn children_of(&self, key: &NodeKey) -> Vec<ExplorerNode> {
-        let placeholder = |text: &str| {
-            vec![ExplorerNode {
-                id: format!("{}/placeholder", key.tree_id()),
-                key: None,
-                label: text.to_string(),
-                detail: None,
-                kind: NodeKind::Placeholder,
-                expanded: false,
-                activity: NodeActivity::Idle,
-                children: Vec::new(),
-            }]
-        };
+        let placeholder = |text: &str| vec![placeholder_node(&key.tree_id(), text)];
         match self.loads.get(key) {
             None | Some(LoadState::Connecting | LoadState::Loading(_)) => {
                 placeholder(crate::i18n::text("explorer.loading"))
@@ -749,6 +858,23 @@ impl ExplorerModel {
             },
         }
     }
+}
+
+fn placeholder_node(parent: &str, text: &str) -> ExplorerNode {
+    ExplorerNode {
+        id: format!("{parent}/placeholder"),
+        key: None,
+        label: text.to_string(),
+        detail: None,
+        kind: NodeKind::Placeholder,
+        expanded: false,
+        activity: NodeActivity::Idle,
+        children: Vec::new(),
+    }
+}
+
+pub fn folder_tree_id(folder: FolderId) -> String {
+    format!("folder/{}", folder.0)
 }
 
 /// The label carries the arguments, so overloads read (and are identified) as distinct rows.

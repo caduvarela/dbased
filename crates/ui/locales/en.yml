@@ -9,10 +9,18 @@ menu:
   help: "Help"
 
 action:
+  new_folder: "New folder"
+  new_connection_here: "New connection here"
+  rename_folder: "Rename folder"
+  delete_folder: "Delete folder"
+  move_to_folder: "Move to folder…"
+  move_up: "Move up"
+  move_down: "Move down"
   command_palette: "Command palette"
   search: "Search everything"
   new_tab: "New tab"
   close_tab: "Close tab"
+  reopen_tab: "Reopen closed tab"
   run_current: "Run current statement"
   run_all: "Run all"
   cancel: "Cancel"
@@ -78,8 +86,9 @@ common:
   save_password: "Save password"
 
 settings:
-  not_a_table: "`%{section}` is not a table"
   title: "Settings"
+  session: "Session"
+  restore_session: "Keep open tabs and their text between sessions"
   appearance: "Appearance"
   theme: "Theme"
   theme_light: "Light"
@@ -174,7 +183,55 @@ result:
   failed_at: "Failed: %{message} (SQLSTATE %{sqlstate}, position %{position})"
   failed_with: "Failed: %{message} (SQLSTATE %{sqlstate})"
 
+environment:
+  field: "Environment"
+  none: "None"
+  development: "Development"
+  staging: "Staging"
+  production: "Production"
+  custom: "Custom…"
+  name_placeholder: "Environment name, such as QA"
+  custom_name: "Name"
+  color_field: "Color"
+  color:
+    red: "Red"
+    orange: "Orange"
+    yellow: "Yellow"
+    green: "Green"
+    teal: "Teal"
+    blue: "Blue"
+    purple: "Purple"
+    gray: "Gray"
+  name_required: "Name the environment"
+  name_too_long: "At most 24 characters"
+  confirm_writes: "Ask before running a statement that may write"
+  confirm_writes_help: "Prevents accidents, but is not a permission: a SELECT that calls a function that writes still runs without asking. For real protection, connect with a read-only database user."
+
+confirm_write:
+  title: "Run on %{name}?"
+  summary:
+    one: "1 of %{total} statements may write"
+    other: "%{count} of %{total} statements may write"
+  line: "Line %{line}"
+  run: "Run"
+  run_all: "Run %{count} statements"
+  more_characters: "… and %{count} more characters not shown here"
+  more_statements: "… and %{count} more statements that may write, not shown here"
+
+folder:
+  new_title: "New folder"
+  rename_title: "Rename folder"
+  move_title: "Move “%{name}” to"
+  name: "Name"
+  name_required: "Give the folder a name"
+  name_too_long: "At most 60 characters"
+  name_taken: "There is already a folder with that name"
+
 explorer:
+  folder_empty: "No connections"
+  delete_folder_keeps: "Delete folder (keeps connections)"
+  no_folder: "No folder"
+  new_folder_item: "New folder…"
   title: "Explorer"
   new_query_tab: "New query tab"
   read_only_badge: "read-only"
@@ -191,6 +248,7 @@ explorer:
   procedures: "Procedures"
 
 node:
+  user_folder: "Folder"
   connection: "Connection · %{kind} · %{state}"
   schema: "Schema"
   table: "Table"
@@ -304,6 +362,9 @@ confirm:
   delete_tabs:
     one: "Its %{count} open tab will be closed."
     other: "Its %{count} open tabs will be closed."
+  unsaved_texts:
+    one: "The SQL text of %{count} tab is not saved and will be lost."
+    other: "The SQL text of %{count} tabs is not saved and will be lost."
   rollback:
     one: "The open transaction will be rolled back."
     other: "%{count} open transactions will be rolled back."
@@ -316,6 +377,9 @@ confirm:
 
 browse:
   all_columns: "Edit using all columns as key…"
+  not_loaded: "Not loaded"
+  load: "Load"
+  load_tooltip: "Connect if needed and load the rows"
   all_columns_tooltip: "Match rows by every column; edits that match several rows are rolled back"
   all_columns_title: "Edit using all columns as key?"
   all_columns_explanation: "This table has no primary key or unique index, so a row is found by all of its columns. An edit that matches several rows changes all of them and is rolled back. This applies to this tab only."
@@ -396,6 +460,7 @@ error:
   unknown_browse: "unknown browse"
   browse_busy: "the browse already has a request in flight"
   stale_browse: "the browse is out of date; refresh it"
+  write_not_confirmed: "not run: confirm it first"
   invalid_change: "invalid change set: %{detail}"
   storage: "storage failure: %{detail}"
   secret_store: "secret store failure: %{detail}"
@@ -444,3 +509,27 @@ suggest:
   kind_schema: "Schema"
   kind_column: "Column"
   kind_alias: "Alias"
+
+session:
+  unknown_connection: "Unknown connection"
+  tab_not_saved: "%{title} (not saved)"
+  not_saving: "SQL text is not being saved: %{reason}"
+  too_large: "“%{title}” is over 5 MB: its text is not being saved"
+  quit_unsaved: "The last changes to your SQL text could not be saved (%{reason}). Quitting now loses them."
+  quit_anyway: "Quit and lose the text"
+  turn_off_title: "Stop keeping tabs between sessions?"
+  turn_off_explanation: "The saved tabs and their text will be deleted. Open tabs stay open until you quit."
+  turn_off_ok: "Delete and stop saving"
+  list_unreadable: "The list of saved tabs could not be read; each text came back in a tab of its own. The list is kept in %{path}."
+  left_untouched: "A saved session was left as it is, in %{path}: a newer DBased wrote it, or it could not be read."
+  text_unreadable: "The text of “%{title}” could not be read and is kept in %{path}."
+  text_missing: "The text of “%{title}” is missing."
+  recovered: "%{title} was recovered: its text was still saved from an earlier session."
+  problem:
+    disk_full: "the disk is full"
+    permission_denied: "no permission to write in the session folder"
+    read_only: "the disk is read-only"
+    no_directory: "there is no folder to save it in"
+    system: "the system could not write the file (error %{code})"
+    unknown: "the file could not be written"
+    internal: "an internal error"

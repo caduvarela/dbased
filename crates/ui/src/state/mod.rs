@@ -17,6 +17,7 @@ mod name_index;
 mod name_indexes;
 mod results;
 mod search;
+mod session;
 mod staging;
 pub mod suggest;
 mod tabs;
@@ -25,9 +26,9 @@ mod window_cache;
 
 pub use at_risk::{WorkAtRisk, rollback_consequence, staged_consequence};
 pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
-pub use connection_flow::{CreateFileStatus, SaveStatus, TestStatus};
+pub use connection_flow::{CreateFileStatus, PendingExecute, SaveStatus, TestStatus};
 pub use connection_form::{
-    ConnectionForm, FormErrors, may_be_unencrypted, tls_explanation, tls_label,
+    ConnectionForm, EnvironmentChoice, FormErrors, may_be_unencrypted, tls_explanation, tls_label,
 };
 pub use connections::{kind_label, state_label};
 pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind, RevealTarget};
@@ -40,7 +41,11 @@ pub use search::{
     COMMAND_PREFIX, CommandSource, RecentObject, RowKind, SearchResults, SearchRow, SearchSources,
     SectionTitle, Target, search,
 };
+pub use session::{ClosedTab, SaveFailure, SessionTracker, TEXT_LIMIT, TextToSend};
 pub use staging::{RowRef, original_row};
 pub use tabs::TabStatus;
-pub use ui_state::{SearchStatus, SendFailure, UiState};
+pub use ui_state::{
+    Direction, ExplorerItem, FolderSaveStatus, SearchStatus, SendFailure, UiState, WriteQuestion,
+    WriteStatement,
+};
 pub use window_cache::{CellLookup, FetchRequest, WindowCache};

@@ -46,6 +46,7 @@ impl EditorPanel {
         }
         // @NOTE: the run buttons follow whether there is anything to run.
         cx.notify();
+        self.text_was_edited(cx);
         let tab = self.tab;
         self.state.update(cx, |state, cx| {
             if state.markers.clear(tab) {

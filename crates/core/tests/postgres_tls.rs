@@ -41,6 +41,8 @@ async fn start(database: &TestDatabase) -> Service {
             database: database.name.clone(),
             tls: database.tls_mode(),
         }),
+        environment: None,
+        confirm_writes: false,
     };
     let password = PasswordUpdate::Save(SecretString::from(PASSWORD));
     let connection = rig.save(settings, password).await;
@@ -81,6 +83,7 @@ impl Service {
                 tab: TAB,
                 script: "BEGIN; LOCK TABLE items".into(),
                 target: ExecuteTarget::All,
+                confirmed: false,
             })
             .await;
         assert!(
@@ -191,6 +194,7 @@ async fn an_export_over_tls_finishes() {
             sql: "SELECT generate_series(1, 3) AS n".into(),
             path: target,
             options: CsvOptions::default(),
+            confirmed: false,
         }),
     )
     .await

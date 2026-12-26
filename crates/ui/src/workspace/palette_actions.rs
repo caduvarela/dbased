@@ -11,7 +11,7 @@ use crate::{
         DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, MoveLineDown,
         MoveLineUp, NewConnection, OpenCommandPalette, OpenSearch, OpenSelectedTable, OpenSettings,
-        PreviewChanges, Quit, RefreshMetadata, RevertRow, SelectNextStatement,
+        PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab, RevertRow, SelectNextStatement,
         SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer,
         ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
     },
@@ -19,7 +19,7 @@ use crate::{
     editor_panel::{EditorPanel, LineCommand, Step},
     registry::ActionId,
     results_panel::ResultPanel,
-    state::COMMAND_PREFIX,
+    state::{COMMAND_PREFIX, Direction},
     theme::ThemeChoice,
 };
 
@@ -111,8 +111,11 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &Quit, window, cx| {
                 workspace.quit(window, cx);
             }))
-            .on_action(cx.listener(|workspace, _: &ToggleExplorer, _, cx| {
-                workspace.toggle_explorer(cx);
+            .on_action(cx.listener(|workspace, _: &ToggleExplorer, window, cx| {
+                workspace.toggle_explorer(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ReopenClosedTab, window, cx| {
+                workspace.reopen_closed_tab(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &EditCell, window, cx| {
                 workspace.on_browse(cx, |panel, cx| panel.start_edit(None, window, cx));
@@ -225,6 +228,7 @@ impl Workspace {
         match id {
             ActionId::CommandPalette
             | ActionId::Search
+            | ActionId::NewFolder
             | ActionId::NewConnection
             | ActionId::ToggleTheme
             | ActionId::FocusExplorer
@@ -242,8 +246,15 @@ impl Workspace {
             | ActionId::Copy
             | ActionId::Paste
             | ActionId::SelectAll => false,
+            ActionId::NewConnectionInFolder | ActionId::RenameFolder | ActionId::DeleteFolder => {
+                self.explorer.read(cx).selected_folder(cx).is_some()
+            }
+            ActionId::MoveToFolder => target_state.is_some(),
+            ActionId::MoveRowUp => self.can_move_row(Direction::Up, cx),
+            ActionId::MoveRowDown => self.can_move_row(Direction::Down, cx),
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
+            ActionId::ReopenTab => self.has_closed_tabs(),
             ActionId::FocusEditor => active.is_some(),
             ActionId::SelectPreviousStatement
             | ActionId::SelectNextStatement

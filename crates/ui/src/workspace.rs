@@ -13,7 +13,7 @@ use gpui::{
 use gpui_component::table::TableState;
 use gpui_component::{
     ActiveTheme as _,
-    dock::{DockArea, DockPlacement, DockSkin, PanelStyle, panel_handle},
+    dock::{DockArea, DockEvent, DockPlacement, DockSkin, PanelStyle, panel_handle},
     h_resizable, resizable_panel, v_flex,
 };
 
@@ -26,28 +26,36 @@ use crate::{
     },
     browse_panel::BrowsePanel,
     client::{self, CommandSink},
+    confirm_write,
     connection_dialog::ConnectionDialog,
     discard_alert,
     editor_panel::{EditorPanel, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
+    folder_dialog::FolderNameDialog,
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
     search_box::SearchBox,
-    settings::{Settings, SettingsStore},
-    state::{NameIndex, UiState, rollback_consequence},
+    settings::Settings,
+    state::{NameIndex, PendingExecute, UiState, rollback_consequence},
 };
 
 mod chrome;
 mod edit_menu;
 mod export_strip;
+mod folder_actions;
 mod menu_bar;
 mod palette_actions;
 mod panels;
 mod preferences;
 mod search_targets;
+mod session;
 pub use menu_bar::install_native_menus;
 #[cfg(feature = "scenarios")]
 mod scenario;
+#[cfg(any(test, feature = "scenarios"))]
+// @NOTE: tests use only some of the sessions.
+#[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
+pub(crate) mod scenario_sessions;
 mod title_bar;
 #[cfg(feature = "scenarios")]
 pub use scenario::Scenario;
@@ -74,13 +82,14 @@ pub struct Workspace {
     results: Vec<Entity<ResultPanel>>,
     browses: Vec<Entity<BrowsePanel>>,
     connection_dialog: WeakEntity<ConnectionDialog>,
+    folder_dialog: WeakEntity<FolderNameDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
     search_box: WeakEntity<SearchBox>,
     /// The quit confirmation is on screen.
     asking_to_quit: bool,
     focus_handle: FocusHandle,
     settings: Settings,
-    settings_store: Option<SettingsStore>,
+    session: session::Session,
     subscriptions: Vec<Subscription>,
 }
 
@@ -103,8 +112,21 @@ impl Workspace {
                 cx,
             );
         });
+        let session = session::Session::new(EXPLORER_WIDTH, cx);
+        let follow_session = session::subscriptions(&session, window, cx);
+        // @NOTE: tabs dragged to another place are saved in their new order.
+        let observe_dock = cx.subscribe_in(
+            &dock,
+            window,
+            |workspace, _, event: &DockEvent, window, cx| {
+                if matches!(event, DockEvent::LayoutChanged) {
+                    workspace.observe_session(window, cx);
+                }
+            },
+        );
         let observe_state = cx.observe_in(&state, window, |workspace, _, window, cx| {
             workspace.sync_panels(window, cx);
+            workspace.observe_session(window, cx);
             workspace.sync_dialogs(window, cx);
             workspace.load_names_of_active_editor(cx);
             workspace.finish_reveal(window, cx);
@@ -137,7 +159,7 @@ impl Workspace {
                 })
                 .unwrap_or(true)
         });
-        let workspace = Self {
+        let mut workspace = Self {
             state,
             sink,
             dock,
@@ -152,20 +174,23 @@ impl Workspace {
             results: Vec::new(),
             browses: Vec::new(),
             connection_dialog: WeakEntity::new_invalid(),
+            folder_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
             search_box: WeakEntity::new_invalid(),
             asking_to_quit: false,
             focus_handle,
             settings: Settings::default(),
-            settings_store: None,
+            session,
             subscriptions: vec![
                 observe_state,
                 observe_explorer,
+                observe_dock,
                 keep_focus,
                 follow_system,
                 follow_buttons,
             ],
         };
+        workspace.subscriptions.extend(follow_session);
         workspace.pump_events(events, window, cx);
         workspace
     }
@@ -215,6 +240,9 @@ impl Workspace {
     ) {
         let mut commands = Vec::new();
         for event in events {
+            if self.session_answered(&event, window, cx) {
+                continue;
+            }
             if let Event::RowsWindow {
                 result,
                 start,
@@ -390,21 +418,53 @@ impl Workspace {
         }
     }
 
-    pub fn run(&mut self, mode: RunMode, cx: &mut Context<Self>) {
+    /// Runs from the editor on screen, asking first where the connection confirms writes.
+    pub fn run(&mut self, mode: RunMode, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.read(cx).browses.active().is_some() {
             return;
         }
         let Some(editor) = self.active_editor(cx) else {
             return;
         };
-        let (tab, script, target) = {
+        let run = {
             let editor = editor.read(cx);
             let (script, target) = editor.run_request(mode, cx);
-            (editor.tab(), script, target)
+            PendingExecute {
+                tab: editor.tab(),
+                script,
+                target,
+                confirmed: false,
+            }
         };
+        let question = self
+            .state
+            .read(cx)
+            .write_question(run.tab, &run.script, run.target);
+        let Some(question) = question else {
+            self.start_run(run, cx);
+            return;
+        };
+        // @NOTE: asked before `start_run`, which already drops the old results.
+        let workspace = cx.entity();
+        confirm_write::open(
+            self.state.clone(),
+            question,
+            move |_, cx| {
+                let confirmed = PendingExecute {
+                    confirmed: true,
+                    ..run.clone()
+                };
+                workspace.update(cx, |workspace, cx| workspace.start_run(confirmed, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn start_run(&mut self, run: PendingExecute, cx: &mut Context<Self>) {
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.execute(tab, script, target)
+            state.start_run(run)
         });
         self.dispatch(commands, cx);
     }
@@ -485,21 +545,32 @@ impl Workspace {
     /// Whether the window may close at once. When that would lose work it asks first and
     /// closes the window itself on a "yes".
     fn close_window_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.asking_to_quit {
+        if self.asking_to_quit || self.is_saving_to_quit() {
             return false;
         }
         self.commit_open_edits(None, window, cx);
-        let at_risk = self.state.read(cx).work_at_risk(None);
+        let mut at_risk = self.state.read(cx).work_at_risk(None);
+        at_risk.unsaved_texts = self.texts_lost_by_quitting(cx);
         if at_risk.is_empty() {
-            return true;
+            return self.save_before_closing(window, cx);
         }
         self.asking_to_quit = true;
         let workspace = cx.weak_entity();
+        let closing = cx.weak_entity();
         discard_alert::confirm_then(
             crate::i18n::text("confirm.quit_title"),
             at_risk.consequence(),
             at_risk.quit_label(),
-            |window, _| window.remove_window(),
+            move |window, cx| {
+                let may_close = closing
+                    .update(cx, |workspace, cx| {
+                        workspace.save_before_closing(window, cx)
+                    })
+                    .unwrap_or(true);
+                if may_close {
+                    window.remove_window();
+                }
+            },
             move |cx| {
                 workspace
                     .update(cx, |workspace, _| workspace.asking_to_quit = false)
@@ -570,6 +641,18 @@ impl Workspace {
     }
 }
 
+#[cfg(any(test, feature = "scenarios"))]
+impl Workspace {
+    #[cfg(test)]
+    pub fn folder_dialog(&self) -> Option<Entity<FolderNameDialog>> {
+        self.folder_dialog.upgrade()
+    }
+
+    pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
+        self.connection_dialog.upgrade()
+    }
+}
+
 #[cfg(test)]
 impl Workspace {
     pub fn state(&self) -> &Entity<UiState> {
@@ -590,10 +673,6 @@ impl Workspace {
 
     pub fn explorer_shown(&self) -> bool {
         self.explorer_shown
-    }
-
-    pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
-        self.connection_dialog.upgrade()
     }
 
     pub fn password_dialog(&self) -> Option<Entity<PasswordDialog>> {
@@ -618,6 +697,13 @@ impl Workspace {
     pub fn placeholder_shown(&self) -> bool {
         self.placeholder_shown
     }
+
+    pub fn filled_editors(&self, cx: &App) -> usize {
+        self.editors
+            .iter()
+            .filter(|editor| editor.read(cx).is_filled())
+            .count()
+    }
 }
 
 impl Workspace {
@@ -625,7 +711,7 @@ impl Workspace {
     /// with its own overflow menu above the explorer's header.
     fn render_body(&self, cx: &App) -> impl IntoElement + use<> {
         let explorer = resizable_panel()
-            .size(px(EXPLORER_WIDTH))
+            .size(px(self.session.explorer_width))
             .size_range(px(EXPLORER_MIN_WIDTH)..px(EXPLORER_MAX_WIDTH))
             .fixed()
             .visible(self.explorer_shown)
@@ -637,12 +723,14 @@ impl Workspace {
                     .child(self.explorer.clone()),
             );
         h_resizable("workspace-body")
+            .with_state(&self.session.explorer_size)
             .child(explorer)
             .child(resizable_panel().child(self.dock.clone()))
     }
 
-    pub fn toggle_explorer(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.explorer_shown = !self.explorer_shown;
+        self.observe_session(window, cx);
         cx.notify();
     }
 
@@ -690,11 +778,11 @@ impl Render for Workspace {
             .track_focus(&self.focus_handle)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .on_action(cx.listener(|workspace, _: &RunCurrent, _, cx| {
-                workspace.run(RunMode::Current, cx);
+            .on_action(cx.listener(|workspace, _: &RunCurrent, window, cx| {
+                workspace.run(RunMode::Current, window, cx);
             }))
-            .on_action(cx.listener(|workspace, _: &RunAll, _, cx| {
-                workspace.run(RunMode::All, cx);
+            .on_action(cx.listener(|workspace, _: &RunAll, window, cx| {
+                workspace.run(RunMode::All, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &CancelExecution, _, cx| {
                 workspace.cancel(cx);
@@ -704,6 +792,7 @@ impl Render for Workspace {
                 workspace.close_active_tab(window, cx);
             }));
         let root = Self::register_menu_actions(root, cx);
+        let root = Self::register_folder_actions(root, cx);
         Self::register_palette_actions(root, cx)
             .children(top)
             .child(div().flex_1().min_h_0().child(body))

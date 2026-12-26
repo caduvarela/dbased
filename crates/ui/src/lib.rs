@@ -8,11 +8,14 @@ mod actions;
 mod browse_panel;
 mod cell_copy;
 mod client;
+mod confirm_write;
 mod connection_dialog;
 mod discard_alert;
 mod editor_panel;
+mod environment;
 mod explorer_panel;
 mod export_dialog;
+mod folder_dialog;
 mod grid;
 mod icons;
 mod menus;
@@ -36,7 +39,7 @@ mod tests;
 
 pub use startup::StartupNotice;
 
-use dbased_commands::UiLink;
+use dbased_commands::{RestoredSession, UiLink};
 use gpui::{AppContext as _, TitlebarOptions, WindowOptions};
 use gpui_component::Root;
 
@@ -52,16 +55,28 @@ fn init(cx: &mut gpui::App) {
     workspace::install_native_menus(cx);
 }
 
-/// Opens the main window on `link` and runs until it closes.
-pub fn run(link: UiLink, notices: Vec<StartupNotice>) {
+/// Opens the main window on `link`, showing the `restored` session, and runs until it
+/// closes.
+pub fn run(link: UiLink, notices: Vec<StartupNotice>, restored: RestoredSession) {
+    let saved_window = restored.layout.window;
     run_with(
         link,
-        |_| {},
+        move |options, cx| {
+            let displays: Vec<_> = cx
+                .displays()
+                .iter()
+                .map(|display| display.bounds())
+                .collect();
+            if let Some(bounds) = startup::restored_window_bounds(saved_window, &displays) {
+                options.window_bounds = Some(bounds);
+            }
+        },
         move |workspace, window, cx| {
             workspace.update(cx, |workspace, cx| {
                 if let Some(store) = settings::SettingsStore::in_config_dir() {
-                    workspace.use_store(store, window, cx);
+                    workspace.load_settings(&store, window, cx);
                 }
+                workspace.restore_session(restored, window, cx);
                 workspace.show_startup_notices(&notices, window, cx);
             });
         },
@@ -73,7 +88,7 @@ pub fn run(link: UiLink, notices: Vec<StartupNotice>) {
 pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool, portuguese: bool) {
     run_with(
         link,
-        |options| {
+        |options, _| {
             let origin = gpui::point(gpui::px(0.0), gpui::px(0.0));
             let size = gpui::size(gpui::px(1440.0), gpui::px(900.0));
             options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
@@ -97,7 +112,7 @@ fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
 
 fn run_with(
     link: UiLink,
-    customize: impl FnOnce(&mut WindowOptions) + 'static,
+    customize: impl FnOnce(&mut WindowOptions, &gpui::App) + 'static,
     after_open: impl FnOnce(&gpui::Entity<Workspace>, &mut gpui::Window, &mut gpui::App) + 'static,
 ) {
     gpui_platform::application()
@@ -138,7 +153,7 @@ fn run_with(
                     gpui::Bounds::centered(None, gpui::size(gpui::px(1100.0), gpui::px(640.0)), cx);
                 options.window_bounds = Some(gpui::WindowBounds::Maximized(restored));
             }
-            customize(&mut options);
+            customize(&mut options, cx);
             let opened = cx.open_window(options, |window, cx| {
                 let view = cx.new(|cx| Workspace::new(link, window, cx));
                 after_open(&view, window, cx);

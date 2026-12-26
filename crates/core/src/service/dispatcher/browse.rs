@@ -490,11 +490,21 @@ impl Dispatcher {
         request: RequestId,
         browse: BrowseId,
         changes: ChangeSet,
+        confirmed: bool,
     ) {
         let Some(entry) = self.browses.get(&browse) else {
             self.fail(request, &CoreError::UnknownBrowse).await;
             return;
         };
+        // @NOTE: applying always writes, so there is no statement to judge.
+        let asks = self
+            .connections
+            .get(&entry.connection)
+            .is_some_and(|connection| connection.settings.confirm_writes);
+        if asks && !confirmed {
+            self.fail(request, &CoreError::WriteNotConfirmed).await;
+            return;
+        }
         if let Err(error) = entry.available() {
             self.fail(request, &error).await;
             return;

@@ -13,6 +13,8 @@ fn settings() -> ConnectionSettings {
             database: "dbased".into(),
             tls: TlsMode::Prefer,
         }),
+        environment: None,
+        confirm_writes: false,
     }
 }
 
@@ -25,6 +27,7 @@ fn debug_of_commands_hides_typed_passwords() {
             id: None,
             settings: settings(),
             password: PasswordUpdate::Save(SecretString::from(secret)),
+            folder: None,
         },
         Command::TestConnection {
             request: RequestId(2),

@@ -1,8 +1,10 @@
 //! Fake CSV export: the statement picks the outcome like an execution does, and no file is
 //! ever written.
 
-use super::script::{Cue, parse_cue, resolve_statements};
-use super::{FakeCore, error_info, failed, unknown_connection};
+use dbased_sql::split_statements;
+
+use super::script::{Cue, dialect_of, parse_cue, resolve_statements};
+use super::{FakeCore, error_info, failed, guard, unknown_connection};
 use crate::{
     ConnectionId, ConnectionState, CsvOptions, DatabaseError, ErrorInfo, ErrorKind, Event,
     ExecuteTarget, ExportStatus, RequestId,
@@ -18,10 +20,17 @@ impl FakeCore {
         connection: ConnectionId,
         sql: &str,
         options: CsvOptions,
+        confirmed: bool,
     ) -> Vec<Event> {
         let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
             return vec![unknown_connection(request)];
         };
+        let dialect = dialect_of(known.settings.kind());
+        let statements = split_statements(sql, dialect);
+        let texts = statements.iter().map(|statement| statement.text(sql));
+        if let Some(refusal) = guard::refusal(&known.settings, confirmed, texts) {
+            return vec![refusal.into_event(request)];
+        }
         if known.state != ConnectionState::Connected {
             return vec![failed(
                 request,

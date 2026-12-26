@@ -243,6 +243,7 @@ impl Harness {
             connection_store: ConnectionStore::new(config_path.clone()),
             secret_store,
             connector: connector.clone(),
+            session_store: None,
         });
         let core = tokio::spawn(core.run(link));
         let mut harness = Self {
@@ -255,7 +256,7 @@ impl Harness {
             initial: Vec::new(),
             _directory: None,
         };
-        let Event::ConnectionsChanged { connections } = harness.next_event().await else {
+        let Event::ConnectionsChanged { connections, .. } = harness.next_event().await else {
             panic!("the first event is the loaded connection list");
         };
         harness.initial = connections;
@@ -304,6 +305,7 @@ impl Harness {
                     id,
                     settings: settings(name),
                     password: PasswordUpdate::Keep,
+                    folder: None,
                 },
                 RequestId(request),
             )
@@ -359,6 +361,8 @@ pub(super) fn settings(name: &str) -> ConnectionSettings {
             database: "app".to_owned(),
             tls: TlsMode::Disable,
         }),
+        environment: None,
+        confirm_writes: false,
     }
 }
 

@@ -9,13 +9,20 @@ use gpui::{
     MouseUpEvent, PlatformInput, Window, point, px,
 };
 
-use super::Workspace;
+use super::{
+    Workspace,
+    scenario_sessions::{self as restored, ScenarioSession},
+};
 use crate::{
     actions::{
-        ApplyChanges, CloseActiveTab, ExportCsv, NewConnection, OpenCommandPalette, OpenSettings,
+        ApplyChanges, CloseActiveTab, EditSelectedConnection, ExportCsv, MoveToFolder,
+        NewConnection, NewFolder, OpenCommandPalette, OpenSettings, Quit,
     },
+    connection_dialog::EnvironmentPick,
     editor_panel::RunMode,
+    export_dialog,
     settings::{Language, Setting},
+    state::{EnvironmentChoice, ResultOrigin},
     theme::ThemeChoice,
 };
 
@@ -25,8 +32,13 @@ const CONNECTION_SELECTOR: (f32, f32) = (465.0, 83.0);
 const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 176.0);
 const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 143.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
+const ENVIRONMENT_PICKER: (f32, f32) = (640.0, 500.0);
 const CONNECTION_ROW: (f32, f32) = (100.0, 88.0);
 const TABLE_ROW: (f32, f32) = (110.0, 146.0);
+const FOLDER_ROW: (f32, f32) = (90.0, 88.0);
+const FOLDERED_ROW: (f32, f32) = (100.0, 118.0);
+const ROOT_ROW: (f32, f32) = (100.0, 238.0);
+const ABOVE_SECOND_CONNECTION: (f32, f32) = (140.0, 142.0);
 const BROWSE_CELL: (f32, f32) = (520.0, 204.0);
 const RESULT_CELL: (f32, f32) = (420.0, 700.0);
 
@@ -72,9 +84,34 @@ pub enum Scenario {
     IconTooltip,
     KeyTooltip,
     ThemeMenu,
+    Production,
+    ProductionPicker,
+    ProductionBrowse,
+    EnvironmentForm,
+    EnvironmentMenu,
+    ConfirmWrite,
+    ConfirmScript,
+    ConfirmPreview,
+    ConfirmExport,
+    Folders,
+    FolderMenu,
+    ConnectionInFolderMenu,
+    FolderName,
+    MoveToFolder,
+    FolderDrag,
+    FolderSearch,
+    FolderPicker,
     SuggestTables,
     SuggestColumns,
     SuggestMissing,
+    SessionRestored,
+    SessionUnknown,
+    SessionNotLoaded,
+    SessionNotSaving,
+    SessionTooLarge,
+    SessionQuit,
+    SessionTurnOff,
+    SessionProduction,
 }
 
 impl Scenario {
@@ -112,9 +149,34 @@ impl Scenario {
         "icon-tooltip",
         "key-tooltip",
         "theme-menu",
+        "production",
+        "production-picker",
+        "production-browse",
+        "environment-form",
+        "environment-menu",
+        "confirm-write",
+        "confirm-script",
+        "confirm-preview",
+        "confirm-export",
+        "folders",
+        "folder-menu",
+        "foldered-connection-menu",
+        "folder-name",
+        "move-to-folder",
+        "folder-drag",
+        "folder-search",
+        "folder-picker",
         "suggest-tables",
         "suggest-columns",
         "suggest-missing",
+        "session-restored",
+        "session-unknown",
+        "session-not-loaded",
+        "session-not-saving",
+        "session-too-large",
+        "session-quit",
+        "session-turn-off",
+        "session-production",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -152,9 +214,34 @@ impl Scenario {
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
             "theme-menu" => Self::ThemeMenu,
+            "production" => Self::Production,
+            "production-picker" => Self::ProductionPicker,
+            "production-browse" => Self::ProductionBrowse,
+            "environment-form" => Self::EnvironmentForm,
+            "environment-menu" => Self::EnvironmentMenu,
+            "confirm-write" => Self::ConfirmWrite,
+            "confirm-script" => Self::ConfirmScript,
+            "confirm-preview" => Self::ConfirmPreview,
+            "confirm-export" => Self::ConfirmExport,
+            "folders" => Self::Folders,
+            "folder-menu" => Self::FolderMenu,
+            "foldered-connection-menu" => Self::ConnectionInFolderMenu,
+            "folder-name" => Self::FolderName,
+            "move-to-folder" => Self::MoveToFolder,
+            "folder-drag" => Self::FolderDrag,
+            "folder-search" => Self::FolderSearch,
+            "folder-picker" => Self::FolderPicker,
             "suggest-tables" => Self::SuggestTables,
             "suggest-columns" => Self::SuggestColumns,
             "suggest-missing" => Self::SuggestMissing,
+            "session-restored" => Self::SessionRestored,
+            "session-unknown" => Self::SessionUnknown,
+            "session-not-loaded" => Self::SessionNotLoaded,
+            "session-not-saving" => Self::SessionNotSaving,
+            "session-too-large" => Self::SessionTooLarge,
+            "session-quit" => Self::SessionQuit,
+            "session-turn-off" => Self::SessionTurnOff,
+            "session-production" => Self::SessionProduction,
             _ => return None,
         };
         Some(scenario)
@@ -165,9 +252,67 @@ impl Scenario {
         self == Self::Empty
     }
 
+    /// Restored before the first event, as a real start would be.
+    fn session(self) -> Option<ScenarioSession> {
+        let restored = match self {
+            Self::SessionRestored | Self::SessionTurnOff => restored::tabs(),
+            Self::SessionUnknown => restored::unknown_connection(),
+            Self::SessionNotLoaded => restored::table(),
+            Self::SessionProduction => restored::production(),
+            Self::SessionNotSaving => return Some(restored::saving_nothing()),
+            Self::SessionTooLarge | Self::SessionQuit | Self::Settings => restored::empty(),
+            _ => return None,
+        };
+        Some(ScenarioSession {
+            restored,
+            saving_fails: false,
+        })
+    }
+
+    /// Whether the scenario runs on a Core that refuses to save.
+    pub fn saving_fails(self) -> bool {
+        self.session().is_some_and(|session| session.saving_fails)
+    }
+
+    /// Whether the connections have environments: the first Production, the second Staging.
+    pub fn uses_production(self) -> bool {
+        matches!(
+            self,
+            Self::Production
+                | Self::ProductionPicker
+                | Self::ProductionBrowse
+                | Self::EnvironmentForm
+                | Self::ConfirmWrite
+                | Self::ConfirmScript
+                | Self::ConfirmPreview
+                | Self::ConfirmExport
+                | Self::Folders
+                | Self::FolderSearch
+                | Self::FolderPicker
+                | Self::SessionProduction
+        )
+    }
+
+    /// Whether the connections are in folders: two in the first, the second one empty.
+    pub fn uses_folders(self) -> bool {
+        matches!(
+            self,
+            Self::Folders
+                | Self::FolderMenu
+                | Self::ConnectionInFolderMenu
+                | Self::FolderName
+                | Self::MoveToFolder
+                | Self::FolderDrag
+                | Self::FolderSearch
+                | Self::FolderPicker
+                | Self::SessionProduction
+        )
+    }
+
     fn steps(self) -> Vec<Step> {
         use Step::*;
         match self {
+            Self::SessionProduction => Vec::new(),
             Self::Empty => vec![],
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
@@ -262,6 +407,19 @@ impl Scenario {
             Self::MenuConnection => menu(3),
             Self::MenuQuery => menu(4),
             Self::MenuHelp => menu(5),
+            Self::SessionRestored | Self::SessionUnknown => vec![Connect],
+            Self::SessionNotLoaded | Self::SessionNotSaving => vec![],
+            Self::SessionTooLarge => vec![Connect, TooLargeText],
+            Self::SessionQuit => vec![
+                Connect,
+                TooLargeText,
+                Do(|window, cx| window.dispatch_action(Quit.boxed_clone(), cx)),
+            ],
+            Self::SessionTurnOff => vec![
+                Connect,
+                Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
+                TurnSavingOff,
+            ],
             Self::Settings => vec![
                 Connect,
                 Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
@@ -273,7 +431,65 @@ impl Scenario {
                 steps
             }
             Self::ThemeMenu => vec![Connect, Click(THEME_BUTTON)],
+            Self::ConfirmWrite => vec![
+                Connect,
+                Sql("delete from users\nwhere last_login < now() - interval '1 year'"),
+                RunAll,
+            ],
+            Self::ConfirmScript => vec![
+                Connect,
+                Sql(
+                    "begin;\nselect count(*) from users;\nupdate users set nickname = null;\n\
+                     delete from users where id = 7;\ncommit",
+                ),
+                RunAll,
+            ],
+            Self::ConfirmPreview => {
+                let mut steps = Self::BrowseEditing.steps();
+                // @NOTE: the conflicting edit of that scenario is not needed here.
+                steps.truncate(5);
+                steps.push(Do(|window, cx| {
+                    window.dispatch_action(ApplyChanges.boxed_clone(), cx);
+                }));
+                steps
+            }
+            Self::ConfirmExport => vec![
+                Connect,
+                Sql("begin;\nselect 3"),
+                RunAll,
+                OpenExport("delete from users returning *"),
+                Key("enter"),
+            ],
+            Self::Production => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
+            Self::ProductionPicker => {
+                vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)]
+            }
+            Self::ProductionBrowse => vec![Connect, ExpandPublic, OpenUsers],
+            Self::EnvironmentForm => vec![
+                Do(|window, cx| window.dispatch_action(EditSelectedConnection.boxed_clone(), cx)),
+                PickEnvironment(EnvironmentChoice::Custom),
+            ],
+            Self::EnvironmentMenu => vec![
+                Do(|window, cx| window.dispatch_action(NewConnection.boxed_clone(), cx)),
+                Click(ENVIRONMENT_PICKER),
+            ],
             Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
+            Self::Folders => vec![Connect, Sql("select 1"), RunAll],
+            Self::FolderMenu => vec![RightClick(FOLDER_ROW)],
+            Self::ConnectionInFolderMenu => vec![RightClick(FOLDERED_ROW)],
+            Self::FolderName => vec![
+                Do(|window, cx| window.dispatch_action(NewFolder.boxed_clone(), cx)),
+                Type("client a"),
+                Key("enter"),
+            ],
+            Self::MoveToFolder => vec![Do(|window, cx| {
+                window.dispatch_action(MoveToFolder.boxed_clone(), cx);
+            })],
+            Self::FolderDrag => vec![Drag(ROOT_ROW, ABOVE_SECOND_CONNECTION)],
+            Self::FolderSearch => vec![OpenSearch, TypeSearch("local")],
+            Self::FolderPicker => {
+                vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)]
+            }
             Self::SuggestTables => typing("select * from u"),
             Self::SuggestColumns => typing("select * from users u where u."),
             Self::SuggestMissing => typing("select * from tmp_x t where t."),
@@ -313,18 +529,28 @@ enum Step {
     Connect,
     ExpandPublic,
     OpenUsers,
+    PickEnvironment(EnvironmentChoice),
+    /// The export dialog for a statement no fake result comes from.
+    OpenExport(&'static str),
     Sql(&'static str),
     RunAll,
-    Edit { row: usize, text: &'static str },
+    Edit {
+        row: usize,
+        text: &'static str,
+    },
     CommitEdit,
     Do(fn(&mut Window, &mut gpui::App)),
     OpenSearch,
     TypeSearch(&'static str),
     Click((f32, f32)),
+    /// Presses at the first point and holds the pointer over the second.
+    Drag((f32, f32), (f32, f32)),
     RightClick((f32, f32)),
     Hover((f32, f32)),
     Key(&'static str),
     Type(&'static str),
+    TooLargeText,
+    TurnSavingOff,
 }
 
 impl Workspace {
@@ -351,6 +577,10 @@ impl Workspace {
             Language::English
         };
         self.change_setting(Setting::Language(language), window, cx);
+        // @NOTE: after the language, so the notices are told in it, and before any event.
+        if let Some(session) = scenario.session() {
+            self.restore_session(session.restored, window, cx);
+        }
         cx.spawn_in(window, async move |this, cx| {
             pause(cx, SETTLE_PAUSE).await;
             for step in scenario.steps() {
@@ -378,6 +608,21 @@ impl Workspace {
             Step::Connect => self.connect(POSTGRES, cx),
             Step::ExpandPublic => self.expand_public(window, cx),
             Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
+            Step::OpenExport(sql) => {
+                let origin = ResultOrigin {
+                    connection: POSTGRES,
+                    tab: self.state.read(cx).tabs.active().map(|tab| tab.id),
+                    sql: (*sql).to_string(),
+                };
+                let (state, sink) = (self.state.clone(), self.sink.clone());
+                export_dialog::open(state, sink, origin, window, cx);
+            }
+            Step::PickEnvironment(choice) => {
+                if let Some(dialog) = self.connection_dialog() {
+                    let pick = EnvironmentPick::Choice(*choice);
+                    dialog.update(cx, |dialog, cx| dialog.pick_environment(pick, window, cx));
+                }
+            }
             Step::Sql(script) => {
                 if let Some(editor) = self.active_editor(cx) {
                     editor.update(cx, |editor, cx| {
@@ -386,7 +631,7 @@ impl Workspace {
                     });
                 }
             }
-            Step::RunAll => self.run(RunMode::All, cx),
+            Step::RunAll => self.run(RunMode::All, window, cx),
             Step::Edit { row, text } => self.edit_users_cell(*row, text, window, cx),
             Step::CommitEdit => {
                 if let Some(panel) = self.active_browse(cx) {
@@ -399,10 +644,18 @@ impl Workspace {
                     search_box.update(cx, |search_box, cx| search_box.type_text(text, window, cx));
                 }
             }
+            Step::TooLargeText => {
+                if let Some(editor) = self.active_editor(cx) {
+                    let script = "select 1;\n".repeat(600_000);
+                    editor.update(cx, |editor, cx| editor.set_text(&script, window, cx));
+                }
+            }
+            Step::TurnSavingOff => self.ask_to_set_session_saving(false, window, cx),
             Step::Do(_)
             | Step::Click(_)
             | Step::RightClick(_)
             | Step::Hover(_)
+            | Step::Drag(..)
             | Step::Key(_)
             | Step::Type(_) => {}
         }
@@ -457,6 +710,7 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
         Step::Click(target) => click(*target, MouseButton::Left, window, cx),
         Step::RightClick(target) => click(*target, MouseButton::Right, window, cx),
         Step::Hover(target) => hover(*target, window, cx),
+        Step::Drag(from, to) => drag(*from, *to, window, cx),
         _ => {}
     }
 }
@@ -489,6 +743,25 @@ fn hover((x, y): (f32, f32), window: &mut Window, cx: &mut gpui::App) {
         ..Default::default()
     };
     window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+}
+
+fn drag(from: (f32, f32), to: (f32, f32), window: &mut Window, cx: &mut gpui::App) {
+    hover(from, window, cx);
+    let down = MouseDownEvent {
+        button: MouseButton::Left,
+        position: point(px(from.0), px(from.1)),
+        click_count: 1,
+        ..Default::default()
+    };
+    window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    for (x, y) in [(from.0 + 8.0, from.1), to] {
+        let moved = MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        };
+        window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+    }
 }
 
 fn click(target: (f32, f32), button: MouseButton, window: &mut Window, cx: &mut gpui::App) {

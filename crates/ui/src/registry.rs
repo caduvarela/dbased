@@ -11,13 +11,14 @@ use gpui_component::{
 
 use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
-    CopyLineDown, CopyLineUp, DeleteRow, DeleteSelectedConnection, DiscardChanges,
+    CopyLineDown, CopyLineUp, DeleteFolder, DeleteRow, DeleteSelectedConnection, DiscardChanges,
     DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
-    FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette, OpenSearch,
-    OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
-    RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement, SetCellDefault,
-    SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
-    UseSystemTheme, WORKSPACE_CONTEXT,
+    FocusResults, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder, NewConnection,
+    NewConnectionHere, NewFolder, NewTab, OpenCommandPalette, OpenSearch, OpenSelectedTable,
+    OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata, RenameFolder,
+    ReopenClosedTab, RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement,
+    SetCellDefault, SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme,
+    UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub enum ActionId {
     Search,
     NewTab,
     CloseTab,
+    ReopenTab,
     RunCurrent,
     RunAll,
     Cancel,
@@ -51,6 +53,13 @@ pub enum ActionId {
     Disconnect,
     RefreshMetadata,
     OpenTable,
+    NewFolder,
+    NewConnectionInFolder,
+    RenameFolder,
+    DeleteFolder,
+    MoveToFolder,
+    MoveRowUp,
+    MoveRowDown,
     ToggleTheme,
     FocusExplorer,
     FocusEditor,
@@ -276,6 +285,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.close_tab",
         bound(secondary!("w"), WORKSPACE),
     ),
+    spec::<ReopenClosedTab>(
+        ActionId::ReopenTab,
+        "action.reopen_tab",
+        bound(secondary!("shift-t"), ANYWHERE_IN_WORKSPACE),
+    ),
     spec::<RunCurrent>(
         ActionId::RunCurrent,
         "action.run_current",
@@ -392,6 +406,33 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::OpenTable,
         "action.open_table",
         bound("enter", IN_EXPLORER_TREE),
+    ),
+    spec::<NewFolder>(ActionId::NewFolder, "action.new_folder", None),
+    spec::<NewConnectionHere>(
+        ActionId::NewConnectionInFolder,
+        "action.new_connection_here",
+        None,
+    ),
+    spec::<RenameFolder>(
+        ActionId::RenameFolder,
+        "action.rename_folder",
+        bound("f2", IN_EXPLORER_TREE),
+    ),
+    spec::<DeleteFolder>(
+        ActionId::DeleteFolder,
+        "action.delete_folder",
+        bound("delete", IN_EXPLORER_TREE),
+    ),
+    spec::<MoveToFolder>(ActionId::MoveToFolder, "action.move_to_folder", None),
+    spec::<MoveRowUp>(
+        ActionId::MoveRowUp,
+        "action.move_up",
+        bound("alt-up", IN_EXPLORER_TREE),
+    ),
+    spec::<MoveRowDown>(
+        ActionId::MoveRowDown,
+        "action.move_down",
+        bound("alt-down", IN_EXPLORER_TREE),
     ),
     spec::<OpenSettings>(
         ActionId::Settings,
