@@ -1,13 +1,20 @@
 //! The Ayu Dark and Ayu Light themes (docs/PROJECT.md 6.4), the choice between them and the
 //! text sizes laid over them.
 
+use std::time::Duration;
+
 use gpui::{App, WindowAppearance, px};
+use gpui_base::input::CursorBlink;
 use gpui_component::{Theme, ThemeMode, ThemeRegistry};
 
 use crate::settings::Settings;
 
 const AYU: &str = include_str!("../themes/ayu.json");
 const NAMES: [&str; 2] = ["Ayu Light", "Ayu Dark"];
+
+// @NOTE: every blink draws a whole frame, so the caret stops after a while without typing or
+// moving, as desktops do, and an idle app draws nothing.
+const CARET_BLINKS_FOR: Duration = Duration::from_secs(10);
 
 /// Registers both Ayu themes and shows the dark one.
 pub fn install(cx: &mut App) {
@@ -20,6 +27,7 @@ pub fn install(cx: &mut App) {
         for config in configs.iter().flatten() {
             theme.apply_config(config);
         }
+        theme.cursor_blink = CursorBlink::default().with_idle_timeout(CARET_BLINKS_FOR);
     });
     show(ThemeMode::Dark, cx);
 }
