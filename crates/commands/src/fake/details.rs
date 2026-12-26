@@ -40,6 +40,10 @@ impl FakeCore {
             DetailObject::Routine { .. } if section != DetailSection::Ddl => {
                 Some(Details::Unavailable(DetailUnavailable::NotApplicable))
             }
+            // @NOTE: an aggregate the explorer does not list, to show one that has no source.
+            DetailObject::Routine { name, .. } if name == "sum_all" => {
+                Some(Details::Unavailable(DetailUnavailable::Aggregate))
+            }
             DetailObject::Routine {
                 schema,
                 name,

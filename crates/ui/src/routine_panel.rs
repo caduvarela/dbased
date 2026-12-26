@@ -3,8 +3,8 @@
 use dbased_commands::{BrowseId, Environment};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
     dock::{BasePanel, Panel, PanelEvent},
@@ -16,7 +16,7 @@ use crate::{
     client::{self, CommandSink},
     environment,
     state::UiState,
-    toolbar,
+    toolbar_actions::{self, Room},
 };
 
 pub struct RoutinePanel {
@@ -25,6 +25,7 @@ pub struct RoutinePanel {
     sink: CommandSink,
     details: Entity<DetailsPane>,
     focus_handle: FocusHandle,
+    toolbar_width: Pixels,
     _observe_state: Subscription,
 }
 
@@ -45,6 +46,7 @@ impl RoutinePanel {
             sink,
             details,
             focus_handle: cx.focus_handle(),
+            toolbar_width: px(0.0),
             _observe_state: observe_state,
         }
     }
@@ -151,9 +153,19 @@ impl Panel for RoutinePanel {
 impl Render for RoutinePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let details = self.details.read(cx);
-        let bar = toolbar::bar(cx)
-            .child(div().flex_1())
-            .child(details.buttons(&self.details, cx));
+        let actions = details.actions(&self.details, cx);
+        let room = toolbar_actions::room(self.toolbar_width, 0.0, &actions);
+        let buttons = match room {
+            Room::Menu => toolbar_actions::menu(actions),
+            _ => toolbar_actions::buttons(&actions, room, cx),
+        };
+        let bar = toolbar_actions::bar(cx.entity(), cx, |panel, width, cx| {
+            if panel.toolbar_width != width {
+                panel.toolbar_width = width;
+                cx.notify();
+            }
+        });
+        let bar = bar.child(div().flex_1()).child(buttons);
         let strip = details.render_strip(cx);
         v_flex()
             .size_full()

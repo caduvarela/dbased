@@ -9,18 +9,19 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _, FocusableExt as _, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
-    h_flex,
+    input::Copy,
     table::DataTable,
     v_flex,
 };
 use gpui_kit_assets::IconName;
 
-use super::{DetailsPane, ListView, Shown};
+use super::{DetailsPane, ListView, Shown, copy_selected_cell};
 use crate::{
     browse_panel::details_text,
     registry::{self, ActionId},
     smooth_scroll::Scrolled,
     toolbar,
+    toolbar_actions::ToolbarAction,
 };
 
 /// How much of the height the first of two lists may take.
@@ -29,55 +30,50 @@ const FIRST_LIST_SHARE: f32 = 0.6;
 const TITLE_HEIGHT: f32 = 40.0;
 
 impl DetailsPane {
-    /// What the toolbar of a view offers: Reload, and on DDL Copy and Open in New Query.
-    pub fn buttons(&self, pane: &Entity<Self>, cx: &App) -> gpui::Div {
-        let mut buttons = h_flex()
-            .gap_1()
-            .flex_shrink_0()
-            .child(self.reload_button(pane, cx));
+    /// What the toolbar of a view offers: Reload or Connect, and on DDL Copy and Open in
+    /// New Query.
+    pub fn actions(&self, pane: &Entity<Self>, cx: &App) -> Vec<ToolbarAction> {
+        let mut actions = vec![self.reload_action(pane, cx)];
         if self.shown_ddl(cx).is_none() {
-            return buttons;
+            return actions;
         }
         let copying = pane.clone();
-        let copy = Button::new("ddl-copy")
-            .icon(IconName::Copy)
-            .label(crate::i18n::text("common.copy"))
-            .small()
-            .ghost()
-            .tooltip(registry::tooltip(ActionId::CopyDdl))
-            .on_click(move |_, _, cx| copying.update(cx, |pane, cx| pane.copy_ddl(cx)));
+        let copy = ToolbarAction::new(
+            "ddl-copy",
+            IconName::Copy,
+            registry::tooltip(ActionId::CopyDdl),
+            move |_, cx| copying.update(cx, |pane, cx| pane.copy_ddl(cx)),
+        );
         let opening = pane.clone();
-        let open = Button::new("ddl-open")
-            .icon(IconName::Plus)
-            .label(crate::i18n::text("detail.open_in_query"))
-            .small()
-            .ghost()
-            .tooltip(registry::tooltip(ActionId::OpenDdlInQuery))
-            .on_click(move |_, _, cx| opening.update(cx, |pane, cx| pane.open_ddl_in_query(cx)));
-        buttons = buttons.child(toolbar::tagged("ddl-copy", copy));
-        buttons.child(toolbar::tagged("ddl-open", open))
+        let open = ToolbarAction::new(
+            "ddl-open",
+            IconName::Plus,
+            registry::tooltip(ActionId::OpenDdlInQuery),
+            move |_, cx| opening.update(cx, |pane, cx| pane.open_ddl_in_query(cx)),
+        );
+        actions.push(copy.labelled(crate::i18n::text("common.copy")));
+        actions.push(open.labelled(crate::i18n::text("detail.open_in_query")));
+        actions
     }
 
-    /// Reload, or Connect while the connection is closed.
-    fn reload_button(&self, pane: &Entity<Self>, cx: &App) -> AnyElement {
-        let state = self.state.read(cx);
+    fn reload_action(&self, pane: &Entity<Self>, cx: &App) -> ToolbarAction {
+        let connected = self.state.read(cx).details_connected(self.id);
         let pane = pane.clone();
-        if !state.details_connected(self.id) {
-            let button = Button::new("detail-connect")
-                .icon(IconName::Plug)
-                .label(crate::i18n::text("common.connect"))
-                .small()
-                .outline()
-                .on_click(move |_, _, cx| pane.update(cx, |pane, cx| pane.connect(cx)));
-            return toolbar::tagged("detail-connect", button).into_any_element();
+        if !connected {
+            return ToolbarAction::new(
+                "detail-connect",
+                IconName::Plug,
+                crate::i18n::text("common.connect"),
+                move |_, cx| pane.update(cx, |pane, cx| pane.connect(cx)),
+            )
+            .labelled(crate::i18n::text("common.connect"));
         }
-        let button = Button::new("detail-reload")
-            .icon(IconName::RefreshCw)
-            .small()
-            .ghost()
-            .tooltip(crate::i18n::text("detail.reload_tooltip"))
-            .on_click(move |_, _, cx| pane.update(cx, |pane, cx| pane.reload(cx)));
-        toolbar::tagged("detail-reload", button).into_any_element()
+        ToolbarAction::new(
+            "detail-reload",
+            IconName::RefreshCw,
+            crate::i18n::text("detail.reload_tooltip"),
+            move |_, cx| pane.update(cx, |pane, cx| pane.reload(cx)),
+        )
     }
 
     /// The line under the toolbar: the summary on Columns, and how current the view is.
@@ -190,8 +186,12 @@ impl DetailsPane {
             let data = DataTable::new(&list.table)
                 .bordered(false)
                 .focus_ring(false);
+            // @NOTE: on the list itself, so a menu that sends Copy reaches it whatever
+            // has the keyboard by then.
+            let copied = list.table.clone();
             div()
                 .debug_selector(move || format!("detail-list-{index}"))
+                .on_action(move |_: &Copy, _, cx| copy_selected_cell(&copied, cx))
                 .flex_1()
                 .min_h_0()
                 .child(list.smooth_scroll.wrap(

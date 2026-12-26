@@ -32,6 +32,7 @@ mod startup;
 mod state;
 mod theme;
 mod toolbar;
+mod toolbar_actions;
 mod unencrypted_alert;
 mod workspace;
 

@@ -3,17 +3,22 @@
 
 use dbased_commands::{DetailSection, Details};
 use gpui::{Context, Div, ParentElement as _, Styled as _, Window};
-use gpui_component::{Selectable as _, Sizable as _, button::Button, button::ButtonVariants as _};
+use gpui_component::{
+    Selectable as _, Sizable as _, button::Button, button::ButtonVariants as _, h_flex,
+};
 
 use super::BrowsePanel;
 use crate::{
     client,
     registry::{self, ActionId},
     state::DetailView,
-    toolbar,
+    toolbar, toolbar_actions,
 };
 
 /// The word on the toolbar, the name tests find it by and the action behind it.
+/// The padding of a small button, both sides.
+const WORD_PADDING: f32 = 16.0;
+
 const VIEWS: [(DetailView, &str, &str, ActionId); 6] = [
     (
         DetailView::Data,
@@ -82,16 +87,19 @@ impl BrowsePanel {
         matches!(ddl, Some(Details::Ddl(ddl)) if !ddl.gaps.is_empty())
     }
 
-    pub(super) fn render_view_words(&self, bar: Div, cx: &mut Context<Self>) -> Div {
+    /// The six words, and about how wide they are together.
+    pub(super) fn render_view_words(&self, cx: &mut Context<Self>) -> (Div, f32) {
         let shown = self.view(cx);
         let pending = self.state.read(cx).staged_change_count(self.browse);
         let incomplete = self.has_incomplete_ddl(cx);
+        let mut width = 0.0;
         let words = VIEWS.map(|(view, key, selector, action)| {
             let label = match view {
                 DetailView::Data if pending > 0 => tr!("detail.data_count", count = pending),
                 DetailView::Ddl if incomplete => tr!("detail.ddl_incomplete"),
                 _ => tr!(key),
             };
+            width += toolbar_actions::text_width(&label) + WORD_PADDING;
             let tooltip = match view {
                 DetailView::Keys => format!(
                     "{}. {}",
@@ -111,6 +119,7 @@ impl BrowsePanel {
                 }));
             toolbar::tagged(selector, button).flex_shrink_0()
         });
-        bar.children(words)
+        // @NOTE: in a tab too narrow even for them, the words wrap rather than go.
+        (h_flex().flex_wrap().items_center().children(words), width)
     }
 }

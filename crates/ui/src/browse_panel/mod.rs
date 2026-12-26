@@ -1,8 +1,8 @@
 use dbased_commands::{BrowseId, ConnectionId, Environment, ResultId, Value};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
@@ -13,7 +13,6 @@ use gpui_component::{
     table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
-use gpui_kit_assets::IconName;
 
 use crate::{
     actions::BROWSE_GRID_CONTEXT,
@@ -22,13 +21,13 @@ use crate::{
     discard_alert, environment,
     grid::GridDelegate,
     popup::Popup,
-    registry::ActionId,
     smooth_scroll::{Scrolled, SmoothScroll},
     state::{DetailView, UiState},
     toolbar,
 };
 
 mod context_menu;
+mod data_toolbar;
 mod details;
 mod details_list;
 mod details_text;
@@ -63,6 +62,8 @@ pub struct BrowsePanel {
     smooth_scroll: SmoothScroll,
     /// The structure views; Data is the grid above.
     details: Entity<DetailsPane>,
+    /// How wide the toolbar was drawn, which decides what its buttons show.
+    toolbar_width: Pixels,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
 }
@@ -94,6 +95,7 @@ impl BrowsePanel {
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
             details,
+            toolbar_width: px(0.0),
             _observe_state: observe_state,
             _observe_table: None,
         };
@@ -452,112 +454,6 @@ impl BrowsePanel {
                     true
                 })
         });
-    }
-
-    /// Reload and the editing actions as icons, and the count of staged changes
-    /// (docs/PROJECT.md 13.9). The rarer actions are on the grid's right-click menu.
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let bar = self.render_view_words(toolbar::bar(cx), cx);
-        let bar = bar.child(toolbar::divider(cx));
-        if self.view(cx) != DetailView::Data {
-            let buttons = self.details.read(cx).buttons(&self.details, cx);
-            return bar.child(div().flex_1()).child(buttons);
-        }
-        let state = self.state.read(cx);
-        let Some(model) = state.browse(self.browse) else {
-            return bar;
-        };
-        if model.not_loaded.is_some() {
-            return bar.child(self.render_load_button(cx));
-        }
-        let connection = model.connection;
-        let busy = model.is_busy();
-        let editable = model.can_edit();
-        let can_edit = state.browse_can_edit(self.browse);
-        let counts = model.staging.counts();
-        let pending = counts.total();
-        let can_send = can_edit && pending > 0;
-        let can_discard = pending > 0 && !busy;
-        let has_grid = self.has_grid();
-        let reload = if state.browse_connected(self.browse) {
-            toolbar::tagged(
-                "browse-refresh",
-                Button::new("browse-refresh")
-                    .icon(IconName::RefreshCw)
-                    .small()
-                    .ghost()
-                    .tooltip(crate::i18n::text("browse.reload_tooltip"))
-                    .disabled(busy)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.refresh_asking(window, cx))),
-            )
-        } else {
-            toolbar::tagged(
-                "browse-connect",
-                Button::new("browse-connect")
-                    .icon(IconName::Plug)
-                    .label(crate::i18n::text("common.connect"))
-                    .small()
-                    .outline()
-                    .tooltip(crate::i18n::text("browse.closed_tooltip"))
-                    .on_click(cx.listener(move |panel, _, _, cx| panel.connect(connection, cx))),
-            )
-        };
-        let autosize = toolbar::icon_button(
-            "browse-autosize",
-            IconName::MoveHorizontal,
-            ActionId::AutosizeColumns,
-        )
-        .disabled(!has_grid)
-        .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx)));
-        let bar = bar.child(reload);
-        if !editable {
-            return bar.child(div().flex_1()).child(autosize);
-        }
-        let summary = (pending > 0).then(|| counts.summary());
-        bar.child(toolbar::divider(cx))
-            .child(
-                toolbar::icon_button("browse-add-row", IconName::ListPlus, ActionId::AddRow)
-                    .disabled(!can_edit)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.add_row(window, cx))),
-            )
-            .child(
-                toolbar::icon_button("browse-delete-row", IconName::ListX, ActionId::DeleteRow)
-                    .disabled(!can_edit)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.delete_row(window, cx))),
-            )
-            .child(toolbar::divider(cx))
-            .child(
-                toolbar::icon_button("browse-preview", IconName::Eye, ActionId::PreviewChanges)
-                    .disabled(!can_send)
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.preview_changes(window, cx)),
-                    ),
-            )
-            .child(toolbar::tagged(
-                "browse-apply",
-                toolbar::icon_button("browse-apply", IconName::Check, ActionId::ApplyChanges)
-                    .label(crate::i18n::text("common.apply"))
-                    .when(can_send, |button| button.primary())
-                    .disabled(!can_send)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.apply_changes(window, cx))),
-            ))
-            .child(toolbar::tagged(
-                "browse-discard",
-                toolbar::icon_button("browse-discard", IconName::Undo2, ActionId::DiscardChanges)
-                    .disabled(!can_discard)
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.discard_changes(window, cx)),
-                    ),
-            ))
-            .child(div().flex_1())
-            .children(summary.map(|summary| {
-                div()
-                    .debug_selector(|| "browse-pending".to_string())
-                    .text_xs()
-                    .text_color(cx.theme().warning)
-                    .child(SharedString::from(summary))
-            }))
-            .child(autosize)
     }
 
     /// Typing on a selected cell starts an edit with what was typed.
