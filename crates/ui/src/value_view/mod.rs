@@ -2,6 +2,7 @@
 //! Pure: no `gpui`, safe on any bytes, linear in the input, and no unbounded recursion.
 
 pub mod base64;
+pub mod detect;
 pub mod hex;
 pub mod json;
 pub mod rows;

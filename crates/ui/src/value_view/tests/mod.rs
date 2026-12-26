@@ -1,6 +1,8 @@
-//! Tables per kind.
+//! Tables per kind, then properties over generated input.
 
 mod base64;
+mod detect;
+mod generated;
 mod hex_and_rows;
 mod json;
 mod samples;
