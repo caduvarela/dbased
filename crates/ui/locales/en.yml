@@ -205,8 +205,12 @@ form:
   path_in_memory: "In-memory databases are not supported"
   path_uri: "Enter a file path, not a file: URI"
   path_relative: "Path must be absolute"
-  tls_prefer: "Prefer falls back to plaintext when the server has no TLS."
-  tls_disable: "Disable sends everything, including the password, unencrypted."
+  tls_required: "Required"
+  tls_preferred: "Preferred"
+  tls_off: "Off"
+  tls_required_explanation: "Always encrypted. Fails if the server has no TLS."
+  tls_preferred_explanation: "Encrypted if the server has TLS, plain text if it does not."
+  tls_off_explanation: "Not encrypted: everything, including the password, travels in plain text."
   browse: "Browse…"
   read_only: "Read-only"
   create_file: "Create new file…"
@@ -224,7 +228,7 @@ tls:
   title: "Connect without encryption?"
   confirm: "Connect unencrypted"
   this_connection: "this connection"
-  description: "The server does not support TLS. Without encryption the password and all data travel unencrypted, readable by anyone on the network path. Only %{target} is switched to TLS mode Disable; the default for new connections stays Require."
+  description: "The server does not support TLS. Without encryption the password and all data travel unencrypted, readable by anyone on the network path. TLS is turned off for %{target} only; new connections still require it."
 
 export:
   title: "Export CSV"

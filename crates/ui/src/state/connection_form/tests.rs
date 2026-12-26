@@ -164,9 +164,9 @@ fn debug_output_never_contains_the_password() {
 
 #[test]
 fn only_encrypted_modes_have_no_warning() {
-    assert!(tls_warning(TlsMode::Require).is_none());
-    assert!(tls_warning(TlsMode::Prefer).is_some());
-    assert!(tls_warning(TlsMode::Disable).is_some());
+    assert!(!may_be_unencrypted(TlsMode::Require));
+    assert!(may_be_unencrypted(TlsMode::Prefer));
+    assert!(may_be_unencrypted(TlsMode::Disable));
 }
 
 #[test]

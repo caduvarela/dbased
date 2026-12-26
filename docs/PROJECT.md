@@ -2303,7 +2303,9 @@ sqlx's own default on Postgres is `prefer`, which silently falls back to
 plaintext, so DBased always sets the mode explicitly and never inherits the
 library default. Choosing `prefer` or `disable` is an explicit user choice shown
 with a visible warning in the connection form and on the connection itself
-(No Magic: an unencrypted connection is never an accident). *(Spike, 2026-11.)* `tls-rustls-ring-native-roots`
+(No Magic: an unencrypted connection is never an accident). The form names the
+modes in plain words (required, preferred, off) with one line saying what the
+chosen one does. *(Spike, 2026-11.)* `tls-rustls-ring-native-roots`
 builds; `require` works on both databases and fails clearly against a server
 without TLS. Verification against native roots or a real CA bundle is
 **not yet tested** (the spike only had a self-signed certificate); this must
@@ -2584,7 +2586,7 @@ any `pt` is Portuguese, anything else English), `en` or `pt-BR`, and applies wit
 finds a command by its English or its translated name.
 
 Not translated: SQL, object names, database server messages, logs, and the
-names of TLS modes and drivers. An error from the core is put into words from
+names of drivers. An error from the core is put into words from
 its `ErrorKind`, keeping the detail as sent; sentences `core` writes inside that
 detail stay in English until the contract gives them a structure. A notice
 already on screen keeps the language it was written in.
