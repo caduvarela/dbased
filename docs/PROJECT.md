@@ -8169,7 +8169,8 @@ up a Postgres table name.
 
 - One `spawn_blocking` task per request. It reads 1,024 rows at a time under the read lock,
   writing straight into the text without cloning rows, so a running query keeps appending.
-- **Limit: 10 MB of text**, checked before each value is written, so memory is at most that plus
+- **Limit: 10 MB of text by default, configurable** (product owner: `[copy] limit_mb`, 1 to
+  100, also in the settings), checked before each value is written, so memory is at most that plus
   one copy in the clipboard. Past it nothing is copied, and the strip says "Too large to copy
   (over 10 MB)" with "Export to CSV" for a query result and "select fewer rows" for a table.
   Never a part of it. *Why 10:* on X11 the toolkit answers a paste in a single request, and the
