@@ -1962,8 +1962,10 @@ service-layer deviations found by the execution review are in 11.2):
   instead of cancelling. An explicit user cancel still cancels. Requires
   reliable transaction-state tracking (sqlx hides the ReadyForQuery status).
   *Implemented:* the session tracks Idle / InTransaction / Unknown. Plain
-  DML/DDL statements keep the state without a round trip; anything else
-  (BEGIN, COMMIT, ROLLBACK, DO, CALL, scripts) gets one probe,
+  DML/DDL statements keep the state without a round trip, and a successful
+  BEGIN is known to open a block (a probe there is a query, and would make a
+  following `SET TRANSACTION ISOLATION LEVEL` fail); anything else
+  (COMMIT, ROLLBACK, DO, CALL, scripts) gets one probe,
   `transaction_timestamp() = statement_timestamp()`. Unknown counts as inside
   a transaction (a false "inside" only costs time). Trade-off: a discard has
   no drain timeout, so a huge result inside a transaction is read to the end
@@ -5550,8 +5552,7 @@ them change.
   later `SET TRANSACTION ISOLATION LEVEL` fail, and `SHOW` does not. `"$user"` is replaced by the
   current role (`SHOW role`, or `SHOW session_authorization` when that is `none`), which is what the
   server resolves it to after `SET ROLE`. In an aborted transaction it is skipped until the
-  `ROLLBACK`. *@FIXME:* the transaction probe of 3.2 is itself a `SELECT`, sent after `BEGIN`, so
-  `SET TRANSACTION ISOLATION LEVEL` as a second statement already fails, with or without this.
+  `ROLLBACK`.
 - A session that closes or resets goes back to the default, with no `SearchPathChanged`: the UI
   drops the tab's path on `SessionState::NotOpen` or `Reset`. `set_config()` inside other SQL is
   missed unless its text names `search_path`; then ranking and qualification are off, not the names.

@@ -212,7 +212,8 @@ impl Session for PostgresSession {
         };
         let mut health = health;
         if !matches!(health, SessionHealth::Closed(_)) {
-            self.transaction = self.transaction.after_statement(sql.as_str());
+            let failed = report.server_error.is_some();
+            self.transaction = self.transaction.after_statement(sql.as_str(), failed);
             if self.transaction.needs_probe()
                 && let Some(reason) = self.refresh_transaction_state().await
             {
