@@ -7,6 +7,7 @@
 
 pub mod browse;
 pub mod mysql;
+pub mod mysql_details;
 pub mod names;
 pub mod rig;
 pub mod sqlite;
