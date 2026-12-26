@@ -82,6 +82,13 @@ pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool, portuguese: bo
     );
 }
 
+#[cfg(target_os = "linux")]
+fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    let bytes = include_bytes!("../../../assets/icon/png/dbased-128.png");
+    let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+    Some(std::sync::Arc::new(decoded.into_rgba8()))
+}
+
 fn run_with(
     link: UiLink,
     customize: impl FnOnce(&mut WindowOptions) + 'static,
@@ -102,8 +109,16 @@ fn run_with(
                     title: Some("DBased".into()),
                     ..Default::default()
                 }),
+                // @NOTE: Linux desktops match the window to dbased.desktop by this name.
+                app_id: Some("dbased".into()),
                 ..Default::default()
             };
+            // @NOTE: X11 takes the icon from the window; Wayland takes it from the desktop file
+            // and Windows from the exe resources.
+            #[cfg(target_os = "linux")]
+            {
+                options.icon = window_icon();
+            }
             // @NOTE: GPUI's default size ignores the title bar on Windows, which leaves part of
             // the window off a 1080p or smaller screen.
             #[cfg(target_os = "windows")]
