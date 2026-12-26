@@ -56,6 +56,14 @@ impl Workspace {
     ) {
         self.settings.apply(setting);
         self.apply_settings(window.appearance(), cx);
+        // @NOTE: a zoom still waiting would write its older size over this one.
+        if matches!(setting, Setting::EditorFontSize(_)) {
+            self.pending_zoom_save = None;
+        }
+        self.save_setting(setting, cx);
+    }
+
+    pub(super) fn save_setting(&mut self, setting: Setting, cx: &mut Context<Self>) {
         let command = self
             .state
             .update(cx, |state, _| state.save_setting(setting));

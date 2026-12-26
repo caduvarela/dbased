@@ -17,6 +17,9 @@ actions!(
         ReopenClosedTab,
         NextTab,
         PreviousTab,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom,
         NewConnection,
         EditSelectedConnection,
         DeleteSelectedConnection,
@@ -84,6 +87,8 @@ actions!(
     ]
 );
 
+/// Around a query tab's editor, so that zoom keys do nothing in other inputs.
+pub const SQL_EDITOR_CONTEXT: &str = "SqlEditor";
 /// Around the search box, so that its own keys are deeper than its input's.
 pub const SEARCH_CONTEXT: &str = "SearchBox";
 pub const EXPLORER_CONTEXT: &str = "Explorer";

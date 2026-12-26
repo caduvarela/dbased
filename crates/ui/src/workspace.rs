@@ -7,7 +7,7 @@ use dbased_commands::{
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, StyleRefinement, Styled as _,
-    Subscription, WeakEntity, Window, div, px,
+    Subscription, Task, WeakEntity, Window, div, px,
 };
 #[cfg(test)]
 use gpui_component::table::TableState;
@@ -64,6 +64,7 @@ mod scenario_details;
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
 pub(crate) mod scenario_sessions;
 mod title_bar;
+mod zoom;
 #[cfg(all(feature = "perf", target_os = "linux"))]
 pub use perf::PerfRun;
 #[cfg(feature = "scenarios")]
@@ -99,6 +100,8 @@ pub struct Workspace {
     asking_to_quit: bool,
     focus_handle: FocusHandle,
     settings: Settings,
+    /// A zoom not yet written; dropping it cancels the wait.
+    pending_zoom_save: Option<Task<()>>,
     session: session::Session,
     subscriptions: Vec<Subscription>,
     /// Frames drawn, for the benchmark: the root view renders on every one.
@@ -191,6 +194,7 @@ impl Workspace {
             asking_to_quit: false,
             focus_handle,
             settings: Settings::default(),
+            pending_zoom_save: None,
             session,
             #[cfg(feature = "perf")]
             draws: 0,
@@ -573,6 +577,7 @@ impl Workspace {
         if self.asking_to_quit || self.is_saving_to_quit() {
             return false;
         }
+        self.flush_zoom_save(cx);
         self.commit_open_edits(None, window, cx);
         let mut at_risk = self.state.read(cx).work_at_risk(None);
         at_risk.unsaved_texts = self.texts_lost_by_quitting(cx);
@@ -682,6 +687,10 @@ impl Workspace {
 impl Workspace {
     pub fn state(&self) -> &Entity<UiState> {
         &self.state
+    }
+
+    pub fn is_available_for_test(&self, id: crate::registry::ActionId, cx: &App) -> bool {
+        self.is_available(id, cx)
     }
 
     pub fn dock(&self) -> &Entity<DockArea> {
@@ -836,6 +845,7 @@ impl Render for Workspace {
                 workspace.cycle_tab(tab_cycle::Step::Previous, window, cx);
             }));
         let root = Self::register_menu_actions(root, cx);
+        let root = Self::register_zoom_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);
         let root = Self::register_detail_actions(root, cx);
         Self::register_palette_actions(root, cx)
