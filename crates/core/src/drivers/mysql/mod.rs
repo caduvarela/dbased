@@ -105,10 +105,11 @@ impl MysqlDriver {
             .execute(&mut connection)
             .await
             .map_err(map_sqlx_error)?;
-        let connection_id = sqlx::query_scalar::<_, u64>("SELECT CONNECTION_ID()")
-            .fetch_one(&mut connection)
-            .await
-            .map_err(map_sqlx_error)?;
+        let (connection_id, autocommit) =
+            sqlx::query_as::<_, (u64, i64)>("SELECT CONNECTION_ID(), @@autocommit")
+                .fetch_one(&mut connection)
+                .await
+                .map_err(map_sqlx_error)?;
         let session_id = SessionId(connection_id);
         // @TODO: idle timeout and automatic reconnect for sessions (docs/PROJECT.md 2.2).
         Ok(Box::new(MysqlSession::new(
@@ -116,6 +117,7 @@ impl MysqlDriver {
             connection,
             CancelHandle::new(session_id, self.canceller.clone()),
             settings,
+            autocommit != 0,
         )))
     }
 }

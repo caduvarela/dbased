@@ -42,13 +42,14 @@ impl MysqlSession {
         connection: MySqlConnection,
         cancel_handle: CancelHandle,
         settings: SessionSettings,
+        autocommit: bool,
     ) -> Self {
         Self {
             id,
             connection: Some(connection),
             lifecycle: Lifecycle::Open,
             cancel_handle,
-            transaction: TransactionTracker::new(),
+            transaction: TransactionTracker::new(autocommit),
             settings,
         }
     }

@@ -58,10 +58,11 @@ pub(super) struct TransactionTracker {
 }
 
 impl TransactionTracker {
-    pub(super) fn new() -> Self {
+    /// `autocommit` is what the session started with, which the server may have switched off.
+    pub(super) fn new(autocommit: bool) -> Self {
         Self {
             state: TransactionState::Idle,
-            autocommit_in_play: false,
+            autocommit_in_play: !autocommit,
         }
     }
 
@@ -141,7 +142,7 @@ mod tests {
     use super::*;
 
     fn tracker_in(state: TransactionState) -> TransactionTracker {
-        let mut tracker = TransactionTracker::new();
+        let mut tracker = TransactionTracker::new(true);
         tracker.resolve(state);
         tracker
     }
