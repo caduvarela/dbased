@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=DBased
+GenericName=SQL Client
+GenericName[pt_BR]=Cliente SQL
+Comment=Query PostgreSQL, MySQL and SQLite databases
+Comment[pt_BR]=Consulte bancos PostgreSQL, MySQL e SQLite
+Exec=dbased
+Icon=dbased
+Terminal=false
+Categories=Development;Database;
+Keywords=sql;database;postgresql;mysql;sqlite;
+StartupWMClass=dbased

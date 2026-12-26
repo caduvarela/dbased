@@ -1699,6 +1699,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
  "rust-i18n",
  "secrecy",
  "sys-locale",
