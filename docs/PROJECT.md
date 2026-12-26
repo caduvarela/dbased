@@ -7946,6 +7946,10 @@ out, not built upon.
 2. **G2.** Two thin views that observe the workspace and draw its bars, cached like the
    explorer. *Tests:* each thing the bars show (transaction, environment, export, window
    buttons) still updates at once; scrolling the grid draws neither.
+   *Built (2026-12).* Rule for every bar: what it shows must notify the workspace when it
+   changes, or the cached bar keeps the old text. The gain is not measured yet: the runs so far
+   were on a loaded machine, with nothing to compare. Frames after a present cost 20 to 30% more
+   there, against the 45% above.
 3. **G3.** No behavior change, so its gate is "not slower". Goes in before D6 starts or after it
    merges. *Tests:* the ones below, written against the old grid first.
 4. **G4.** *Tests:* the same, on both. Screenshots of the scenarios (dev/README.md), old and
