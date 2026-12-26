@@ -32,12 +32,13 @@ fn store_with(text: &str) -> (tempfile::TempDir, ConnectionStore) {
     (directory, ConnectionStore::new(path))
 }
 
+// @NOTE: a leading double slash is absolute on Windows too (a UNC path).
 #[test]
 fn both_endpoints_survive_a_round_trip_through_the_config_file() {
     let (_directory, store) = store_with("");
-    let mut read_only = file_settings("/data/archive file.sqlite");
+    let mut read_only = file_settings("//nas/data/archive file.sqlite");
     read_only.endpoint = Endpoint::File(FileEndpoint {
-        path: "/data/archive file.sqlite".into(),
+        path: "//nas/data/archive file.sqlite".into(),
         read_only: true,
     });
     let connections = vec![
@@ -48,7 +49,7 @@ fn both_endpoints_survive_a_round_trip_through_the_config_file() {
         },
         StoredConnection {
             id: ConnectionId(2),
-            settings: file_settings("/data/shop.sqlite"),
+            settings: file_settings("//nas/data/shop.sqlite"),
             password_saved: false,
         },
         StoredConnection {
@@ -119,7 +120,7 @@ fn a_file_written_before_sqlite_loads_and_saves_unchanged() {
 #[test]
 fn a_sqlite_record_defaults_to_writable_and_never_has_a_password() {
     let (_directory, store) = store_with(
-        "[[connections]]\nid = 1\nname = \"db\"\nkind = \"sqlite\"\npath = \"/data/a.db\"\npassword_saved = true\n",
+        "[[connections]]\nid = 1\nname = \"db\"\nkind = \"sqlite\"\npath = \"//nas/data/a.db\"\npassword_saved = true\n",
     );
 
     let loaded = store.load().unwrap();
@@ -128,7 +129,7 @@ fn a_sqlite_record_defaults_to_writable_and_never_has_a_password() {
     assert_eq!(
         loaded[0].settings.endpoint,
         Endpoint::File(FileEndpoint {
-            path: "/data/a.db".into(),
+            path: "//nas/data/a.db".into(),
             read_only: false,
         })
     );
@@ -256,7 +257,7 @@ fn assert_configuration_error(event: &Event) {
 #[tokio::test]
 async fn a_file_connection_never_touches_the_secret_store() {
     let (harness, secrets, _directory) = counting_harness("").await;
-    let settings = file_settings("/data/shop.sqlite");
+    let settings = file_settings("//nas/data/shop.sqlite");
     let id = saved_id(&save(&harness, 1, None, settings.clone(), PasswordUpdate::Keep).await);
     save(
         &harness,
@@ -315,7 +316,7 @@ async fn a_file_connection_never_touches_the_secret_store() {
 #[tokio::test]
 async fn saving_a_password_for_a_file_is_a_configuration_error() {
     let (harness, secrets, _directory) = counting_harness("").await;
-    let settings = file_settings("/data/shop.sqlite");
+    let settings = file_settings("//nas/data/shop.sqlite");
     let password = || PasswordUpdate::Save(SecretString::from("hunter2"));
 
     assert_configuration_error(&save(&harness, 1, None, settings.clone(), password()).await);
@@ -332,7 +333,7 @@ async fn turning_a_server_connection_into_a_file_drops_its_secret() {
     let password = PasswordUpdate::Save(SecretString::from("hunter2"));
     let id = saved_id(&save(&harness, 1, None, settings("db"), password).await);
 
-    let file = file_settings("/data/shop.sqlite");
+    let file = file_settings("//nas/data/shop.sqlite");
     let request = Command::SaveConnection {
         request: RequestId(2),
         id: Some(id),
@@ -359,16 +360,31 @@ const INVALID_PATHS: [&str; 5] = [
 
 // @NOTE: building a path that is not UTF-8 is platform specific.
 #[cfg(unix)]
-#[tokio::test]
-async fn an_invalid_path_cannot_be_saved_or_tested() {
+fn non_utf8_path() -> PathBuf {
     use std::os::unix::ffi::OsStringExt as _;
 
+    PathBuf::from(std::ffi::OsString::from_vec(
+        b"//nas/data/\xff.sqlite".to_vec(),
+    ))
+}
+
+// @NOTE: Windows paths are UTF-16, so an unpaired surrogate is what has no UTF-8 form.
+#[cfg(windows)]
+fn non_utf8_path() -> PathBuf {
+    use std::os::windows::ffi::OsStringExt as _;
+
+    let mut units: Vec<u16> = "//nas/data/".encode_utf16().collect();
+    units.push(0xD800);
+    PathBuf::from(std::ffi::OsString::from_wide(&units))
+}
+
+#[tokio::test]
+async fn an_invalid_path_cannot_be_saved_or_tested() {
     let (harness, secrets, _directory) = counting_harness("").await;
-    let not_utf8 = PathBuf::from(std::ffi::OsString::from_vec(b"/data/\xff.sqlite".to_vec()));
     let paths = INVALID_PATHS
         .into_iter()
         .map(PathBuf::from)
-        .chain([not_utf8]);
+        .chain([non_utf8_path()]);
     let mut request = 0;
     for path in paths {
         let settings = file_settings(path);

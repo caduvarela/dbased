@@ -10,7 +10,7 @@ pub fn initial_connections() -> Vec<ConnectionSummary> {
     vec![
         connection(1, "Local Postgres", ServerKind::Postgres, 5432),
         connection(2, "Local MySQL", ServerKind::MySql, 3306),
-        file_connection(3, "Local SQLite", "/dbased-fake/local.sqlite"),
+        file_connection(3, "Local SQLite", "//dbased-fake/data/local.sqlite"),
     ]
 }
 

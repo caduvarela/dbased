@@ -16,6 +16,10 @@ dbased-ui.workspace = true
 
 tokio.workspace = true
 
+# @NOTE: compiles the Windows version resource; already built as a dependency of GPUI.
+[build-dependencies]
+embed-resource = "3"
+
 [features]
 # @NOTE: serves FakeCore instead of the real Core, for manual UI work; never in release builds.
 fake-core = ["dbased-commands/fake", "dbased-ui/scenarios"]

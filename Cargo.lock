@@ -1643,6 +1643,7 @@ dependencies = [
  "dbased-commands",
  "dbased-core",
  "dbased-ui",
+ "embed-resource",
  "tokio",
 ]
 
