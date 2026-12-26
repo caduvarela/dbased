@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{FormatError, format_sql};
+use super::{FormatError, OffsetMap, format_sql};
 use crate::run_scope::{RunScope, statements_in};
 use crate::scanner::tokenize;
 use crate::token::{Dialect, TokenKind};
@@ -222,4 +222,25 @@ fn a_five_thousand_line_script_formats_quickly() {
     assert!(formatted.is_ok());
     // @NOTE: generous, to catch quadratic work in an unoptimized build on a busy machine.
     assert!(elapsed < Duration::from_secs(3));
+}
+
+#[test]
+#[ignore = "timing; run in release on a quiet machine"]
+fn formatter_cost() {
+    let statement = "select id, name, total from orders o join users u on u.id = o.user_id\n\
+                     where o.total > 100 and u.active -- note\norder by total desc;\n\n";
+    for lines in [1_000, 5_000, 50_000] {
+        let source = statement.repeat(lines / 4);
+        let started = Instant::now();
+        let formatted = format_sql(&source, Dialect::Postgres).unwrap_or_default();
+        let format = started.elapsed();
+        let started = Instant::now();
+        let map = OffsetMap::new(&source, &formatted, Dialect::Postgres);
+        let carried = map.carry(source.len() / 2);
+        let mapping = started.elapsed();
+        println!(
+            "{lines} lines, {} bytes: format {format:?}, offsets {mapping:?} ({carried})",
+            source.len()
+        );
+    }
 }
