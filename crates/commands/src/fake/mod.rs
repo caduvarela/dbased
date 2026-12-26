@@ -240,6 +240,10 @@ impl FakeCore {
                 connection,
                 tables,
             } => self.load_columns(request, connection, tables),
+            Command::LoadDetails { request, .. } => {
+                let message = "the fake has no details yet";
+                vec![failed(request, ErrorKind::NotImplemented, message)]
+            }
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database_file(request, path)
             }

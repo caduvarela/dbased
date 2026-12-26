@@ -4,7 +4,7 @@
 
 use async_channel::{Receiver, Sender};
 
-use crate::{ApplyOutcome, ChangeRejection, Command, Event, RequestId, ResultId};
+use crate::{ApplyOutcome, ChangeRejection, Command, Details, Event, RequestId, ResultId};
 
 /// True when `event` is the terminal event of `request` (docs/PROJECT.md 11.1).
 pub fn is_terminal(event: &Event, request: RequestId) -> bool {
@@ -15,6 +15,7 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::ChildrenLoaded { request: other, .. }
         | Event::ObjectNamesLoaded { request: other, .. }
         | Event::ColumnsLoaded { request: other, .. }
+        | Event::DetailsLoaded { request: other, .. }
         | Event::ExecutionFinished { request: other, .. }
         | Event::ExportFinished { request: other, .. }
         | Event::BrowseOpened { request: other, .. }
@@ -148,6 +149,7 @@ pub fn event_shape(event: &Event) -> String {
             names.routines_error.is_some()
         ),
         Event::ColumnsLoaded { tables, .. } => format!("ColumnsLoaded({})", tables.len()),
+        Event::DetailsLoaded { details, .. } => format!("DetailsLoaded({})", detail_shape(details)),
         Event::SearchPathChanged { schemas, .. } => {
             format!("SearchPathChanged({})", schemas.join(","))
         }
@@ -167,5 +169,16 @@ pub fn event_shape(event: &Event) -> String {
         },
         Event::BrowseStale { .. } => "BrowseStale".to_string(),
         Event::BrowseClosed { .. } => "BrowseClosed".to_string(),
+    }
+}
+
+fn detail_shape(details: &Details) -> String {
+    match details {
+        Details::Columns { .. } => "Columns".to_string(),
+        Details::Indexes(_) => "Indexes".to_string(),
+        Details::Keys { .. } => "Keys".to_string(),
+        Details::Triggers(_) => "Triggers".to_string(),
+        Details::Ddl(ddl) => format!("Ddl(gaps: {})", ddl.gaps.len()),
+        Details::Unavailable(reason) => format!("Unavailable({reason:?})"),
     }
 }

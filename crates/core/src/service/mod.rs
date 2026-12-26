@@ -15,6 +15,8 @@ mod tab;
 mod write_check;
 
 #[cfg(test)]
+mod details_tests;
+#[cfg(test)]
 mod execution_tests;
 #[cfg(test)]
 mod export_tests;

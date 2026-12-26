@@ -6,8 +6,9 @@ use std::future::Future;
 use std::sync::Arc;
 
 use dbased_commands::{
-    ColumnInfo, ConnectionId, ConnectionState, ErrorInfo, Event, MetadataItem, MetadataItemKind,
-    MetadataNode, OBJECT_NAME_LIMIT, RequestId, TableColumns, TableName,
+    ColumnInfo, ConnectionId, ConnectionState, DetailObject, DetailSection, DetailUnavailable,
+    Details, ErrorInfo, Event, MetadataItem, MetadataItemKind, MetadataNode, OBJECT_NAME_LIMIT,
+    RequestId, TableColumns, TableName,
 };
 
 use super::{Completion, Dispatcher, TaskRole};
@@ -111,6 +112,28 @@ impl Dispatcher {
         self.spawn_answer(request, answer);
     }
 
+    /// Never waits for a connect, like `load_object_names`.
+    pub(super) async fn load_details(
+        &mut self,
+        request: RequestId,
+        connection: ConnectionId,
+        object: DetailObject,
+        section: DetailSection,
+    ) {
+        let driver = match self.connected_driver(connection) {
+            Ok(driver) => driver,
+            Err(error) => {
+                self.fail(request, &error).await;
+                return;
+            }
+        };
+        let answer = async move {
+            let details = details_of(driver.as_ref(), &object, section).await?;
+            Ok(Event::DetailsLoaded { request, details })
+        };
+        self.spawn_answer(request, answer);
+    }
+
     fn connected_driver(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
         let entry = self
             .connections
@@ -174,6 +197,19 @@ fn table_columns((table, columns): (TableRef, Vec<Column>)) -> TableColumns {
         },
         columns,
     }
+}
+
+async fn details_of(
+    driver: &dyn Driver,
+    object: &DetailObject,
+    section: DetailSection,
+) -> Result<Details, CoreError> {
+    // @NOTE: decided here so that no driver can answer a routine's lists differently.
+    let routine = matches!(object, DetailObject::Routine { .. });
+    if routine && section != DetailSection::Ddl {
+        return Ok(Details::Unavailable(DetailUnavailable::NotApplicable));
+    }
+    driver.details(object, section).await
 }
 
 async fn children_of(

@@ -4,6 +4,7 @@
 mod bridge;
 mod browse;
 mod command;
+mod details;
 mod dto;
 mod environment;
 mod error;
@@ -25,6 +26,13 @@ pub use browse::{
     LoadedRows, RowChange, RowIdentity, TableName,
 };
 pub use command::Command;
+pub use details::{
+    ColumnDetail, ColumnExtra, Ddl, DdlGap, DdlNote, DdlOrigin, DetailLimit, DetailObject,
+    DetailSection, DetailUnavailable, Details, IndexColumn, IndexCondition, IndexDetail,
+    IndexKeyKind, IndexState, KeyDetail, KeyKind, KeyState, ObjectSize, ObjectSummary,
+    ReferenceDetail, ReferentialAction, RelationKind, RowEstimate, TriggerDetail, TriggerEnabled,
+    TriggerEvent, TriggerTiming,
+};
 pub use dto::{
     ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions, DatabaseKind, Endpoint,
     ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, MetadataItem, MetadataItemKind,
