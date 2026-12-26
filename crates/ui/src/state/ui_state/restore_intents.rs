@@ -149,10 +149,10 @@ impl UiState {
     }
 
     pub fn saved_connection_of_browse(&self, browse: &BrowseModel) -> Option<SavedConnection> {
-        if let Some(saved) = &browse.not_loaded {
-            return Some(saved.clone());
-        }
-        let connection = self.connections.get(browse.connection)?;
+        // @NOTE: the list first, so that a tab still not loaded follows a rename.
+        let Some(connection) = self.connections.get(browse.connection) else {
+            return browse.not_loaded.clone();
+        };
         Some(SavedConnection {
             id: connection.id,
             name: connection.settings.name.clone(),

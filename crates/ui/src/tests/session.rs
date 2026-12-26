@@ -15,8 +15,10 @@ use dbased_commands::{
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use gpui_component::Root;
 
-use super::{active_editor, browse_ids, click, dialog_open, panel, settle, tab_count};
-use crate::{init, workspace::Workspace};
+use super::{
+    active_editor, browse_ids, click, dialog_open, open_dialog, panel, set_text, settle, tab_count,
+};
+use crate::{connection_dialog::Field, init, workspace::Workspace};
 
 /// A FakeCore whose commands are recorded and whose answers can be held back.
 #[derive(Clone)]
@@ -429,6 +431,24 @@ fn a_browse_tab_returns_not_loaded_and_load_connects(cx: &mut TestAppContext) {
         1
     );
     assert!(panel(&workspace, browse, cx).read_with(cx, |panel, _| panel.has_grid()));
+}
+
+#[gpui::test]
+fn a_browse_tab_not_loaded_yet_follows_a_rename(cx: &mut TestAppContext) {
+    let (workspace, core, cx) = start(FakeCore::new(), browse_session(), cx);
+    settle(cx);
+
+    let dialog = open_dialog(&workspace, Some(postgres().id), cx);
+    set_text(&dialog, Field::Name, "Renamed", cx);
+    click("save-connection", cx);
+    wait(Duration::from_secs(1), cx);
+
+    let saves = core.saves();
+    let layout = &saves.last().expect("a save").0;
+    let Some(SavedTab::Browse { connection, .. }) = layout.tabs.first() else {
+        panic!("the browse tab is saved: {layout:?}");
+    };
+    assert_eq!(connection.name, "Renamed");
 }
 
 #[gpui::test]
