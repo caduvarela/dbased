@@ -17,6 +17,8 @@ use super::{
 use crate::theme::ThemeChoice;
 
 const FILE_NAME: &str = "config.toml";
+const HISTORY_TABLE: &str = "history";
+const HISTORY_KEEP: &str = "keep";
 /// Where earlier versions kept the theme choice.
 const LEGACY_THEME_FILE: &str = "theme";
 #[derive(Debug)]
@@ -40,6 +42,8 @@ impl std::fmt::Display for SettingsError {
 /// What was read, and why it may be incomplete.
 pub struct Loaded {
     pub settings: Settings,
+    /// `[history] keep`: the Core owns it, the UI only has to know it before the first frame.
+    pub keep_history: bool,
     pub problem: Option<SettingsError>,
 }
 
@@ -75,7 +79,11 @@ impl SettingsStore {
         if let Some(theme) = legacy.filter(|_| !has_theme) {
             settings.theme = theme;
         }
-        Loaded { settings, problem }
+        Loaded {
+            settings,
+            keep_history: keeps_history(&document),
+            problem,
+        }
     }
 
     fn path(&self) -> PathBuf {
@@ -96,6 +104,15 @@ impl SettingsStore {
         let saved = std::fs::read_to_string(self.directory.join(LEGACY_THEME_FILE)).ok()?;
         ThemeChoice::from_name(saved.trim())
     }
+}
+
+fn keeps_history(document: &DocumentMut) -> bool {
+    document
+        .get(HISTORY_TABLE)
+        .and_then(Item::as_table_like)
+        .and_then(|history| history.get(HISTORY_KEEP))
+        .and_then(Item::as_bool)
+        .unwrap_or(true)
 }
 
 fn appearance<'a>(document: &'a DocumentMut, key: &str) -> Option<&'a Item> {
@@ -200,6 +217,20 @@ mod tests {
     }
 
     // @NOTE: older Windows editors save both.
+    #[test]
+    fn the_history_is_kept_unless_the_file_says_no() {
+        for (config, keep) in [
+            ("", true),
+            ("[history]\nkeep = false\n", false),
+            ("history = { keep = false }\n", false),
+            ("[history]\nkeep = \"no\"\n", true),
+        ] {
+            let (_directory, store) = store_with(config);
+
+            assert_eq!(store.load().keep_history, keep, "{config}");
+        }
+    }
+
     #[test]
     fn a_byte_order_mark_and_windows_line_breaks_are_read() {
         let (_directory, store) = store_with("\u{feff}[appearance]\r\ntheme = \"light\"\r\n");

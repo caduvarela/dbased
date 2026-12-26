@@ -52,6 +52,11 @@ impl UiState {
         vec![self.history.clear(request)]
     }
 
+    pub fn set_history_keeping(&mut self, enabled: bool) -> Vec<Command> {
+        let request = self.ids.request();
+        vec![self.history.change_keeping(request, enabled)]
+    }
+
     pub(super) fn history_loaded(&mut self, request: RequestId, page: HistoryPage) -> Vec<Command> {
         if self.history.loaded(request, page) {
             return self.search_history();
@@ -81,7 +86,12 @@ impl UiState {
         match self.history.change_failed(request, error)? {
             // @NOTE: the entry taken off the list is still there.
             HistoryChange::Delete => Some(self.search_history()),
-            HistoryChange::Clear => Some(Vec::new()),
+            HistoryChange::Keeping(_) if self.history.leftover().is_none() => {
+                let reason = crate::i18n::error_message(error);
+                self.show_notice(tr!("settings.not_saved", error = reason));
+                Some(Vec::new())
+            }
+            HistoryChange::Clear | HistoryChange::Keeping(_) => Some(Vec::new()),
         }
     }
 }

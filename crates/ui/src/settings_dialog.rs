@@ -2,8 +2,8 @@
 //! The upstream `setting` page brings a sidebar and a search box, too much for this list.
 
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _,
@@ -15,7 +15,9 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use crate::{
+    history_dialog::texts,
     settings::{EDITOR_FONT_SIZES, InterfaceSize, Language, Setting},
+    state::HistoryModel,
     theme::ThemeChoice,
     toolbar,
     workspace::Workspace,
@@ -132,6 +134,68 @@ impl SettingsDialog {
     }
 }
 
+impl SettingsDialog {
+    /// The Core writes the setting and deletes the entries (docs/PROJECT.md 20.5).
+    fn history_rows(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let history = self.workspace.read(cx).history(cx);
+        let keeping = history.keeping();
+        let problems = history_problems(history);
+        let switch = Switch::new("settings-keep-history")
+            .checked(keeping)
+            .on_click(cx.listener(|dialog, enabled: &bool, window, cx| {
+                let enabled = *enabled;
+                dialog.workspace.update(cx, |workspace, cx| {
+                    workspace.ask_to_set_history_keeping(enabled, window, cx);
+                });
+            }));
+        let clear = Button::new("settings-clear-history")
+            .label(crate::i18n::text("history.clear"))
+            .outline()
+            .small()
+            .on_click(cx.listener(|dialog, _, window, cx| {
+                dialog.workspace.update(cx, |workspace, cx| {
+                    workspace.ask_to_clear_history(window, cx);
+                });
+            }));
+        let limits = div()
+            .flex_1()
+            .min_w_0()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(crate::i18n::text("settings.history_limits"));
+        let warning = cx.theme().warning;
+        v_flex()
+            .gap_1()
+            .child(section(crate::i18n::text("settings.history"), cx))
+            .child(row(
+                crate::i18n::text("settings.keep_history"),
+                toolbar::tagged("settings-keep-history", switch),
+            ))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_4()
+                    .child(limits)
+                    .child(toolbar::tagged("settings-clear-history", clear)),
+            )
+            .children(problems.into_iter().map(|problem| {
+                div()
+                    .debug_selector(|| "settings-history-problem".to_string())
+                    .text_xs()
+                    .text_color(warning)
+                    .child(SharedString::from(problem))
+            }))
+    }
+}
+
+/// Why entries that should be gone are still there.
+fn history_problems(history: &HistoryModel) -> Vec<String> {
+    let failure = history.change_failure().map(crate::i18n::error_message);
+    let leftover = history.leftover().map(texts::leftover);
+    failure.into_iter().chain(leftover).collect()
+}
+
 fn section(title: &'static str, cx: &App) -> Div {
     div()
         .pt_2()
@@ -181,6 +245,7 @@ impl Render for SettingsDialog {
         );
         let editor_font = self.font_size_stepper(settings.editor_font_size, cx);
         let restore_session = self.restore_session_row(cx);
+        let history = self.history_rows(cx);
         v_flex()
             .gap_3()
             .text_sm()
@@ -193,5 +258,6 @@ impl Render for SettingsDialog {
                 editor_font,
             ))
             .child(restore_session)
+            .child(history)
     }
 }

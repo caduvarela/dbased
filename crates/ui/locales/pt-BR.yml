@@ -95,6 +95,9 @@ settings:
   title: "Configurações"
   session: "Sessão"
   restore_session: "Manter as abas abertas e seu texto entre sessões"
+  history: "Histórico"
+  keep_history: "Guardar um histórico do que eu executo"
+  history_limits: "Até um ano. SQL que pareça conter uma senha não é guardado."
   appearance: "Aparência"
   theme: "Tema"
   theme_light: "Claro"
@@ -151,6 +154,9 @@ history:
   clear: "Limpar histórico…"
   clear_title: "Limpar o histórico?"
   clear_explanation: "Todas as entradas são excluídas, junto com qualquer arquivo de histórico danificado que foi guardado. Não dá para desfazer."
+  turn_off_title: "Parar de guardar o histórico?"
+  turn_off_explanation: "Todas as entradas são excluídas, junto com os arquivos danificados do histórico que foram guardados, e o que você executar daqui em diante não será registrado. Isso não pode ser desfeito."
+  turn_off_ok: "Desligar e excluir"
   clear_ok: "Limpar histórico"
   failed_mark: "Falhou"
   cancelled_mark: "Cancelada"
@@ -169,6 +175,7 @@ history:
   run_times:
     one: "executada %{count} vez"
     other: "executada %{count} vezes"
+  leftover: "As entradas antigas continuam lá: %{reason}"
   not_saved: "As últimas execuções não foram salvas: %{reason}"
   replaced: "O arquivo do histórico estava danificado. Ele foi guardado como %{path} e um novo foi iniciado."
   problem:

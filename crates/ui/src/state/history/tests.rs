@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use dbased_commands::{
-    Command, ConnectionId, HistoryCursor, HistoryEntry, HistoryId, HistoryOutcome, HistoryPage,
-    LocalTime, RequestId, SavedConnection,
+    Command, ConnectionId, ErrorInfo, ErrorKind, HistoryCursor, HistoryEntry, HistoryId,
+    HistoryOutcome, HistoryPage, HistoryProblem, LocalTime, RequestId, SavedConnection,
 };
 
 use super::{text::row_line, *};
@@ -111,6 +111,31 @@ fn deleting_highlights_the_next_and_outdates_the_search_in_flight() {
     assert_eq!(model.selected(), 1);
     assert!(model.loaded(RequestId(2), page(&[2], false)));
     assert_eq!(ids(&model), [3, 1]);
+}
+
+#[test]
+fn a_failed_turn_off_says_whether_the_setting_or_the_files_failed() {
+    let failure = |kind| ErrorInfo {
+        kind,
+        message: "no".to_string(),
+        database: None,
+    };
+    let mut model = HistoryModel::default();
+
+    model.change_keeping(RequestId(1), false);
+    model.change_failed(
+        RequestId(1),
+        &failure(ErrorKind::HistoryStorage(HistoryProblem::Busy)),
+    );
+    assert!(!model.keeping());
+    assert!(model.leftover().is_some());
+
+    model.change_keeping(RequestId(2), true);
+    model.completed(RequestId(2));
+    model.change_keeping(RequestId(3), false);
+    model.change_failed(RequestId(3), &failure(ErrorKind::Storage));
+    assert!(model.keeping(), "the setting was not written");
+    assert!(model.leftover().is_none());
 }
 
 #[test]

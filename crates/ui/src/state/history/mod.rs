@@ -1,5 +1,5 @@
 //! What the Query History dialog shows (docs/PROJECT.md 20.2, 20.3): the pages received, one
-//! search in flight at a time, and what became of deleting and clearing.
+//! search in flight at a time, and what became of deleting, clearing and turning it off.
 
 mod text;
 
@@ -9,8 +9,8 @@ mod tests;
 use std::{collections::HashMap, fmt, rc::Rc};
 
 use dbased_commands::{
-    Command, ErrorInfo, HistoryCursor, HistoryEntry, HistoryNotice, HistoryPage, HistoryQuery,
-    LocalTime, RequestId, SavedConnection,
+    Command, ErrorInfo, ErrorKind, HistoryCursor, HistoryEntry, HistoryNotice, HistoryPage,
+    HistoryQuery, LocalTime, RequestId, SavedConnection,
 };
 
 pub use text::{Line, first_match, preview, words};
@@ -27,6 +27,7 @@ pub struct HistoryRow {
 pub enum HistoryChange {
     Delete,
     Clear,
+    Keeping(bool),
 }
 
 /// What the dialog's body is.
@@ -64,6 +65,8 @@ pub struct HistoryModel {
     search_failure: Option<ErrorInfo>,
     /// Why the last deletion or clearing did not happen.
     change_failure: Option<ErrorInfo>,
+    /// Why the entries are still there although the history was turned off.
+    leftover: Option<ErrorInfo>,
     changes: HashMap<RequestId, HistoryChange>,
     /// Grows whenever the rows start over, so the view scrolls back to the top.
     revision: u64,
@@ -96,6 +99,7 @@ impl Default for HistoryModel {
             outdated: false,
             search_failure: None,
             change_failure: None,
+            leftover: None,
             changes: HashMap::new(),
             revision: 0,
         }
@@ -105,6 +109,11 @@ impl Default for HistoryModel {
 impl HistoryModel {
     pub fn keeping(&self) -> bool {
         self.keeping
+    }
+
+    /// The `[history] keep` of the config file, read at startup.
+    pub fn set_keeping(&mut self, keeping: bool) {
+        self.keeping = keeping;
     }
 
     pub fn content(&self) -> HistoryContent<'_> {
@@ -175,6 +184,14 @@ impl HistoryModel {
             .as_ref()
             .filter(|_| !self.rows.is_empty());
         self.change_failure.as_ref().or(search)
+    }
+
+    pub fn change_failure(&self) -> Option<&ErrorInfo> {
+        self.change_failure.as_ref()
+    }
+
+    pub fn leftover(&self) -> Option<&ErrorInfo> {
+        self.leftover.as_ref()
     }
 
     /// A newly opened dialog starts with nothing typed or filtered.
@@ -335,9 +352,18 @@ impl HistoryModel {
         Command::ClearHistory { request }
     }
 
+    pub fn change_keeping(&mut self, request: RequestId, enabled: bool) -> Command {
+        self.keeping = enabled;
+        self.change_failure = None;
+        self.leftover = None;
+        self.changes
+            .insert(request, HistoryChange::Keeping(enabled));
+        Command::SetHistoryKeeping { request, enabled }
+    }
+
     pub fn completed(&mut self, request: RequestId) -> Option<HistoryChange> {
         let change = self.changes.remove(&request)?;
-        if change == HistoryChange::Clear {
+        if matches!(change, HistoryChange::Clear | HistoryChange::Keeping(false)) {
             self.forget_entries();
         }
         Some(change)
@@ -349,7 +375,18 @@ impl HistoryModel {
         error: &ErrorInfo,
     ) -> Option<HistoryChange> {
         let change = self.changes.remove(&request)?;
-        self.change_failure = Some(error.clone());
+        match change {
+            // @NOTE: the setting is written before the files are deleted, so a failure of
+            // the history's own leaves it off; anything else leaves it as it was.
+            HistoryChange::Keeping(false) if matches!(error.kind, ErrorKind::HistoryStorage(_)) => {
+                self.forget_entries();
+                self.leftover = Some(error.clone());
+            }
+            HistoryChange::Keeping(enabled) => self.keeping = !enabled,
+            HistoryChange::Delete | HistoryChange::Clear => {
+                self.change_failure = Some(error.clone());
+            }
+        }
         Some(change)
     }
 
@@ -359,6 +396,7 @@ impl HistoryModel {
         self.connections.clear();
         self.connection = None;
         self.selected = 0;
+        self.leftover = None;
         self.outdated = self.searching.is_some();
         self.revision += 1;
     }

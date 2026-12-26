@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use dbased_commands::{HistoryEntry, HistoryOutcome, HistoryRows, LocalTime};
+use dbased_commands::{ErrorInfo, HistoryEntry, HistoryOutcome, HistoryRows, LocalTime};
 
 use crate::state::format_count;
 
@@ -77,4 +77,10 @@ pub fn failure(entry: &HistoryEntry) -> Option<String> {
         count = entry.statements,
         message = message,
     ))
+}
+
+/// Why the entries are still there although the history was turned off (20.6).
+pub fn leftover(error: &ErrorInfo) -> String {
+    let reason = crate::i18n::error_message(error);
+    tr!("history.leftover", reason = reason)
 }

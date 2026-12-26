@@ -95,6 +95,9 @@ settings:
   title: "Settings"
   session: "Session"
   restore_session: "Keep open tabs and their text between sessions"
+  history: "History"
+  keep_history: "Keep a history of what I run"
+  history_limits: "Up to a year. SQL that seems to hold a password is not kept."
   appearance: "Appearance"
   theme: "Theme"
   theme_light: "Light"
@@ -151,6 +154,9 @@ history:
   clear: "Clear History…"
   clear_title: "Clear the history?"
   clear_explanation: "Every entry is deleted, with any damaged history file that was kept. This cannot be undone."
+  turn_off_title: "Stop keeping the history?"
+  turn_off_explanation: "Every entry is deleted, with any damaged history file that was kept, and what you run from now on is not recorded. This cannot be undone."
+  turn_off_ok: "Turn off and delete"
   clear_ok: "Clear history"
   failed_mark: "Failed"
   cancelled_mark: "Cancelled"
@@ -169,6 +175,7 @@ history:
   run_times:
     one: "run %{count} time"
     other: "run %{count} times"
+  leftover: "The old entries are still there: %{reason}"
   not_saved: "The last runs were not saved: %{reason}"
   replaced: "The history file was damaged. It was kept as %{path} and a new one was started."
   problem:

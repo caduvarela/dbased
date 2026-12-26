@@ -119,6 +119,7 @@ pub enum Scenario {
     HistoryEmpty,
     HistoryNoMatch,
     HistoryDamaged,
+    HistoryOff,
 }
 
 impl Scenario {
@@ -191,6 +192,7 @@ impl Scenario {
         "history-empty",
         "history-no-match",
         "history-damaged",
+        "history-off",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -263,6 +265,7 @@ impl Scenario {
             "history-empty" => Self::HistoryEmpty,
             "history-no-match" => Self::HistoryNoMatch,
             "history-damaged" => Self::HistoryDamaged,
+            "history-off" => Self::HistoryOff,
             _ => return None,
         };
         Some(scenario)
@@ -354,6 +357,11 @@ impl Scenario {
             Self::SessionProduction => Vec::new(),
             Self::Empty => vec![],
             Self::History | Self::HistoryEmpty | Self::HistoryDamaged => history(vec![]),
+            Self::HistoryOff => {
+                let mut steps = vec![Step::TurnHistoryOff];
+                steps.extend(history(vec![]));
+                steps
+            }
             Self::HistoryFailed => history(vec![Key("down")]),
             Self::HistoryScript => history(vec![Key("down"), Key("down"), Key("down")]),
             Self::HistoryFilter => history(vec![ShowHistoryFilter]),
@@ -603,6 +611,7 @@ enum Step {
     TurnSavingOff,
     TypeHistory(&'static str),
     ShowHistoryFilter,
+    TurnHistoryOff,
 }
 
 impl Workspace {
@@ -707,6 +716,10 @@ impl Workspace {
                 if let Some(dialog) = self.history_dialog.upgrade() {
                     dialog.update(cx, |dialog, cx| dialog.type_text(text, window, cx));
                 }
+            }
+            Step::TurnHistoryOff => {
+                self.state
+                    .update(cx, |state, _| state.history.set_keeping(false));
             }
             Step::ShowHistoryFilter => {
                 if let Some(dialog) = self.history_dialog.upgrade() {

@@ -37,7 +37,7 @@ pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind, RevealTarget};
 pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
 pub use format::{copy_text, display_edit_value, format_count, is_numeric_type};
 pub use glide::Glide;
-pub use history::{HistoryContent, HistoryRow, Line, first_match, preview};
+pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
 pub use name_index::{NameIndex, is_routine};
 pub use results::ResultModel;
 pub use search::{

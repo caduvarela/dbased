@@ -94,6 +94,7 @@ impl HistoryDialog {
             None => {}
         }
         texts.extend(history.failure().map(crate::i18n::error_message));
+        texts.extend(history.leftover().map(super::texts::leftover));
         texts
             .into_iter()
             .map(|text| {
@@ -114,7 +115,9 @@ impl HistoryDialog {
     pub(super) fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let history = &self.state.read(cx).history;
         let nothing = history.content() != HistoryContent::Rows;
-        let may_clear = !history.rows().is_empty() || !history.connections().is_empty();
+        let may_clear = !history.rows().is_empty()
+            || !history.connections().is_empty()
+            || history.leftover().is_some();
         let button = |id: &'static str, key: &'static str| {
             Button::new(id)
                 .label(crate::i18n::text(key))

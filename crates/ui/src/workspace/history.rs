@@ -1,15 +1,19 @@
 //! Opening the Query History, and an entry of it in a new tab (docs/PROJECT.md 20.2).
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 use gpui_component::WindowExt as _;
 
 use super::Workspace;
 use crate::{
-    history_dialog,
-    state::{HistoryRow, first_match},
+    discard_alert, history_dialog,
+    state::{HistoryModel, HistoryRow, first_match},
 };
 
 impl Workspace {
+    pub fn history<'a>(&self, cx: &'a App) -> &'a HistoryModel {
+        &self.state.read(cx).history
+    }
+
     pub fn open_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if window.has_active_dialog(cx) {
             return;
@@ -46,5 +50,53 @@ impl Workspace {
         if let Some(panel) = panel.filter(|_| cursor > 0) {
             panel.update(cx, |panel, cx| panel.reveal_cursor(window, cx));
         }
+    }
+
+    /// The setting's switch. Turning it off deletes every entry, so it says so first.
+    pub fn ask_to_set_history_keeping(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if enabled {
+            self.set_history_keeping(true, cx);
+            return;
+        }
+        let workspace = cx.entity();
+        discard_alert::confirm(
+            crate::i18n::text("history.turn_off_title"),
+            tr!("history.turn_off_explanation"),
+            crate::i18n::text("history.turn_off_ok"),
+            move |_, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.set_history_keeping(false, cx);
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn set_history_keeping(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.set_history_keeping(enabled)
+        });
+        self.dispatch(commands, cx);
+    }
+
+    pub fn ask_to_clear_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = cx.entity();
+        history_dialog::confirm_clearing(
+            move |_, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    let commands = workspace.state.update(cx, |state, _| state.clear_history());
+                    workspace.dispatch(commands, cx);
+                });
+            },
+            window,
+            cx,
+        );
     }
 }
