@@ -166,6 +166,11 @@ reasoning kept, rather than deleted.
   loaded one by one. MySQL and SQLite return their own DDL; Postgres DDL is rebuilt from
   the catalog, lists what it could not represent, and is proven by a round trip judged by
   `pg_dump`. Three product calls are listed as OPEN-26 to OPEN-28.
+- **2026-12 — Query history.** For version 0.2. New Part 20 **(new 2026-12)**: a dialog
+  (`Ctrl+Shift+H`) finds past runs and reopens them in a new tab, never running them. One
+  entry per run, repeats merged, in a Core-owned SQLite file in the state directory
+  (5.2), searched with `LIKE`, written after the run without delaying it. Four product
+  calls are listed as OPEN-29 to OPEN-32; their recommendations apply meanwhile.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -212,8 +217,8 @@ Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
 Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
 Part 14, Global Search · Part 15, Autocomplete · Part 16, Connection
 Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
-Part 19, Table Details and DDL · Open Decisions · Part 8, Constitution and
-Philosophy Alignment
+Part 19, Table Details and DDL · Part 20, Query History · Open Decisions ·
+Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -2332,7 +2337,7 @@ verified when those targets are first built.
   pagination over a history that grows without bound. (`rusqlite` is the
   lighter alternative if sqlx is ever dropped.) *(Revised 2026-12.)* SQLite
   is now also a user-facing target database (Part 12). The two never mix:
-  the history store is a Core-owned file in the app data directory, opened
+  the history store is a Core-owned file in the state directory (20.4), opened
   by its own module with its own options (it may create its file and choose
   WAL), never listed as a connection and never reachable through the
   `Driver` trait or user SQL.
@@ -2354,7 +2359,7 @@ interface_size = "default" # "small", "default" or "large"
 A missing or unknown value is its default. A file that is not valid TOML is
 reported and left as it is; it never blocks startup. Part 16 adds two keys to
 `[[connections]]`, Part 17 adds `[[folders]]`, `folder` and `position`, and Part 18
-adds `[session] restore`. Custom themes read from files and custom shortcuts would
+adds `[session] restore`, Part 20 `[history] keep`. Custom themes read from files and custom shortcuts would
 each be a further table or file here.
 
 **One writer: the Core** *(revised 2026-12)*. Until now `ui` saved the settings and
@@ -7381,6 +7386,383 @@ One pull request per step. After D1 everything but D7 and D8 can run in parallel
 
 ---
 
+## Part 20 — Query History *(new 2026-12)*
+
+For version 0.2: **find SQL I ran before, on any day, and have it back in a tab.** It is
+not an audit log (OPEN-29) and not a store of results. Serves UX First. Not in the first
+version: favorites and names, export, syncing, filters by date or outcome, results in
+the search box (14.2), clearing one connection.
+
+Everything not named here carries over: the state directory and privacy of Part 18, one
+terminal event per request (11.1), user SQL split in the Core (11.2). The SQL below was
+tried on SQLite 3.40.1 from Python; the bundled one is 3.51.3 (H3 checks it there).
+
+### 20.1 What an entry is
+
+**Decision.** One entry per **run** (one `Execute`), not per statement. A script comes back
+as the script it was, and one with 5,000 `INSERT`s is one entry.
+
+| Recorded | Not recorded |
+|---|---|
+| Run current: the statement. Selection and Run all: that text, trimmed | Row edits (13.6), browse, explorer, search and autocomplete queries: the user did not type them |
+| Completed, failed and cancelled runs, once a statement was sent | A run refused before that: no connection, not confirmed (16.3), cancelled first. Its text is still in the tab |
+| | CSV export: it repeats a statement that was run |
+| | Text over 256 KB, and SQL that seems to hold a password (20.5) |
+
+- **Never cut.** A text is kept whole or not at all: half a `DELETE` could lose its `WHERE`.
+- **Facts kept:** start time (UTC), connection id and name, database, duration of the
+  whole run, number of statements, outcome and, if it stopped, at which statement; the
+  error's message (no detail or hint, at most 1,000 characters). Rows only for a run of one
+  statement, returned or affected, as its result tab says.
+- **Database:** the connection's; on MySQL the tab's current one when the run starts (the
+  one 15.3 follows); on SQLite the file name without its path.
+- **Repeats are one entry.** The same text on the same connection (id and name) and
+  database updates it: the facts become those of the run that ended last, its count grows,
+  and it moves up. Comparison is exact, spaces included.
+
+**Trade-off.** An earlier failure of the same text is overwritten by the later success, and
+a statement inside a long script is found as that script, at its place (20.2).
+
+### 20.2 Where it is
+
+**Decision.** A dialog like the search box (14.1), opened with **`Ctrl+Shift+H`** (Cmd on
+macOS), the View menu after Search, or the palette ("Query History"). No panel and no
+toolbar button: it is used for seconds, and nothing is added to the idle screen.
+
+```
+ [ search…                                     ]  [ All connections v ]
+   select * from orders where status = 'late'    shop-prod [PROD]  14:03
+ ! update customers set region = …               shop-dev          13:58
+   -- monthly report  select …                   shop-prod [PROD]  2026-12-24 09:12
+ ──────────────────────────────────────────────────────────────────────
+   select * from orders
+   where status = 'late'
+   shop · 1,204 rows · 35 ms · run 12 times
+ ──────────────────────────────────────────────────────────────────────
+ [Open in New Query] [Copy] [Delete]                      Clear History…
+```
+
+- **One line per entry:** a mark only when it failed or was cancelled (with a tooltip), the
+  SQL with line breaks and runs of spaces as one space, the connection with its environment
+  (16.2), the time. Today shows only the time, other days date and time.
+- **Below the list, the highlighted entry:** at most eight lines in the code font, starting
+  at the first match, then one line of facts, or the error. A script says "12 statements",
+  or "stopped at statement 5 of 12". When a match is further in than the row shows, the
+  row starts at the matching line, after "…".
+- Width 860 px, limited to the window. The list is upstream's virtualized `List` (6.3),
+  with `load_more` for the next page.
+
+| Key | Does |
+|---|---|
+| typing | searches; the newest entry is highlighted |
+| `Up`, `Down` | move |
+| `Enter`, click | open in a new query tab, and close the dialog |
+| `Ctrl+Shift+C` | copy the whole SQL; the dialog stays |
+| `Shift+Delete` | delete the entry, without a question; the next one is highlighted |
+| `Tab` | to the connection filter, then the buttons |
+| `Esc` | clears the text, then closes |
+
+A right-click on a row has the same three actions. The two keys are bound in
+`HistoryDialog > Input`, deeper than the input's own `Shift+Delete`.
+`Ctrl+Shift+H` is free in the registry and in the pinned gpui-base and gpui-component;
+plain `Ctrl+H` is not, it is the editor's Replace.
+
+**Opening never runs and never connects.** It is `reopen_tab` of 18.4 with a new `SavedEditor`:
+the text, the cursor at the first match, else at the start. Running it then asks as any
+other run (16.3).
+
+- **The connection is matched by id and name,** the rule of 18.4. Without a match the tab
+  says "unknown connection" and the user picks one.
+- **Renamed** in DBased: the Core renames its entries too, so they still match. A run that
+  was going on meanwhile, or a rename by hand in the file, keeps the old name.
+- **Deleted:** its entries stay, muted, and the filter still lists it (OPEN-32).
+- **A MySQL `USE` is not repeated:** the tab starts on the connection's database. The line
+  of facts shows the one used.
+
+**States.** Empty: "Nothing yet. What you run appears here." No match: "No runs match".
+Off: "History is off", with a button to the settings. Failed: the reason and Retry.
+Clear History asks first; it is also in the settings, and is not a registry action.
+
+### 20.3 Search
+
+**Decision.** `LIKE`, not FTS5. The text is split at spaces and an entry must contain
+every word, anywhere, in any order. `%`, `_` and `\` are escaped; nothing has a special
+meaning. At most 500 characters are used. Newest first, always.
+
+| 10,000 entries, median of 7, warm | 5 MB of SQL | 51 MB of SQL |
+|---|---|---|
+| First or next page, 101 rows, also by connection | 0.1 ms | 0.2 ms |
+| One word that matches nothing (reads everything) | 5 ms | 22 ms |
+| Two words, the first common, no match | 10 ms | 39 ms |
+| Is it a repeat? | 0.01 ms | 0.01 ms |
+| Finding what is over the limits | 9 ms | 9 ms |
+| One write, p95 | 0.07 ms | 0.06 ms |
+
+An FTS5 index with `trigram`, the tokenizer that finds parts of `order_id`, took
+87 MB for 46 MB of text and 4 s to build, and cannot find two letters. The limits of 20.5
+make it unnecessary.
+
+**Trade-off.** Upper and lower case are the same only for ASCII letters: `AÇÃO` does not
+find `ação`.
+
+- **Pages** hold 100 entries or 1 MB of SQL, whichever comes first, at least one. The next
+  page starts after the last entry's (time, id), so entries added meanwhile shift nothing;
+  the UI drops an id it already has.
+- The UI searches 100 ms after the last key, with **one request at a time**: while one is in
+  flight only the newest text waits.
+
+### 20.4 Storage
+
+**Decision.** One SQLite file shared by all running copies of DBased:
+`<state dir>/dbased/history/history.db`, beside the session of 18.2. *(This replaces "app
+data directory" in 5.2: XDG names history as state, and Windows must not roam it.)*
+
+```sql
+create table runs (
+  id integer primary key autoincrement,
+  ran_at integer not null,               -- start, ms since 1970, UTC
+  run_count integer not null default 1,
+  connection_id integer not null,
+  connection_name text not null,
+  database_name text,
+  statements integer not null,
+  stopped_at integer,                    -- 1-based; null when it completed
+  elapsed_ms integer not null,
+  rows_returned integer,
+  rows_affected integer,
+  outcome integer not null,              -- 0 completed, 1 failed, 2 cancelled
+  error text,
+  size integer not null,                 -- bytes of sql
+  sql text not null
+) strict;
+create index runs_by_time on runs (ran_at desc, id desc, size);
+create index runs_by_connection on runs (connection_id, connection_name, ran_at desc, id desc);
+create index runs_by_text on runs (connection_id, size, substr(sql, 1, 64));
+```
+
+A repeat is found with `connection_id = ? and size = ? and substr(sql, 1, 64) = substr(?, 1, 64)`
+and then the full comparison (`database_name is ?`), so no hash is needed. Look-up and write
+are one `BEGIN IMMEDIATE` transaction, so two copies cannot both insert it.
+
+- **Pragmas:** `journal_mode = WAL`, `synchronous = NORMAL`, `secure_delete = ON`,
+  `busy_timeout` 2 s. WAL is asked for after opening; where the disk cannot do it
+  (some network homes) the answer or error is ignored and the default mode stays.
+- **Privacy of deletes.** Deleted text was still in the `-wal` file until a checkpoint:
+  delete and clear end with `wal_checkpoint(TRUNCATE)`, clear runs `VACUUM` before it.
+  In the trial no byte of a deleted text was left in any file after it. If another copy is reading, the checkpoint
+  stays incomplete; it is tried again after the next write and on closing.
+- **Migrations:** `user_version`, read inside `BEGIN IMMEDIATE`; each version is one step
+  forward, in that transaction. sqlx's `migrate` feature is not needed.
+- **Queries** use fixed text and bound values through sqlx's `QueryBuilder`, never
+  `AssertSqlSafe`. Statement logging is off (`disable_statement_logging`).
+- **Permissions:** the directory `0700`; the file is created empty with `0600` before SQLite
+  opens it, and `-wal` and `-shm` take the same. Windows: the profile's own, as in 18.6.
+- **Local time** comes from SQLite (`strftime(…, 'localtime')`): no date library.
+
+**One task in the Core,** like the session's, owns the only connection and takes jobs in
+order from one bounded channel (64). It opens the file at its first job, so startup does
+not wait for it.
+
+- **A run is written once, when it ends.** The tab copies the text and uses `try_send`
+  just before the terminal event, so a search sent after that event finds the run. It
+  never waits: with the channel full the entry is lost, and counts as not saved.
+- Waiting runs are written together in one transaction. A failed write is not repeated.
+- Everything else (the password check, the setting, the limits) happens in the task.
+- **Shutdown:** the dispatcher drops its sender first and each tab drops its own when it
+  has ended, so the runs cancelled by quitting are still written.
+
+**What is lost.** Kill DBased, and the runs in progress and those of the last few
+milliseconds are missing; nothing written before is. A power cut can also lose the last
+runs before a checkpoint, without damage (`NORMAL`). The text itself is in the saved
+session (18.3).
+
+**When something is wrong.** A query never fails or waits because of the history.
+
+| Found | Result |
+|---|---|
+| Damaged, or not a database (`CORRUPT`, `NOTADB`), at any moment | Closed, renamed to `history.broken-<time>.db` with its `-wal` and `-shm`, a new one started; once per run of the app. The dialog says so, with the path |
+| The same, but the rename fails (Windows, another copy has it open) | No history until the next start |
+| A newer `user_version` | Left untouched; no history in this run |
+| Locked for more than 2 s, disk full, no permission | These runs are not saved; a search or delete fails with the reason |
+| No state directory | No history; the dialog says why |
+
+A failed write shows only in the dialog, as one line: "The last runs were not saved: disk
+full", until a write works. No notice and no status bar text, unlike the session, since
+nothing typed is lost. The log gets the reason, never the SQL.
+
+### 20.5 Privacy and limits
+
+**Decision.** On by default, on this computer only, in plain text like the session (18.6).
+
+- **Settings, "Keep a history of what I run"** (`[history] keep`), next to the session's
+  switch, with the line "Up to a year. SQL that seems to hold a password is not kept." and
+  **Clear History…**. Turning it off says what will be deleted, then writes the setting
+  and deletes every entry and all `.broken` files. Clearing deletes the same.
+- **The task reads the setting before each write.** So a second copy of DBased, or an
+  edit by hand, stops recording at once. An edit by hand deletes nothing. An unreadable
+  file keeps the last known value, at first "on" as in 18.6.
+- The two switches are independent: a tab and a year of runs are different things to keep.
+- **Passwords.** `dbased_sql::may_hold_password(script, dialect)`, pure; comments do not
+  count. If any statement matches, the whole run is left out (OPEN-30):
+
+  | Matches | For example |
+  |---|---|
+  | the word `IDENTIFIED` | MySQL `CREATE USER … IDENTIFIED BY '…'` |
+  | a word ending in `PASSWORD`, then optionally `=` or `(`, then a string | `ALTER ROLE … PASSWORD '…'`, `SOURCE_PASSWORD = '…'`, `where password = '…'` |
+  | a string holding `password=` or `pwd=` (spaces allowed), or `://name:secret@` | `CREATE SUBSCRIPTION … CONNECTION '…'`, `dblink` |
+
+  *Honest limit:* `insert into users (password) values ('…')` is kept. It prevents
+  accidents, it does not find secrets.
+- SQL and error text have no `Debug` output but their length, and are never logged.
+- **Limits, fixed** (OPEN-31): 365 days since the last run, 10,000 entries, 50 MB of SQL.
+  The oldest go first, at the first write after a start and then every 100 writes.
+
+**Why no setting for the limits.** Nobody should have to think about them. Simplicity.
+
+### 20.6 Contract additions (`commands`)
+
+```rust
+pub struct HistoryId(pub i64);
+
+/// In the computer's time zone; the UI writes it in the user's language.
+pub struct LocalTime { pub year: i32, pub month: u8, pub day: u8, pub hour: u8, pub minute: u8 }
+
+pub enum HistoryOutcome {
+    Completed,
+    Failed { statement: u32, message: String },    // 1-based
+    Cancelled { statement: u32 },
+}
+pub enum HistoryRows { Returned(u64), Affected(u64) }
+
+/// `Debug` prints only the length of the SQL and of the message.
+pub struct HistoryEntry {
+    pub id: HistoryId,
+    pub sql: Arc<str>,
+    pub ran_at: LocalTime,
+    pub run_count: u32,
+    pub connection: SavedConnection,               // 18.7
+    pub database: Option<String>,
+    pub statements: u32,
+    pub elapsed: Duration,
+    pub rows: Option<HistoryRows>,
+    pub outcome: HistoryOutcome,
+}
+
+pub struct HistoryCursor { pub ran_at_ms: i64, pub id: HistoryId }
+pub struct HistoryQuery {                          // `Debug` hides `text`
+    pub text: String,
+    pub connection: Option<SavedConnection>,
+    pub after: Option<HistoryCursor>,              // None: the first page
+}
+pub struct HistoryPage {
+    pub entries: Vec<HistoryEntry>,
+    pub next: Option<HistoryCursor>,               // None: the last page
+    pub connections: Vec<SavedConnection>,         // first page only: all, latest used first
+    pub now: LocalTime,
+    pub notice: Option<HistoryNotice>,
+}
+pub enum HistoryNotice { NotSaved(HistoryProblem), Replaced { broken: PathBuf } }
+pub enum HistoryProblem { Storage(StorageProblem), Busy, NewerVersion, Damaged }
+
+// Command; the last three end with RequestCompleted or RequestFailed:
+SearchHistory { request: RequestId, query: HistoryQuery },
+DeleteHistoryEntry { request: RequestId, id: HistoryId },   // an unknown id completes
+ClearHistory { request: RequestId },
+SetHistoryKeeping { request: RequestId, enabled: bool },    // off also clears
+// Event: the terminal event of SearchHistory when it did not fail
+HistoryLoaded { request: RequestId, page: HistoryPage },
+// ErrorKind gains HistoryStorage(HistoryProblem)
+```
+
+- No event announces a new entry: the dialog reads when it opens.
+- `Execute` is unchanged. In the Core `PendingExecute` gains what the entry needs
+  (connection name, database, the recorded range), filled by the dispatcher, which knows
+  the target; the tab adds time, rows and outcome.
+- `SetHistoryKeeping` writes the setting before deleting. If only the deletion fails, the
+  history is off and the request fails with the reason; the UI then says that the old
+  entries are still there and offers Clear.
+- The UI reads `[history] keep` itself before the first frame, like other settings (5.2).
+- `CoreDependencies` gains `history_directory: Option<PathBuf>`; `None` records nothing and
+  fails every search, so no test touches the user's file.
+- **FakeCore** keeps entries in memory by the same rules (repeats, order, words, password
+  check, rename, pages of 100). Its clock starts at 2026-12-26 09:00 and moves one minute
+  per run; a run takes 5 ms. `with_history()` has eight entries for screenshots: two days, a
+  failure, a cancelled run, a script, a repeat, a deleted connection, a production one.
+  `with_generated_history(count)`, `with_failing_history()`.
+
+### 20.7 Performance and acceptance
+
+**Budgets,** release build: recording adds under 0.1 ms to a run; a search of the full 50 MB
+answers within 100 ms; the dialog opens in one frame and shows the first page within 50 ms;
+scrolling it stays in the 6 ms of a frame. The two Core figures are ignored timed tests, like
+14.8's.
+
+**Acceptance tests** (FakeCore, UI, real keymap, unless marked):
+
+- Run, `Ctrl+Shift+H`: the run is first. `Enter`: a new tab has the exact text on the same
+  connection; no `Execute` and no `Connect` was sent.
+- From the editor, a grid and the explorer the shortcut opens it; not over another dialog.
+- The same text twice is one entry, "run 2 times"; with another space it is two.
+- A script of three that fails at the second: one entry, "stopped at statement 2 of 3", and
+  its message. Applying row edits, browsing and exporting add nothing.
+- `orders late` finds a text with both words in any order; `100%` finds only `100%`.
+- Typing five letters quickly sends at most two searches; a late answer never replaces a
+  newer one. Scrolling to the end of 250 entries shows each once.
+- Filter by a connection, also a deleted one. Its entry opens as "unknown connection". After
+  a rename in DBased an old entry opens bound.
+- `Ctrl+Shift+C` copies all lines; `Ctrl+C` still copies the search text. `Shift+Delete`
+  removes the entry, also after reopening.
+- Turning it off asks, clears and stops recording; the dialog says it is off.
+- Core, with temporary directories and the real SQLite: every row of the table in 20.4; the
+  permissions on Linux; each limit; a restart keeps all; a deleted, a cleared and a
+  password text are in no file of the directory, byte by byte; two tasks on one file, 1,000
+  runs each, lose none; one turns it off and the other stops; a process killed after a run
+  ended still has it; `Debug` of commands and events has no SQL.
+- Core: with the file locked by someone else, a run ends as fast as without history; runs
+  cancelled by a shutdown are written.
+- Both languages (6.6): every state, notice and problem has a text; pt-BR writes `24/12/2026`.
+- Manual, Windows: file under `%LOCALAPPDATA%`; two copies open; clear with both open; a
+  damaged file; local time.
+
+### 20.8 Implementation plan
+
+One pull request per step. "D" are the steps of 19.10.
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| H1 contract and fake | D1 merged: same files | D2 to D5, H2 |
+| H2 password check | nothing | everything |
+| H3 Core: the store | H1 | all D, H5, H6 |
+| H4 Core: recording and wiring | H2, H3 | D2 to D7, H5, H6 |
+| H5 UI: the dialog | H1 | D2 to D5, H3, H4; D6 with care |
+| H6 UI: the settings | H1 | all but H5's locale lines |
+| H7 proof | all H | D8 |
+
+1. **H1.** 20.6 in `commands/src/{history,command,event,error,lib}.rs`,
+   `fake/{history,mod,contract}.rs`; the arms the compiler asks for in
+   `core/service/dispatcher.rs` (`NotImplemented`) and `ui/state/ui_state.rs`. The fake uses
+   H2 when merged. *Tests:* one terminal event per request; the fake's rules.
+2. **H2.** `sql/src/password.rs`, `lib.rs`. *Tests:* a row per example and dialect, comments,
+   `password_hash = 1` and `order by password` do not match.
+3. **H3.** New `core/src/history/{mod,schema,queries}.rs`; `service/store/mod.rs` for the
+   setting. *Tests:* the Core list of 20.7 that needs no tab.
+4. **H4.** `core/service/history_task.rs`, `tab.rs`, `dispatcher.rs`,
+   `dispatcher/connections.rs` (rename), `service/mod.rs`, `app/src/main.rs`. *Tests:* the
+   rest of the Core list.
+5. **H5.** `ui/history_dialog.rs`, `state/history.rs` (pure: pages, one request at a time,
+   row text, first match), `registry.rs`, `actions.rs`, `menus.rs`, `workspace.rs`,
+   `workspace/palette_actions.rs`, `locales/*.yml`, a screenshot scenario.
+6. **H6.** `ui/settings_dialog.rs`, `settings/{mod,store}.rs`, `locales/*.yml`.
+7. **H7.** The contract test (11.4) on FakeCore and SQLite, the timed tests, the manual run.
+
+**Conflicts with Part 19:** D1 and H1 share `commands` and `fake/mod.rs`, hence the order.
+After them D2 to D5 stay in `drivers/`, where the history has nothing. D6 and D7 share with
+H5 only added lines in `registry.rs`, `actions.rs`, `menus.rs`, `palette_actions.rs` and
+the locales; `browse_panel` is not touched here. H5 and H6 may ship only with H4: until then
+the dialog would say "not implemented".
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -7562,6 +7944,22 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-28, where a table opens.** Double-click could return to the view used last.
     *Recommendation:* always Data, with `Alt+Enter` for the structure (19.1): the same
     gesture then always does the same thing.
+- **Query history (Part 20), product calls** *(new 2026-12)*: the recommendations are
+  implemented until the product owner decides.
+  - **OPEN-29, repeats.** Running the same text 50 times can be 50 entries or one. One
+    keeps the list useful for finding SQL, but only the last run's time and outcome remain.
+    *Recommendation:* one entry with a count (20.1); a full log of runs would be another
+    feature.
+  - **OPEN-30, SQL with a password.** It can be kept, kept with the password masked, or
+    left out. Masked SQL looks runnable and is not. *Recommendation:* leave the whole run
+    out (20.5), as the `mysql` client does by default for statements with `IDENTIFIED` or
+    `PASSWORD`.
+  - **OPEN-31, on by default, and for how long.** *Recommendation:* on, with one switch that
+    also deletes; 365 days, 10,000 entries and 50 MB, without settings for them (20.5). A
+    history that must first be turned on is empty the day it is needed.
+  - **OPEN-32, history of a deleted connection.** Deleting it with the connection is
+    tidier and more private; keeping it saves SQL that exists nowhere else.
+    *Recommendation:* keep it (20.2); Clear History removes everything.
 
 ---
 
