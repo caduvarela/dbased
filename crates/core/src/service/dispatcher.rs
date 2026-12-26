@@ -14,6 +14,7 @@ use dbased_commands::{
     Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, FolderId, FolderSummary,
     PasswordSource, RequestId, ResultId, TabId,
 };
+use dbased_sql::split_statements;
 use secrecy::SecretString;
 use tokio::sync::oneshot;
 use tokio::task::{Id as TaskId, JoinError, JoinSet};
@@ -28,6 +29,7 @@ use super::results::ResultStore;
 use super::tab::{
     PendingExecute, RunningSlot, TabHandle, TabMessage, dialect_of, new_tab, plan_statements,
 };
+use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
 use crate::{CoreError, Driver};
@@ -261,8 +263,10 @@ impl Dispatcher {
                 tab,
                 script,
                 target,
-                confirmed: _,
-            } => self.execute(request, tab, script, target).await,
+                confirmed,
+            } => {
+                self.execute(request, tab, script, target, confirmed).await;
+            }
             Command::Cancel { tab, request } => self.cancel(tab, request).await,
             Command::ExportCsv {
                 request,
@@ -270,9 +274,9 @@ impl Dispatcher {
                 sql,
                 path,
                 options,
-                confirmed: _,
+                confirmed,
             } => {
-                self.export_csv(request, connection, sql, path, options)
+                self.export_csv(request, connection, sql, path, options, confirmed)
                     .await;
             }
             Command::CancelExport { request } => {
@@ -306,8 +310,11 @@ impl Dispatcher {
                 request,
                 browse,
                 changes,
-                confirmed: _,
-            } => self.apply_changes(request, browse, changes).await,
+                confirmed,
+            } => {
+                self.apply_changes(request, browse, changes, confirmed)
+                    .await;
+            }
             Command::SaveFolder { request, id, name } => {
                 self.arrange(request, move |store| store.save_folder(id, &name))
                     .await;
@@ -543,8 +550,12 @@ impl Dispatcher {
         tab: TabId,
         script: String,
         target: ExecuteTarget,
+        confirmed: bool,
     ) {
-        if let Err(error) = self.try_execute(request, tab, script, target).await {
+        if let Err(error) = self
+            .try_execute(request, tab, script, target, confirmed)
+            .await
+        {
             self.fail(request, &error).await;
         }
     }
@@ -555,6 +566,7 @@ impl Dispatcher {
         tab: TabId,
         script: String,
         target: ExecuteTarget,
+        confirmed: bool,
     ) -> Result<(), CoreError> {
         let handle = self.tabs.get(&tab).ok_or(CoreError::UnknownTab)?;
         let connection = handle.connection;
@@ -566,6 +578,11 @@ impl Dispatcher {
         // @NOTE: planned before the slot is claimed or any connect starts, so an empty script
         // or a bad selection costs nothing.
         let plan = plan_statements(&script, target, dialect)?;
+        // @NOTE: before the slot is claimed or anything connects, so a refusal changes nothing.
+        let statements = plan
+            .iter()
+            .map(|span| script.get(span.start..span.end).unwrap_or_default());
+        require_confirmation(&entry.settings, confirmed, statements)?;
         let token = CancellationToken::new();
         handle.running.begin(request, token.clone())?;
         let pending = PendingExecute {
@@ -789,6 +806,7 @@ impl Dispatcher {
         sql: String,
         path: PathBuf,
         options: CsvOptions,
+        confirmed: bool,
     ) {
         if self.exports.contains_key(&request) {
             let error = CoreError::Internal("the export request id is already running".into());
@@ -799,6 +817,12 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownConnection).await;
             return;
         };
+        let statements = split_statements(&sql, dialect_of(entry.settings.kind()));
+        let texts = statements.iter().map(|statement| statement.text(&sql));
+        if let Err(error) = require_confirmation(&entry.settings, confirmed, texts) {
+            self.fail(request, &error).await;
+            return;
+        }
         let driver = match entry.open_driver() {
             Ok(driver) => driver,
             Err(error) => {

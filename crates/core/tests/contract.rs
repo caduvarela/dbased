@@ -14,9 +14,10 @@ use async_trait::async_trait;
 use dbased_commands::fake::FakeCore;
 use dbased_commands::fake::contract::{check_execution_order, check_one_terminal, event_shape};
 use dbased_commands::{
-    ColumnMeta, Command, ConnectionId, ConnectionSettings, Endpoint, Event, ExecuteTarget,
-    FileEndpoint, MetadataNode, ObjectNames, PasswordSource, PasswordUpdate, RequestId,
-    ServerEndpoint, ServerKind, TabId, TableName, TlsMode, Value, bridge,
+    BrowseId, ChangeSet, ColumnMeta, Command, ConnectionId, ConnectionSettings, CsvOptions,
+    Endpoint, Event, ExecuteTarget, FileEndpoint, KeyMode, MetadataNode, ObjectNames,
+    PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TabId, TableName,
+    TlsMode, Value, bridge,
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, CoreError, DatabaseErrorInfo, Driver, DriverConnector,
@@ -716,6 +717,166 @@ async fn the_sqlite_core_matches_the_fake() {
     compare(Flavor::Sqlite, real, Harness::fake(FAKE_SQLITE).await).await;
 }
 
+/// The guard of 16.5: every command that runs SQL is refused, and nothing runs.
+#[tokio::test]
+async fn the_sqlite_core_refuses_unconfirmed_writes_like_the_fake() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("guard.db");
+    std::fs::File::create(&database).unwrap();
+    let csv = directory.path().join("export.csv");
+    let mut real = Rig::start().await;
+    let settings = ConnectionSettings {
+        confirm_writes: true,
+        ..ConnectionSettings::new(
+            "guard",
+            Endpoint::File(FileEndpoint {
+                path: database,
+                read_only: false,
+            }),
+        )
+    };
+    let connection = real.save(settings, PasswordUpdate::Keep).await;
+    let (ui, link) = bridge(256, 1024);
+    let task = tokio::spawn(FakeCore::with_production().serve(link));
+    let mut fake = Rig::from_parts(ui, task, None);
+    fake.expect_connections_changed().await;
+
+    let real_log = play_guard(&mut real, connection, &csv, "main", "kept").await;
+    let fake_log = play_guard(&mut fake, FAKE_SERVER, &csv, "public", "users").await;
+
+    assert_eq!(real_log, fake_log);
+    let refused = vec!["RequestFailed(WriteNotConfirmed)".to_owned()];
+    for (name, shapes) in &real_log {
+        assert_eq!(shapes, &refused, "{name}");
+    }
+    assert!(!csv.exists(), "a refused export writes no file");
+    let tables = read_only_query(
+        &mut real,
+        connection,
+        "select count(*) from sqlite_master where name = 'made'",
+    )
+    .await;
+    assert_eq!(tables, Value::Int(0));
+    real.close().await;
+    fake.close().await;
+}
+
+/// Creates the table to browse with a confirmed run, then tries every unconfirmed one.
+async fn play_guard(
+    rig: &mut Rig,
+    connection: ConnectionId,
+    csv: &std::path::Path,
+    schema: &str,
+    table: &str,
+) -> Vec<(&'static str, Vec<String>)> {
+    rig.send(Command::OpenTab {
+        tab: TabId(7),
+        connection,
+    })
+    .await;
+    let browse = BrowseId(1);
+    rig.ask(|request| Command::Connect {
+        request,
+        id: connection,
+        password: PasswordSource::Saved,
+    })
+    .await;
+    if schema == "main" {
+        let events = execute(rig, "create table kept (id integer)", true).await;
+        let finished = shapes(&events);
+        assert!(
+            finished.iter().any(|shape| shape.contains("Completed")),
+            "{finished:?}"
+        );
+    }
+    rig.ask(|request| Command::OpenBrowse {
+        request,
+        browse,
+        connection,
+        table: TableName {
+            schema: schema.into(),
+            name: table.into(),
+        },
+    })
+    .await;
+    // @NOTE: one write among reads refuses the whole run.
+    let script = "select 1; create table made (id integer)";
+    let run = execute(rig, script, false).await;
+    let apply = rig
+        .ask(|request| Command::ApplyChanges {
+            request,
+            browse,
+            changes: ChangeSet {
+                key: KeyMode::Identity,
+                changes: Vec::new(),
+            },
+            confirmed: false,
+        })
+        .await;
+    let export = rig
+        .ask(|request| Command::ExportCsv {
+            request,
+            connection,
+            sql: "delete from kept returning id".into(),
+            path: csv.to_path_buf(),
+            options: CsvOptions::default(),
+            confirmed: false,
+        })
+        .await;
+    vec![
+        ("execute", shapes(&run)),
+        ("apply", shapes(&apply)),
+        ("export", shapes(&export)),
+    ]
+}
+
+async fn execute(rig: &mut Rig, sql: &str, confirmed: bool) -> Vec<Event> {
+    rig.ask(|request| Command::Execute {
+        request,
+        tab: TabId(7),
+        script: sql.into(),
+        target: ExecuteTarget::All,
+        confirmed,
+    })
+    .await
+}
+
+/// A read runs on a connection that confirms writes without any confirmation.
+async fn read_only_query(rig: &mut Rig, connection: ConnectionId, sql: &str) -> Value {
+    let request = rig.request_id();
+    rig.send(Command::OpenTab {
+        tab: TabId(8),
+        connection,
+    })
+    .await;
+    rig.send(Command::Execute {
+        request,
+        tab: TabId(8),
+        script: sql.into(),
+        target: ExecuteTarget::All,
+        confirmed: false,
+    })
+    .await;
+    let events = rig.until_terminal(request).await;
+    let Some(Event::ResultStarted { result, .. }) = events
+        .iter()
+        .find(|event| matches!(event, Event::ResultStarted { .. }))
+    else {
+        panic!("the read did not run: {events:?}");
+    };
+    rig.send(Command::FetchRows {
+        result: *result,
+        start: 0,
+        count: 1,
+    })
+    .await;
+    loop {
+        if let Event::RowsWindow { rows, .. } = rig.next_event().await {
+            return rows[0][0].clone();
+        }
+    }
+}
+
 #[cfg(feature = "integration")]
 #[tokio::test]
 async fn the_postgres_core_matches_the_fake() {
@@ -745,9 +906,7 @@ async fn the_postgres_core_matches_the_fake() {
 #[cfg(feature = "integration")]
 mod browse {
     use super::*;
-    use dbased_commands::{
-        BrowseId, CellEdit, ChangeSet, EditValue, KeyMode, RowChange, TableName,
-    };
+    use dbased_commands::{CellEdit, EditValue, RowChange};
     use sqlx::Connection as _;
 
     const BROWSE: BrowseId = BrowseId(1);

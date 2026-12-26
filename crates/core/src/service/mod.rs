@@ -11,6 +11,7 @@ mod results;
 mod secrets;
 mod store;
 mod tab;
+mod write_check;
 
 #[cfg(test)]
 mod execution_tests;
