@@ -14,6 +14,7 @@ In progress, each on its own local branch:
 - `feat/autocomplete-core`: Part 15 slices A1 to A4.
 
 ## Next steps
+0. Performance is a priority (product owner, 2026-12-25): the release build must scroll the grid at 165 fps (under 6 ms per frame, p95) and feel very light. Measure on a quiet machine: frame time, cold start, memory, CPU when idle; then fix what the numbers show and keep a repeatable benchmark. Last noisy figure: 8.5 ms with 40 columns.
 1. Merge and verify the three branches above.
 2. Search box (Part 14, U1 to U3) and autocomplete popup (Part 15, A5 to A7).
 3. Keep open tabs, editor text and layout across runs.
