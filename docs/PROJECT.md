@@ -157,6 +157,11 @@ reasoning kept, rather than deleted.
   typed SQL survive a crash, in plain files), all **(new 2026-12)**. The Core becomes
   the only writer of `config.toml` (5.2). Three product calls are listed as OPEN-23
   to OPEN-25.
+- **2026-12 — Table details and DDL.** Product owner, for version 0.2. New Part 19
+  **(new 2026-12)**: the browse tab gains Columns, Indexes, Keys, Triggers and DDL views,
+  loaded one by one. MySQL and SQLite return their own DDL; Postgres DDL is rebuilt from
+  the catalog, lists what it could not represent, and is proven by a round trip judged by
+  `pg_dump`. Three product calls are listed as OPEN-26 to OPEN-28.
 
 ---
 
@@ -199,8 +204,9 @@ Persistence and Security · Part 6, Frontend (GPUI) · Part 7, Testing ·
 Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
 Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
 Part 14, Global Search · Part 15, Autocomplete · Part 16, Connection
-Environments · Part 17, Explorer Folders · Part 18, Saved Session · Open
-Decisions · Part 8, Constitution and Philosophy Alignment
+Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
+Part 19, Table Details and DDL · Open Decisions · Part 8, Constitution and
+Philosophy Alignment
 
 ---
 
@@ -6691,6 +6697,455 @@ in E6 and E8.
 
 ---
 
+## Part 19 — Table Details and DDL *(new 2026-12)*
+
+Product owner, for version 0.2: see how a table is built, and its DDL, without leaving
+the tab that shows its rows. Read-only: nothing here changes the structure, and there is
+no "edit" affordance to suggest it. Serves UX First and No Magic. Not in the first
+version: opening from a name in the editor, comparing two tables, DDL of a whole schema,
+foreign tables, sequences and types as objects of their own, an exact row count.
+
+Everything not named here carries over: the pool for stateless work (2.2), one terminal
+event per request (11.1), the UI as holder of loaded metadata (4.2), browse tabs (13.1).
+The catalog queries were run on Postgres 17.12, MySQL 8.4.10 and SQLite 3.40.1.
+
+### 19.1 Layout and keys
+
+**Decision.** The browse tab of 13.1 gets six views, as plain words in the toolbar row
+it already has. No second row, no icons on them, no nested panels.
+
+```
+ public.orders  x
+ Data  Columns  Indexes  Keys  Triggers  DDL              [reload] [+] [x] [apply]
+```
+
+| Key | Does |
+|---|---|
+| `Alt+1` to `Alt+6` (`Ctrl+1` to `Ctrl+6` on macOS) | that view, with the browse tab active |
+| `Enter` or double-click in the explorer | Data, as today |
+| `Alt+Enter` in the explorer, right-click "Show Structure" | the same tab, on Columns |
+| `Ctrl+C` in a list | the selected cell |
+| `Enter` on a foreign key | the other table, on its Keys |
+
+- **The six views never change place and are never hidden**, so a key always means the
+  same view and nothing has to be known about the object before it is asked for. One
+  that cannot apply says so in a sentence ("A view has no keys of its own").
+- The right side shows the actions of the current view: today's buttons on Data, only
+  Reload on the lists, and Copy and **Open in New Query** on DDL.
+- Each view is an action of the registry (6.4): View menu, palette, tooltips with the
+  shortcut. "Keys" has the tooltip "Primary, unique and foreign keys, checks".
+- **Switching never loses anything.** Data keeps its scroll, selection and staged
+  changes; its label shows their count ("Data (3)"). The keys of row editing work only
+  in Data. Each view takes the focus when shown.
+- **Data stays lazy too.** A tab opened with `Alt+Enter` sends no `OpenBrowse` until
+  Data is shown: the structure of a slow view can be read without running it.
+- The lists are the virtualized table of 6.3 with a delegate of their own over rows held
+  in memory (not `FetchRows`). Text is selectable by cell, never cut without a tooltip.
+- **Routines.** `Enter`, double-click or `Alt+Enter` on a function or procedure opens a
+  center tab with only the DDL view, titled `schema.name(arguments)`; opening it again
+  focuses it. `Enter` in the search box still reveals (14.5), since a name there may stand
+  for several overloads.
+- The saved session is unchanged (18.7): a browse tab returns on Data, and a routine tab
+  does not return. Nothing typed is lost.
+
+**Why.** A developer looking at rows is one key away from "is there an index on this?".
+Fixed places are learned once.
+
+**Trade-off.** Views show two entries of little use to them. Six words need about
+420 px; in a narrower tab the action buttons shrink first (labels, then a menu).
+
+### 19.2 What each view shows
+
+| View | Columns of the list | Left out, on purpose |
+|---|---|---|
+| Columns | position, name, type, nullable, default, key mark (PK, FK), extra (identity, generated with its expression, auto increment, on update, invisible), collation when not the default, comment | storage, statistics target: in the DDL |
+| Indexes | name, columns or expressions in order with `DESC`, unique, method, condition, included columns, size (Postgres), state (invalid, invisible), comment; the one behind a key says which | usage counters: they start at an unknown reset |
+| Keys, first group "On this table" | kind, name, columns, target or condition, on update, on delete, state (not validated, not enforced) | Postgres 18 named `NOT NULL`: it is in Columns |
+| Keys, second group "Referenced by" | table, name, its columns, columns here, on update, on delete | clones on partitions |
+| Triggers | name, timing, events, function or body in one line, enabled | internal ones; clones show as "from `parent`" |
+| DDL | 19.4 to 19.6 | |
+
+- An empty list says what was looked for: "No indexes". When the database would not say,
+  it says that instead (19.7), never "No triggers".
+- **SQLite** reports neither `CHECK` constraints nor constraint names nor the expression
+  of a generated column through its pragmas. Keys ends with the line "Checks and
+  constraint names are only in the DDL". DBased does not parse the text to guess them.
+- The full definition of an index or trigger is its tooltip and what "Copy Definition"
+  in the right-click menu copies.
+
+**Summary line**, under the toolbar on Columns, where Data has its status line: kind,
+comment, owner, engine, partitions ("12 partitions") and, only where cheap:
+
+| | Size | Rows |
+|---|---|---|
+| Postgres | exact: `pg_table_size`, `pg_indexes_size`; partitioned: the sum of the leaves of `pg_partition_tree` | "about 1.2 M": `reltuples`; -1 on any leaf means never analyzed, shown as "not analyzed yet" |
+| MySQL | "about": `DATA_LENGTH`, `INDEX_LENGTH` | "about": `TABLE_ROWS`, a sample that can be far off |
+| SQLite | none: `dbstat` reads every page of the table | none: only `COUNT(*)` knows |
+
+An estimate always says "about". **MySQL caches these numbers for a day** and said 0 rows
+for a table with 4. The `SET_VAR` hint is refused for this variable (warning 3637), so the
+pool sets `information_schema_stats_expiry = 0` when it connects, next to `autocommit`
+(13.1). Tab sessions keep the server's value.
+
+**Why.** The lists answer the questions asked daily and the DDL holds the rest, so no
+list needs twenty columns. Serves Simplicity.
+
+**Trade-off.** A size without row count on SQLite, and no usage statistics, are asked for
+sometimes; both would be slow or misleading.
+
+### 19.3 Loading, refresh and invalidation
+
+**Decision.** One request per view, sent the first time it is shown, answered whole.
+
+- The UI keeps, per tab and view: not asked, loading, loaded, stale (old content kept),
+  failed. Nothing is loaded ahead and no count is shown on a label that was not opened.
+- **Reload** asks again for the current view only. **`F5`** (Refresh Metadata) and
+  `MetadataInvalidated` mark every loaded view of that connection's tabs stale: the
+  visible one reloads in place with the explorer's "refreshing…" marker, the others when
+  next shown. A newer request supersedes the one in flight, by request id. These are the
+  rules of 4.2 applied to one more holder.
+- Data is not reloaded by an invalidation: that would drop staged changes and the place
+  in the table. This is today's behavior.
+- A failed reload keeps the old content, marked "may be outdated".
+- After a disconnect the loaded views stay readable and Reload becomes Connect, as on
+  Data. After reconnecting they are stale. A stale browse (13.1) makes them stale too, and
+  they then load from the new target.
+- **No cancel.** Every request is bounded instead: `lock_timeout` 2 s on Postgres (19.7),
+  the busy timeout on SQLite (12.6), and on MySQL a 2 s `lock_wait_timeout` for the request,
+  restored after (not tried yet; D4 checks it against a waiting `ALTER`).
+
+**Measured** (server side, on a machine under heavy load, so upper bounds):
+
+| | Content | One view | DDL |
+|---|---|---|---|
+| Postgres | 10,000 tables, 30,000 constraints | 1-3 ms each; "Referenced by" 15 ms, since `pg_constraint` has no index on the target | 11 queries, 18 ms together, 71 ms the first time |
+| MySQL | about 2,200 tables with a foreign key each | 1-2 ms; Keys 13 + 16 ms | 0.5 ms |
+| SQLite | 5,000 tables, two foreign keys each | under 0.5 ms; "Referenced by" 110-280 ms, since every table is asked | 2-3 ms, after 230-290 ms once per connection to read the schema |
+
+Over a network the round trips dominate: the DDL of a Postgres table takes about 18 of
+them, 0.9 s at 50 ms. The independent queries of a view are therefore **not** merged into
+one statement now; *@TODO:* do it if a slow link shows the need.
+
+### 19.4 PostgreSQL DDL: rebuilt from the catalog
+
+**Decision.** The Core reads facts, and a **pure builder** turns them into text. The
+server prints every part it can print; DBased writes only the frame around it. Running
+`pg_dump` was rejected: it must be installed, be at least as new as the server, and
+receive the password.
+
+**One transaction per DDL**, on the pool, in this order:
+
+1. Find the object with a plain join on `pg_class` and `pg_namespace`, never
+   `'name'::regclass`, which fails without `USAGE` on the schema. A routine is found by
+   `pg_get_function_identity_arguments` under the connection's own `search_path`, the one
+   the explorer's text was made with.
+2. `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`, `SET LOCAL search_path = ''` (every
+   name then comes out qualified) and `SET LOCAL lock_timeout = '2s'`.
+3. `LOCK TABLE ONLY … IN ACCESS SHARE MODE`, before the first query, for tables when
+   `has_table_privilege(oid, 'SELECT')`. It is the lock of any `SELECT`: it makes an
+   `ALTER TABLE` wait for these milliseconds. Some `pg_get_*` functions read the current
+   catalog and not the transaction's snapshot, which is why `pg_dump` does the same.
+   Without the privilege, and for views, the read goes on unlocked. A `NULL` where a
+   definition was expected fails the request with "changed while it was read".
+
+**What is rebuilt**, in this order. Names arrive quoted by the server (`quote_ident`,
+`oid::regclass`), so DBased needs no word list here. Text is quoted by the builder, with
+`E'…'` when it holds a backslash.
+
+| Part | Source | Trap found |
+|---|---|---|
+| Sequences of `serial` columns, before the table; `OWNED BY` after it | `pg_sequence` through `pg_depend` type `a` | a sequence it does not own is only a default |
+| `CREATE [UNLOGGED] TABLE` and columns: type, compression, collation, default, `NOT NULL` | `format_type`, `pg_get_expr(adbin)` | collation and storage only when they differ from the type's |
+| Identity with sequence name and options; generated columns | `attidentity`, `attgenerated` | descending sequences have other default limits |
+| Constraints, inside the table | `pg_get_constraintdef` | **it leaves out index options and tablespace**: a primary key with `fillfactor` needs `ALTER INDEX … SET` |
+| Constraints `NOT VALID` | the same | must be an `ALTER TABLE` after the table |
+| `INHERITS`, `PARTITION BY`, `USING`, `WITH`, `TABLESPACE` | `pg_inherits`, `pg_get_partkeydef`, `reloptions` | the TOAST table has its own options (`toast.`) |
+| Inherited columns | `attislocal` | only what the child changed: default, dropped default, `NOT NULL` |
+| Column settings: statistics, options, storage | `pg_attribute` | **drop options starting with `pg_`**: the server keeps its own `pg_attver` there on every column, and DDL cannot set it |
+| Indexes not behind a constraint, their options, `CLUSTER`, replica identity | `pg_get_indexdef` | prints `ON ONLY` for partitioned tables, which is right |
+| A partition: a full table, then `ATTACH PARTITION` | `pg_get_expr(relpartbound)` | keeps column order and the names of indexes and keys, which `PARTITION OF` would not |
+| Extended statistics, rules, triggers | `pg_get_statisticsobjdef`, `pg_get_ruledef`, `pg_get_triggerdef` | enabled state is separate; a clone is not written, unless its state differs from its parent's |
+| Row security and policies | `relrowsecurity`, `pg_policy` | |
+| Comments on all of the above | `obj_description`, `col_description` | |
+| Owner and privileges, tables, columns and owned sequences (OPEN-26) | `aclexplode` of the ACL minus that of `acldefault` | last, under the line `-- Owner and privileges`; also what was **revoked** from the owner; `NULL` means the default |
+
+Views: `CREATE VIEW … WITH (options) AS` and `pg_get_viewdef(oid, true)`; materialized
+views add method, tablespace, `WITH NO DATA`, indexes. Triggers, rules, column defaults,
+comments and privileges as for tables. Functions and procedures: `pg_get_functiondef`,
+then comment, owner and privileges; the body is the original text.
+
+**What it does not include, because it is not part of the table:** the types, functions,
+schemas and roles it uses, and its partitions or child tables, which are tables with DDL
+of their own. A muted line says it: "Its 12 partitions are separate tables".
+
+### 19.5 Saying what is missing
+
+**Decision.** The answer carries a list of **gaps**: what the object has that the text
+does not. Any gap makes the text incomplete, in three places at once:
+
+- a warning band above it: "This DDL is not complete" and one line per gap;
+- the text itself, so that a copy or "Open in New Query" cannot lose it:
+
+  ```sql
+  -- INCOMPLETE: this does not recreate everything "public"."orders" has. Missing:
+  --   index public.orders_bad_idx is invalid in the database
+  ```
+
+- the label: "DDL (incomplete)", once loaded.
+
+Without gaps a muted line says where the text comes from: "Rebuilt by DBased from the
+catalog" (Postgres), "From SHOW CREATE TABLE" (MySQL), "As stored in the file" (SQLite).
+
+**Gaps are found in two ways**, so that something unknown is not silently skipped:
+
+1. *Known ones*, each with its own query: typed table (`OF type`, written as a plain
+   table), invalid index, foreign key checks switched off (`DISABLE TRIGGER ALL`, which
+   even `pg_dump` does not write), privileges granted by someone other than the owner,
+   security labels, a partition being detached, membership of an extension.
+2. *Everything else that belongs to the table.* Postgres records it in `pg_depend`. What
+   is left after removing the kinds the builder handles is a gap, named by the server:
+
+   ```sql
+   SELECT DISTINCT pg_describe_object(d.classid, d.objid, 0)
+   FROM pg_depend d
+   LEFT JOIN pg_class c ON d.classid = 'pg_class'::regclass AND c.oid = d.objid
+   WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid = $1 AND d.deptype <> 'n'
+     AND NOT (d.classid = 'pg_class'::regclass
+              AND (c.oid = $1 OR c.relkind IN ('i', 'I', 'S', 't', 'r', 'p', 'f')))
+     AND d.classid NOT IN ('pg_type'::regclass, 'pg_attrdef'::regclass,
+         'pg_constraint'::regclass, 'pg_trigger'::regclass, 'pg_rewrite'::regclass,
+         'pg_policy'::regclass, 'pg_statistic_ext'::regclass)
+   ```
+
+   Publications are found this way today, with no code about them.
+
+**Newer servers.** A new major version can add a property to an object the builder already
+handles, which `pg_depend` does not show. `NEWEST_PROVEN_MAJOR` is the highest version on
+which 19.9 passes, **17 today**. Above it every DDL has the gap "PostgreSQL 18 is newer
+than the versions this was checked on" (OPEN-27). Raising it is a test run, not an opinion.
+
+Line breaks in a name are replaced by spaces inside the comment: otherwise a hostile name
+would end the comment and become SQL.
+
+**Why.** Incomplete DDL that looks complete is worse than none: it is copied to another
+server and the missing part is noticed in production. Serves No Magic.
+
+**Trade-off.** Some warnings are about details a reader may not care for. They are rare
+and each names its reason.
+
+### 19.6 MySQL and SQLite DDL
+
+**MySQL.** `SHOW CREATE TABLE`, `VIEW`, `FUNCTION`, `PROCEDURE`: the server's own text,
+untouched, also when it does not name the schema. All of them work as prepared
+statements. Names cannot be bound, so they are quoted with backticks through
+`QueryBuilder` (13.8). `SHOW` output cannot be cast, and the catalog marks some of it as
+binary: read it as bytes, then UTF-8.
+
+- **`SHOW CREATE TABLE` does not include triggers.** Each follows with `SHOW CREATE
+  TRIGGER`, in `ACTION_ORDER`, which also preserves `FOLLOWS`: the statement prints
+  without it. No `DELIMITER` lines: DBased's splitter does not need them (2.7).
+- A trigger or routine created under another `sql_mode` than the connection's gets a
+  muted note with that mode, since it can behave differently when created again.
+- Account privileges are not part of a table in MySQL and are not shown.
+
+**SQLite.** `sqlite_schema`: the text as it was typed, comments included.
+
+```sql
+SELECT type, name, sql FROM main.sqlite_schema
+WHERE tbl_name = ? COLLATE NOCASE AND sql IS NOT NULL
+ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'view' THEN 0 WHEN 'index' THEN 1 ELSE 2 END, rowid
+```
+
+Automatic indexes have no text and are left out: the table's text creates them. **The
+stored text of an index or view can end in a `--` comment**, so a `;` put right after it
+would be commented out; when the last token is a line comment the `;` goes on the next
+line. `ALTER TABLE` rewrites the stored text, so it is always current.
+
+### 19.7 Permissions and failures
+
+| Case | What happens | What is shown |
+|---|---|---|
+| Postgres, any user | the catalog is readable by everyone, even without rights on the table | the view, complete |
+| MySQL, no `TRIGGER` right | `information_schema.TRIGGERS` is **silently empty** | Triggers: "The database does not show triggers to this user"; DDL: a gap |
+| MySQL, view without `SHOW VIEW` or `SELECT` | error 1142; `VIEW_DEFINITION` is empty | the server's message |
+| MySQL, routine the user may only execute | `SHOW CREATE` answers `NULL` | "The database does not show the source to this user" |
+| MySQL, "Referenced by" | lists only tables the user can see | the muted line "Only tables you have access to are listed" |
+| Postgres aggregate | `pg_get_functiondef` fails | "An aggregate has no source"; its arguments and result |
+| Table locked by an `ALTER` elsewhere | sizes, index, trigger and default text **wait for the lock**; after 2 s, `55P03` | "Another session is changing this table", Retry |
+| Size alone fails | it is read last, outside the transaction | the rest, without a size |
+| Object gone | the undefined-table error of 13.1 | "no longer exists"; old content kept, marked |
+| Not connected | `Connection`, at once; never waits for a connect | Connect |
+
+**When MySQL triggers count as visible:** the list is not empty, or `SHOW GRANTS` (which
+includes active roles) has `TRIGGER` or `ALL PRIVILEGES` on `*.*`, on this schema or on
+this table, and no `REVOKE` line names the schema. A schema pattern counts only if, with
+`\_` and `\%` unescaped, it equals the name. Anything else is "not visible": a wrong
+warning is harmless, a wrong "No triggers" is not.
+
+### 19.8 Contract additions (`commands`)
+
+```rust
+pub enum DetailObject {
+    Relation(TableName),                    // table or view; the Core finds out which
+    Routine { schema: String, name: String, arguments: String, procedure: bool },
+}                                           // `arguments` as in MetadataItemKind
+pub enum DetailSection { Columns, Indexes, Keys, Triggers, Ddl }
+
+pub enum Details {
+    Columns { summary: ObjectSummary, columns: Vec<ColumnDetail> },
+    Indexes(Vec<IndexDetail>),
+    Keys { own: Vec<KeyDetail>, referenced_by: Vec<ReferenceDetail>, limits: Vec<DetailLimit> },
+    Triggers(Vec<TriggerDetail>),
+    Ddl(Ddl),
+    Unavailable(DetailUnavailable),         // an answer, not a failure
+}
+pub enum DetailLimit { ChecksOnlyInDdl, OnlyVisibleTables }
+pub enum DetailUnavailable { NotApplicable, TriggersHidden, SourceHidden, Aggregate }
+
+pub struct ObjectSummary {
+    pub kind: RelationKind,                 // Table, Partitioned, Partition, View,
+                                            // MaterializedView, Virtual
+    pub comment: Option<String>, pub owner: Option<String>, pub engine: Option<String>,
+    pub partitions: u64,
+    pub size: Option<ObjectSize>,           // { table_bytes, index_bytes, exact: bool }
+    pub rows: RowEstimate,                  // About(u64), NotAnalyzed, Unknown
+}
+
+pub struct Ddl {
+    pub sql: String,                        // starts with the INCOMPLETE comment if there are gaps
+    pub origin: DdlOrigin,                  // Rebuilt, Server, AsTyped
+    pub gaps: Vec<DdlGap>,
+    pub notes: Vec<DdlNote>,                // SeparatePartitions(u64), SeparateChildren(u64),
+}                                           // SqlMode { object, mode }
+pub enum DdlGap {
+    NewerServer { major: u32 }, TypedTable { type_name: String }, InvalidIndex { name: String },
+    ForeignKeyChecksOff, OtherGrantor, SecurityLabel, DetachPending { parent: String },
+    Extension { name: String }, TriggersHidden,
+    Other { description: String },          // named by the server
+}
+
+// Command
+LoadDetails { request: RequestId, connection: ConnectionId,
+              object: DetailObject, section: DetailSection },
+// Event: the terminal event of LoadDetails when it did not fail
+DetailsLoaded { request: RequestId, details: Details },
+```
+
+`ColumnDetail`, `IndexDetail`, `KeyDetail`, `ReferenceDetail` and `TriggerDetail` hold the
+fields of 19.2 as plain strings, flags and lists. What a sentence is made of (kinds,
+states, limits, gaps) is an enum, so the UI translates it (6.6). Text inside the SQL is
+English and comes from the Core.
+
+- **Core.** The dispatcher spawns it like `LoadColumns`. `Driver` gains
+  `details(&DetailObject, DetailSection) -> Result<Details, CoreError>`, by default
+  `NotImplemented`. A routine has only `Ddl`; other sections are `NotApplicable`.
+  The Postgres builder is `drivers/postgres/ddl/{facts,build,gaps}.rs`: `build` is pure.
+- No environment confirms it (16.3) and it never invalidates metadata: it only reads.
+- **FakeCore** answers from its catalog and overlay: `public.users` complete, with a
+  primary key, an index, a trigger and `Rebuilt` DDL; `public.orders` a foreign key to
+  `users`, so both directions exist; `sales.invoices` an invalid index, so its DDL has a
+  gap and the comment; `active_users` a view, Keys `NotApplicable`; the two `order_total`
+  overloads different sources; MySQL `TriggersHidden` on `sales.invoices`; SQLite `notes`
+  as typed, with `ChecksOnlyInDdl`. `create table x` then a reload finds `x`, and
+  `drop table` makes it fail. `public.sleep` never answers until the disconnect, for the
+  loading state. `with_failing_details(connection)` answers `RequestFailed`.
+
+### 19.9 The proof: a round trip
+
+**Decision.** The DDL is right if running it in an empty place gives the same object, as
+judged by someone else. Integration test, Postgres:
+
+1. Database A gets the shared base (schemas, roles, types, functions, referenced tables)
+   and the corpus. Database B gets only the base. Same schema names in both, so the text
+   can be compared.
+2. For each object, in dependency order: build its DDL in A, split it with `dbased-sql`
+   and run it in B, statement by statement.
+3. **Same text:** the DDL built in B equals the DDL built in A, byte by byte. This covers
+   order, but the builder is blind to what it does not read.
+4. **Same judge:** `pg_dump --schema-only -t` of both, from the server's own image, is
+   equal as sorted lines without comments and the `\restrict` lines. This is the
+   independent check; sorting hides order, which step 3 covers.
+5. **No silence:** if step 4 differs, the DDL must have a gap, and each gap of the corpus
+   must be reported. A difference without a gap fails the test.
+
+The corpus has, at least once, every row of the table in 19.4 and every gap of 19.5, with
+quoted, mixed-case and reserved names, quotes in names and in comments, and a backslash
+default. A new Postgres feature enters by adding a line to it.
+
+*Prototype run (2026-12, a script, Postgres 17.12).* 22 tables and views: 17 without gaps,
+all equal in steps 3 and 4; 5 with a gap, each reported (typed table, invalid index, other
+grantor, publication, foreign key checks off). Three of those five differed in `pg_dump`;
+it does not see the other two. The prototype first printed `pg_attver` and a wrong
+compression name: comparing the two texts found the first, running it the second.
+
+*Not exercised yet:* the splitting by `dbased-sql` (the script used `psql`), the lock of
+19.4 together with the builder, `lz4`, tablespaces, other table access methods, and the
+gaps for a newer server, security labels, extensions and a pending detach. D3 covers them;
+a rule with several commands in parentheses is the case to watch in the splitter.
+
+**MySQL and SQLite** use steps 1 to 3 and compare the text the server returns: 5 tables
+with 2 triggers, and 6 objects of a file with a virtual table, came out identical. MySQL
+compares triggers in `ACTION_ORDER`. SQLite runs in the default suite, without Docker.
+
+### 19.10 Implementation plan
+
+One pull request per step. After D1 everything but D7 and D8 can run in parallel.
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| D1 contract and fake | E1 of 18.8 merged, same files | |
+| D2 Postgres lists | D1 | D3 to D6 |
+| D3 Postgres DDL | D1 | D2, D4 to D6 |
+| D4 MySQL, all | D1 | D2, D3, D5, D6 |
+| D5 SQLite, all | D1 | D2 to D4, D6 |
+| D6 UI: views and lists | D1; after E10, which adds "Not loaded" browse tabs | D2 to D5 |
+| D7 UI: DDL view and routines | D6 | D2 to D5 |
+| D8 contract test, manual run | all | |
+
+1. **D1.** 19.8 types, command, event, fake; the drivers answer `NotImplemented`. *Tests:*
+   one terminal event per request; the fake's list above; unknown and closed connections.
+2. **D2.** `drivers/postgres/details.rs`. *Tests (integration):* each field of 19.2 on the
+   corpus of 19.9; composite keys keep their order; clones on partitions are left out of
+   "Referenced by"; a user without rights gets the same lists; a table locked by another
+   session fails after 2 s, and Columns loads without a size when only the size fails.
+3. **D3.** The builder and the gaps. *Tests:* unit, literal text per row of 19.4; the
+   comment with a line break in a name; the round trip; a role without `SELECT`; an
+   `ALTER TABLE` waits during the read and works after it; functions, overloads, a
+   procedure with `BEGIN ATOMIC`, an aggregate.
+4. **D4.** *Tests:* the round trip; the rights table of 19.7 with a user per row, one
+   through a role; an escaped schema pattern; a table filled just before shows a row
+   estimate that is not 0; functional, prefix, invisible, full-text and spatial indexes.
+5. **D5.** *Tests:* the round trip; trailing comments; a renamed table; composite foreign
+   keys and one without target columns (it means the primary key); a virtual table.
+6. **D6.** `browse_panel/{views,details}.rs`, `state/details.rs` (pure). The keys of 19.1.
+7. **D7.** `EditorState` with `Editor::readonly` (gpui-component 0.9.1 has it) and SQL
+   highlighting, the band, Copy, Open in New Query; `routine_panel.rs`. DDL over the size
+   limit of 6.1 is shown without highlighting.
+8. **D8.** The scenarios of the contract test (11.4), against FakeCore and SQLite in the
+   default suite and Postgres with `integration`; a manual run on the dev databases.
+
+**Acceptance tests** (FakeCore, real keymap, D6 unless marked):
+
+- Open `public.users`, `Alt+4`: one `LoadDetails` for Keys, no other. Back and forth
+  sends nothing more. `Alt+1` finds the same row selected and the same staged change.
+- `Alt+Enter` in the explorer opens Columns and sends no `OpenBrowse`; `Alt+1` sends one.
+- `Alt+Enter` on a table already open focuses its tab and shows Columns.
+- `create table audit (…)` in another tab: the visible view reloads once, a loaded hidden
+  one when shown, one never opened stays unasked. Data does not reload.
+- A failed reload keeps the list and shows "may be outdated"; Reload clears it.
+- Disconnect, then `Alt+3`: the loaded list is there, one never loaded offers Connect.
+- `Enter` on the foreign key of `orders` opens `users` on Keys.
+- A late answer after a newer request, or for a closed tab, is ignored.
+- Keys of `active_users` says why it is empty; `Alt+6` still opens DDL.
+- `Ctrl+S` on Columns applies nothing, with changes staged on Data.
+- D7: `sales.invoices` shows the band and "DDL (incomplete)"; Copy and Open in New Query
+  carry the comment, and the new tab runs nothing by itself. `public.users` shows neither.
+- D7: the two `order_total` overloads open two tabs with different text.
+- D7: typing in the DDL view changes nothing; selecting and `Ctrl+C` work.
+- Both languages: every gap, limit and unavailable reason has a text (6.6).
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -6860,6 +7315,18 @@ fallback paths (a wrapped or custom editor element) remain available.
     only by the user's account, and can contain a password typed in a statement.
     *Recommendation:* on by default, with the setting to turn it off and delete it
     (18.6), since losing typed SQL is the more common harm.
+- **Table details and DDL (Part 19), product calls** *(new 2026-12)*:
+  - **OPEN-26, owner and privileges in Postgres DDL.** They are part of the table, but
+    fail on a server without the same roles. *Recommendation:* always include them, as
+    the last block under a comment line, easy to leave out when copying; hiding them would
+    be a silent gap (19.5).
+  - **OPEN-27, Postgres versions to prove.** Only 17 is proven; on 18 every DDL would show
+    the "newer than checked" warning (19.5). *Recommendation:* add 18 to the test images
+    before 0.2 ships, and 14 to 16 as Part 7 already plans, so that the warning appears
+    only on versions that do not exist yet.
+  - **OPEN-28, where a table opens.** Double-click could return to the view used last.
+    *Recommendation:* always Data, with `Alt+Enter` for the structure (19.1): the same
+    gesture then always does the same thing.
 
 ---
 
