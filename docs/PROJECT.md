@@ -8910,9 +8910,13 @@ back from a wrong `UPDATE`) and No Magic (what is not saved yet is always in sig
 
 | Mode | What happens |
 |---|---|
-| **Automatic** (default) | as today: each statement is saved at once; the user may type `BEGIN` |
+| **Off** (default) | as today: DBased never opens a transaction; each statement is saved at once; the user may type `BEGIN` |
 | **Smart** | reading opens nothing; the first statement that is not clearly read-only opens a transaction, and the user saves or undoes it |
 | **Manual** | the first statement of any kind opens it |
+
+**Off is the default, confirmed by the product owner:** a transaction left open by plain queries holds
+locks and a connection on the server. The mode is called "Off", not "Automatic", because the latter
+reads as "opens transactions by itself".
 
 - **Where.** Per connection, on the Environment tab of its dialog, so Production can have it and the
   others not. A tab can differ, from the mode's menu in its toolbar; that is not saved.
