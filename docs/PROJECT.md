@@ -2531,6 +2531,25 @@ containers must start (reusing one container per binary limits this). Keeping bo
 testcontainers and a development compose file means image versions live in two
 places; the single declaration in item 2 prevents drift.
 
+### 7.2 Continuous integration and builds *(new 2026-12)*
+
+**Decision.** GitHub Actions builds and tests on Linux (`ubuntu-22.04`, so the
+binary also runs on older distributions) and Windows (`windows-2025`, MSVC).
+Linux runs format, clippy, tests, doctests, the dependency-direction checks and,
+in a separate job, the container integration tests. Windows runs clippy, the
+tests and a real Credential Manager round trip; it runs no containers. Both
+upload a release build as a short-lived artifact. The Windows exe is a GUI
+subsystem program with a version resource, a static C runtime and an 8 MiB main
+thread stack; CI checks its imports and starts it once. Third-party actions are
+pinned by commit SHA and only official ones are used.
+
+**Why.** Windows is a daily target and nothing else catches its path, line
+ending and linking differences.
+
+**Trade-off.** The hosted Windows runner has no GPU, so the smoke test shows
+that the app starts and paints through software rendering, not how it behaves on
+real graphics hardware, display scaling or keyboard layouts.
+
 ### 7.1 UI testing *(new 2026-11, revised 2026-11, human test)*
 
 **Decision.** The UI is tested automatically in layers, all in `crates/ui` (and
