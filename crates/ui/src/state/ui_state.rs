@@ -39,6 +39,7 @@ use super::{
     results::ResultModel,
     search::RecentObject,
     tabs::{Activity, LastRun, TabModel, TabStatus, TabsModel},
+    tracked::Tracked,
 };
 
 /// Why a command could not be handed to the Core.
@@ -53,8 +54,8 @@ pub enum SendFailure {
 /// events go in; the `Command`s to send come out.
 #[derive(Debug, Default)]
 pub struct UiState {
-    pub connections: ConnectionsModel,
-    pub explorer: ExplorerModel,
+    pub connections: Tracked<ConnectionsModel>,
+    pub explorer: Tracked<ExplorerModel>,
     pub tabs: TabsModel,
     pub flow: ConnectionFlow,
     pub markers: ErrorMarkers,

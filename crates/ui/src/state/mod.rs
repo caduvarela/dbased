@@ -20,6 +20,7 @@ mod search;
 mod staging;
 pub mod suggest;
 mod tabs;
+mod tracked;
 mod ui_state;
 mod window_cache;
 

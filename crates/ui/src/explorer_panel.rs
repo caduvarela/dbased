@@ -66,6 +66,8 @@ pub struct ExplorerPanel {
     /// The connection each row sits under, including the rows that cannot be expanded.
     owners: HashMap<SharedString, ConnectionId>,
     rows: RowTable,
+    /// What the tree was last built from: the models' revisions and the language.
+    built_from: Option<(u64, u64, String)>,
     focus_handle: FocusHandle,
     smooth_scroll: SmoothScroll,
     _observe_state: Subscription,
@@ -89,6 +91,7 @@ impl ExplorerPanel {
             keys: HashMap::new(),
             owners: HashMap::new(),
             rows: Rc::new(RefCell::new(HashMap::new())),
+            built_from: None,
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
             _observe_state: observe_state,
@@ -406,7 +409,23 @@ impl ExplorerPanel {
         })
     }
 
+    /// Follows a change of the state: the toolbar every time, the tree only when what it
+    /// shows changed, since building it costs time in proportion to every row.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let source = {
+            let state = self.state.read(cx);
+            let language = rust_i18n::locale().to_string();
+            (
+                state.connections.revision(),
+                state.explorer.revision(),
+                language,
+            )
+        };
+        if self.built_from.as_ref() == Some(&source) {
+            return;
+        }
+        self.built_from = Some(source);
         let nodes = {
             let state = self.state.read(cx);
             state.explorer.nodes(&state.connections)
@@ -431,7 +450,6 @@ impl ExplorerPanel {
                 tree.set_selected_index(Some(index), cx);
             }
         });
-        cx.notify();
     }
 
     fn tree_item(&mut self, node: &ExplorerNode, parent: Option<ConnectionId>) -> TreeItem {
