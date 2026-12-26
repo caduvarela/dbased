@@ -396,6 +396,8 @@ export:
   table_incomplete: "Falta uma parte do nome. Use tabela ou esquema.tabela."
   table_looking: "Procurando a tabela..."
   table_unknown: "As colunas não vêm de uma única tabela. Digite o nome dela."
+  json_hint: "Uma lista com um objeto para cada linha."
+  json_lines_hint: "Um objeto por linha do arquivo, sem uma lista em volta."
   lines:
     one: "%{count} linha"
     other: "%{count} linhas"

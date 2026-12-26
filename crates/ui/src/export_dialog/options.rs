@@ -2,7 +2,7 @@
 //! options (docs/PROJECT.md 25.3).
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, div, px, rems,
 };
 use gpui_component::{
@@ -34,6 +34,22 @@ fn labelled(label: &'static str, content: AnyElement) -> AnyElement {
         )
         .child(div().flex_1().min_w_0().child(content))
         .into_any_element()
+}
+
+/// Small text under the fields, aligned with them.
+fn hint(selector: &'static str, text: &'static str, cx: &App) -> AnyElement {
+    div()
+        .debug_selector(move || selector.to_string())
+        .pl(px(LABEL_WIDTH))
+        .ml_2()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(SharedString::from(text))
+        .into_any_element()
+}
+
+fn format_hint(key: &'static str, cx: &App) -> AnyElement {
+    hint("format-hint", crate::i18n::text(key), cx)
 }
 
 fn choice(button: Button, chosen: bool) -> Button {
@@ -102,7 +118,8 @@ impl ExportDialog {
                 self.render_header_choice(cx).into_any_element(),
             )],
             ExportKind::SqlInsert => self.render_table_name(form, cx),
-            ExportKind::Json | ExportKind::JsonLines => Vec::new(),
+            ExportKind::Json => vec![format_hint("export.json_hint", cx)],
+            ExportKind::JsonLines => vec![format_hint("export.json_lines_hint", cx)],
         };
         v_flex()
             .debug_selector(|| "export-options".to_string())
@@ -146,16 +163,9 @@ impl ExportDialog {
 
     fn render_table_name(&self, form: &ExportForm, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let field = Input::new(&self.table).into_any_element();
-        let hint = self.table_hint(form, cx).map(|hint| {
-            div()
-                .debug_selector(|| "table-hint".to_string())
-                .pl(px(LABEL_WIDTH))
-                .ml_2()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(SharedString::from(hint))
-                .into_any_element()
-        });
+        let hint = self
+            .table_hint(form, cx)
+            .map(|text| hint("table-hint", text, cx));
         let mut rows = vec![labelled(crate::i18n::text("export.table"), field)];
         rows.extend(hint);
         rows

@@ -396,6 +396,8 @@ export:
   table_incomplete: "A part of the name is empty. Use table or schema.table."
   table_looking: "Looking up the table..."
   table_unknown: "The columns do not come from a single table. Type its name."
+  json_hint: "One list with an object for each row."
+  json_lines_hint: "One object per line, without a list around them."
   lines:
     one: "%{count} line"
     other: "%{count} lines"
