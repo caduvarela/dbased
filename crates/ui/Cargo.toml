@@ -26,10 +26,13 @@ gpui-platform.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui-platform = { workspace = true, features = ["wayland", "x11"] }
 image.workspace = true
+rustix = { workspace = true, optional = true }
 
 # @NOTE: dev-only screenshot scenarios (dev/README.md); never enabled in release builds.
 [features]
 scenarios = []
+# @NOTE: the benchmark driver behind scripts/perf.sh; never enabled in release builds.
+perf = ["scenarios", "dep:rustix"]
 
 [dev-dependencies]
 tempfile.workspace = true

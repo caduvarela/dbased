@@ -33,6 +33,7 @@ tokio-util = { version = "0.7", default-features = false }
 toml = "1"
 toml_edit = "0.25"
 rust-i18n = "4.2"
+rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
 sys-locale = "0.3"
 unicode-segmentation = "1.13"
 

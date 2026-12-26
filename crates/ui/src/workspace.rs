@@ -46,9 +46,13 @@ mod panels;
 mod preferences;
 mod search_targets;
 pub use menu_bar::install_native_menus;
+#[cfg(all(feature = "perf", target_os = "linux"))]
+mod perf;
 #[cfg(feature = "scenarios")]
 mod scenario;
 mod title_bar;
+#[cfg(all(feature = "perf", target_os = "linux"))]
+pub use perf::PerfRun;
 #[cfg(feature = "scenarios")]
 pub use scenario::Scenario;
 
@@ -82,6 +86,9 @@ pub struct Workspace {
     settings: Settings,
     settings_store: Option<SettingsStore>,
     subscriptions: Vec<Subscription>,
+    /// Frames drawn, for the benchmark: the root view renders on every one.
+    #[cfg(feature = "perf")]
+    draws: u64,
 }
 
 impl Workspace {
@@ -158,6 +165,8 @@ impl Workspace {
             focus_handle,
             settings: Settings::default(),
             settings_store: None,
+            #[cfg(feature = "perf")]
+            draws: 0,
             subscriptions: vec![
                 observe_state,
                 observe_explorer,
@@ -667,6 +676,10 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "perf")]
+        {
+            self.draws += 1;
+        }
         let running = {
             let state = self.state.read(cx);
             state

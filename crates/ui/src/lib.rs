@@ -40,6 +40,8 @@ use dbased_commands::UiLink;
 use gpui::{AppContext as _, TitlebarOptions, WindowOptions};
 use gpui_component::Root;
 
+#[cfg(all(feature = "perf", target_os = "linux"))]
+pub use workspace::PerfRun;
 #[cfg(feature = "scenarios")]
 pub use workspace::Scenario;
 use workspace::Workspace;
@@ -84,6 +86,24 @@ pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool, portuguese: bo
             workspace.update(cx, |workspace, cx| {
                 workspace.run_scenario(scenario, dark, portuguese, window, cx);
             });
+        },
+    );
+}
+
+/// Runs one benchmark at a fixed window size and quits (docs: dev/README.md).
+#[cfg(all(feature = "perf", target_os = "linux"))]
+pub fn run_perf(link: UiLink, run: PerfRun) {
+    run_with(
+        link,
+        |options| {
+            let origin = gpui::point(gpui::px(0.0), gpui::px(0.0));
+            let size = gpui::size(gpui::px(1920.0), gpui::px(1080.0));
+            options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                origin, size,
+            )));
+        },
+        move |workspace, window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.run_perf(run, window, cx));
         },
     );
 }

@@ -376,7 +376,7 @@ impl Workspace {
     fn apply_step(&mut self, step: &Step, window: &mut Window, cx: &mut Context<Self>) {
         match step {
             Step::Connect => self.connect(POSTGRES, cx),
-            Step::ExpandPublic => self.expand_public(window, cx),
+            Step::ExpandPublic => self.expand_first_row(window, cx),
             Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
             Step::Sql(script) => {
                 if let Some(editor) = self.active_editor(cx) {
@@ -409,7 +409,7 @@ impl Workspace {
     }
 
     /// Expands the first connection and its first schema, as the arrow keys would.
-    fn expand_public(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn expand_first_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tree = self.explorer.read(cx).tree().clone();
         tree.update(cx, |tree, cx| {
             tree.set_selected_index(Some(0), cx);
@@ -461,13 +461,13 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
     }
 }
 
-fn press(key: &'static str, window: &mut Window, cx: &mut gpui::App) {
+pub(super) fn press(key: &'static str, window: &mut Window, cx: &mut gpui::App) {
     if let Ok(keystroke) = Keystroke::parse(key) {
         window.dispatch_keystroke(keystroke, cx);
     }
 }
 
-fn type_text(script: &str, window: &mut Window, cx: &mut gpui::App) {
+pub(super) fn type_text(script: &str, window: &mut Window, cx: &mut gpui::App) {
     for character in script.chars() {
         let key = if character == ' ' {
             "space".to_string()

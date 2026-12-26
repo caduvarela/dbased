@@ -26,6 +26,12 @@ fn main() -> ExitCode {
         }
     };
     let (ui_link, core_link) = bridge(COMMAND_CAPACITY, EVENT_CAPACITY);
+    #[cfg(all(feature = "perf", target_os = "linux"))]
+    if let Some(run) = perf_from_args() {
+        start_perf_core(&runtime, core_link, run);
+        dbased_ui::run_perf(ui_link, run);
+        return ExitCode::SUCCESS;
+    }
     #[cfg(feature = "fake-core")]
     let scenario = match scenario_from_args() {
         Ok(scenario) => scenario,
@@ -58,6 +64,27 @@ fn main() -> ExitCode {
         eprintln!("the Core did not shut down within {SHUTDOWN_BUDGET:?}; exiting anyway");
     }
     ExitCode::SUCCESS
+}
+
+/// `--perf <run>`: one benchmark of scripts/perf.sh (dev/README.md).
+#[cfg(all(feature = "perf", target_os = "linux"))]
+fn perf_from_args() -> Option<dbased_ui::PerfRun> {
+    let mut args = std::env::args().skip(1);
+    if args.next()? != "--perf" {
+        return None;
+    }
+    dbased_ui::PerfRun::parse(&args.next()?)
+}
+
+#[cfg(all(feature = "perf", target_os = "linux"))]
+fn start_perf_core(runtime: &Runtime, core_link: CoreLink, run: dbased_ui::PerfRun) {
+    use dbased_commands::fake::FakeCore;
+
+    let core = match run {
+        dbased_ui::PerfRun::IdleEmpty => FakeCore::without_connections(),
+        _ => FakeCore::with_generated_tables(10_000),
+    };
+    runtime.spawn(core.serve(core_link));
 }
 
 #[cfg(feature = "fake-core")]
