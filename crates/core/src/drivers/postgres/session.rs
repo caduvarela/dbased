@@ -13,6 +13,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
 use super::TypeNameCache;
+use super::context;
 use super::errors::{
     QUERY_CANCELED, TRANSACTION_ABORTED, database_error_info, map_sqlx_error,
     sqlstate_means_session_lost,
@@ -28,7 +29,7 @@ use crate::drivers::session_support::{
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
+    Session, SessionContext, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
 };
 
 const TYPE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -258,6 +259,43 @@ impl Session for PostgresSession {
         };
         self.release_connection(reason).await;
         Err(CoreError::SessionClosed(reason))
+    }
+
+    async fn session_context(&mut self) -> Result<SessionContext, CoreError> {
+        self.ensure_open().await?;
+        self.lifecycle = Lifecycle::Busy;
+        let in_transaction = self.transaction.protects_user_work();
+        let Some(connection) = self.connection.as_mut() else {
+            self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let limit = self.settings.health_check_timeout;
+        let reason = match timeout(limit, context::read(connection, in_transaction)).await {
+            Ok(Ok(context)) => {
+                self.finish_operation();
+                return Ok(context);
+            }
+            Ok(Err(error @ sqlx::Error::Database(_))) => {
+                self.finish_operation();
+                return Err(map_sqlx_error(error));
+            }
+            Ok(Err(_)) => CloseReason::ConnectionError,
+            Err(_) => CloseReason::HealthCheckFailed,
+        };
+        self.release_connection(reason).await;
+        Err(CoreError::SessionClosed(reason))
+    }
+
+    async fn adopt_context(&mut self, context: &SessionContext) -> Result<(), CoreError> {
+        self.ensure_open().await?;
+        let Some(connection) = self.connection.as_mut() else {
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let limit = self.settings.health_check_timeout;
+        timeout(limit, context::adopt(connection, context))
+            .await
+            .map_err(|_| CoreError::Timeout("preparing the session"))?
+            .map_err(map_sqlx_error)
     }
 
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError> {

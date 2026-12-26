@@ -187,6 +187,7 @@ async fn an_export_over_tls_finishes() {
         service.rig.ask(|request| Command::ExportCsv {
             request,
             connection,
+            tab: None,
             sql: "SELECT generate_series(1, 3) AS n".into(),
             path: target,
             options: CsvOptions::default(),

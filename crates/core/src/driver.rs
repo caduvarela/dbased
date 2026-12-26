@@ -52,6 +52,15 @@ pub struct Column {
     pub nullable: bool,
 }
 
+/// What a tab's session holds that changes what a statement means there (docs/PROJECT.md 3.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionContext {
+    /// Names and values only the driver that read them understands, applied in order.
+    pub settings: Vec<(String, String)>,
+    /// Temporary tables and views, which no other session can see.
+    pub temporary_objects: Vec<String>,
+}
+
 /// The two result caps of docs/PROJECT.md 2.3; whichever is reached first wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionLimits {
@@ -279,6 +288,17 @@ pub trait Session: Send {
     /// `Err` means the session is closed.
     async fn search_path(&mut self) -> Result<Option<Vec<String>>, CoreError> {
         Ok(None)
+    }
+
+    /// What another session needs to read like this one, asked without disturbing its
+    /// transaction. `Err` other than a database error means the session is closed.
+    async fn session_context(&mut self) -> Result<SessionContext, CoreError> {
+        Ok(SessionContext::default())
+    }
+
+    /// Takes over the settings another session of the same driver reported.
+    async fn adopt_context(&mut self, _context: &SessionContext) -> Result<(), CoreError> {
+        Ok(())
     }
 
     /// Cheap liveness probe (`SELECT 1`) used after a cancel (3.2).

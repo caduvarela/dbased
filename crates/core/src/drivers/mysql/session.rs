@@ -10,6 +10,7 @@ use sqlx::{Either, TypeInfo as _};
 use tokio::time::{sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
+use super::context;
 use super::errors::{
     database_error_info, error_means_session_lost, error_number, is_interruption, map_sqlx_error,
 };
@@ -23,7 +24,7 @@ use crate::drivers::session_support::{
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
+    Session, SessionContext, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
 };
 
 pub(super) struct MysqlSession {
@@ -215,6 +216,42 @@ impl Session for MysqlSession {
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
+    }
+
+    async fn session_context(&mut self) -> Result<SessionContext, CoreError> {
+        self.ensure_open().await?;
+        self.lifecycle = Lifecycle::Busy;
+        let Some(connection) = self.connection.as_mut() else {
+            self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let limit = self.settings.health_check_timeout;
+        let reason = match timeout(limit, context::read(connection)).await {
+            Ok(Ok(context)) => {
+                self.finish_operation();
+                return Ok(context);
+            }
+            Ok(Err(error @ sqlx::Error::Database(_))) => {
+                self.finish_operation();
+                return Err(map_sqlx_error(error));
+            }
+            Ok(Err(_)) => CloseReason::ConnectionError,
+            Err(_) => CloseReason::HealthCheckFailed,
+        };
+        self.release_connection(reason).await;
+        Err(CoreError::SessionClosed(reason))
+    }
+
+    async fn adopt_context(&mut self, context: &SessionContext) -> Result<(), CoreError> {
+        self.ensure_open().await?;
+        let Some(connection) = self.connection.as_mut() else {
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let limit = self.settings.health_check_timeout;
+        timeout(limit, context::adopt(connection, context))
+            .await
+            .map_err(|_| CoreError::Timeout("preparing the session"))?
+            .map_err(map_sqlx_error)
     }
 
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError> {

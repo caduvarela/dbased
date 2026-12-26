@@ -162,6 +162,7 @@ mod tests {
     fn only_an_ended_result_with_rows_can_be_exported() {
         let origin = ResultOrigin {
             connection: ConnectionId(1),
+            tab: None,
             sql: "select 1".to_string(),
         };
         let mut result = model(1);

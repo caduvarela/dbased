@@ -51,6 +51,7 @@ impl Fixture {
             .send(Command::ExportCsv {
                 request: RequestId(request),
                 connection: self.connection,
+                tab: None,
                 sql: sql.to_owned(),
                 path: path.to_owned(),
                 options,
@@ -331,6 +332,7 @@ async fn export_needs_a_known_open_connection() {
         .send(Command::ExportCsv {
             request: RequestId(11),
             connection: ConnectionId(99),
+            tab: None,
             sql: "rows 1".into(),
             path: fixture.path("c.csv"),
             options: CsvOptions::default(),

@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use dbased_commands::{ConnectionId, CsvOptions, ExportStatus, RequestId};
+use dbased_commands::{ConnectionId, CsvOptions, ExportStatus, RequestId, TabId};
 
 use super::format::format_bytes;
 
@@ -11,6 +11,8 @@ use super::format::format_bytes;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResultOrigin {
     pub connection: ConnectionId,
+    /// Whose schema and settings the statement runs with again.
+    pub tab: Option<TabId>,
     pub sql: String,
 }
 

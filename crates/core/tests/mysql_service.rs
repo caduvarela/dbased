@@ -137,6 +137,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
             Command::ExportCsv {
                 request: RequestId(5),
                 connection,
+                tab: None,
                 sql: "SELECT n FROM nums ORDER BY n".into(),
                 path: path.clone(),
                 options: CsvOptions::default(),
@@ -161,6 +162,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
             Command::ExportCsv {
                 request: RequestId(7),
                 connection,
+                tab: None,
                 sql: "CALL list_numbers()".into(),
                 path: path.clone(),
                 options: CsvOptions::default(),

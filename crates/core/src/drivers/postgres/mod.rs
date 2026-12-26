@@ -3,6 +3,7 @@
 mod browse;
 mod canceller;
 mod config;
+mod context;
 mod dialect;
 mod errors;
 mod metadata;

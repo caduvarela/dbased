@@ -100,6 +100,7 @@ impl Service {
         let command = Command::ExportCsv {
             request,
             connection: self.connection,
+            tab: None,
             sql: sql.to_owned(),
             path: path.to_owned(),
             options: CsvOptions::default(),

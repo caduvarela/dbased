@@ -194,6 +194,7 @@ impl FakeCore {
             Command::ExportCsv {
                 request,
                 connection,
+                tab: _,
                 sql,
                 options,
                 ..

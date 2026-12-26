@@ -22,7 +22,7 @@ use self::browse::{BrowseCompletion, BrowseEntry, PendingOpen};
 use self::connections::check_file;
 use self::metadata::PendingChildren;
 use super::error_info::error_info;
-use super::export::{ExportJob, run_export};
+use super::export::{ExportJob, PendingContext, run_export};
 use super::results::ResultStore;
 use super::tab::{
     PendingExecute, RunningSlot, TabHandle, TabMessage, dialect_of, new_tab, plan_statements,
@@ -250,11 +250,12 @@ impl Dispatcher {
             Command::ExportCsv {
                 request,
                 connection,
+                tab,
                 sql,
                 path,
                 options,
             } => {
-                self.export_csv(request, connection, sql, path, options)
+                self.export_csv(request, connection, tab, sql, path, options)
                     .await;
             }
             Command::CancelExport { request } => {
@@ -714,6 +715,7 @@ impl Dispatcher {
         &mut self,
         request: RequestId,
         connection: ConnectionId,
+        tab: Option<TabId>,
         sql: String,
         path: PathBuf,
         options: CsvOptions,
@@ -734,6 +736,14 @@ impl Dispatcher {
                 return;
             }
         };
+        let dialect = dialect_of(entry.settings.kind());
+        let context = match tab.map(|tab| self.ask_context(tab, connection)).transpose() {
+            Ok(context) => context,
+            Err(error) => {
+                self.fail(request, &error).await;
+                return;
+            }
+        };
         let token = CancellationToken::new();
         let (done, finished) = oneshot::channel();
         self.exports.insert(
@@ -749,7 +759,8 @@ impl Dispatcher {
             sql,
             path,
             options,
-            dialect: dialect_of(entry.settings.kind()),
+            dialect,
+            context,
             token,
             events: self.events.clone(),
         };
@@ -760,6 +771,25 @@ impl Dispatcher {
             done.send(()).ok();
             Completion::ExportEnded { request }
         });
+    }
+
+    /// Asks the tab's actor what its session holds; the export waits for the answer.
+    fn ask_context(
+        &self,
+        tab: TabId,
+        connection: ConnectionId,
+    ) -> Result<PendingContext, CoreError> {
+        let handle = self
+            .tabs
+            .get(&tab)
+            .filter(|handle| handle.connection == connection)
+            .ok_or(CoreError::UnknownTab)?;
+        let (done, answer) = oneshot::channel();
+        handle
+            .messages
+            .send(TabMessage::ReadContext { done })
+            .map_err(|_| CoreError::Internal("the tab stopped".into()))?;
+        Ok(answer)
     }
 
     async fn complete(&mut self, joined: Result<(TaskId, Completion), JoinError>) {

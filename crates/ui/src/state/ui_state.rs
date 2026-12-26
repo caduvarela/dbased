@@ -619,6 +619,7 @@ fn result_origin(tab: &TabModel, flow: &ConnectionFlow, result: ResultId) -> Opt
     let sql = script.get(statement.start..statement.end)?;
     Some(ResultOrigin {
         connection: tab.connection,
+        tab: Some(tab.id),
         sql: sql.to_string(),
     })
 }
