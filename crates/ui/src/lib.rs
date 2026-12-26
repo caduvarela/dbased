@@ -6,6 +6,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 mod i18n;
 mod actions;
 mod browse_panel;
+mod cell_copy;
 mod client;
 mod command_palette;
 mod connection_dialog;

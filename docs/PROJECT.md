@@ -2513,6 +2513,14 @@ which would replace the desktop's own title bar and which X11 gives only with a
 compositor. Alt alone does not open it. On macOS the same entries go to the
 native menu bar, which shows no ticks or disabled states.
 
+**Edit menu and copying.** The Edit menu starts with undo, redo, cut, copy,
+paste and select all. They are the input's own actions and go to whatever had
+the keyboard when the menu opened; on a grid only copy applies. Ctrl+C on a grid
+cell copies its whole value (asked from the Core, because the grid holds
+shortened text), NULL as empty text. For this the result grids select cells, as
+browse grids do. These six are not in the palette, which takes away the focus
+they act on.
+
 **Settings** (Ctrl+comma, File menu, palette): theme, interface size, editor
 font size and language, each applied and saved as it is picked. It is our own
 small dialog; upstream's `setting` page brings a sidebar and a search box.
@@ -2907,6 +2915,7 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Show or hide the explorer | Ctrl+B |
 | Quit | Ctrl+Q |
 | Edit cell | F2 |
+| Copy the selected cell | Ctrl+C |
 | Set cell to NULL | Ctrl+Alt+N |
 | Add row / delete row | Alt+Insert / Alt+Delete |
 | Revert row | Ctrl+Alt+Z |

@@ -14,8 +14,9 @@ fn entry(
     id: ActionId,
     cx: &mut VisualTestContext,
 ) -> (Option<String>, bool) {
-    workspace.read_with(cx, |workspace, cx| {
-        let state = workspace.entry_state(id, cx);
+    workspace.update_in(cx, |workspace, window, cx| {
+        let edit = workspace.edit_targets(window, cx);
+        let state = workspace.entry_state(id, edit, cx);
         (state.title.map(|title| title.to_string()), state.enabled)
     })
 }

@@ -8,12 +8,16 @@ use gpui::{
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window, div,
     px,
 };
+#[cfg(test)]
+use gpui_component::table::TableState;
 use gpui_component::{
     ActiveTheme as _,
     dock::{DockArea, DockPlacement, DockSkin, PanelStyle, panel_handle},
     h_resizable, resizable_panel, v_flex,
 };
 
+#[cfg(test)]
+use crate::grid::GridDelegate;
 use crate::{
     actions::{
         CancelExecution, CloseActiveTab, NewTab, RUNNING_CONTEXT, RunAll, RunCurrent,
@@ -33,6 +37,7 @@ use crate::{
 };
 
 mod chrome;
+mod edit_menu;
 mod export_strip;
 mod menu_bar;
 mod palette_actions;
@@ -505,6 +510,14 @@ impl Workspace {
 
     pub fn explorer(&self) -> &Entity<ExplorerPanel> {
         &self.explorer
+    }
+
+    pub fn result_tables(&self, cx: &App) -> Vec<Entity<TableState<GridDelegate>>> {
+        let tables = self
+            .results
+            .iter()
+            .filter_map(|panel| panel.read(cx).table());
+        tables.cloned().collect()
     }
 
     pub fn explorer_shown(&self) -> bool {

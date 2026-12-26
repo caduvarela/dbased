@@ -246,6 +246,13 @@ impl Workspace {
             | ActionId::DarkTheme
             | ActionId::SystemTheme
             | ActionId::ToggleExplorer => true,
+            // @NOTE: these depend on what has the keyboard, which `EditTargets` answers.
+            ActionId::Undo
+            | ActionId::Redo
+            | ActionId::Cut
+            | ActionId::Copy
+            | ActionId::Paste
+            | ActionId::SelectAll => false,
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
             ActionId::FocusEditor => active.is_some(),

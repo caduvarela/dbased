@@ -56,7 +56,10 @@ impl BrowsePanel {
     fn context_entries(&self, cx: &Context<Self>) -> Vec<Vec<EntryState>> {
         let state = self.state.read(cx);
         let entry = EntryState::new;
-        let view = vec![entry(ActionId::AutosizeColumns, true)];
+        let view = vec![
+            entry(ActionId::Copy, true),
+            entry(ActionId::AutosizeColumns, true),
+        ];
         let Some(model) = state.browse(self.browse).filter(|model| model.can_edit()) else {
             return vec![view];
         };

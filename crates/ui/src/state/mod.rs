@@ -26,7 +26,7 @@ pub use connection_form::{ConnectionForm, FormErrors, tls_label, tls_warning};
 pub use connections::{kind_label, state_label};
 pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind};
 pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
-pub use format::{display_edit_value, format_count, is_numeric_type};
+pub use format::{copy_text, display_edit_value, format_count, is_numeric_type};
 pub use fuzzy::rank;
 pub use glide::Glide;
 pub use results::ResultModel;

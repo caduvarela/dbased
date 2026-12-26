@@ -6,6 +6,7 @@ mod browse_edit;
 mod connection;
 mod connection_target;
 mod data_loss;
+mod edit_menu;
 mod editor_keys;
 mod error_underline;
 mod export;

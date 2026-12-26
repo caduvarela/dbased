@@ -32,6 +32,25 @@ pub fn display_value(value: &Value) -> DisplayCell {
     }
 }
 
+/// A value as the clipboard takes it: whole, and NULL as empty text.
+pub fn copy_text(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Int(number) => number.to_string(),
+        Value::Float(number) => number.to_string(),
+        Value::Bytes(bytes) => hex(bytes),
+        Value::Decimal(text)
+        | Value::Text(text)
+        | Value::Timestamp(text)
+        | Value::Date(text)
+        | Value::Time(text)
+        | Value::Uuid(text)
+        | Value::Json(text)
+        | Value::Unknown(text) => text.clone(),
+    }
+}
+
 /// A staged value as the grid draws it.
 pub fn display_edit_value(value: &EditValue) -> DisplayCell {
     match value {
@@ -54,11 +73,16 @@ fn text_cell(text: String) -> DisplayCell {
     }
 }
 
-fn hex_preview(bytes: &[u8]) -> String {
+fn hex(bytes: &[u8]) -> String {
     let mut text = String::from("\\x");
-    for byte in bytes.iter().take(MAX_BYTES_SHOWN) {
+    for byte in bytes {
         text.push_str(&format!("{byte:02x}"));
     }
+    text
+}
+
+fn hex_preview(bytes: &[u8]) -> String {
+    let mut text = hex(&bytes[..bytes.len().min(MAX_BYTES_SHOWN)]);
     if bytes.len() > MAX_BYTES_SHOWN {
         text.push('…');
     }
@@ -171,6 +195,17 @@ mod tests {
         assert_eq!(display_value(&Value::Bytes(vec![0, 255])).text, "\\x00ff");
         let long = display_value(&Value::Bytes(vec![1; 40])).text;
         assert!(long.ends_with('…'));
+    }
+
+    #[test]
+    fn a_copied_value_is_whole_and_null_is_empty() {
+        let long = "a\n".repeat(MAX_CELL_CHARS);
+        assert_eq!(copy_text(&Value::Text(long.clone())), long);
+        assert_eq!(copy_text(&Value::Null), "");
+        assert_eq!(
+            copy_text(&Value::Bytes(vec![1; 40])),
+            format!("\\x{}", "01".repeat(40))
+        );
     }
 
     #[test]

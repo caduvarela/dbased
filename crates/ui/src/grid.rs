@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use dbased_commands::{BrowseId, ColumnMeta, Command, ResultId, Value};
+use dbased_commands::{BrowseId, ColumnMeta, Command, EditValue, ResultId, Value};
 use gpui::{
     App, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     SharedString, Stateful, Styled as _, TextRun, Window, div, px,
@@ -8,19 +8,16 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _, Size, h_flex,
     input::{Textarea, TextareaState},
-    menu::PopupMenu,
     table::{Column, TableDelegate, TableState},
 };
 
 use crate::{
     client::{self, CommandSink},
     icons::with_hint,
-    registry::ActionId,
     state::{
         CellLookup, FetchRequest, MEASURED_CELLS, RowRef, UiState, WindowCache, display_edit_value,
         fit_content_width, is_numeric_type, longest_texts,
     },
-    toolbar,
 };
 
 /// Feeds gpui-component's virtual `Table` from a bounded window cache (docs/PROJECT.md 6.3).
@@ -84,6 +81,16 @@ impl GridDelegate {
             column.name = format!("{KEY_MARK}{}", column.name).into();
         }
         self
+    }
+
+    pub fn result(&self) -> ResultId {
+        self.result
+    }
+
+    /// The value staged for a cell of a browse, if one is.
+    pub fn staged_value(&self, row: RowRef, column_index: usize, cx: &App) -> Option<EditValue> {
+        let model = self.state.read(cx).browse(self.browse?)?;
+        model.staging.value(row, column_index as u32).cloned()
     }
 
     /// Loaded rows only; the new rows pinned above them are counted by the grid.
@@ -229,23 +236,6 @@ impl TableDelegate for GridDelegate {
 
     fn column(&self, column_index: usize, _cx: &App) -> Column {
         self.columns[column_index].clone()
-    }
-
-    // @NOTE: only query results come through here: a browse grid selects cells, and the
-    // table gives those no menu, so its panel opens one itself.
-    fn context_menu(
-        &mut self,
-        _row_index: usize,
-        menu: PopupMenu,
-        _window: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> PopupMenu {
-        if self.browse.is_some() {
-            return menu;
-        }
-        let exportable = self.state.read(cx).export_origin(self.result).is_some();
-        let menu = toolbar::menu_entry(menu, ActionId::AutosizeColumns, true);
-        toolbar::menu_entry(menu, ActionId::ExportCsv, exportable)
     }
 
     fn render_th(

@@ -13,7 +13,7 @@ use gpui_component::{
     h_flex,
 };
 
-use super::Workspace;
+use super::{Workspace, edit_menu::EditTargets};
 use crate::{
     actions::{MENU_BAR_CONTEXT, NextMenu, OpenMenuBar, PreviousMenu},
     menus::{self, Entry, EntryState, MENUS},
@@ -28,6 +28,7 @@ const HEIGHT: f32 = 30.0;
 pub(super) struct OpenMenu {
     index: usize,
     popup: Popup,
+    edit: EditTargets,
 }
 
 impl Workspace {
@@ -48,28 +49,38 @@ impl Workspace {
         let Some(spec) = MENUS.get(index) else {
             return;
         };
-        let previous_focus = match self.menu.take() {
-            Some(open) => open.popup.previous_focus,
-            None => window
-                .focused(cx)
-                .unwrap_or_else(|| self.focus_handle.clone()),
+        let (previous_focus, edit) = match self.menu.take() {
+            Some(open) => (open.popup.previous_focus, open.edit),
+            None => {
+                let edit = self.edit_targets(window, cx);
+                let focused = window.focused(cx);
+                (focused.unwrap_or_else(|| self.focus_handle.clone()), edit)
+            }
         };
         let entries: Vec<(Entry, Option<EntryState>)> = spec
             .entries
             .iter()
             .map(|entry| match entry {
-                Entry::Action(id) => (*entry, Some(self.entry_state(*id, cx))),
+                Entry::Action(id) => (*entry, Some(self.entry_state(*id, edit, cx))),
                 Entry::Separator => (*entry, None),
             })
             .collect();
         let target = self.focus_handle(cx);
+        let edit_target = previous_focus.clone();
         let popup = Popup::open(
             previous_focus,
             move |menu| {
                 entries
                     .into_iter()
                     .fold(menu, |menu, (_, state)| match state {
-                        Some(state) => menus::entry(menu, state, &target),
+                        Some(state) => {
+                            // @NOTE: text and cell actions go back to where the keyboard was.
+                            let target = match edit.allows(state.id) {
+                                Some(_) => &edit_target,
+                                None => &target,
+                            };
+                            menus::entry(menu, state, target)
+                        }
                         None => menu.separator(),
                     })
             },
@@ -80,7 +91,7 @@ impl Workspace {
             window,
             cx,
         );
-        self.menu = Some(OpenMenu { index, popup });
+        self.menu = Some(OpenMenu { index, popup, edit });
         cx.notify();
     }
 
@@ -99,7 +110,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn entry_state(&self, id: ActionId, cx: &App) -> EntryState {
+    pub(crate) fn entry_state(&self, id: ActionId, edit: EditTargets, cx: &App) -> EntryState {
         let checked = match id {
             ActionId::LightTheme => self.settings.theme == ThemeChoice::Light,
             ActionId::DarkTheme => self.settings.theme == ThemeChoice::Dark,
@@ -109,7 +120,7 @@ impl Workspace {
         };
         EntryState {
             id,
-            enabled: self.is_available(id, cx),
+            enabled: edit.allows(id).unwrap_or_else(|| self.is_available(id, cx)),
             checked,
             title: self.connection_entry_title(id, cx),
         }
