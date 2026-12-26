@@ -14,6 +14,22 @@ fn keys(keystrokes: &str, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
+/// Opens a menu with the pointer, unfolding the words first where our title bar hides them.
+fn click_menu(
+    workspace: &Entity<Workspace>,
+    selector: &'static str,
+    title: &str,
+    cx: &mut VisualTestContext,
+) {
+    if cx.debug_bounds(selector).is_none() {
+        click("menu-button", cx);
+    }
+    if open_menu(workspace, cx) != Some(title) {
+        click(selector, cx);
+    }
+    assert_eq!(open_menu(workspace, cx), Some(title));
+}
+
 fn right_click(selector: &'static str, cx: &mut VisualTestContext) {
     let position = cx
         .debug_bounds(selector)
@@ -62,8 +78,7 @@ fn a_menu_entry_runs_its_action(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let tabs = tab_count(&workspace, cx);
 
-    click("menu-file", cx);
-    assert_eq!(open_menu(&workspace, cx), Some("File"));
+    click_menu(&workspace, "menu-file", "File", cx);
     keys("down enter", cx);
 
     assert_eq!(open_menu(&workspace, cx), None);
@@ -74,7 +89,7 @@ fn a_menu_entry_runs_its_action(cx: &mut TestAppContext) {
 fn the_view_menu_hides_and_shows_the_explorer(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
 
-    click("menu-view", cx);
+    click_menu(&workspace, "menu-view", "View", cx);
     keys("down down enter", cx);
     assert!(!workspace.read_with(cx, |workspace, _| workspace.explorer_shown()));
 

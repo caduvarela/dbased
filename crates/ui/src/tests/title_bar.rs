@@ -2,7 +2,7 @@
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use super::{click, launch, run_script, settle};
+use super::{click, launch, settle};
 use crate::workspace::Workspace;
 
 fn launch_with_title_bar(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -39,6 +39,16 @@ fn the_menu_words_are_folded_behind_the_button(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn another_menu_opens_from_the_unfolded_words(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch_with_title_bar(cx);
+
+    click("menu-button", cx);
+    click("menu-view", cx);
+
+    assert_eq!(open_menu(&workspace, cx), Some("View"));
+}
+
+#[gpui::test]
 fn f10_unfolds_the_menu_arrows_move_and_escape_folds_it(cx: &mut TestAppContext) {
     let (workspace, cx) = launch_with_title_bar(cx);
 
@@ -63,7 +73,7 @@ fn f10_unfolds_the_menu_arrows_move_and_escape_folds_it(cx: &mut TestAppContext)
 #[gpui::test]
 fn closing_from_the_bar_asks_about_an_open_transaction(cx: &mut TestAppContext) {
     let (workspace, cx) = launch_with_title_bar(cx);
-    run_script(&workspace, "begin", cx);
+    super::run_script(&workspace, "begin", cx);
 
     click("window-close", cx);
 
