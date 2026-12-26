@@ -99,7 +99,7 @@ impl Workspace {
         }
     }
 
-    fn entry_state(&self, id: ActionId, cx: &App) -> EntryState {
+    pub(crate) fn entry_state(&self, id: ActionId, cx: &App) -> EntryState {
         let checked = match id {
             ActionId::LightTheme => self.settings.theme == ThemeChoice::Light,
             ActionId::DarkTheme => self.settings.theme == ThemeChoice::Dark,
@@ -111,7 +111,22 @@ impl Workspace {
             id,
             enabled: self.is_available(id, cx),
             checked,
+            title: self.connection_entry_title(id, cx),
         }
+    }
+
+    /// The connection entries name the connection they will act on.
+    fn connection_entry_title(&self, id: ActionId, cx: &App) -> Option<SharedString> {
+        let key = match id {
+            ActionId::Connect => "action.connect_named",
+            ActionId::Disconnect => "action.disconnect_named",
+            ActionId::EditConnection => "action.edit_connection_named",
+            ActionId::DeleteConnection => "action.delete_connection_named",
+            _ => return None,
+        };
+        let target = self.connection_target(cx)?;
+        let name = &self.state.read(cx).connections.get(target)?.settings.name;
+        Some(tr!(key, name = name).into())
     }
 
     /// Nothing on macOS, where the same menus are in the system's menu bar.

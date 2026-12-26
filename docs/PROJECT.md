@@ -2504,7 +2504,9 @@ row of words at the top of the window: File, Edit, View, Connection, Query,
 Help. Its entries come from the action registry, as the palette and the
 tooltips do, with their shortcuts; every action is in exactly one menu, one
 that does not apply is disabled, and the current theme and the shown explorer
-are ticked. F10 opens it, arrows move, Esc closes. It is built on the upstream
+are ticked. Connect, disconnect, edit and delete (menu, explorer toolbar and
+palette) act on the connection selected in the explorer, else on the one of the
+tab on screen; the menu entry names it and delete still asks. F10 opens the menu, arrows move, Esc closes. It is built on the upstream
 popup menu because upstream's `AppMenuBar` cannot be opened from the keyboard.
 It is not drawn into the title bar: that needs client-side window decorations,
 which would replace the desktop's own title bar and which X11 gives only with a

@@ -36,9 +36,9 @@ impl BrowsePanel {
                     .enumerate()
                     .fold(menu, |menu, (index, group)| {
                         let menu = if index > 0 { menu.separator() } else { menu };
-                        group
-                            .iter()
-                            .fold(menu, |menu, state| menus::entry(menu, *state, &target))
+                        group.iter().fold(menu, |menu, state| {
+                            menus::entry(menu, state.clone(), &target)
+                        })
                     })
             },
             |panel: &mut Self, cx| {
@@ -55,11 +55,7 @@ impl BrowsePanel {
     /// The entries in groups; a read-only table only has what changes nothing.
     fn context_entries(&self, cx: &Context<Self>) -> Vec<Vec<EntryState>> {
         let state = self.state.read(cx);
-        let entry = |id, enabled| EntryState {
-            id,
-            enabled,
-            checked: false,
-        };
+        let entry = EntryState::new;
         let view = vec![entry(ActionId::AutosizeColumns, true)];
         let Some(model) = state.browse(self.browse).filter(|model| model.can_edit()) else {
             return vec![view];

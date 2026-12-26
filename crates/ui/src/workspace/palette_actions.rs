@@ -39,26 +39,26 @@ impl Workspace {
             }))
             .on_action(
                 cx.listener(|workspace, _: &EditSelectedConnection, window, cx| {
-                    if let Some(connection) = workspace.selected_connection(cx) {
+                    if let Some(connection) = workspace.connection_target(cx) {
                         workspace.open_connection_dialog(Some(connection), window, cx);
                     }
                 }),
             )
             .on_action(
                 cx.listener(|workspace, _: &DeleteSelectedConnection, window, cx| {
-                    if let Some(connection) = workspace.selected_connection(cx) {
+                    if let Some(connection) = workspace.connection_target(cx) {
                         workspace.confirm_delete(connection, window, cx);
                     }
                 }),
             )
             .on_action(cx.listener(|workspace, _: &ConnectSelected, _, cx| {
-                if let Some(connection) = workspace.selected_connection(cx) {
+                if let Some(connection) = workspace.connection_target(cx) {
                     workspace.connect(connection, cx);
                 }
             }))
             .on_action(
                 cx.listener(|workspace, _: &DisconnectSelected, window, cx| {
-                    if let Some(connection) = workspace.selected_connection(cx) {
+                    if let Some(connection) = workspace.connection_target(cx) {
                         workspace.disconnect(connection, window, cx);
                     }
                 }),
@@ -232,8 +232,8 @@ impl Workspace {
         let state = self.state.read(cx);
         let active = state.tabs.active_id();
         let editing = state.browses.active().is_none();
-        let selected = self.selected_connection(cx);
-        let selected_state = state.connections.state_of(selected);
+        let target = self.connection_target(cx);
+        let target_state = state.connections.state_of(target);
         match id {
             ActionId::CommandPalette
             | ActionId::NewConnection
@@ -265,10 +265,10 @@ impl Workspace {
                     state.connections.state_of(Some(connection)) == Some(ConnectionState::Connected)
                 })
             }
-            ActionId::EditConnection | ActionId::DeleteConnection => selected.is_some(),
-            ActionId::Connect => selected_state == Some(ConnectionState::Disconnected),
+            ActionId::EditConnection | ActionId::DeleteConnection => target_state.is_some(),
+            ActionId::Connect => target_state == Some(ConnectionState::Disconnected),
             ActionId::Disconnect => {
-                selected_state.is_some_and(|state| state != ConnectionState::Disconnected)
+                target_state.is_some_and(|state| state != ConnectionState::Disconnected)
             }
             ActionId::RefreshMetadata => {
                 let target = self.metadata_target(cx);
@@ -320,13 +320,13 @@ impl Workspace {
             .is_some_and(|browse| state.browse_can_edit(browse))
     }
 
-    fn selected_connection(&self, cx: &App) -> Option<ConnectionId> {
-        self.explorer.read(cx).selected_connection(cx)
+    pub(super) fn connection_target(&self, cx: &App) -> Option<ConnectionId> {
+        self.explorer.read(cx).connection_target(cx)
     }
 
-    /// The connection selected in the explorer, else the active tab's.
+    /// Like the connection target, but a refresh also works before any tab is open.
     fn metadata_target(&self, cx: &App) -> Option<ConnectionId> {
-        self.selected_connection(cx)
+        self.connection_target(cx)
             .or_else(|| self.state.read(cx).default_connection())
     }
 

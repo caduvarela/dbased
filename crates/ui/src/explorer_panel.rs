@@ -135,6 +135,13 @@ impl ExplorerPanel {
         self.owners.get(&item.id).copied()
     }
 
+    /// What connect, disconnect, edit and delete act on: the selected row's connection,
+    /// else the one of the tab on screen.
+    pub fn connection_target(&self, cx: &App) -> Option<ConnectionId> {
+        self.selected_connection(cx)
+            .or_else(|| self.state.read(cx).active_connection())
+    }
+
     /// The table or view the selected row stands for.
     pub fn selected_table(&self, cx: &App) -> Option<(ConnectionId, TableName)> {
         let item = self.tree.read(cx).selected_item()?;
@@ -158,17 +165,17 @@ impl ExplorerPanel {
         event: impl Fn(ConnectionId) -> ExplorerEvent,
         cx: &mut Context<Self>,
     ) {
-        if let Some(connection) = self.selected_connection(cx) {
+        if let Some(connection) = self.connection_target(cx) {
             cx.emit(event(connection));
         }
     }
 
     /// The panel's name and what is done to connections most; the rest is on right-click.
     fn render_header(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let selected = self.selected_connection(cx);
-        let state = self.state.read(cx).connections.state_of(selected);
+        let target = self.connection_target(cx);
+        let state = self.state.read(cx).connections.state_of(target);
         let connected = state == Some(ConnectionState::Connected);
-        let has_selection = selected.is_some();
+        let has_target = state.is_some();
         let refreshable = connected
             || self
                 .state
@@ -207,7 +214,10 @@ impl ExplorerPanel {
                 toolbar::icon_button("new-connection", IconName::Plus, ActionId::NewConnection)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ExplorerEvent::NewConnection))),
             )
-            .child(connection_toggle.disabled(!has_selection))
+            .child(toolbar::tagged(
+                "connection-toggle",
+                connection_toggle.disabled(!has_target),
+            ))
             .child(
                 toolbar::icon_button(
                     "refresh-metadata",
@@ -485,12 +495,7 @@ impl RowMenu {
     }
 
     fn entry(&self, menu: PopupMenu, id: ActionId, enabled: bool) -> PopupMenu {
-        let state = EntryState {
-            id,
-            enabled,
-            checked: false,
-        };
-        menus::entry(menu, state, &self.focus)
+        menus::entry(menu, EntryState::new(id, enabled), &self.focus)
     }
 }
 
