@@ -208,17 +208,16 @@ async fn typing(name: &str, text: &str, times: usize, cx: &mut AsyncWindowContex
     Some(())
 }
 
-/// A press of `key` and the frame the Core's answer leaves to draw, as one sample, so a tree
-/// rebuild that happens between the two shows. The wait for the answer is in the way of a
-/// wall time, so only CPU time is taken.
-async fn answered_key(
+/// An input, then the frame the Core's answer leaves to draw, as one sample, so work done while
+/// applying the answer shows. The wait for it is in the way of a wall time, so only CPU time is
+/// taken.
+async fn answered(
     samples: &mut Samples,
-    key: &'static str,
     cx: &mut AsyncWindowContext,
+    input: impl FnOnce(&mut Window, &mut gpui::App),
 ) -> Option<()> {
     let cpu = thread_cpu();
-    cx.update(|window, cx| scenario::press(key, window, cx))
-        .ok()?;
+    cx.update(input).ok()?;
     cx.update(|window, cx| window.draw(cx).clear(cx)).ok()?;
     pause(cx, Duration::from_millis(500)).await;
     cx.update(|window, cx| window.draw(cx).clear(cx)).ok()?;
@@ -347,13 +346,27 @@ async fn measure_explorer(
     }
     let mut expanding = Samples::default();
     for _ in 0..5 {
-        answered_key(&mut expanding, "right", cx).await?;
+        answered(&mut expanding, cx, |window, cx| {
+            scenario::press("right", window, cx);
+        })
+        .await?;
         cx.update(|window, cx| scenario::press("left", window, cx))
             .ok()?;
         pause(cx, Duration::from_millis(500)).await;
     }
     expanding.report("explorer: expand 10k tables");
-    answered_key(&mut Samples::default(), "right", cx).await?;
+    cx.update(|window, cx| scenario::press("right", window, cx))
+        .ok()?;
+    pause(cx, SETTLE).await;
+    let mut running = Samples::default();
+    set_script(workspace, "select 40", cx)?;
+    for _ in 0..5 {
+        answered(&mut running, cx, |_, cx| {
+            workspace.update(cx, |workspace, cx| workspace.run(RunMode::All, cx));
+        })
+        .await?;
+    }
+    running.report("run a query, 10k tables open");
     scroll(
         "explorer scroll, 10k tables",
         EXPLORER,
