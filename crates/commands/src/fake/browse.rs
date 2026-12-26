@@ -567,11 +567,11 @@ fn literal(value: &EditValue) -> String {
     }
 }
 
-fn not_open(request: RequestId) -> Event {
+pub(super) fn not_open(request: RequestId) -> Event {
     failed(request, ErrorKind::Connection, "the connection is not open")
 }
 
-fn missing_table(request: RequestId) -> Event {
+pub(super) fn missing_table(request: RequestId) -> Event {
     let message = "the table does not exist";
     let database = DatabaseError {
         sqlstate: "42P01".to_string(),

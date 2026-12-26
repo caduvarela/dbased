@@ -6,6 +6,8 @@ mod browse_tables;
 mod catalog;
 mod columns;
 pub mod contract;
+mod details;
+mod details_catalog;
 mod export;
 mod folders;
 mod guard;
@@ -20,6 +22,8 @@ mod setting;
 mod browse_tests;
 #[cfg(test)]
 mod columns_tests;
+#[cfg(test)]
+mod details_tests;
 #[cfg(test)]
 mod environment_tests;
 #[cfg(test)]
@@ -94,6 +98,9 @@ pub struct FakeCore {
     generated_tables: usize,
     failing_object_names: Option<ConnectionId>,
     failing_columns: Option<ConnectionId>,
+    failing_details: Option<ConnectionId>,
+    // @NOTE: detail requests that stay running until their connection closes.
+    sleeping_details: Vec<(RequestId, ConnectionId)>,
     folders: Vec<FolderSummary>,
     // @NOTE: ids are never reused, like the real Core's.
     last_connection_id: u64,
@@ -120,6 +127,8 @@ impl FakeCore {
             generated_tables: 0,
             failing_object_names: None,
             failing_columns: None,
+            failing_details: None,
+            sleeping_details: Vec::new(),
             folders: Vec::new(),
             last_connection_id: 0,
             settings: setting::SettingStore::default(),
@@ -240,10 +249,12 @@ impl FakeCore {
                 connection,
                 tables,
             } => self.load_columns(request, connection, tables),
-            Command::LoadDetails { request, .. } => {
-                let message = "the fake has no details yet";
-                vec![failed(request, ErrorKind::NotImplemented, message)]
-            }
+            Command::LoadDetails {
+                request,
+                connection,
+                object,
+                section,
+            } => self.load_details(request, connection, object, section),
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database_file(request, path)
             }
@@ -387,6 +398,7 @@ impl FakeCore {
         }
         let mut events = self.cancel_exports_of(id);
         events.extend(self.close_browses_of(id));
+        events.extend(self.interrupt_details_of(id));
         events.push(self.connections_changed());
         events.push(Event::RequestCompleted { request });
         events
@@ -463,6 +475,7 @@ impl FakeCore {
         events.extend(self.release_sessions(id));
         events.extend(self.cancel_exports_of(id));
         events.extend(self.interrupt_browses_of(id));
+        events.extend(self.interrupt_details_of(id));
         events
     }
 
