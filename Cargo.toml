@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/commands", "crates/core", "crates/sql", "crates/ui", "crates/app"]
-exclude = ["vendor/sqlx-postgres"]
 
 [workspace.package]
 version = "0.1.0"
@@ -56,9 +55,9 @@ gpui-kit-assets = "=0.9.1"
 gpui-platform = { version = "=0.3.12", package = "gpui-pre-platform" }
 
 # @NOTE: stops sqlx from forcing `DateStyle` and `TimeZone` on every session. Upgrading sqlx
-# needs this copy redone: see vendor/sqlx-postgres/DBASED-PATCH.md.
+# needs that repository updated first: see its README.
 [patch.crates-io]
-sqlx-postgres = { path = "vendor/sqlx-postgres" }
+sqlx-postgres = { git = "https://github.com/caduvarela/sqlx-postgres-dbased", rev = "e36e0c60b3526a0e64f68c7d49028c8946fb3a2d" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

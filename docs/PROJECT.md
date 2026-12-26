@@ -1810,7 +1810,7 @@ lookup on the pool; MySQL `SET` columns report `CHAR`. Session settings
 what the server rendered and does not normalize it. The server's `TimeZone` and
 `DateStyle` apply to every connection, except that the pool (which reads
 browsed values) writes dates in ISO. sqlx would override both at startup, so
-`vendor/sqlx-postgres` is a copy patched not to (its `DBASED-PATCH.md`). The binary protocol
+the repository `sqlx-postgres-dbased` holds a copy patched not to (its README). The binary protocol
 (parameterized statements only) needs per-type decoders for numeric,
 interval, range, array and composite, strips the jsonb version byte, and must
 render MySQL zero-dates faithfully rather than as NULL.
