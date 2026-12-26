@@ -16,6 +16,7 @@ mod error_underline;
 mod export;
 mod folders;
 mod format;
+mod grid;
 mod hints;
 mod history;
 mod history_settings;
