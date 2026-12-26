@@ -395,6 +395,16 @@ async fn measure_idle(
     }
     pause(cx, Duration::from_secs(3)).await;
     report_memory("when idle");
+    idle_window(workspace, "just after input", cx).await?;
+    pause(cx, Duration::from_secs(2)).await;
+    idle_window(workspace, "left alone", cx).await
+}
+
+async fn idle_window(
+    workspace: &gpui::Entity<Workspace>,
+    moment: &str,
+    cx: &mut AsyncWindowContext,
+) -> Option<()> {
     let draws = cx.update(|_, cx| workspace.read(cx).draws).ok()?;
     let (app, rasterizer) = thread_ticks();
     pause(cx, IDLE).await;
@@ -404,7 +414,7 @@ async fn measure_idle(
         after.saturating_sub(before) as f64 / TICKS_PER_SECOND / IDLE.as_secs_f64() * 100.0
     };
     eprintln!(
-        "perf idle\t{drawn}\t{:.2}\t{:.2}",
+        "perf idle\t{moment}\t{drawn}\t{:.2}\t{:.2}",
         percent(app, app_now),
         percent(rasterizer, rasterizer_now)
     );

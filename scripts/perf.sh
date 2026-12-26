@@ -107,15 +107,18 @@ startup() {
 }
 
 idle() {
-  local run label drawn percent
-  echo "Idle for 10 s (load $(load))"
+  local run label moment drawn percent rasterizer
+  echo "Idle, two windows of 10 s (load $(load))"
   for run in idle-empty idle; do
     run_app "$workdir/$run.log" "$run"
     label="empty app"
     [ "$run" = idle-empty ] || label="query tab focused, small result"
-    IFS=$'\t' read -r _ drawn percent rasterizer <<<"$(grep '^perf idle' "$workdir/$run.log")"
-    echo "  $label: $drawn frames drawn, $percent% of one core" \
-      "(plus $rasterizer% in the software rasterizer, a GPU's job)"
+    echo "  $label"
+    grep '^perf idle' "$workdir/$run.log" |
+      while IFS=$'\t' read -r _ moment drawn percent rasterizer; do
+        printf '    %-18s %3s frames drawn, %5s%% of one core (software rasterizer apart: %s%%)\n' \
+          "$moment" "$drawn" "$percent" "$rasterizer"
+      done
     memory_rows "$workdir/$run.log"
   done
 }
