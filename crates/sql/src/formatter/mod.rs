@@ -48,6 +48,12 @@ impl fmt::Display for FormatError {
 
 impl std::error::Error for FormatError {}
 
+/// Whether `after` holds the same tokens and statements as `before` when read as `dialect`: for a
+/// caller that formatted under one dialect without being sure of it.
+pub fn is_same_sql(before: &str, after: &str, dialect: Dialect) -> bool {
+    verify::check(before, after, dialect).is_ok()
+}
+
 /// Formats a script, or a selected fragment of one. The line ending of the input is kept, as is
 /// whether it ends with one.
 pub fn format_sql(source: &str, dialect: Dialect) -> Result<String, FormatError> {

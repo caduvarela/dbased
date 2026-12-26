@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use dbased_sql::{Dialect, FormatError, OffsetMap, format_selection, format_sql};
+use dbased_sql::{Dialect, FormatError, OffsetMap, format_selection, format_sql, is_same_sql};
 use gpui::{Context, EntityInputHandler as _, Pixels, SharedString, Window, px};
 use gpui_component::input::EditorState;
 
@@ -22,6 +22,31 @@ struct Change {
 
 /// `None` when the text is already formatted.
 fn change(
+    script: &str,
+    selection: Range<usize>,
+    dialect: Option<Dialect>,
+) -> Result<Option<Change>, FormatError> {
+    // @NOTE: a tab without a connection has no dialect; Postgres is the closest to the standard,
+    // but the result must be the same SQL in the others too: a `#` starts a comment in MySQL,
+    // and joining the next line to it would silently drop SQL.
+    let Some(dialect) = dialect else {
+        let change = change_in(script, selection, Dialect::Postgres)?;
+        if let Some(change) = &change {
+            let mut whole = script.to_owned();
+            whole.replace_range(change.range.clone(), &change.text);
+            let is_safe = [Dialect::MySql, Dialect::Sqlite]
+                .into_iter()
+                .all(|other| is_same_sql(script, &whole, other));
+            if !is_safe {
+                return Err(FormatError::TokensChanged);
+            }
+        }
+        return Ok(change);
+    };
+    change_in(script, selection, dialect)
+}
+
+fn change_in(
     script: &str,
     selection: Range<usize>,
     dialect: Dialect,
@@ -55,12 +80,7 @@ impl EditorPanel {
         }
         let script = editor.value();
         let selection = editor.selected_range();
-        // @NOTE: a tab without a connection has no dialect; Postgres is the closest to the standard.
-        let dialect = self
-            .state
-            .read(cx)
-            .tab_dialect(self.tab)
-            .unwrap_or(Dialect::Postgres);
+        let dialect = self.state.read(cx).tab_dialect(self.tab);
         if script.len() < BACKGROUND_FROM {
             let outcome = change(&script, selection, dialect);
             self.finish_formatting(outcome, window, cx);
@@ -181,4 +201,26 @@ fn keep_view(
         }
     }
     editor.set_scroll_offset(scroll, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_dialect_a_mysql_comment_never_swallows_the_next_line() {
+        let script = "select a # the key\n, b from t";
+        let refused = change(script, 0..0, None);
+        assert!(matches!(refused, Err(FormatError::TokensChanged)));
+
+        let formatted = change(script, 0..0, Some(Dialect::MySql)).unwrap().unwrap();
+        assert!(is_same_sql(script, &formatted.text, Dialect::MySql));
+    }
+
+    #[test]
+    fn without_a_dialect_common_sql_formats() {
+        let formatted = change("select a from t -- x\nwhere b = 'c'", 0..0, None);
+        let text = formatted.unwrap().unwrap().text;
+        assert_eq!(text, "SELECT a\nFROM t -- x\nWHERE b = 'c'");
+    }
 }
