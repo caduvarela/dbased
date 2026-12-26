@@ -18,7 +18,7 @@ const CANCEL_RESEND_INTERVAL: Duration = Duration::from_millis(500);
 /// Bound for messages that must not block forever once the caller stopped listening.
 const FINAL_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// How long a goodbye may take. Closing a TLS stream can wait on the server for ever.
+/// How long reaching a server may take.
 pub(super) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Ends an attempt to reach a server that does not answer.
@@ -79,6 +79,7 @@ pub(super) fn browse_stopped() -> CoreError {
     CoreError::Connection("the browse was stopped".to_owned())
 }
 
+/// How long a goodbye may take. Closing a TLS stream can wait on the server for ever.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Tells the server the connection is over. When that takes too long the socket is dropped.
