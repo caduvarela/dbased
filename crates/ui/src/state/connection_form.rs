@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use dbased_commands::{
     ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, ENVIRONMENT_NAME_LIMIT,
-    Endpoint, Environment, EnvironmentColor, FileEndpoint, PasswordSource, PasswordUpdate,
-    PathProblem, ServerEndpoint, ServerKind, TlsMode,
+    Endpoint, Environment, EnvironmentColor, FileEndpoint, FolderId, PasswordSource,
+    PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 
@@ -73,6 +73,8 @@ pub struct ConnectionForm {
     /// The driver whose default the port may still be following.
     port_driver: DatabaseKind,
     editing: Option<ConnectionId>,
+    /// Where a new connection goes; an existing one is moved in the explorer.
+    pub folder: Option<FolderId>,
     password_was_saved: bool,
     pub environment: EnvironmentChoice,
     /// The name of a custom environment, as typed.
@@ -123,6 +125,7 @@ impl ConnectionForm {
             read_only: false,
             port_driver: DatabaseKind::Postgres,
             editing: None,
+            folder: None,
             password_was_saved: false,
             environment: EnvironmentChoice::None,
             custom_name: String::new(),
@@ -141,6 +144,7 @@ impl ConnectionForm {
             kind: settings.kind(),
             save_password: summary.password_saved,
             editing: Some(summary.id),
+            folder: summary.folder,
             password_was_saved: summary.password_saved,
             confirm_writes: settings.confirm_writes,
             loaded_environment: settings.environment.clone(),

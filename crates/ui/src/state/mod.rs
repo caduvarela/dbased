@@ -42,5 +42,8 @@ pub use search::{
 };
 pub use staging::{RowRef, original_row};
 pub use tabs::TabStatus;
-pub use ui_state::{SearchStatus, SendFailure, UiState, WriteQuestion, WriteStatement};
+pub use ui_state::{
+    Direction, ExplorerItem, FolderSaveStatus, SearchStatus, SendFailure, UiState, WriteQuestion,
+    WriteStatement,
+};
 pub use window_cache::{CellLookup, FetchRequest, WindowCache};

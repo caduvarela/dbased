@@ -52,7 +52,7 @@ impl UiState {
             id: form.editing(),
             settings,
             password: form.password_update(),
-            folder: None,
+            folder: form.folder,
         }])
     }
 

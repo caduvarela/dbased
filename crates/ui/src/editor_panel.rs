@@ -38,6 +38,8 @@ pub use statement_selection::Step;
 /// The connection dot colour, label and engine shown by the selector.
 struct ConnectionRow {
     id: ConnectionId,
+    /// The explorer folder it is in.
+    folder: Option<SharedString>,
     name: String,
     environment: Option<Environment>,
     engine: &'static str,
@@ -81,6 +83,10 @@ fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
         .iter()
         .map(|connection| ConnectionRow {
             id: connection.id,
+            folder: state
+                .connections
+                .folder_name(connection.id)
+                .map(|name| name.to_string().into()),
             name: connection.settings.name.clone(),
             environment: connection.settings.environment.clone(),
             engine: kind_label(connection.settings.kind()),
@@ -274,9 +280,17 @@ impl EditorPanel {
             .tooltip(crate::i18n::text("connection.tab_tooltip"))
             .dropdown_menu(move |menu, _window, cx| {
                 let rows = connection_rows(app_state.read(cx));
+                // @NOTE: the list is in explorer order, so each folder is named once.
+                let mut heading: Option<SharedString> = None;
                 rows.into_iter().fold(menu, |menu, row| {
                     let panel = panel.clone();
                     let id = row.id;
+                    let menu = match (&row.folder, &heading) {
+                        (folder, shown) if folder == shown => menu,
+                        (Some(folder), _) => menu.label(folder.clone()),
+                        (None, _) => menu.separator(),
+                    };
+                    heading = row.folder.clone();
                     menu.item(
                         PopupMenuItem::element(move |_, cx| row.render(cx))
                             .checked(Some(id) == current)

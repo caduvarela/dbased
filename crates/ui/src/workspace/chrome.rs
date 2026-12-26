@@ -1,6 +1,6 @@
 //! What surrounds the panels: the status bar and the dialogs.
 
-use dbased_commands::ConnectionId;
+use dbased_commands::{ConnectionId, FolderId};
 use gpui::{
     Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -54,6 +54,31 @@ impl Workspace {
                 ConnectionForm::from_summary(summary)
             }
         };
+        self.open_connection_form(form, window, cx);
+    }
+
+    /// A new connection that will sit in `folder`.
+    pub(super) fn new_connection_in(
+        &mut self,
+        folder: FolderId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut form = ConnectionForm::new();
+        form.folder = Some(folder);
+        self.state.update(cx, |state, cx| {
+            state.explorer.set_folder_open(folder, true);
+            cx.notify();
+        });
+        self.open_connection_form(form, window, cx);
+    }
+
+    fn open_connection_form(
+        &mut self,
+        form: ConnectionForm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let dialog =
             connection_dialog::open(self.state.clone(), self.sink.clone(), form, window, cx);
         self.connection_dialog = dialog.downgrade();

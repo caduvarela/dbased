@@ -6421,6 +6421,12 @@ belongs to the saved session (Part 18). Without one, folders are open.
 - `Alt+Up` and `Alt+Down` are bound in the explorer's context only; in the editor they
   still move lines.
 
+*(Implemented.)* Right-click "Move to folder…" opens the same dialog as the palette
+and the menu (arrows and `Enter`, or a click) rather than a submenu: the tree's menu
+builder cannot make one, and one list for mouse and keyboard reads the same. No
+`Shift+F10` or menu key is bound. A selected folder is no connection, so the
+connection actions are off while it is selected.
+
 **Drag and drop.** Only connection rows and folder rows can be dragged.
 
 - Dropping a connection on a folder puts it last in it, also when closed. Dropping on

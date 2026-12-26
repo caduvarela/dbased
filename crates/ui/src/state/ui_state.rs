@@ -2,6 +2,7 @@ mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
 mod export_intents;
+mod folder_intents;
 mod name_intents;
 mod reveal_intents;
 mod search_sources;
@@ -45,6 +46,7 @@ use super::{
     tabs::{Activity, LastRun, TabModel, TabStatus, TabsModel},
 };
 
+pub use folder_intents::{Direction, ExplorerItem, FolderRequests, FolderSaveStatus};
 pub use write_intents::{WriteQuestion, WriteStatement};
 
 /// Why a command could not be handed to the Core.
@@ -81,6 +83,7 @@ pub struct UiState {
     ids: IdAllocator,
     first_tab_opened: bool,
     setting_saves: HashSet<RequestId>,
+    pub folder_requests: FolderRequests,
 }
 
 impl UiState {
@@ -397,13 +400,20 @@ impl UiState {
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
         // @NOTE: only the arms that answer with commands return early.
         match event {
-            Event::ConnectionsChanged { connections, .. } => {
+            Event::ConnectionsChanged {
+                folders,
+                connections,
+            } => {
+                self.connections.set_folders(folders);
                 return self.connections_changed(connections);
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
             Event::RequestCompleted { request } => {
                 if self.end_setting_save(request) {
                     return Vec::new();
+                }
+                if let Some(commands) = self.folder_request_completed(request) {
+                    return commands;
                 }
                 return self.connection_request_completed(request);
             }
@@ -586,6 +596,9 @@ impl UiState {
         if self.end_setting_save(request) {
             let reason = crate::i18n::error_message(&error);
             self.show_notice(tr!("settings.not_saved", error = reason));
+            return;
+        }
+        if self.folder_request_failed(request, &error) {
             return;
         }
         if self

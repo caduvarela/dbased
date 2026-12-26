@@ -127,6 +127,12 @@ impl Workspace {
     /// The connection entries name the connection they will act on.
     fn connection_entry_title(&self, id: ActionId, cx: &App) -> Option<SharedString> {
         let key = match id {
+            ActionId::DeleteFolder => {
+                let folder = self.selected_folder(cx)?;
+                let connections = &self.state.read(cx).connections;
+                connections.ids_in(Some(folder)).next()?;
+                return Some(crate::i18n::text("explorer.delete_folder_keeps").into());
+            }
             ActionId::Connect => "action.connect_named",
             ActionId::Disconnect => "action.disconnect_named",
             ActionId::EditConnection => "action.edit_connection_named",

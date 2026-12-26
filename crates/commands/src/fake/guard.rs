@@ -40,12 +40,16 @@ pub(super) fn checked_environment(
 impl FakeCore {
     /// The first connection is Production, which confirms writes, and the second is Staging.
     pub fn with_production() -> Self {
-        let mut core = Self::new();
+        Self::new().marked_production()
+    }
+
+    /// The same marks on whatever connections there are.
+    pub fn marked_production(mut self) -> Self {
         let environments = [Environment::Production, Environment::Staging];
-        for (connection, environment) in core.connections.iter_mut().zip(environments) {
+        for (connection, environment) in self.connections.iter_mut().zip(environments) {
             connection.settings.confirm_writes = environment.confirms_writes_by_default();
             connection.settings.environment = Some(environment);
         }
-        core
+        self
     }
 }

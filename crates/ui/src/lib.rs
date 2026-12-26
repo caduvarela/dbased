@@ -15,6 +15,7 @@ mod editor_panel;
 mod environment;
 mod explorer_panel;
 mod export_dialog;
+mod folder_dialog;
 mod grid;
 mod icons;
 mod menus;

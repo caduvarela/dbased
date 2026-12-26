@@ -9,6 +9,13 @@ menu:
   help: "Ajuda"
 
 action:
+  new_folder: "Nova pasta"
+  new_connection_here: "Nova conexão aqui"
+  rename_folder: "Renomear pasta"
+  delete_folder: "Excluir pasta"
+  move_to_folder: "Mover para pasta…"
+  move_up: "Mover para cima"
+  move_down: "Mover para baixo"
   command_palette: "Paleta de comandos"
   search: "Buscar em tudo"
   new_tab: "Nova aba"
@@ -208,7 +215,20 @@ confirm_write:
   more_characters: "… e mais %{count} caracteres que não aparecem aqui"
   more_statements: "… e mais %{count} comandos que podem alterar dados e não aparecem aqui"
 
+folder:
+  new_title: "Nova pasta"
+  rename_title: "Renomear pasta"
+  move_title: "Mover “%{name}” para"
+  name: "Nome"
+  name_required: "Dê um nome à pasta"
+  name_too_long: "No máximo 60 caracteres"
+  name_taken: "Já existe uma pasta com esse nome"
+
 explorer:
+  folder_empty: "Nenhuma conexão"
+  delete_folder_keeps: "Excluir pasta (mantém as conexões)"
+  no_folder: "Sem pasta"
+  new_folder_item: "Nova pasta…"
   title: "Explorador"
   new_query_tab: "Nova aba de consulta"
   read_only_badge: "somente leitura"
@@ -225,6 +245,7 @@ explorer:
   procedures: "Procedures"
 
 node:
+  user_folder: "Pasta"
   connection: "Conexão · %{kind} · %{state}"
   schema: "Schema"
   table: "Tabela"

@@ -35,14 +35,14 @@ fn main() -> ExitCode {
         }
     };
     #[cfg(feature = "fake-core")]
-    let empty = scenario.is_some_and(|(scenario, ..)| scenario.starts_empty());
+    let fixture = scenario.map_or(Fixture::default(), |(scenario, ..)| Fixture {
+        empty: scenario.starts_empty(),
+        production: scenario.uses_production(),
+        folders: scenario.uses_folders(),
+    });
     #[cfg(not(feature = "fake-core"))]
-    let empty = false;
-    #[cfg(feature = "fake-core")]
-    let production = scenario.is_some_and(|(scenario, ..)| scenario.uses_production());
-    #[cfg(not(feature = "fake-core"))]
-    let production = false;
-    let (core_task, notices) = start_core(&runtime, core_link, empty, production);
+    let fixture = Fixture::default();
+    let (core_task, notices) = start_core(&runtime, core_link, fixture);
 
     #[cfg(feature = "fake-core")]
     match scenario {
@@ -64,22 +64,33 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// What the saved connections of a screenshot scenario are like.
+#[derive(Debug, Default, Clone, Copy)]
+#[cfg_attr(not(feature = "fake-core"), allow(dead_code))]
+struct Fixture {
+    empty: bool,
+    production: bool,
+    folders: bool,
+}
+
 #[cfg(feature = "fake-core")]
 fn start_core(
     runtime: &Runtime,
     core_link: CoreLink,
-    empty: bool,
-    production: bool,
+    fixture: Fixture,
 ) -> (JoinHandle<()>, Vec<StartupNotice>) {
     use dbased_commands::fake::FakeCore;
 
-    let core = if empty {
+    let mut core = if fixture.empty {
         FakeCore::without_connections()
-    } else if production {
-        FakeCore::with_production()
+    } else if fixture.folders {
+        FakeCore::with_folders()
     } else {
         FakeCore::new()
     };
+    if fixture.production {
+        core = core.marked_production();
+    }
     (runtime.spawn(core.serve(core_link)), Vec::new())
 }
 
@@ -120,8 +131,7 @@ fn scenario_from_args() -> Result<Option<(dbased_ui::Scenario, bool, bool)>, Str
 fn start_core(
     runtime: &Runtime,
     core_link: CoreLink,
-    _empty: bool,
-    _production: bool,
+    _fixture: Fixture,
 ) -> (JoinHandle<()>, Vec<StartupNotice>) {
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,

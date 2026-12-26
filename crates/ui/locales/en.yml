@@ -9,6 +9,13 @@ menu:
   help: "Help"
 
 action:
+  new_folder: "New folder"
+  new_connection_here: "New connection here"
+  rename_folder: "Rename folder"
+  delete_folder: "Delete folder"
+  move_to_folder: "Move to folder…"
+  move_up: "Move up"
+  move_down: "Move down"
   command_palette: "Command palette"
   search: "Search everything"
   new_tab: "New tab"
@@ -208,7 +215,20 @@ confirm_write:
   more_characters: "… and %{count} more characters not shown here"
   more_statements: "… and %{count} more statements that may write, not shown here"
 
+folder:
+  new_title: "New folder"
+  rename_title: "Rename folder"
+  move_title: "Move “%{name}” to"
+  name: "Name"
+  name_required: "Give the folder a name"
+  name_too_long: "At most 60 characters"
+  name_taken: "There is already a folder with that name"
+
 explorer:
+  folder_empty: "No connections"
+  delete_folder_keeps: "Delete folder (keeps connections)"
+  no_folder: "No folder"
+  new_folder_item: "New folder…"
   title: "Explorer"
   new_query_tab: "New query tab"
   read_only_badge: "read-only"
@@ -225,6 +245,7 @@ explorer:
   procedures: "Procedures"
 
 node:
+  user_folder: "Folder"
   connection: "Connection · %{kind} · %{state}"
   schema: "Schema"
   table: "Table"

@@ -104,6 +104,11 @@ fn every_place_that_names_the_connection_shows_its_environment(cx: &mut TestAppC
     workspace.update(cx, |workspace, cx| workspace.force_title_bar(cx));
     settle(cx);
     assert!(cx.debug_bounds("title-environment").is_some());
+
+    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_input("postgres");
+    settle(cx);
+    assert!(cx.debug_bounds("search-environment").is_some());
 }
 
 #[gpui::test]

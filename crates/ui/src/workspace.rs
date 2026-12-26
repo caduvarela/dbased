@@ -31,6 +31,7 @@ use crate::{
     discard_alert,
     editor_panel::{EditorPanel, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
+    folder_dialog::FolderNameDialog,
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
     search_box::SearchBox,
@@ -41,6 +42,7 @@ use crate::{
 mod chrome;
 mod edit_menu;
 mod export_strip;
+mod folder_actions;
 mod menu_bar;
 mod palette_actions;
 mod panels;
@@ -75,6 +77,7 @@ pub struct Workspace {
     results: Vec<Entity<ResultPanel>>,
     browses: Vec<Entity<BrowsePanel>>,
     connection_dialog: WeakEntity<ConnectionDialog>,
+    folder_dialog: WeakEntity<FolderNameDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
     search_box: WeakEntity<SearchBox>,
     /// The quit confirmation is on screen.
@@ -152,6 +155,7 @@ impl Workspace {
             results: Vec::new(),
             browses: Vec::new(),
             connection_dialog: WeakEntity::new_invalid(),
+            folder_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
             search_box: WeakEntity::new_invalid(),
             asking_to_quit: false,
@@ -603,6 +607,11 @@ impl Workspace {
 
 #[cfg(any(test, feature = "scenarios"))]
 impl Workspace {
+    #[cfg(test)]
+    pub fn folder_dialog(&self) -> Option<Entity<FolderNameDialog>> {
+        self.folder_dialog.upgrade()
+    }
+
     pub fn connection_dialog(&self) -> Option<Entity<ConnectionDialog>> {
         self.connection_dialog.upgrade()
     }
@@ -738,6 +747,7 @@ impl Render for Workspace {
                 workspace.close_active_tab(window, cx);
             }));
         let root = Self::register_menu_actions(root, cx);
+        let root = Self::register_folder_actions(root, cx);
         Self::register_palette_actions(root, cx)
             .children(top)
             .child(div().flex_1().min_h_0().child(body))

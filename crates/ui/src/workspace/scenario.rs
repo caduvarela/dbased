@@ -12,8 +12,8 @@ use gpui::{
 use super::Workspace;
 use crate::{
     actions::{
-        ApplyChanges, CloseActiveTab, EditSelectedConnection, ExportCsv, NewConnection,
-        OpenCommandPalette, OpenSettings,
+        ApplyChanges, CloseActiveTab, EditSelectedConnection, ExportCsv, MoveToFolder,
+        NewConnection, NewFolder, OpenCommandPalette, OpenSettings,
     },
     connection_dialog::EnvironmentPick,
     editor_panel::RunMode,
@@ -32,6 +32,10 @@ const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
 const ENVIRONMENT_PICKER: (f32, f32) = (640.0, 500.0);
 const CONNECTION_ROW: (f32, f32) = (100.0, 88.0);
 const TABLE_ROW: (f32, f32) = (110.0, 146.0);
+const FOLDER_ROW: (f32, f32) = (90.0, 88.0);
+const FOLDERED_ROW: (f32, f32) = (100.0, 118.0);
+const ROOT_ROW: (f32, f32) = (100.0, 238.0);
+const ABOVE_SECOND_CONNECTION: (f32, f32) = (140.0, 142.0);
 const BROWSE_CELL: (f32, f32) = (520.0, 204.0);
 const RESULT_CELL: (f32, f32) = (420.0, 700.0);
 
@@ -86,6 +90,14 @@ pub enum Scenario {
     ConfirmScript,
     ConfirmPreview,
     ConfirmExport,
+    Folders,
+    FolderMenu,
+    ConnectionInFolderMenu,
+    FolderName,
+    MoveToFolder,
+    FolderDrag,
+    FolderSearch,
+    FolderPicker,
     SuggestTables,
     SuggestColumns,
     SuggestMissing,
@@ -135,6 +147,14 @@ impl Scenario {
         "confirm-script",
         "confirm-preview",
         "confirm-export",
+        "folders",
+        "folder-menu",
+        "foldered-connection-menu",
+        "folder-name",
+        "move-to-folder",
+        "folder-drag",
+        "folder-search",
+        "folder-picker",
         "suggest-tables",
         "suggest-columns",
         "suggest-missing",
@@ -184,6 +204,14 @@ impl Scenario {
             "confirm-script" => Self::ConfirmScript,
             "confirm-preview" => Self::ConfirmPreview,
             "confirm-export" => Self::ConfirmExport,
+            "folders" => Self::Folders,
+            "folder-menu" => Self::FolderMenu,
+            "foldered-connection-menu" => Self::ConnectionInFolderMenu,
+            "folder-name" => Self::FolderName,
+            "move-to-folder" => Self::MoveToFolder,
+            "folder-drag" => Self::FolderDrag,
+            "folder-search" => Self::FolderSearch,
+            "folder-picker" => Self::FolderPicker,
             "suggest-tables" => Self::SuggestTables,
             "suggest-columns" => Self::SuggestColumns,
             "suggest-missing" => Self::SuggestMissing,
@@ -209,6 +237,24 @@ impl Scenario {
                 | Self::ConfirmScript
                 | Self::ConfirmPreview
                 | Self::ConfirmExport
+                | Self::Folders
+                | Self::FolderSearch
+                | Self::FolderPicker
+        )
+    }
+
+    /// Whether the connections are in folders: two in the first, the second one empty.
+    pub fn uses_folders(self) -> bool {
+        matches!(
+            self,
+            Self::Folders
+                | Self::FolderMenu
+                | Self::ConnectionInFolderMenu
+                | Self::FolderName
+                | Self::MoveToFolder
+                | Self::FolderDrag
+                | Self::FolderSearch
+                | Self::FolderPicker
         )
     }
 
@@ -361,6 +407,22 @@ impl Scenario {
                 Click(ENVIRONMENT_PICKER),
             ],
             Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
+            Self::Folders => vec![Connect, Sql("select 1"), RunAll],
+            Self::FolderMenu => vec![RightClick(FOLDER_ROW)],
+            Self::ConnectionInFolderMenu => vec![RightClick(FOLDERED_ROW)],
+            Self::FolderName => vec![
+                Do(|window, cx| window.dispatch_action(NewFolder.boxed_clone(), cx)),
+                Type("client a"),
+                Key("enter"),
+            ],
+            Self::MoveToFolder => vec![Do(|window, cx| {
+                window.dispatch_action(MoveToFolder.boxed_clone(), cx);
+            })],
+            Self::FolderDrag => vec![Drag(ROOT_ROW, ABOVE_SECOND_CONNECTION)],
+            Self::FolderSearch => vec![OpenSearch, TypeSearch("local")],
+            Self::FolderPicker => {
+                vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)]
+            }
             Self::SuggestTables => typing("select * from u"),
             Self::SuggestColumns => typing("select * from users u where u."),
             Self::SuggestMissing => typing("select * from tmp_x t where t."),
@@ -414,6 +476,8 @@ enum Step {
     OpenSearch,
     TypeSearch(&'static str),
     Click((f32, f32)),
+    /// Presses at the first point and holds the pointer over the second.
+    Drag((f32, f32), (f32, f32)),
     RightClick((f32, f32)),
     Hover((f32, f32)),
     Key(&'static str),
@@ -510,6 +574,7 @@ impl Workspace {
             | Step::Click(_)
             | Step::RightClick(_)
             | Step::Hover(_)
+            | Step::Drag(..)
             | Step::Key(_)
             | Step::Type(_) => {}
         }
@@ -564,6 +629,7 @@ fn drive(step: &Step, window: &mut Window, cx: &mut gpui::App) {
         Step::Click(target) => click(*target, MouseButton::Left, window, cx),
         Step::RightClick(target) => click(*target, MouseButton::Right, window, cx),
         Step::Hover(target) => hover(*target, window, cx),
+        Step::Drag(from, to) => drag(*from, *to, window, cx),
         _ => {}
     }
 }
@@ -596,6 +662,25 @@ fn hover((x, y): (f32, f32), window: &mut Window, cx: &mut gpui::App) {
         ..Default::default()
     };
     window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+}
+
+fn drag(from: (f32, f32), to: (f32, f32), window: &mut Window, cx: &mut gpui::App) {
+    hover(from, window, cx);
+    let down = MouseDownEvent {
+        button: MouseButton::Left,
+        position: point(px(from.0), px(from.1)),
+        click_count: 1,
+        ..Default::default()
+    };
+    window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    for (x, y) in [(from.0 + 8.0, from.1), to] {
+        let moved = MouseMoveEvent {
+            position: point(px(x), px(y)),
+            pressed_button: Some(MouseButton::Left),
+            ..Default::default()
+        };
+        window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+    }
 }
 
 fn click(target: (f32, f32), button: MouseButton, window: &mut Window, cx: &mut gpui::App) {
