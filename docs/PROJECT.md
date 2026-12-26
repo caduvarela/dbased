@@ -2763,6 +2763,20 @@ is used and exists, and that no text is written straight into the code.
 
 ---
 
+### 6.7 Dialogs *(new 2026-12, product owner)*
+
+- **Motion.** Every dialog opens and closes the same way: a fade with a settle of a few pixels, 140 ms,
+  ease-out, the dim behind it fading along. The search box appears at once. All go through
+  `crate::modal`; a test refuses any other call.
+- *Why not upstream's own:* it slides from the top of the window in 250 ms and its dim appears at full
+  strength on the first frame. The workspace draws the dim, and the theme's `overlay` is transparent.
+- With an alert over a dialog, only the workspace is dimmed.
+- **The connection dialog has two tabs**, so that creating a connection stays simple. *Connection* has what
+  is needed to connect. *Environment* has the environment, the question before writes (Part 16) and
+  later the transaction mode (Part 27). Its label shows the environment chosen.
+  An error on the other tab brings that tab up, on its field. Switching never moves the buttons.
+- **History search:** Enter before the results of the typed text arrive opens the first one when they do.
+
 ## Part 7 — Testing *(revised 2026-11)*
 
 **Decision.** The Core is tested with (a) unit tests using a mock `Driver` impl
