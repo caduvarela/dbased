@@ -1012,3 +1012,31 @@ async fn cancelling_an_execute_abandons_the_session_it_is_opening() {
         "{events:?}"
     );
 }
+
+#[tokio::test]
+async fn a_leftover_keychain_entry_is_never_sent() {
+    let harness = Harness::new().await;
+    let id = harness.save(1, None, "db").await;
+    let leftover = SecretString::from("leftover");
+    harness.secrets.set(id, &leftover).unwrap();
+
+    let connected = harness.connect(2, id, PasswordSource::Saved).await;
+    let tested = harness
+        .request(
+            Command::TestConnection {
+                request: RequestId(3),
+                id: Some(id),
+                settings: settings("db"),
+                password: PasswordSource::Saved,
+            },
+            RequestId(3),
+        )
+        .await;
+
+    assert_eq!(failed_kind(&connected), ErrorKind::PasswordRequired);
+    assert_eq!(
+        tested.last().map(failed_kind),
+        Some(ErrorKind::PasswordRequired)
+    );
+    assert_eq!(harness.connector.connects.load(Ordering::SeqCst), 0);
+}

@@ -601,9 +601,10 @@ impl Dispatcher {
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
         let events = self.events.clone();
+        let saved = id.and_then(|id| self.saved_password_of(id));
         let task = async move {
             let outcome = async {
-                let driver = open_driver(secrets, connector, id, &settings, password).await?;
+                let driver = open_driver(secrets, connector, saved, &settings, password).await?;
                 driver.close().await;
                 Ok::<(), CoreError>(())
             }
@@ -612,6 +613,12 @@ impl Dispatcher {
             Completion::Done
         };
         self.spawn_task(TaskRole::Request(request), task);
+    }
+
+    /// The id to read the keychain with, when the connection says a password is stored there.
+    fn saved_password_of(&self, id: ConnectionId) -> Option<ConnectionId> {
+        let entry = self.connections.get(&id)?;
+        entry.password_saved.then_some(id)
     }
 
     async fn connect(&mut self, request: RequestId, id: ConnectionId, password: PasswordSource) {
@@ -646,6 +653,7 @@ impl Dispatcher {
         entry.attempt = CancellationToken::new();
         let attempt = entry.attempt.clone();
         let settings = entry.settings.clone();
+        let saved = entry.password_saved.then_some(id);
         self.emit(Event::ConnectionStateChanged {
             id,
             state: ConnectionState::Connecting,
@@ -655,7 +663,7 @@ impl Dispatcher {
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
         let task = async move {
-            let opening = open_driver(secrets, connector, Some(id), &settings, password);
+            let opening = open_driver(secrets, connector, saved, &settings, password);
             let result = tokio::select! {
                 () = attempt.cancelled() => Err(abandoned_attempt()),
                 result = opening => result,
@@ -1057,7 +1065,7 @@ fn abandoned_attempt() -> CoreError {
 async fn open_driver(
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,
-    id: Option<ConnectionId>,
+    saved: Option<ConnectionId>,
     settings: &ConnectionSettings,
     source: PasswordSource,
 ) -> Result<Arc<dyn Driver>, CoreError> {
@@ -1065,7 +1073,7 @@ async fn open_driver(
         check_file(file)?;
     }
     let password = if settings.needs_password() {
-        resolve_password(secrets, id, source).await?
+        resolve_password(secrets, saved, source).await?
     } else {
         None
     };
@@ -1094,14 +1102,16 @@ async fn blocking<T: Send + 'static>(
 
 async fn resolve_password(
     secrets: Arc<dyn SecretStore>,
-    id: Option<ConnectionId>,
+    // @NOTE: only a connection that says so has one; a leftover entry under its id may belong
+    // to another server.
+    saved: Option<ConnectionId>,
     source: PasswordSource,
 ) -> Result<Option<SecretString>, CoreError> {
     match source {
         PasswordSource::Typed(password) => Ok(Some(password)),
         PasswordSource::None => Ok(None),
         PasswordSource::Saved => {
-            let id = id.ok_or(CoreError::PasswordRequired)?;
+            let id = saved.ok_or(CoreError::PasswordRequired)?;
             let saved = blocking(move || secrets.get(id)).await?;
             saved.map(Some).ok_or(CoreError::PasswordRequired)
         }

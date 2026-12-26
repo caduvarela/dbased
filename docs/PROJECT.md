@@ -3626,7 +3626,8 @@ releases the rest when it replaces them. Caps are per result (2.3); a total
 budget across results is not in this slice (see Open decisions).
 
 **Connections.** `Connect` with `PasswordSource::Saved` reads the keychain on
-`spawn_blocking` (5.1); no saved password, or a locked or unavailable store,
+`spawn_blocking` (5.1), and only for a connection whose `password_saved` is
+true: a leftover entry is never sent. No saved password, or a locked or unavailable store,
 ends the request with `PasswordRequired` so the UI can prompt and resend with
 `Typed`. `Execute` on a tab whose connection is disconnected **connects
 first** with the saved password: the execute waits in `waiting_executes`, the
