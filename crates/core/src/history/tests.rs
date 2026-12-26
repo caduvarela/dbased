@@ -5,21 +5,21 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use dbased_commands::{
-    ConnectionId, HistoryEntry, HistoryNotice, HistoryOutcome, HistoryPage, HistoryProblem,
-    HistoryQuery, HistoryRows, SavedConnection, StorageProblem,
+    ConnectionId, HistoryEntry, HistoryOutcome, HistoryPage, HistoryProblem, HistoryQuery,
+    HistoryRows, SavedConnection,
 };
 use dbased_sql::Dialect;
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{ConnectOptions, Connection, Row, SqliteConnection};
+use sqlx::{ConnectOptions, Row, SqliteConnection};
 use tempfile::TempDir;
 
-use super::queries::{CONNECTIONS, FIND_REPEAT, page_ids};
+use super::queries::{CONNECTIONS, FIND_REPEAT, page_ids, sql_hash};
 use super::{HistoryStore, Limits, NewRun};
 use crate::CoreError;
 
-const HOUR_MS: i64 = 60 * 60 * 1000;
+pub(super) const HOUR_MS: i64 = 60 * 60 * 1000;
 
-fn now_ms() -> i64 {
+pub(super) fn now_ms() -> i64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     i64::try_from(since.unwrap().as_millis()).unwrap()
 }
@@ -31,7 +31,7 @@ fn connection(id: u64, name: &str) -> SavedConnection {
     }
 }
 
-fn run(sql: &str, ran_at_ms: i64) -> NewRun {
+pub(super) fn run(sql: &str, ran_at_ms: i64) -> NewRun {
     NewRun {
         sql: sql.to_owned(),
         dialect: Dialect::Postgres,
@@ -45,19 +45,19 @@ fn run(sql: &str, ran_at_ms: i64) -> NewRun {
     }
 }
 
-fn store(directory: &TempDir) -> HistoryStore {
+pub(super) fn store(directory: &TempDir) -> HistoryStore {
     HistoryStore::new(Some(directory.path().join("history")))
 }
 
-fn file(directory: &TempDir) -> std::path::PathBuf {
+pub(super) fn file(directory: &TempDir) -> std::path::PathBuf {
     directory.path().join("history").join("history.db")
 }
 
-async fn add(store: &mut HistoryStore, sql: &str, ran_at_ms: i64) {
+pub(super) async fn add(store: &mut HistoryStore, sql: &str, ran_at_ms: i64) {
     store.record(vec![run(sql, ran_at_ms)]).await.unwrap();
 }
 
-async fn page(store: &mut HistoryStore, text: &str) -> HistoryPage {
+pub(super) async fn page(store: &mut HistoryStore, text: &str) -> HistoryPage {
     let query = HistoryQuery {
         text: text.to_owned(),
         ..HistoryQuery::default()
@@ -65,12 +65,12 @@ async fn page(store: &mut HistoryStore, text: &str) -> HistoryPage {
     store.search(&query).await.unwrap()
 }
 
-async fn texts(store: &mut HistoryStore, text: &str) -> Vec<String> {
+pub(super) async fn texts(store: &mut HistoryStore, text: &str) -> Vec<String> {
     let entries = page(store, text).await.entries;
     entries.iter().map(|entry| entry.sql.to_string()).collect()
 }
 
-async fn raw(path: &Path) -> SqliteConnection {
+pub(super) async fn raw(path: &Path) -> SqliteConnection {
     SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
@@ -90,7 +90,7 @@ fn any_file_holds(directory: &TempDir, needle: &str) -> bool {
     })
 }
 
-fn problem(outcome: Result<(), CoreError>) -> HistoryProblem {
+pub(super) fn problem(outcome: Result<(), CoreError>) -> HistoryProblem {
     match outcome {
         Err(CoreError::HistoryStorage { problem, .. }) => problem,
         other => panic!("expected a history failure, got {other:?}"),
@@ -143,6 +143,57 @@ async fn the_same_text_connection_and_database_is_one_entry() {
     let entries = page(&mut store, "").await.entries;
     let counts: Vec<u32> = entries.iter().map(|entry| entry.run_count).collect();
     assert_eq!(counts, [1, 1, 2, 1]);
+}
+
+#[test]
+fn the_stored_hash_is_fnv_1a() {
+    assert_eq!(sql_hash("").cast_unsigned(), 0xcbf2_9ce4_8422_2325);
+    assert_eq!(sql_hash("a").cast_unsigned(), 0xaf63_dc4c_8601_ec8c);
+}
+
+#[tokio::test]
+async fn texts_with_the_same_hash_stay_two_entries() {
+    let directory = TempDir::new().unwrap();
+    let mut store = store(&directory);
+    add(&mut store, "select 1", now_ms()).await;
+    let mut other = raw(&file(&directory)).await;
+    sqlx::query("update runs set sql_hash = ?")
+        .bind(sql_hash("select 2"))
+        .execute(&mut other)
+        .await
+        .unwrap();
+
+    add(&mut store, "select 2", now_ms() + 1).await;
+    add(&mut store, "select 2", now_ms() + 2).await;
+
+    let entries = page(&mut store, "").await.entries;
+    let found: Vec<(&str, u32)> = entries
+        .iter()
+        .map(|entry| (&*entry.sql, entry.run_count))
+        .collect();
+    assert_eq!(found, [("select 2", 2), ("select 1", 1)]);
+}
+
+/// Were a repeat found by size or by how a text starts, this would take minutes.
+#[tokio::test]
+async fn many_texts_alike_in_size_and_start_are_written_quickly() {
+    let directory = TempDir::new().unwrap();
+    let mut store = store(&directory);
+    let start = now_ms() - HOUR_MS;
+    let shared = "select id, total from orders where status = 'open' and ".repeat(20);
+    let runs = (0..10_000).map(|i| run(&format!("{shared}{i:05}"), start + i));
+
+    let started = Instant::now();
+    store.record(runs.collect()).await.unwrap();
+    let elapsed = started.elapsed();
+
+    assert!(elapsed < Duration::from_secs(60), "{elapsed:?}");
+    let mut reader = raw(&file(&directory)).await;
+    let count: i64 = sqlx::query_scalar("select count(*) from runs")
+        .fetch_one(&mut reader)
+        .await
+        .unwrap();
+    assert_eq!(count, 10_000);
 }
 
 #[tokio::test]
@@ -242,48 +293,6 @@ async fn long_texts_and_passwords_are_in_no_file() {
     assert!(any_file_holds(&directory, "select 1"));
 }
 
-/// Texts of many sizes, repeats that move rows and deletions, so that pages split and merge:
-/// no deleted text may survive in any file.
-#[tokio::test]
-async fn deleted_texts_are_in_no_file() {
-    let directory = TempDir::new().unwrap();
-    let mut store = store(&directory);
-    let start = now_ms() - HOUR_MS;
-    let text = |index: i64| {
-        let length = 1 + (index * 37 % 97) as usize * if index % 11 == 0 { 90 } else { 3 };
-        format!("select '{}'", format!("m{index:04}q").repeat(length))
-    };
-    for index in 0..300 {
-        add(&mut store, &text(index), start + index).await;
-    }
-    for index in (0..300).step_by(3) {
-        add(&mut store, &text(index), start + 1_000 + index).await;
-    }
-    let mut doomed = Vec::new();
-    let mut query = HistoryQuery::default();
-    loop {
-        let page = store.search(&query).await.unwrap();
-        doomed.extend(page.entries.iter().filter_map(|entry| {
-            let index: i64 = entry.sql[9..13].parse().unwrap();
-            (index % 4 == 0).then_some((entry.id, index))
-        }));
-        let Some(next) = page.next else { break };
-        query.after = Some(next);
-    }
-    assert_eq!(doomed.len(), 75);
-
-    for (id, _) in &doomed {
-        store.delete(*id).await.unwrap();
-    }
-
-    let survivors: Vec<i64> = doomed
-        .iter()
-        .map(|(_, index)| *index)
-        .filter(|index| any_file_holds(&directory, &format!("m{index:04}q")))
-        .collect();
-    assert!(survivors.is_empty(), "still in a file: {survivors:?}");
-}
-
 #[tokio::test]
 async fn clearing_leaves_no_text_and_no_broken_file() {
     let directory = TempDir::new().unwrap();
@@ -378,180 +387,6 @@ async fn the_limits_are_applied_again_after_a_hundred_writes() {
     assert_eq!(texts(&mut store, "").await, ["select 100"]);
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn only_the_user_can_read_the_files() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let directory = TempDir::new().unwrap();
-    let mut store = store(&directory);
-    add(&mut store, "select 1", now_ms()).await;
-
-    let history = directory.path().join("history");
-    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&history), 0o700);
-    let mut names = Vec::new();
-    for entry in fs::read_dir(&history).unwrap() {
-        let path = entry.unwrap().path();
-        assert_eq!(mode(&path), 0o600, "{}", path.display());
-        names.push(path);
-    }
-    assert_eq!(names.len(), 3, "{names:?}");
-}
-
-#[tokio::test]
-async fn a_locked_file_saves_nothing_until_it_is_free() {
-    let directory = TempDir::new().unwrap();
-    let mut store = store(&directory);
-    add(&mut store, "select 1", now_ms()).await;
-    let mut other = raw(&file(&directory)).await;
-    let lock = other.begin_with("begin immediate").await.unwrap();
-
-    let refused = store.record(vec![run("select 2", now_ms())]).await;
-
-    assert_eq!(problem(refused), HistoryProblem::Busy);
-    let notice = page(&mut store, "").await.notice;
-    assert_eq!(notice, Some(HistoryNotice::NotSaved(HistoryProblem::Busy)));
-    let deleted = page(&mut store, "").await.entries[0].id;
-    assert_eq!(problem(store.delete(deleted).await), HistoryProblem::Busy);
-    lock.rollback().await.unwrap();
-    add(&mut store, "select 3", now_ms()).await;
-    let page = page(&mut store, "").await;
-    assert_eq!((page.entries.len(), page.notice), (2, None));
-}
-
-#[tokio::test]
-async fn a_damaged_file_is_kept_and_a_new_one_started() {
-    let directory = TempDir::new().unwrap();
-    fs::create_dir_all(directory.path().join("history")).unwrap();
-    fs::write(file(&directory), "not a database ".repeat(500)).unwrap();
-    let mut store = store(&directory);
-
-    add(&mut store, "select 1", now_ms()).await;
-
-    let page = page(&mut store, "").await;
-    assert_eq!(page.entries.len(), 1);
-    let Some(HistoryNotice::Replaced { broken }) = page.notice else {
-        panic!("no notice");
-    };
-    let kept = fs::read_to_string(broken).unwrap();
-    assert!(kept.starts_with("not a database"));
-}
-
-#[tokio::test]
-async fn damage_found_while_in_use_is_replaced_once() {
-    let directory = TempDir::new().unwrap();
-    let mut store = store(&directory);
-    let many = (0..200).map(|i| run(&format!("select {i} {}", "a".repeat(200)), now_ms()));
-    store.record(many.collect()).await.unwrap();
-    store.close().await;
-    let damage = || {
-        let mut bytes = fs::read(file(&directory)).unwrap();
-        // @NOTE: the header stays, every page after it is overwritten.
-        bytes[4096..].fill(0xAB);
-        fs::write(file(&directory), bytes).unwrap();
-    };
-    damage();
-
-    add(&mut store, "select 'after'", now_ms()).await;
-    assert_eq!(texts(&mut store, "").await, ["select 'after'"]);
-
-    store.close().await;
-    fs::write(file(&directory), "junk".repeat(2_000)).unwrap();
-    let refused = store.record(vec![run("select 2", now_ms())]).await;
-    assert_eq!(problem(refused), HistoryProblem::Damaged);
-}
-
-#[tokio::test]
-async fn a_newer_version_is_left_untouched() {
-    let directory = TempDir::new().unwrap();
-    fs::create_dir_all(directory.path().join("history")).unwrap();
-    let mut other = raw(&file(&directory)).await;
-    sqlx::query("pragma user_version = 2")
-        .execute(&mut other)
-        .await
-        .unwrap();
-    other.close().await.unwrap();
-    let before = fs::read(file(&directory)).unwrap();
-    let mut store = store(&directory);
-
-    let recorded = store.record(vec![run("select 1", now_ms())]).await;
-    let searched = store.search(&HistoryQuery::default()).await.map(|_| ());
-
-    assert_eq!(problem(recorded), HistoryProblem::NewerVersion);
-    assert_eq!(problem(searched), HistoryProblem::NewerVersion);
-    assert_eq!(problem(store.clear().await), HistoryProblem::NewerVersion);
-    assert_eq!(fs::read(file(&directory)).unwrap(), before);
-}
-
-#[tokio::test]
-async fn a_read_only_file_is_read_and_not_written() {
-    let directory = TempDir::new().unwrap();
-    let mut first = store(&directory);
-    add(&mut first, "select 1", now_ms()).await;
-    first.close().await;
-    let mut permissions = fs::metadata(file(&directory)).unwrap().permissions();
-    permissions.set_readonly(true);
-    fs::set_permissions(file(&directory), permissions).unwrap();
-    let mut store = store(&directory);
-
-    assert_eq!(texts(&mut store, "").await, ["select 1"]);
-    let refused = store.record(vec![run("select 2", now_ms())]).await;
-
-    let read_only = HistoryProblem::Storage(StorageProblem::ReadOnly);
-    assert_eq!(problem(refused), read_only);
-}
-
-#[tokio::test]
-async fn no_directory_records_nothing_and_says_why() {
-    let mut store = HistoryStore::new(None);
-    let missing = HistoryProblem::Storage(StorageProblem::NoDirectory);
-
-    let recorded = store.record(vec![run("select 1", now_ms())]).await;
-    let searched = store.search(&HistoryQuery::default()).await.map(|_| ());
-
-    assert_eq!(problem(recorded), missing);
-    assert_eq!(problem(searched), missing);
-    assert_eq!(problem(store.clear().await), missing);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn two_copies_writing_at_once_lose_nothing() {
-    let directory = TempDir::new().unwrap();
-    let start = now_ms() - HOUR_MS;
-    let copy = |name: &'static str| {
-        let mut store = store(&directory);
-        async move {
-            for index in 0..1_000 {
-                add(
-                    &mut store,
-                    &format!("select '{name} {index}'"),
-                    start + index,
-                )
-                .await;
-                add(
-                    &mut store,
-                    &format!("select 'shared {}'", index % 10),
-                    start + index,
-                )
-                .await;
-            }
-            store.close().await;
-        }
-    };
-
-    let (first, second) = (tokio::spawn(copy("first")), tokio::spawn(copy("second")));
-    first.await.unwrap();
-    second.await.unwrap();
-
-    let mut reader = raw(&file(&directory)).await;
-    let row = sqlx::query("select count(*), sum(run_count) from runs")
-        .fetch_one(&mut reader)
-        .await
-        .unwrap();
-    assert_eq!((row.get::<i64, _>(0), row.get::<i64, _>(1)), (2_010, 4_000));
-}
-
 async fn plan(reader: &mut SqliteConnection, query: &HistoryQuery) -> String {
     let mut builder = page_ids("explain query plan ", query);
     let rows = builder.build().fetch_all(reader).await.unwrap();
@@ -586,10 +421,10 @@ async fn the_queries_use_their_indexes() {
     let rows = explain
         .build()
         .bind(1_i64)
-        .bind(8_i64)
+        .bind(sql_hash("select 1"))
+        .bind("shop")
+        .bind("shop")
         .bind("select 1")
-        .bind("shop")
-        .bind("shop")
         .fetch_all(&mut reader)
         .await
         .unwrap();

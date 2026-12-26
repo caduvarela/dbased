@@ -32,11 +32,12 @@ const VERSION_1: [&str; 5] = [
         outcome integer not null,
         error text,
         size integer not null,
+        sql_hash integer not null,
         sql text not null
     ) strict",
     "create index runs_by_time on runs (ran_at desc, id desc, size)",
     "create index runs_by_connection on runs (connection_id, connection_name, ran_at desc, id desc)",
-    "create index runs_by_text on runs (connection_id, size, substr(sql, 1, 64))",
+    "create index runs_by_text on runs (connection_id, sql_hash)",
     "pragma user_version = 1",
 ];
 
