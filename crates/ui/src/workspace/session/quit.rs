@@ -134,13 +134,26 @@ impl Workspace {
             .failure()
             .unwrap_or_default()
             .to_string();
-        discard_alert::confirm(
-            crate::i18n::text("confirm.quit_title"),
-            tr!("session.quit_unsaved", reason = reason),
-            crate::i18n::text("session.quit_anyway"),
-            |window, _| window.remove_window(),
-            window,
-            cx,
-        );
+        // @NOTE: this may run inside another dialog's answer, which would close this one.
+        cx.defer_in(window, move |workspace, window, cx| {
+            if workspace.asking_to_quit {
+                return;
+            }
+            workspace.asking_to_quit = true;
+            let asked = cx.weak_entity();
+            discard_alert::confirm_then(
+                crate::i18n::text("confirm.quit_title"),
+                tr!("session.quit_unsaved", reason = reason),
+                crate::i18n::text("session.quit_anyway"),
+                |window, _| window.remove_window(),
+                move |cx| {
+                    asked
+                        .update(cx, |workspace, _| workspace.asking_to_quit = false)
+                        .ok();
+                },
+                window,
+                cx,
+            );
+        });
     }
 }

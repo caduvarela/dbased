@@ -514,6 +514,17 @@ fn quitting_while_saving_fails_asks_first(cx: &mut TestAppContext) {
 
     assert!(dialog_open(cx));
     assert_eq!(windows_open(cx), 1);
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(!dialog_open(cx));
+
+    cx.simulate_keystrokes("ctrl-q");
+    settle(cx);
+
+    assert!(dialog_open(cx));
+    cx.simulate_keystrokes("enter");
+    cx.cx.run_until_parked();
+    assert_eq!(windows_open(cx), 0);
 }
 
 #[gpui::test]
