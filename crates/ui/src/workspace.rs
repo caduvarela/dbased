@@ -22,13 +22,13 @@ use crate::{
     },
     browse_panel::BrowsePanel,
     client::{self, CommandSink},
-    command_palette::CommandPalette,
     connection_dialog::ConnectionDialog,
     discard_alert,
     editor_panel::{EditorPanel, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
+    search_box::SearchBox,
     settings::{Settings, SettingsStore},
     state::{NameIndex, UiState, rollback_consequence},
 };
@@ -39,6 +39,7 @@ mod menu_bar;
 mod palette_actions;
 mod panels;
 mod preferences;
+mod search_targets;
 pub use menu_bar::install_native_menus;
 #[cfg(feature = "scenarios")]
 mod scenario;
@@ -67,7 +68,7 @@ pub struct Workspace {
     browses: Vec<Entity<BrowsePanel>>,
     connection_dialog: WeakEntity<ConnectionDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
-    command_palette: WeakEntity<CommandPalette>,
+    search_box: WeakEntity<SearchBox>,
     /// The quit confirmation is on screen.
     asking_to_quit: bool,
     focus_handle: FocusHandle,
@@ -99,6 +100,7 @@ impl Workspace {
             workspace.sync_panels(window, cx);
             workspace.sync_dialogs(window, cx);
             workspace.load_names_of_active_editor(cx);
+            workspace.finish_reveal(window, cx);
             cx.notify();
         });
         let observe_explorer = cx.subscribe_in(
@@ -139,7 +141,7 @@ impl Workspace {
             browses: Vec::new(),
             connection_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
-            command_palette: WeakEntity::new_invalid(),
+            search_box: WeakEntity::new_invalid(),
             asking_to_quit: false,
             focus_handle,
             settings: Settings::default(),
@@ -572,8 +574,8 @@ impl Workspace {
         self.password_dialog.upgrade()
     }
 
-    pub fn command_palette(&self) -> Option<Entity<CommandPalette>> {
-        self.command_palette.upgrade()
+    pub fn search_box(&self) -> Option<Entity<SearchBox>> {
+        self.search_box.upgrade()
     }
 
     pub fn center_tab_count(&self, cx: &App) -> usize {

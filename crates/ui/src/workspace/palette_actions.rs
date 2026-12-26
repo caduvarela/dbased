@@ -10,16 +10,16 @@ use crate::{
         AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, CopyLineDown, CopyLineUp,
         DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, MoveLineDown,
-        MoveLineUp, NewConnection, OpenCommandPalette, OpenSelectedTable, OpenSettings,
+        MoveLineUp, NewConnection, OpenCommandPalette, OpenSearch, OpenSelectedTable, OpenSettings,
         PreviewChanges, Quit, RefreshMetadata, RevertRow, SelectNextStatement,
         SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer,
         ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
     },
     browse_panel::BrowsePanel,
-    command_palette,
     editor_panel::{EditorPanel, LineCommand, Step},
     registry::ActionId,
     results_panel::ResultPanel,
+    state::COMMAND_PREFIX,
     theme::ThemeChoice,
 };
 
@@ -31,9 +31,12 @@ impl Workspace {
         element
             .on_action(
                 cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
-                    workspace.open_command_palette(window, cx);
+                    workspace.open_search(&COMMAND_PREFIX.to_string(), window, cx);
                 }),
             )
+            .on_action(cx.listener(|workspace, _: &OpenSearch, window, cx| {
+                workspace.open_search("", window, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &NewConnection, window, cx| {
                 workspace.open_connection_dialog(None, window, cx);
             }))
@@ -213,21 +216,6 @@ impl Workspace {
         self.choose_theme(next, window, cx);
     }
 
-    fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let enabled: Vec<ActionId> = crate::registry::ACTIONS
-            .iter()
-            .map(|spec| spec.id)
-            .filter(|id| self.is_available(*id, cx))
-            .collect();
-        let palette = command_palette::open(
-            self.focus_handle.clone(),
-            |id| enabled.contains(&id),
-            window,
-            cx,
-        );
-        self.command_palette = palette.downgrade();
-    }
-
     pub(super) fn is_available(&self, id: ActionId, cx: &App) -> bool {
         let state = self.state.read(cx);
         let active = state.tabs.active_id();
@@ -236,6 +224,7 @@ impl Workspace {
         let selected_state = state.connections.state_of(selected);
         match id {
             ActionId::CommandPalette
+            | ActionId::Search
             | ActionId::NewConnection
             | ActionId::ToggleTheme
             | ActionId::FocusExplorer

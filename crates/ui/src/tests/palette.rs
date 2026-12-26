@@ -6,17 +6,14 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use gpui_component::{ActiveTheme as _, table::TableDelegate as _};
 
 use super::{active_editor, connection_state, dialog_open, launch, run_script, settle, tab_count};
-use crate::{command_palette::CommandPalette, registry::ActionId, workspace::Workspace};
+use crate::{registry::ActionId, search_box::SearchBox, workspace::Workspace};
 
-fn open_palette(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Entity<CommandPalette> {
+fn open_palette(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<SearchBox> {
     cx.simulate_keystrokes("ctrl-shift-p");
     cx.run_until_parked();
     assert!(dialog_open(cx), "the palette opens");
     workspace
-        .read_with(cx, |workspace, _| workspace.command_palette())
+        .read_with(cx, |workspace, _| workspace.search_box())
         .expect("a palette")
 }
 
@@ -28,7 +25,7 @@ fn run_from_palette(workspace: &Entity<Workspace>, query: &str, cx: &mut VisualT
     settle(cx);
 }
 
-fn visible(palette: &Entity<CommandPalette>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+fn visible(palette: &Entity<SearchBox>, cx: &mut VisualTestContext) -> Vec<String> {
     palette.read_with(cx, |palette, _| palette.visible_titles())
 }
 
@@ -62,8 +59,9 @@ fn the_shortcut_opens_the_palette_listing_every_action(cx: &mut TestAppContext) 
     let palette = open_palette(&workspace, cx);
     let titles = visible(&palette, cx);
     assert_eq!(titles.len(), 41);
-    assert_eq!(titles.first(), Some(&"New tab"));
-    assert!(!titles.contains(&"Command palette"));
+    assert_eq!(titles.first().map(String::as_str), Some("New tab"));
+    assert!(!titles.iter().any(|title| title == "Command palette"));
+    assert!(!titles.iter().any(|title| title == "Search everything"));
 }
 
 #[gpui::test]

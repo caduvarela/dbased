@@ -19,6 +19,7 @@ use crate::{
     menus::{self, Entry, EntryState, MENUS},
     popup::Popup,
     registry::ActionId,
+    search_box,
     theme::ThemeChoice,
 };
 
@@ -188,7 +189,9 @@ impl Workspace {
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().title_bar)
-            .children(buttons);
+            .children(buttons)
+            .child(div().flex_1())
+            .child(search_box::entry_button());
         Some(bar.into_any_element())
     }
 }

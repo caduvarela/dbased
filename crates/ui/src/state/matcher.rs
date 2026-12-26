@@ -218,25 +218,6 @@ fn walk_forward(query: &str, name: &str, mut matched: impl FnMut(Range<usize>)) 
     Some(walk)
 }
 
-/// Indices of the matching candidates, best first: by tier, position, shorter text, then the
-/// given order.
-pub fn rank<'a>(query: &str, candidates: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
-    let query = normalize_query(query);
-    let mut found: Vec<(Tier, u32, usize, usize)> = candidates
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, candidate)| {
-            if query.is_empty() {
-                return Some((Tier::Prefix, 0, 0, index));
-            }
-            let Match { tier, position } = match_title(&query, candidate)?;
-            Some((tier, position, candidate.len(), index))
-        })
-        .collect();
-    found.sort_unstable();
-    found.into_iter().map(|(_, _, _, index)| index).collect()
-}
-
 #[cfg(test)]
 #[path = "matcher_tests.rs"]
 mod tests;

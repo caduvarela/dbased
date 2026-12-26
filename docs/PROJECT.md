@@ -5041,7 +5041,7 @@ recents kept across restarts.
 
 | Key | Opens |
 |---|---|
-| `Ctrl+P`, `Ctrl+K` | The box, empty: everything is searched |
+| `Ctrl+K`, `Ctrl+P` | The box, empty: everything is searched |
 | `Ctrl+Shift+P` | The same box with `>` typed: commands only |
 
 - **`>` is the only prefix.** Deleting it turns the box into the full search;
@@ -5062,8 +5062,11 @@ recents kept across restarts.
   object whose connection is not connected is not listed.
 - **At most 50 rows** are shown for a query. The footer says "50 of 3,250" when
   there are more.
-- `Esc` clears the text, then closes (the `Command` component's behavior).
+- `Esc` clears the text, then closes (the `Command` component's behavior); a
+  `>` with nothing after it closes at once, since the user did not type it.
   Closing returns the focus to where it was.
+- A visible entry at the right end of the menu row (icon, "Search", `Ctrl+K`)
+  opens the box, and the View menu lists it.
 
 *Keys, checked in the pinned sources (gpui-base and gpui-component 0.9.1,
 gpui-pre 0.3.12).* Neither crate binds `Ctrl+K`, `Ctrl+P` or their Cmd forms,
@@ -5078,8 +5081,8 @@ the default preset**, and skip occurrence gets a single-stroke default when it
 is built (OPEN-17).
 
 *Registry.* `Shortcut` gains `alternates: &'static [&'static str]`, bound like
-`keys` but never shown; `ActionId::Search` ("Search everything") has `Ctrl+P`
-with the alternate `Ctrl+K`. `ActionId::CommandPalette` stays. Neither is
+`keys` but never shown; `ActionId::Search` ("Search everything") has `Ctrl+K`,
+the keystroke the entry and the menu show, with the alternate `Ctrl+P`. `ActionId::CommandPalette` stays. Neither is
 listed in the box. The uniqueness test covers alternates.
 
 **Why.** VS Code users expect exactly this split, and one box means one thing to

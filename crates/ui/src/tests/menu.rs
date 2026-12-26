@@ -75,7 +75,7 @@ fn the_view_menu_hides_and_shows_the_explorer(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
 
     click("menu-view", cx);
-    keys("down enter", cx);
+    keys("down down enter", cx);
     assert!(!workspace.read_with(cx, |workspace, _| workspace.explorer_shown()));
 
     keys("ctrl-shift-e", cx);

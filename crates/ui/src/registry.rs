@@ -10,7 +10,7 @@ use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
     CopyLineDown, CopyLineUp, DeleteRow, DeleteSelectedConnection, DiscardChanges,
     DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
-    FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette,
+    FocusResults, MoveLineDown, MoveLineUp, NewConnection, NewTab, OpenCommandPalette, OpenSearch,
     OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
     RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement, SetCellDefault,
     SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme,
@@ -20,6 +20,7 @@ use crate::actions::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionId {
     CommandPalette,
+    Search,
     NewTab,
     CloseTab,
     RunCurrent,
@@ -91,10 +92,15 @@ const MOVE_LINE_DOWN: &str = "ctrl-down";
 /// The second binding of "Suggest names": input methods often take Ctrl+Space.
 pub const SUGGEST_NAMES_ALTERNATE: &str = secondary!("i");
 
+/// The search box's second way to act on a row (docs/PROJECT.md 14.5).
+pub const INSERT_NAME_KEYS: &str = secondary!("enter");
+
 /// A default binding.
 #[derive(Debug, Clone, Copy)]
 pub struct Shortcut {
     pub keys: &'static str,
+    /// Also bound, never shown.
+    pub alternates: &'static [&'static str],
     /// Key context predicates the keystrokes are bound in.
     pub contexts: &'static [&'static str],
 }
@@ -128,9 +134,11 @@ impl ActionSpec {
             return Vec::new();
         };
         shortcut
-            .contexts
-            .iter()
-            .map(|context| (self.binding)(shortcut.keys, context))
+            .all_keys()
+            .flat_map(|keys| {
+                let bind = move |context: &&'static str| (self.binding)(keys, context);
+                shortcut.contexts.iter().map(bind)
+            })
             .collect()
     }
 
@@ -139,9 +147,9 @@ impl ActionSpec {
         Keystroke::parse(self.shortcut?.keys).ok()
     }
 
-    /// The palette does not list the action that opens it.
-    pub fn listed_in_palette(&self) -> bool {
-        self.id != ActionId::CommandPalette
+    /// The box does not list the actions that open it.
+    pub fn listed_in_search(&self) -> bool {
+        !matches!(self.id, ActionId::CommandPalette | ActionId::Search)
     }
 }
 
@@ -171,8 +179,27 @@ const IN_EDITOR: &[&str] = &["Workspace > Input"];
 const IN_EXPLORER_TREE: &[&str] = &["Explorer > Tree"];
 const WHILE_RUNNING: &[&str] = &["Running > Input", RUNNING_CONTEXT];
 
+impl Shortcut {
+    /// The shown keystroke, then the others.
+    fn all_keys(self) -> impl Iterator<Item = &'static str> {
+        std::iter::once(self.keys).chain(self.alternates.iter().copied())
+    }
+}
+
 const fn bound(keys: &'static str, contexts: &'static [&'static str]) -> Option<Shortcut> {
-    Some(Shortcut { keys, contexts })
+    bound_also(keys, &[], contexts)
+}
+
+const fn bound_also(
+    keys: &'static str,
+    alternates: &'static [&'static str],
+    contexts: &'static [&'static str],
+) -> Option<Shortcut> {
+    Some(Shortcut {
+        keys,
+        alternates,
+        contexts,
+    })
 }
 
 fn boxed<A: Action + Default>() -> Box<dyn Action> {
@@ -204,6 +231,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::CommandPalette,
         "action.command_palette",
         bound(secondary!("shift-p"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<OpenSearch>(
+        ActionId::Search,
+        "action.search",
+        bound_also(secondary!("k"), &[secondary!("p")], ANYWHERE_IN_WORKSPACE),
     ),
     spec::<NewTab>(
         ActionId::NewTab,
@@ -416,12 +448,14 @@ mod tests {
                 continue;
             };
             assert!(spec.keystroke().is_some(), "{}", shortcut.keys);
-            for context in shortcut.contexts {
-                assert!(
-                    taken.insert((shortcut.keys, *context)),
-                    "{} is bound twice in {context}",
-                    shortcut.keys
-                );
+            for keys in shortcut.all_keys() {
+                assert!(Keystroke::parse(keys).is_ok(), "{keys}");
+                for context in shortcut.contexts {
+                    assert!(
+                        taken.insert((keys, *context)),
+                        "{keys} is bound twice in {context}"
+                    );
+                }
             }
         }
     }
@@ -438,12 +472,12 @@ mod tests {
     }
 
     #[test]
-    fn only_the_palette_itself_is_left_out_of_the_palette() {
+    fn only_the_actions_that_open_the_box_are_left_out_of_it() {
         let hidden: Vec<ActionId> = ACTIONS
             .iter()
-            .filter(|spec| !spec.listed_in_palette())
+            .filter(|spec| !spec.listed_in_search())
             .map(|spec| spec.id)
             .collect();
-        assert_eq!(hidden, vec![ActionId::CommandPalette]);
+        assert_eq!(hidden, vec![ActionId::CommandPalette, ActionId::Search]);
     }
 }

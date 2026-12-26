@@ -69,6 +69,25 @@ fn highlights_cover_what_matched() {
     assert_eq!(highlighted("", "order_item"), Vec::<&str>::new());
 }
 
+/// The order of the box for plain titles: indices of the matching candidates, best first: by tier, position, shorter text, then the
+/// given order.
+pub fn rank<'a>(query: &str, candidates: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
+    let query = normalize_query(query);
+    let mut found: Vec<(Tier, u32, usize, usize)> = candidates
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, candidate)| {
+            if query.is_empty() {
+                return Some((Tier::Prefix, 0, 0, index));
+            }
+            let Match { tier, position } = match_title(&query, candidate)?;
+            Some((tier, position, candidate.len(), index))
+        })
+        .collect();
+    found.sort_unstable();
+    found.into_iter().map(|(_, _, _, index)| index).collect()
+}
+
 const TITLES: [&str; 5] = [
     "New tab",
     "Close tab",

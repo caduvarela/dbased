@@ -1,9 +1,6 @@
 //! The life cycle of the name indexes, one per connected connection (docs/PROJECT.md 14.3).
 //! The search box and the editor's suggestions share them.
 
-// @TODO: drop once the search box reads it.
-#![allow(dead_code)]
-
 use std::{collections::HashMap, sync::Arc};
 
 use dbased_commands::{ConnectionId, ErrorInfo, RequestId};

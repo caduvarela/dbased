@@ -24,6 +24,22 @@ impl UiState {
         })
     }
 
+    /// The loads to send for every connected connection, when the box needs them. Without
+    /// `retry_failed` a connection whose last load failed is left alone.
+    pub fn load_all_object_names(&mut self, retry_failed: bool) -> Vec<Command> {
+        let wanted: Vec<ConnectionId> = self
+            .connections
+            .items()
+            .iter()
+            .map(|connection| connection.id)
+            .filter(|connection| retry_failed || self.names.error(*connection).is_none())
+            .collect();
+        wanted
+            .into_iter()
+            .filter_map(|connection| self.load_object_names(connection))
+            .collect()
+    }
+
     /// The index built from the answer to `request`; false when it is no longer wanted.
     pub fn install_name_index(
         &mut self,

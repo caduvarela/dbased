@@ -302,7 +302,7 @@ fn the_palette_finds_a_command_by_either_name(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-shift-p");
     settle(cx);
     let palette = workspace
-        .read_with(cx, |workspace, _| workspace.command_palette())
+        .read_with(cx, |workspace, _| workspace.search_box())
         .expect("a palette");
 
     for query in ["new tab", "nova aba"] {
@@ -310,8 +310,8 @@ fn the_palette_finds_a_command_by_either_name(cx: &mut TestAppContext) {
         cx.simulate_input(query);
         settle(cx);
 
-        let first = palette.read_with(cx, |palette, _| palette.visible_titles().first().copied());
-        assert_eq!(first, Some("Nova aba"), "{query}");
+        let first = palette.read_with(cx, |palette, _| palette.visible_titles().first().cloned());
+        assert_eq!(first.as_deref(), Some("Nova aba"), "{query}");
     }
 }
 

@@ -5,6 +5,7 @@ use dbased_commands::{
 
 use super::UiState;
 use crate::state::browse::{BrowseModel, BrowseRequest, Stale};
+use crate::state::search::RecentObject;
 
 /// User intents and Core answers of the table browse (docs/PROJECT.md 13.1).
 impl UiState {
@@ -34,7 +35,14 @@ impl UiState {
         connection: ConnectionId,
         table: TableName,
     ) -> Option<(BrowseId, Vec<Command>)> {
+        let recent = RecentObject {
+            connection,
+            schema: table.schema.clone(),
+            name: table.name.clone(),
+            routine: false,
+        };
         if let Some(existing) = self.browses.find(connection, &table) {
+            self.remember_recent(recent);
             self.browses.set_active(existing);
             let failed = self
                 .browses
@@ -49,6 +57,7 @@ impl UiState {
             self.notice = Some(tr!("browse.connect_first"));
             return None;
         }
+        self.remember_recent(recent);
         let id = self.ids.browse();
         let request = self.ids.request();
         self.browses

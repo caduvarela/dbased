@@ -6,6 +6,7 @@ actions!(
     dbased,
     [
         OpenCommandPalette,
+        OpenSearch,
         RunCurrent,
         RunAll,
         CancelExecution,
@@ -54,10 +55,13 @@ actions!(
         ToggleExplorer,
         OpenMenuBar,
         PreviousMenu,
-        NextMenu
+        NextMenu,
+        InsertSelectedName
     ]
 );
 
+/// Around the search box, so that its own keys are deeper than its input's.
+pub const SEARCH_CONTEXT: &str = "SearchBox";
 pub const EXPLORER_CONTEXT: &str = "Explorer";
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Key context of the menu bar, around the menus it has open.
@@ -91,6 +95,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", PreviousMenu, Some(MENU_BAR_CONTEXT)),
         KeyBinding::new("right", NextMenu, Some(MENU_BAR_CONTEXT)),
     ]);
+    // @NOTE: a key of the box itself, like the menu bar's.
+    cx.bind_keys([KeyBinding::new(
+        crate::registry::INSERT_NAME_KEYS,
+        InsertSelectedName,
+        Some(&format!("{SEARCH_CONTEXT} > Input")),
+    )]);
 }
 
 /// After the registry's bindings: the popup's keys match as deep as the editor's own and as
