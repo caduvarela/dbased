@@ -10,7 +10,10 @@ use dbased_commands::{
     RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
     StatementSpan, TabId, Value,
 };
-use dbased_sql::{Dialect, SchemaChangeTracker, Span, split_statements, statement_at};
+use dbased_sql::{
+    Dialect, SchemaChangeTracker, SearchPathChange, SearchPathTracker, Span, split_statements,
+    statement_at,
+};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -151,6 +154,8 @@ pub(super) fn new_tab(
         connection,
         schema_changes: SchemaChangeTracker::default(),
         schema_may_have_changed: false,
+        search_paths: SearchPathTracker::default(),
+        search_path_change: None,
     };
     let handle = TabHandle {
         connection,
@@ -181,6 +186,9 @@ struct TabActor {
     schema_changes: SchemaChangeTracker,
     /// Set while an execution runs; reported once when it ends (docs/PROJECT.md 4.2).
     schema_may_have_changed: bool,
+    search_paths: SearchPathTracker,
+    /// A change of search path not reported yet (15.3).
+    search_path_change: Option<SearchPathChange>,
 }
 
 impl TabActor {
@@ -230,8 +238,59 @@ impl TabActor {
         if let Some(session) = self.session.take() {
             session.close().await;
         }
-        self.schema_changes.session_ended();
+        self.forget_session_facts();
         self.set_state(SessionState::NotOpen).await;
+    }
+
+    /// What the trackers learned belongs to the session that ran the statements.
+    fn forget_session_facts(&mut self) {
+        self.schema_changes.session_ended();
+        self.search_paths.session_ended();
+        // @NOTE: a new session is on the connection's default path, so nothing is left to read.
+        self.search_path_change = None;
+    }
+
+    /// Sends the path a session is on once its statements may have moved it.
+    async fn report_search_path(&mut self) {
+        // @NOTE: an aborted transaction refuses every query; the `ROLLBACK` reports it.
+        if self.state == SessionState::TransactionAborted {
+            return;
+        }
+        let Some(change) = self.search_path_change.take() else {
+            return;
+        };
+        let schemas = match change {
+            SearchPathChange::Use(database) => Some(vec![database]),
+            SearchPathChange::Reread => self.read_search_path().await,
+        };
+        let Some(schemas) = schemas else { return };
+        let tab = self.tab;
+        emit(&self.events, Event::SearchPathChanged { tab, schemas }).await;
+    }
+
+    async fn read_search_path(&mut self) -> Option<Vec<String>> {
+        let mut session = self.session.take()?;
+        match session.search_path().await {
+            Ok(schemas) => {
+                self.session = Some(session);
+                schemas
+            }
+            Err(error) => {
+                self.discard_session(session, &error).await;
+                None
+            }
+        }
+    }
+
+    /// After a session-level error the protocol state is unknown, so it is not reused.
+    async fn discard_session(&mut self, session: Box<dyn Session>, error: &CoreError) {
+        session.close().await;
+        self.forget_session_facts();
+        let reason = match error {
+            CoreError::SessionClosed(reason) => reset_reason(*reason),
+            _ => SessionResetReason::ConnectionError,
+        };
+        self.set_state(SessionState::Reset { reason }).await;
     }
 
     async fn execute(&mut self, job: PendingExecute, driver: Arc<dyn Driver>) {
@@ -243,6 +302,7 @@ impl TabActor {
                     let connection = self.connection;
                     emit(&self.events, Event::MetadataInvalidated { connection }).await;
                 }
+                self.report_search_path().await;
                 Event::ExecutionFinished { request, status }
             }
             Err(error) => Event::RequestFailed {
@@ -350,6 +410,9 @@ impl TabActor {
         if self.schema_changes.observe(text, job.dialect, succeeded) {
             self.schema_may_have_changed = true;
         }
+        if let Some(change) = self.search_paths.observe(text, job.dialect, succeeded) {
+            self.search_path_change = Some(change);
+        }
         match executed {
             Ok(outcome) => {
                 collector.ensure_started().await;
@@ -408,7 +471,7 @@ impl TabActor {
             }
             SessionHealth::Closed(reason) => {
                 session.close().await;
-                self.schema_changes.session_ended();
+                self.forget_session_facts();
                 self.set_state(SessionState::Reset {
                     reason: reset_reason(reason),
                 })
@@ -458,14 +521,7 @@ impl TabActor {
             },
         )
         .await;
-        // @NOTE: after a session-level error the protocol state is unknown, so it is not reused.
-        session.close().await;
-        self.schema_changes.session_ended();
-        let reason = match error {
-            CoreError::SessionClosed(reason) => reset_reason(*reason),
-            _ => SessionResetReason::ConnectionError,
-        };
-        self.set_state(SessionState::Reset { reason }).await;
+        self.discard_session(session, error).await;
     }
 }
 

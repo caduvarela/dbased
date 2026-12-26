@@ -233,6 +233,11 @@ impl Dispatcher {
                 request,
                 connection,
             } => self.load_object_names(request, connection).await,
+            Command::LoadColumns {
+                request,
+                connection,
+                tables,
+            } => self.load_columns(request, connection, tables).await,
             Command::OpenTab { tab, connection } => self.open_tab(tab, connection).await,
             Command::CloseTab { tab } => self.close_tab(tab).await,
             Command::Execute {

@@ -10,7 +10,7 @@ pub fn initial_connections() -> Vec<ConnectionSummary> {
     vec![
         connection(1, "Local Postgres", ServerKind::Postgres, 5432),
         connection(2, "Local MySQL", ServerKind::MySql, 3306),
-        file_connection(3, "Local SQLite", "/dbased-fake/local.sqlite"),
+        file_connection(3, "Local SQLite", "//dbased-fake/data/local.sqlite"),
     ]
 }
 
@@ -56,7 +56,7 @@ fn item(kind: MetadataItemKind, name: &str) -> MetadataItem {
     }
 }
 
-fn column(name: &str, type_name: &str, nullable: bool) -> MetadataItem {
+pub(super) fn column(name: &str, type_name: &str, nullable: bool) -> MetadataItem {
     item(
         MetadataItemKind::Column {
             type_name: type_name.to_string(),
@@ -200,6 +200,7 @@ impl Overlay {
             MetadataNode::Table { schema, name } if self.tables_of(schema).any(|n| n == name) => {
                 *items = vec![column("id", "integer", false)];
             }
+            MetadataNode::Table { schema, name } if self.is_dropped(schema, name) => items.clear(),
             _ => {}
         }
     }
@@ -230,7 +231,7 @@ fn table_of(kind: DatabaseKind, word: &str) -> Option<(String, String)> {
     (!name.is_empty()).then(|| (strip(schema), name))
 }
 
-fn default_schema(kind: DatabaseKind) -> &'static str {
+pub(super) fn default_schema(kind: DatabaseKind) -> &'static str {
     match kind {
         DatabaseKind::Sqlite => "main",
         DatabaseKind::Postgres | DatabaseKind::MySql => "public",

@@ -1968,8 +1968,10 @@ service-layer deviations found by the execution review are in 11.2):
   instead of cancelling. An explicit user cancel still cancels. Requires
   reliable transaction-state tracking (sqlx hides the ReadyForQuery status).
   *Implemented:* the session tracks Idle / InTransaction / Unknown. Plain
-  DML/DDL statements keep the state without a round trip; anything else
-  (BEGIN, COMMIT, ROLLBACK, DO, CALL, scripts) gets one probe,
+  DML/DDL statements keep the state without a round trip, and a successful
+  BEGIN is known to open a block (a probe there is a query, and would make a
+  following `SET TRANSACTION ISOLATION LEVEL` fail); anything else
+  (COMMIT, ROLLBACK, DO, CALL, scripts) gets one probe,
   `transaction_timestamp() = statement_timestamp()`. Unknown counts as inside
   a transaction (a false "inside" only costs time). Trade-off: a discard has
   no drain timeout, so a huge result inside a transaction is read to the end
@@ -2248,7 +2250,8 @@ verified when those targets are first built.
   `Driver` trait or user SQL.
 - Credentials stay in the OS keychain (5.1), never in either store.
 
-**The settings in `<config dir>/dbased/config.toml`** *(2026-12)*:
+**The settings in `<config dir>/dbased/config.toml`** *(2026-12)*, under
+`%APPDATA%\dbased` on Windows:
 
 ```toml
 [general]
@@ -2552,6 +2555,10 @@ that listens in the capture phase and moves the public scroll handles:
   back.
 - The system's reduced-motion setting turns it off.
 
+The dev profile builds dependencies with `opt-level = 1`: without it a grid of
+40 columns took about 58 ms to draw a frame, far over the budget, so no easing
+could look smooth in a dev build; with it about 9 ms, close to a release build.
+
 The SQL editor is not covered. Its offset can only be set for the next layout
 and its content height is not public, so it would need its own variant of this;
 it is revisited if the upstream input exposes a scroll handle.
@@ -2561,8 +2568,8 @@ it is revisited if the upstream input exposes a scroll handle.
 **Decision.** English and Brazilian Portuguese, with `rust-i18n`, the library
 gpui-component uses for its own texts, at the same version, so one switch
 changes both. One file per language in `crates/ui/locales`, keys grouped by
-area. The choice is `system` (the OS locale, any `pt` being Portuguese, anything
-else English), `en` or `pt-BR`, and applies without a restart. Counts have
+area. The choice is `system` (what the OS reports, on Windows the display language;
+any `pt` is Portuguese, anything else English), `en` or `pt-BR`, and applies without a restart. Counts have
 `one` and `other` keys, and numbers take the language's separators. The palette
 finds a command by its English or its translated name.
 
@@ -2626,6 +2633,25 @@ CI, and are slower than tests against an already-running database because
 containers must start (reusing one container per binary limits this). Keeping both
 testcontainers and a development compose file means image versions live in two
 places; the single declaration in item 2 prevents drift.
+
+### 7.2 Continuous integration and builds *(new 2026-12)*
+
+**Decision.** GitHub Actions builds and tests on Linux (`ubuntu-22.04`, so the
+binary also runs on older distributions) and Windows (`windows-2025`, MSVC).
+Linux runs format, clippy, tests, doctests, the dependency-direction checks and,
+in a separate job, the container integration tests. Windows runs clippy, the
+tests and a real Credential Manager round trip; it runs no containers. Both
+upload a release build as a short-lived artifact. The Windows exe is a GUI
+subsystem program with a version resource, a static C runtime and an 8 MiB main
+thread stack; CI checks its imports and starts it once. Third-party actions are
+pinned by commit SHA and only official ones are used.
+
+**Why.** Windows is a daily target and nothing else catches its path, line
+ending and linking differences.
+
+**Trade-off.** The hosted Windows runner has no GPU, so the smoke test shows
+that the app starts and paints through software rendering, not how it behaves on
+real graphics hardware, display scaling or keyboard layouts.
 
 ### 7.1 UI testing *(new 2026-11, revised 2026-11, human test)*
 
@@ -5192,7 +5218,9 @@ FROM main.sqlite_schema
 WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!';
 ```
 
-- **SQLite does not use `pragma_table_list`**, here or in the explorer (12.10).
+- **SQLite does not use `pragma_table_list`**, here, in the explorer (12.10) or in
+  `describe_table` (13.2). That one reads the kind from `sqlite_schema` and `WITHOUT ROWID` from
+  the primary-key index, the only index whose `index_xinfo` has no rowid column (`cid = -1`).
   On its first use in a connection that pragma resolves every view and restarts
   its scan of all tables after each one, so it is quadratic: 20 to 24 s for this
   catalog, against 3.2 to 3.8 s for `sqlite_schema` in the same run. The bundled
@@ -5524,8 +5552,12 @@ pub struct CompletionContext {
     pub quoted: bool,              // the user opened a quote
     pub qualifier: Vec<Name>,      // `a.` or `a.b.`
     pub scopes: Vec<Scope>,        // innermost first
+    pub ctes: Vec<Cte>,            // the `WITH` names visible at the cursor
+    pub listed: Vec<Name>,         // columns a `TargetColumn` list already names
 }
-pub enum Place { Never, Table, Column, TargetColumn, NewName, Unknown }
+pub enum Place { Never(Silence), Table, Column, TargetColumn, NewName, Unknown }
+pub enum Silence { String, Comment, Number, Parameter }
+pub struct Cte { pub name: Name, pub outputs: Vec<Output> }
 pub struct Scope { pub relations: Vec<Relation> }
 pub struct Relation { pub alias: Option<Name>, pub source: Source }
 pub enum Source { Table { schema: Option<Name>, name: Name }, Query(Vec<Output>) }  // CTE or subquery
@@ -5546,6 +5578,13 @@ pub struct Name { pub text: String, pub quoted: bool }
 
 `Ctrl+Space` in `NewName` and `Unknown` offers everything known (tables, and columns in scope):
 the finder can be wrong, the user asked. In `Never` it says why there is nothing.
+
+`Never` says what the cursor is inside of, so that 15.5 can name it without lexing again. The
+CTEs are listed apart because `with x as (...) select x.` has no relation to hold `x`, and a
+`Table` position offers them. In `TargetColumn`, one relation is the target and `listed` holds
+what to leave out; several relations are the sides of `USING`, the joined one last. `excluded`
+is added to the scope only when it is the qualifier, or every target column would be listed
+twice.
 
 *Which statement.* The one `split_statements` gives at the cursor; after a terminator, a new
 empty one. Completion then cuts softer than execution does (2.7): a second `SELECT` at the same
@@ -5577,7 +5616,8 @@ same: relations found anywhere in the statement stay usable through `x.`, unqual
 2.8 KB; `split_statements` 0.16 ms for 16 KB, 2.9 ms for 256 KB, 11.6 ms for 1 MB, 58 ms for 5 MB.
 So up to 256 KB the script is split on every edit. Above, the panel remembers where the current
 statement starts and calls the new `statement_from(script, start, cursor, dialect)`, which
-stops at that statement's end; the start is found once on the background executor, and again
+returns what `statement_at` answers over the whole split, reading only from `start` to that
+statement's end; the start is found once on the background executor, and again
 when an edit touches text before it, the cursor leaves the statement, or the script uses
 MySQL's `DELIMITER`.
 
@@ -5655,14 +5695,17 @@ them change.
 - A tab's own path is reported by its actor: `dbased_sql::SearchPathTracker`, fed with each executed
   statement like `SchemaChangeTracker` (4.2), says when it may have changed. On MySQL the text is
   enough: a completed `USE x`. On Postgres (any statement naming `search_path`, `SET SCHEMA`,
-  `SET ROLE`, `RESET ALL`, `DISCARD ALL`, and the end of a transaction after one of these) the
-  actor runs `SHOW search_path` on the session, before `ExecutionFinished`, and sends
-  `SearchPathChanged`.
+  `SET ROLE`, `SET SESSION AUTHORIZATION`, their `RESET`s, `RESET ALL`, `DISCARD ALL`, and the end
+  of a transaction after one of these) the actor runs `SHOW search_path` on the session, once
+  per execution and before `ExecutionFinished`, and sends `SearchPathChanged`.
 - It must be `SHOW`: verified, a `SELECT current_schemas(false)` inside the user's transaction makes a
   later `SET TRANSACTION ISOLATION LEVEL` fail, and `SHOW` does not. `"$user"` is replaced by the
-  connection's user. In an aborted transaction it is skipped until the `ROLLBACK`.
-- A session that closes or resets goes back to the default. `set_config()` inside other SQL is missed
-  unless its text names `search_path`; then ranking and qualification are off, not the names.
+  current role (`SHOW role`, or `SHOW session_authorization` when that is `none`), which is what the
+  server resolves it to after `SET ROLE`. In an aborted transaction it is skipped until the
+  `ROLLBACK`.
+- A session that closes or resets goes back to the default, with no `SearchPathChanged`: the UI
+  drops the tab's path on `SessionState::NotOpen` or `Reset`. `set_config()` inside other SQL is
+  missed unless its text names `search_path`; then ranking and qualification are off, not the names.
 
 *Temporary tables* live in the tab's session, invisible to the pool, and are not offered: asking
 the session would mean queries inside the user's transaction or waiting for a running one. Aliases
@@ -5690,12 +5733,18 @@ ORDER BY c.oid, a.attnum;
 -- MySQL 8.0+; the parameter is a JSON array of [schema, table] pairs
 SELECT CAST(c.TABLE_SCHEMA AS CHAR), CAST(c.TABLE_NAME AS CHAR), CAST(c.COLUMN_NAME AS CHAR),
        CAST(c.COLUMN_TYPE AS CHAR), c.IS_NULLABLE = 'YES'
-FROM JSON_TABLE(?, '$[*]' COLUMNS (s VARCHAR(64) PATH '$[0]', t VARCHAR(64) PATH '$[1]')) wanted
+FROM JSON_TABLE(?, '$[*]' COLUMNS (s VARCHAR(64) CHARACTER SET utf8mb3 PATH '$[0]',
+                                  t VARCHAR(64) CHARACTER SET utf8mb3 PATH '$[1]')) wanted
 JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA = wanted.s AND c.TABLE_NAME = wanted.t
 ORDER BY c.TABLE_SCHEMA, c.TABLE_NAME, c.ORDINAL_POSITION;
 ```
 
-SQLite runs the driver's existing `list_columns` once per table (50 took 3 ms, in process).
+SQLite runs the driver's existing `list_columns` once per table (50 took 3 ms, in process); a
+table it cannot read, such as a view over a dropped table, is left out like a missing one.
+
+The Core asks each table once. The MySQL query answers with the asked spelling, and its `wanted`
+columns take the catalog's character set: with the default `utf8mb4` the comparison ignored case,
+and `Users` was answered with the columns of `users`.
 
 ### 15.4 Candidates and ranking
 
@@ -5791,7 +5840,9 @@ pub search_path: Vec<String>,
   `Ok(None)` by default and is implemented by Postgres.
 - **FakeCore** answers from the catalog and overlay of `LoadChildren { Table }`; tables of
   `with_generated_tables` get ten columns. It sends `SearchPathChanged` for `set search_path to a, b`
-  and `use a`; its default path is `public` (`main` for SQLite).
+  and `use a`; its default path is `public` (`main` for SQLite). It reads no other form of setting
+  the path, so after `set schema` or `set local` it reports the path it had, and `rollback` restores
+  the path the transaction began with.
   `with_failing_columns(connection)` answers `RequestFailed`. It never delays: tests of late
   answers call `FakeCore::handle` themselves and hold its events back.
 

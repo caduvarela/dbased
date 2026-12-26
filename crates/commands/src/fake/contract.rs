@@ -14,6 +14,7 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::ConnectionSaved { request: other, .. }
         | Event::ChildrenLoaded { request: other, .. }
         | Event::ObjectNamesLoaded { request: other, .. }
+        | Event::ColumnsLoaded { request: other, .. }
         | Event::ExecutionFinished { request: other, .. }
         | Event::ExportFinished { request: other, .. }
         | Event::BrowseOpened { request: other, .. }
@@ -146,6 +147,10 @@ pub fn event_shape(event: &Event) -> String {
             names.truncated,
             names.routines_error.is_some()
         ),
+        Event::ColumnsLoaded { tables, .. } => format!("ColumnsLoaded({})", tables.len()),
+        Event::SearchPathChanged { schemas, .. } => {
+            format!("SearchPathChanged({})", schemas.join(","))
+        }
         Event::Error { error } => format!("Error({:?})", error.kind),
         Event::BrowseOpened { rows, .. } => format!("BrowseOpened({:?})", rows.end),
         Event::BrowseRows { rows, .. } => format!("BrowseRows({:?})", rows.end),

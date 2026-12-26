@@ -253,6 +253,18 @@ mod tests {
         );
     }
 
+    // @NOTE: older Windows editors save both.
+    #[test]
+    fn a_byte_order_mark_and_windows_line_breaks_are_read_and_saved_over() {
+        let (_directory, store) = store_with("\u{feff}[appearance]\r\ntheme = \"light\"\r\n");
+
+        assert!(store.load().problem.is_none());
+        assert_eq!(store.load().settings.theme, ThemeChoice::Light);
+        store.save(Setting::Theme(ThemeChoice::System)).unwrap();
+
+        assert_eq!(store.load().settings.theme, ThemeChoice::System);
+    }
+
     #[test]
     fn an_unknown_value_is_the_default_and_stays_in_the_file() {
         let config = "[appearance]\ntheme = \"solarized\"\neditor_font_size = 900\n";

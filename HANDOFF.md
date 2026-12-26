@@ -1,24 +1,28 @@
 # Handoff
 
-Updated 2026-12-06. Read `docs/PROJECT.md` first (Part A constitution, Part B decisions; Parts 10 and 11 are the freshest). This file must never reach `master`.
+Updated 2026-12-25. Read `docs/PROJECT.md` first (Part A constitution, Part B decisions; Parts 13 to 15 are the freshest). This file must never reach `master`.
 
 ## Where the code stands
 
-Stacked PRs open on GitHub (HANDOFF-free copies of old history): #1 scaffold + docs, #2 Postgres driver, #3 `dbased-sql`.
+`feat/app-wiring` is the integration branch and holds everything finished. GitHub has a stack of PRs, to be merged from the bottom up; the last one (#26) deletes this file.
 
-`feat/app-wiring` is the integration branch and holds everything: SQLite, MySQL, Postgres, CSV export, routines, palette, automatic explorer refresh after DDL (4.2), grid column autofit, explicit unencrypted retry plus dev TLS (5.3), row editing Part 13 steps 1-6 (Core browse/preview/apply for all three drivers, read-only browse UI, editing UI). Verified clean at `7217589`: fmt, clippy, 683 workspace tests (integration: 409 at `4b7bec4`). Nothing after `484caed` is pushed.
+Done since 2026-12-06: Ayu redesign with toolbars and theme switch, screenshot harness (`scripts/ui-shots.sh`), open transaction guard, code cleanups, blank lines as statement separators, object names for the global search (Part 14, contract and Core), row editing data-safety fixes and whole-row DELETE match (Part 13), editor word motion and statement selection, tooltips. Verified: fmt, clippy, 789 workspace tests and 459 `dbased-core` tests with integration.
+
+In progress, each on its own local branch:
+- `feat/smooth-scroll`: smooth grid scrolling, warnings before staged edits are lost, Up/Down at the editor edges, move and copy line.
+- `feat/menu-and-settings`: menu bar, settings screen, English and Brazilian Portuguese.
+- `feat/autocomplete-core`: Part 15 slices A1 to A4.
 
 ## Next steps
-1. Manual end-to-end run by a human (nothing has been checked on screen): connect, run, cancel, palette, error underline, SQLite on a real file, explorer auto refresh, autofit double-click, browse and edit a table, unencrypted retry.
-2. Row editing step 7 (SQLite specifics) mostly landed with steps 4 and 6; review what remains in Part 13.
-3. Edit UI follow-ups: booleans edit as true/false text (MySQL TINYINT(1) may want 1/0); dock close button hidden while changes are staged; row-level (not cell-level) error marks.
-4. Warn when a MySQL `CALL` returns more result sets than shown.
-5. Global search, layout and theme persistence.
-6. Next round of PRs (only when asked). PR branches must exclude `HANDOFF.md`.
+1. Merge and verify the three branches above.
+2. Search box (Part 14, U1 to U3) and autocomplete popup (Part 15, A5 to A7).
+3. Keep open tabs, editor text and layout across runs.
+   Also connection environments (development, staging, production, custom; name and color shown on the connection, its tabs and the status bar) and folders for connections in the explorer (product owner, 2026-12-25; design first). Production asks before running a statement that may write, on by default, with a switch per connection (decided).
+4. Read-only table details: columns, indexes, keys, triggers and DDL (design first).
+5. Warn when a MySQL `CALL` returns more result sets than shown; final code and visual review.
+6. Windows, macOS and Wayland builds and tests; installers.
 
 ## Open questions (user)
-- OPEN-11..16 approved as recommended (2026-12). OPEN-10 (`:memory:`) decided: out of the MVP.
-- Confirm default shortcuts recorded in 9.4.
 - Formatting preset names and contents (9.6). Keep sqlx `mysql-rsa` off (recommended).
 
 ## Known issues / follow-ups

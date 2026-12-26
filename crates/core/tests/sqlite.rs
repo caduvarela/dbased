@@ -69,6 +69,35 @@ async fn a_read_only_connection_rejects_writes() {
     driver.close().await;
 }
 
+// @NOTE: Windows-only path shapes. The UNC form goes through the loopback administrative
+// share; it stands in for network shares, not for the file system behind `\\wsl$`.
+#[cfg(windows)]
+#[tokio::test]
+async fn drive_letter_and_unc_paths_open_and_write() {
+    let database = Database::create().await;
+    let drive_path = database.path.to_str().unwrap().to_owned();
+    let (drive, rest) = drive_path.split_once(":\\").unwrap();
+    assert_eq!(drive.len(), 1, "{drive_path}");
+    let unc_path = format!("\\\\localhost\\{drive}$\\{rest}");
+
+    for path in [drive_path, unc_path] {
+        let driver = SqliteDriver::connect(SqliteConfig::new(&path))
+            .await
+            .unwrap();
+        let mut session = driver.open_session().await.unwrap();
+        succeed(&mut session, "CREATE TABLE IF NOT EXISTS t (a)").await;
+        succeed(&mut session, "INSERT INTO t VALUES (1)").await;
+        session.close().await;
+        driver.close().await;
+    }
+
+    let driver = database.driver().await;
+    let mut session = driver.open_session().await.unwrap();
+    assert_eq!(count(&mut session, "t").await, 2);
+    session.close().await;
+    driver.close().await;
+}
+
 #[tokio::test]
 async fn opening_and_reading_never_changes_the_file() {
     let database = Database::create().await;

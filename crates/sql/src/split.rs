@@ -22,54 +22,120 @@ impl Statement {
 /// Splits a script on top-level terminators, and on a blank line that clearly separates two
 /// statements (docs/PROJECT.md 9.4.1), skipping statements that hold only whitespace or comments. Works on half-typed SQL: an unterminated string swallows the rest.
 pub fn split_statements(source: &str, dialect: Dialect) -> Vec<Statement> {
-    let mut scanner = Scanner::new(source, dialect);
-    let mut statements = Vec::new();
-    let mut current = Current::new(dialect);
-    while let Some(token) = scanner.next() {
-        if token.kind == TokenKind::Whitespace {
-            if is_blank_line(&token, source) {
-                current.note_blank_line();
-            }
-            continue;
+    Splitter::new(source, dialect).collect()
+}
+
+/// What `statement_at` answers over `split_statements`, reading only from `start` to the end of
+/// that statement. `start` is where a statement of the script begins, or 0: a `DELIMITER`
+/// above it is not seen.
+pub fn statement_from(
+    source: &str,
+    start: usize,
+    cursor: usize,
+    dialect: Dialect,
+) -> Option<Statement> {
+    let mut splitter = Splitter::new(source, dialect);
+    splitter.scanner.skip_to(start);
+    let mut found = None;
+    for statement in splitter {
+        if statement.span.start > cursor {
+            return found.or(Some(statement));
         }
+        if cursor <= statement.span.end {
+            return Some(statement);
+        }
+        found = Some(statement);
+    }
+    found
+}
+
+/// Yields the statements of a script one at a time, scanning no further than it has to.
+struct Splitter<'a> {
+    source: &'a str,
+    dialect: Dialect,
+    scanner: Scanner<'a>,
+    current: Current,
+    /// A token read but not yet placed, because a blank line ended the statement before it.
+    held: Option<Token>,
+}
+
+impl<'a> Splitter<'a> {
+    fn new(source: &'a str, dialect: Dialect) -> Self {
+        Self {
+            source,
+            dialect,
+            scanner: Scanner::new(source, dialect),
+            current: Current::new(dialect),
+            held: None,
+        }
+    }
+
+    /// The statement the blank line above `token` ends, when it separates the two.
+    fn end_at_blank_line(&mut self, token: &Token) -> Option<Statement> {
         // @NOTE: a custom delimiter says exactly where statements end.
-        if !token.kind.is_trivia()
-            && !scanner.has_custom_delimiter()
-            && let Some(blank) = current.blank_line.take()
-            && current.may_end_before(&token, source)
-        {
-            let next = Current::starting_at(dialect, blank.next_start);
-            // @NOTE: a line comment keeps the `\r` of a CRLF break.
-            let end = source[..blank.end].trim_end_matches('\r').len();
-            statements.extend(std::mem::replace(&mut current, next).finish_at(end));
+        if token.kind.is_trivia() || self.scanner.has_custom_delimiter() {
+            return None;
         }
-        let directive = (dialect == Dialect::MySql && current.is_blank())
+        let blank = self.current.blank_line.take()?;
+        if !self.current.may_end_before(token, self.source) {
+            return None;
+        }
+        let next = Current::starting_at(self.dialect, blank.next_start);
+        // @NOTE: a line comment keeps the `\r` of a CRLF break.
+        let end = self.source[..blank.end].trim_end_matches('\r').len();
+        std::mem::replace(&mut self.current, next).finish_at(end)
+    }
+
+    /// The statement `token` ends, if it is a terminator; else it joins the current one.
+    fn place(&mut self, token: Token) -> Option<Statement> {
+        let source = self.source;
+        let directive = (self.dialect == Dialect::MySql && self.current.is_blank())
             .then(|| delimiter_directive(source, &token))
             .flatten();
         if let Some(directive) = directive {
-            current = Current::new(dialect);
-            scanner.skip_to(directive.line_end);
-            scanner.set_delimiter(directive.delimiter);
-            continue;
+            self.current = Current::new(self.dialect);
+            self.scanner.skip_to(directive.line_end);
+            self.scanner.set_delimiter(directive.delimiter);
+            return None;
         }
         let ends_statement = match token.kind {
             TokenKind::Delimiter => true,
             TokenKind::Punctuation => {
                 token.text(source) == ";"
-                    && !scanner.has_custom_delimiter()
-                    && !current.tracker.in_block()
+                    && !self.scanner.has_custom_delimiter()
+                    && !self.current.tracker.in_block()
             }
             _ => false,
         };
-        if ends_statement {
-            statements.extend(current.finish(Some(token.span)));
-            current = Current::new(dialect);
-        } else {
-            current.push(&token, source);
+        if !ends_statement {
+            self.current.push(&token, source);
+            return None;
         }
+        std::mem::replace(&mut self.current, Current::new(self.dialect)).finish(Some(token.span))
     }
-    statements.extend(current.finish(None));
-    statements
+}
+
+impl Iterator for Splitter<'_> {
+    type Item = Statement;
+
+    fn next(&mut self) -> Option<Statement> {
+        while let Some(token) = self.held.take().or_else(|| self.scanner.next()) {
+            if token.kind == TokenKind::Whitespace {
+                if is_blank_line(&token, self.source) {
+                    self.current.note_blank_line();
+                }
+                continue;
+            }
+            if let Some(statement) = self.end_at_blank_line(&token) {
+                self.held = Some(token);
+                return Some(statement);
+            }
+            if let Some(statement) = self.place(token) {
+                return Some(statement);
+            }
+        }
+        std::mem::replace(&mut self.current, Current::new(self.dialect)).finish(None)
+    }
 }
 
 /// The statement a cursor belongs to: the last one that starts at or before the cursor (so a

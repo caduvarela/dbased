@@ -89,7 +89,7 @@ impl ExportForm {
         if !path.is_absolute() {
             return Err(crate::i18n::text("export.absolute"));
         }
-        if path.file_name().is_none() || text.ends_with(std::path::MAIN_SEPARATOR) {
+        if path.file_name().is_none() || text.ends_with(std::path::is_separator) {
             return Err(crate::i18n::text("export.names_file"));
         }
         Ok(path)

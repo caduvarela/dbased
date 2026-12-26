@@ -13,6 +13,9 @@ const STATE_PRESERVING_KEYWORDS: &[&str] = &[
     "set", "reset", "create", "alter", "drop", "truncate", "grant", "revoke", "comment", "lock",
 ];
 
+/// Statements that leave the session inside a transaction block whenever they succeed.
+const BLOCK_OPENING_KEYWORDS: &[&str] = &["begin", "start"];
+
 /// `transaction_timestamp()` is fixed when a transaction starts, while `statement_timestamp()`
 /// is the arrival time of the current command. A simple-protocol command outside a transaction
 /// block starts its own transaction, so the two are equal; inside a block they differ.
@@ -43,11 +46,16 @@ impl TransactionState {
     }
 
     /// The state after `sql` ran, without a round trip when the text proves it cannot matter.
-    pub(super) fn after_statement(self, sql: &str) -> Self {
+    pub(super) fn after_statement(self, sql: &str, failed: bool) -> Self {
         let single_statement = !has_inner_semicolon(sql);
         let keyword = first_keyword(sql, Dialect::Postgres);
         if single_statement && STATE_PRESERVING_KEYWORDS.contains(&keyword.as_str()) {
             return self;
+        }
+        // @NOTE: not left to the probe, because it is a query and `SET TRANSACTION ISOLATION
+        // LEVEL` must come before any query of the transaction.
+        if single_statement && !failed && BLOCK_OPENING_KEYWORDS.contains(&keyword.as_str()) {
+            return Self::InTransaction;
         }
         Self::Unknown
     }
@@ -94,7 +102,7 @@ mod tests {
                 "with x as (select 1) select * from x",
                 "create table t()",
             ] {
-                assert_eq!(state.after_statement(sql), state, "{sql}");
+                assert_eq!(state.after_statement(sql, false), state, "{sql}");
             }
         }
     }
@@ -102,10 +110,9 @@ mod tests {
     #[test]
     fn transaction_control_and_scripts_make_the_state_unknown() {
         for sql in [
-            "BEGIN",
+            "BEGIN; COMMIT",
             "commit",
             "ROLLBACK TO SAVEPOINT s",
-            "start transaction",
             "DO $$ BEGIN COMMIT; END $$",
             "CALL p()",
             "EXECUTE s",
@@ -114,10 +121,26 @@ mod tests {
             "-- only a comment",
         ] {
             assert_eq!(
-                TransactionState::Idle.after_statement(sql),
+                TransactionState::Idle.after_statement(sql, false),
                 TransactionState::Unknown,
                 "{sql}"
             );
+        }
+    }
+
+    #[test]
+    fn a_successful_begin_needs_no_probe() {
+        for sql in [
+            "BEGIN",
+            "begin isolation level serializable;",
+            "START TRANSACTION",
+        ] {
+            let state = TransactionState::Idle;
+            assert_eq!(
+                state.after_statement(sql, false),
+                TransactionState::InTransaction
+            );
+            assert_eq!(state.after_statement(sql, true), TransactionState::Unknown);
         }
     }
 
@@ -126,7 +149,7 @@ mod tests {
         assert!(TransactionState::Unknown.protects_user_work());
         assert!(!TransactionState::Idle.protects_user_work());
         assert_eq!(
-            TransactionState::Unknown.after_statement("select 1"),
+            TransactionState::Unknown.after_statement("select 1", false),
             TransactionState::Unknown
         );
     }

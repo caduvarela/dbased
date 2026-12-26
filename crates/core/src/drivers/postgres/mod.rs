@@ -6,6 +6,7 @@ mod config;
 mod dialect;
 mod errors;
 mod metadata;
+mod search_path;
 mod session;
 mod sql;
 mod transaction;
@@ -142,6 +143,13 @@ impl Driver for PostgresDriver {
 
     async fn list_columns(&self, table: &TableRef) -> Result<Vec<Column>, CoreError> {
         metadata::list_columns(&self.pool, table).await
+    }
+
+    async fn columns_of(
+        &self,
+        tables: &[TableRef],
+    ) -> Result<Vec<(TableRef, Vec<Column>)>, CoreError> {
+        metadata::columns_of(&self.pool, tables).await
     }
 
     async fn list_views(&self, schema: &str) -> Result<Vec<ViewRef>, CoreError> {

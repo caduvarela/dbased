@@ -10,6 +10,7 @@ use crate::{
 };
 
 const GENERATED_SCHEMA: &str = "generated";
+const GENERATED_COLUMNS: usize = 10;
 
 impl FakeCore {
     /// A fake whose server connections also hold `count` tables in a `generated` schema, for
@@ -58,8 +59,23 @@ impl FakeCore {
                     name: format!("table_{index}"),
                 }));
             }
+            MetadataNode::Table { schema, name }
+                if schema == GENERATED_SCHEMA && self.is_generated(name) =>
+            {
+                items.extend(
+                    (0..GENERATED_COLUMNS)
+                        .map(|index| catalog::column(&format!("column_{index}"), "text", true)),
+                );
+            }
             _ => {}
         }
+    }
+
+    fn is_generated(&self, table: &str) -> bool {
+        table
+            .strip_prefix("table_")
+            .and_then(|index| index.parse::<usize>().ok())
+            .is_some_and(|index| index < self.generated_tables)
     }
 
     pub(super) fn load_object_names(
@@ -88,7 +104,10 @@ impl FakeCore {
 
     fn object_names(&self, connection: ConnectionId, kind: DatabaseKind) -> ObjectNames {
         let children = |node| self.catalog_children(connection, kind, &node);
-        let mut names = ObjectNames::default();
+        let mut names = ObjectNames {
+            search_path: vec![catalog::default_schema(kind).to_owned()],
+            ..ObjectNames::default()
+        };
         let mut remaining = OBJECT_NAME_LIMIT;
         for item in children(MetadataNode::Connection) {
             let schema = item.name;
