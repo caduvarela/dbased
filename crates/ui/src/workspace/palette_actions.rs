@@ -266,6 +266,7 @@ impl Workspace {
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
             ActionId::ReopenTab => self.has_closed_tabs(),
+            ActionId::NextTab | ActionId::PreviousTab => self.can_cycle_tabs(),
             ActionId::FocusEditor => active.is_some(),
             ActionId::SelectPreviousStatement
             | ActionId::SelectNextStatement

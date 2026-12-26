@@ -21,6 +21,8 @@ action:
   new_tab: "Nova aba"
   close_tab: "Fechar aba"
   reopen_tab: "Reabrir aba fechada"
+  next_tab: "Próxima aba"
+  previous_tab: "Aba anterior"
   run_current: "Executar comando atual"
   run_all: "Executar tudo"
   cancel: "Cancelar execução"

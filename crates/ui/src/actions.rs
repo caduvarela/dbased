@@ -15,6 +15,8 @@ actions!(
         NewTab,
         CloseActiveTab,
         ReopenClosedTab,
+        NextTab,
+        PreviousTab,
         NewConnection,
         EditSelectedConnection,
         DeleteSelectedConnection,

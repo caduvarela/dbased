@@ -14,11 +14,12 @@ use crate::actions::{
     CopyLineDown, CopyLineUp, DeleteFolder, DeleteRow, DeleteSelectedConnection, DiscardChanges,
     DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
     FocusResults, FormatSql, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder,
-    NewConnection, NewConnectionHere, NewFolder, NewTab, OpenCommandPalette, OpenSearch,
-    OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
-    RenameFolder, ReopenClosedTab, RevertRow, RunAll, RunCurrent, SelectNextStatement,
-    SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, SuggestNames, ToggleExplorer,
-    ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
+    NewConnection, NewConnectionHere, NewFolder, NewTab, NextTab, OpenCommandPalette, OpenSearch,
+    OpenSelectedTable, OpenSettings, PreviewChanges, PreviousTab, Quit, RUNNING_CONTEXT,
+    RefreshMetadata, RenameFolder, ReopenClosedTab, RevertRow, RunAll, RunCurrent,
+    SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout,
+    SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
+    WORKSPACE_CONTEXT,
 };
 use crate::actions::{
     CopyDdl, CopyDefinition, OpenDdlInQuery, ShowStructure, ViewColumns, ViewData, ViewDdl,
@@ -32,6 +33,8 @@ pub enum ActionId {
     NewTab,
     CloseTab,
     ReopenTab,
+    NextTab,
+    PreviousTab,
     RunCurrent,
     RunAll,
     Cancel,
@@ -313,12 +316,23 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec::<CloseActiveTab>(
         ActionId::CloseTab,
         "action.close_tab",
-        bound(secondary!("w"), WORKSPACE),
+        bound_also(secondary!("w"), &[secondary!("shift-w")], WORKSPACE),
     ),
     spec::<ReopenClosedTab>(
         ActionId::ReopenTab,
         "action.reopen_tab",
         bound(secondary!("shift-t"), ANYWHERE_IN_WORKSPACE),
+    ),
+    // @NOTE: Ctrl on macOS too, where Cmd+Tab switches applications.
+    spec::<NextTab>(
+        ActionId::NextTab,
+        "action.next_tab",
+        bound("ctrl-tab", ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<PreviousTab>(
+        ActionId::PreviousTab,
+        "action.previous_tab",
+        bound("ctrl-shift-tab", ANYWHERE_IN_WORKSPACE),
     ),
     spec::<RunCurrent>(
         ActionId::RunCurrent,

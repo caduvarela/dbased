@@ -262,7 +262,6 @@ impl EditorPanel {
             .update(cx, |editor, cx| editor.focus(window, cx));
     }
 
-    #[cfg(test)]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.editor.read(cx).focus_handle(cx).is_focused(window)
     }

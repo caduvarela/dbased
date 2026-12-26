@@ -466,6 +466,31 @@ fn enter_loads_a_restored_browse_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_table_passed_over_by_ctrl_tab_is_neither_loaded_nor_connected(cx: &mut TestAppContext) {
+    let mut session = session_of(vec![(editor_tab(1, None), "")], 0);
+    session.layout.tabs.extend(browse_session().layout.tabs);
+    let (workspace, core, cx) = start(FakeCore::new(), session, cx);
+    settle(cx);
+
+    for keys in ["ctrl-tab", "ctrl-tab", "ctrl-shift-tab"] {
+        cx.simulate_keystrokes(keys);
+    }
+    settle(cx);
+
+    assert!(workspace.read_with(cx, |workspace, cx| {
+        workspace.state().read(cx).browses.active().is_some()
+    }));
+    let asks_data = |command: &Command| {
+        matches!(
+            command,
+            Command::Connect { .. } | Command::OpenBrowse { .. }
+        )
+    };
+    assert_eq!(core.sent(asks_data), 0);
+    assert!(cx.debug_bounds("browse-load").is_some());
+}
+
+#[gpui::test]
 fn a_closed_tab_reopens_also_after_a_restart(cx: &mut TestAppContext) {
     let (workspace, core, cx) = start(FakeCore::new(), fresh(), cx);
     cx.simulate_input("select 4;\nselect 5");

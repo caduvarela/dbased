@@ -173,6 +173,17 @@ impl BrowsePanel {
         handle.focus(window, cx);
     }
 
+    /// Whether the keyboard is anywhere in this tab, an open cell included.
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        let in_grid = self
+            .table
+            .as_ref()
+            .is_some_and(|(_, table)| table.focus_handle(cx).contains_focused(window, cx));
+        in_grid
+            || self.details.read(cx).is_focused(window, cx)
+            || self.focus_handle.contains_focused(window, cx)
+    }
+
     #[cfg(test)]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         if self.view(cx) != DetailView::Data {

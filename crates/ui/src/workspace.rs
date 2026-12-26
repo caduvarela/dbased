@@ -21,8 +21,8 @@ use gpui_component::{
 use crate::grid::GridDelegate;
 use crate::{
     actions::{
-        CancelExecution, CloseActiveTab, NewTab, RUNNING_CONTEXT, RunAll, RunCurrent,
-        WORKSPACE_CONTEXT,
+        CancelExecution, CloseActiveTab, NewTab, NextTab, PreviousTab, RUNNING_CONTEXT, RunAll,
+        RunCurrent, WORKSPACE_CONTEXT,
     },
     browse_panel::BrowsePanel,
     client::{self, CommandSink},
@@ -51,6 +51,7 @@ mod panels;
 mod preferences;
 mod search_targets;
 mod session;
+mod tab_cycle;
 pub use menu_bar::install_native_menus;
 #[cfg(all(feature = "perf", target_os = "linux"))]
 mod perf;
@@ -683,6 +684,10 @@ impl Workspace {
         &self.state
     }
 
+    pub fn dock(&self) -> &Entity<DockArea> {
+        &self.dock
+    }
+
     pub fn explorer(&self) -> &Entity<ExplorerPanel> {
         &self.explorer
     }
@@ -823,6 +828,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &NewTab, _, cx| workspace.new_tab(cx)))
             .on_action(cx.listener(|workspace, _: &CloseActiveTab, window, cx| {
                 workspace.close_active_tab(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &NextTab, window, cx| {
+                workspace.cycle_tab(tab_cycle::Step::Next, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &PreviousTab, window, cx| {
+                workspace.cycle_tab(tab_cycle::Step::Previous, window, cx);
             }));
         let root = Self::register_menu_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);

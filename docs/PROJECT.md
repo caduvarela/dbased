@@ -3121,7 +3121,8 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Run current statement or selection | Ctrl+Enter |
 | Run all statements | Ctrl+Shift+Enter |
 | Cancel the running statement | Esc |
-| New tab / close tab | Ctrl+T / Ctrl+W |
+| New tab / close tab | Ctrl+T / Ctrl+W, also Ctrl+Shift+W |
+| Next / previous tab, in the order of the strip, wrapping | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl on macOS too |
 | New connection | Ctrl+Shift+N |
 | Connect / disconnect the selected connection | Ctrl+Shift+O / Ctrl+Alt+O |
 | Edit the selected connection | F4 |
