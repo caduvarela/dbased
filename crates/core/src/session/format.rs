@@ -1,0 +1,278 @@
+//! `session.json`, versioned, and how it maps to the contract's types.
+
+use dbased_commands::{
+    ConnectionId, FolderId, MetadataNode, SavedConnection, SavedEditor, SavedNode, SavedPanel,
+    SavedTab, SavedTabId, SavedWindow, SessionLayout, TableName,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::CoreError;
+
+const VERSION: u32 = 1;
+
+pub(super) enum Unreadable {
+    /// Written by a newer DBased.
+    Newer,
+    Damaged,
+}
+
+#[derive(Deserialize)]
+struct Version {
+    version: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SessionFile {
+    version: u32,
+    #[serde(default)]
+    tabs: Vec<TabRecord>,
+    #[serde(default)]
+    active: Option<usize>,
+    #[serde(default)]
+    closed: Vec<EditorRecord>,
+    #[serde(default)]
+    window: WindowRecord,
+    #[serde(default)]
+    explorer: Option<PanelRecord>,
+    #[serde(default)]
+    results: Option<PanelRecord>,
+    #[serde(default)]
+    closed_folders: Vec<u64>,
+    #[serde(default)]
+    expanded: Vec<NodeRecord>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum TabRecord {
+    Editor(EditorRecord),
+    Browse {
+        connection: ConnectionRecord,
+        schema: String,
+        name: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct ConnectionRecord {
+    id: u64,
+    name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct EditorRecord {
+    id: u64,
+    connection: Option<ConnectionRecord>,
+    number: u64,
+    #[serde(default)]
+    anchor: usize,
+    #[serde(default)]
+    cursor: usize,
+    #[serde(default)]
+    scroll: (f32, f32),
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct WindowRecord {
+    bounds: Option<(f32, f32, f32, f32)>,
+    #[serde(default)]
+    maximized: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PanelRecord {
+    size: f32,
+    open: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct NodeRecord {
+    connection: ConnectionRecord,
+    node: NodeKind,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum NodeKind {
+    Connection,
+    Schema { schema: String },
+    Table { schema: String, name: String },
+    Functions { schema: String },
+    Procedures { schema: String },
+}
+
+pub(super) fn encode(layout: &SessionLayout) -> Result<Vec<u8>, CoreError> {
+    serde_json::to_vec_pretty(&SessionFile::from(layout))
+        .map_err(|error| CoreError::Internal(format!("cannot encode the session: {error}")))
+}
+
+pub(super) fn decode(bytes: &[u8]) -> Result<SessionLayout, Unreadable> {
+    let Version { version } = serde_json::from_slice(bytes).map_err(|_| Unreadable::Damaged)?;
+    if version > VERSION {
+        return Err(Unreadable::Newer);
+    }
+    let file: SessionFile = serde_json::from_slice(bytes).map_err(|_| Unreadable::Damaged)?;
+    Ok(file.into())
+}
+
+// @NOTE: JSON has no infinity or NaN; writing one would make the whole list unreadable.
+fn finite(number: f32) -> f32 {
+    if number.is_finite() { number } else { 0.0 }
+}
+
+impl From<&SessionLayout> for SessionFile {
+    fn from(layout: &SessionLayout) -> Self {
+        let panel = |panel: SavedPanel| {
+            Some(PanelRecord {
+                size: finite(panel.size),
+                open: panel.open,
+            })
+        };
+        let bounds = layout.window.bounds.map(|(left, top, width, height)| {
+            (finite(left), finite(top), finite(width), finite(height))
+        });
+        Self {
+            version: VERSION,
+            tabs: layout.tabs.iter().map(TabRecord::from).collect(),
+            active: layout.active,
+            closed: layout.closed.iter().map(EditorRecord::from).collect(),
+            window: WindowRecord {
+                bounds,
+                maximized: layout.window.maximized,
+            },
+            explorer: panel(layout.explorer),
+            results: panel(layout.results),
+            closed_folders: layout.closed_folders.iter().map(|id| id.0).collect(),
+            expanded: layout.expanded.iter().map(NodeRecord::from).collect(),
+        }
+    }
+}
+
+impl From<SessionFile> for SessionLayout {
+    fn from(file: SessionFile) -> Self {
+        let panel = |record: Option<PanelRecord>| {
+            record.map_or_else(SavedPanel::default, |record| SavedPanel {
+                size: record.size,
+                open: record.open,
+            })
+        };
+        Self {
+            tabs: file.tabs.into_iter().map(SavedTab::from).collect(),
+            active: file.active,
+            closed: file.closed.into_iter().map(SavedEditor::from).collect(),
+            window: SavedWindow {
+                bounds: file.window.bounds,
+                maximized: file.window.maximized,
+            },
+            explorer: panel(file.explorer),
+            results: panel(file.results),
+            closed_folders: file.closed_folders.into_iter().map(FolderId).collect(),
+            expanded: file.expanded.into_iter().map(SavedNode::from).collect(),
+        }
+    }
+}
+
+impl From<&SavedConnection> for ConnectionRecord {
+    fn from(connection: &SavedConnection) -> Self {
+        Self {
+            id: connection.id.0,
+            name: connection.name.clone(),
+        }
+    }
+}
+
+impl From<ConnectionRecord> for SavedConnection {
+    fn from(record: ConnectionRecord) -> Self {
+        Self {
+            id: ConnectionId(record.id),
+            name: record.name,
+        }
+    }
+}
+
+impl From<&SavedEditor> for EditorRecord {
+    fn from(editor: &SavedEditor) -> Self {
+        Self {
+            id: editor.id.0,
+            connection: editor.connection.as_ref().map(ConnectionRecord::from),
+            number: editor.number,
+            anchor: editor.anchor,
+            cursor: editor.cursor,
+            scroll: (finite(editor.scroll.0), finite(editor.scroll.1)),
+        }
+    }
+}
+
+impl From<EditorRecord> for SavedEditor {
+    fn from(record: EditorRecord) -> Self {
+        Self {
+            id: SavedTabId(record.id),
+            connection: record.connection.map(SavedConnection::from),
+            number: record.number,
+            anchor: record.anchor,
+            cursor: record.cursor,
+            scroll: record.scroll,
+        }
+    }
+}
+
+impl From<&SavedTab> for TabRecord {
+    fn from(tab: &SavedTab) -> Self {
+        match tab {
+            SavedTab::Editor(editor) => Self::Editor(editor.into()),
+            SavedTab::Browse { connection, table } => Self::Browse {
+                connection: connection.into(),
+                schema: table.schema.clone(),
+                name: table.name.clone(),
+            },
+        }
+    }
+}
+
+impl From<TabRecord> for SavedTab {
+    fn from(record: TabRecord) -> Self {
+        match record {
+            TabRecord::Editor(editor) => Self::Editor(editor.into()),
+            TabRecord::Browse {
+                connection,
+                schema,
+                name,
+            } => Self::Browse {
+                connection: connection.into(),
+                table: TableName { schema, name },
+            },
+        }
+    }
+}
+
+impl From<&SavedNode> for NodeRecord {
+    fn from(saved: &SavedNode) -> Self {
+        let node = match saved.node.clone() {
+            MetadataNode::Connection => NodeKind::Connection,
+            MetadataNode::Schema { schema } => NodeKind::Schema { schema },
+            MetadataNode::Table { schema, name } => NodeKind::Table { schema, name },
+            MetadataNode::Functions { schema } => NodeKind::Functions { schema },
+            MetadataNode::Procedures { schema } => NodeKind::Procedures { schema },
+        };
+        Self {
+            connection: (&saved.connection).into(),
+            node,
+        }
+    }
+}
+
+impl From<NodeRecord> for SavedNode {
+    fn from(record: NodeRecord) -> Self {
+        let node = match record.node {
+            NodeKind::Connection => MetadataNode::Connection,
+            NodeKind::Schema { schema } => MetadataNode::Schema { schema },
+            NodeKind::Table { schema, name } => MetadataNode::Table { schema, name },
+            NodeKind::Functions { schema } => MetadataNode::Functions { schema },
+            NodeKind::Procedures { schema } => MetadataNode::Procedures { schema },
+        };
+        Self {
+            connection: record.connection.into(),
+            node,
+        }
+    }
+}

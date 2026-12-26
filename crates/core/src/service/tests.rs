@@ -599,6 +599,7 @@ async fn an_unreadable_config_is_reported_and_never_overwritten() {
         connection_store: ConnectionStore::new(path.clone()),
         secret_store: Arc::new(InMemorySecretStore::default()),
         connector: Arc::new(ScriptedConnector::default()),
+        session_store: None,
     });
     let core = tokio::spawn(core.run(link));
     let first = ui.events.recv().await.unwrap();

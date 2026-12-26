@@ -9,6 +9,7 @@ mod export;
 mod keychain;
 mod results;
 mod secrets;
+mod session_task;
 mod store;
 mod tab;
 mod write_check;
@@ -32,6 +33,8 @@ mod scripted_session;
 #[cfg(test)]
 mod search_path_tests;
 #[cfg(test)]
+mod session_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests;
@@ -39,6 +42,8 @@ mod tests;
 use std::sync::Arc;
 
 use dbased_commands::CoreLink;
+
+use crate::session::SessionStore;
 
 pub use self::connector::{DefaultConnector, DriverConnector};
 pub(crate) use self::error_info::database_error;
@@ -52,6 +57,8 @@ pub struct CoreDependencies {
     pub connection_store: ConnectionStore,
     pub secret_store: Arc<dyn SecretStore>,
     pub connector: Arc<dyn DriverConnector>,
+    /// `None` refuses every save of the session.
+    pub session_store: Option<SessionStore>,
 }
 
 pub struct Core {

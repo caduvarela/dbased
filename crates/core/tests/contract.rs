@@ -15,8 +15,9 @@ use dbased_commands::fake::FakeCore;
 use dbased_commands::fake::contract::{check_execution_order, check_one_terminal, event_shape};
 use dbased_commands::{
     BrowseId, ChangeSet, ColumnMeta, Command, ConnectionId, ConnectionSettings, CsvOptions,
-    Endpoint, Event, ExecuteTarget, FileEndpoint, KeyMode, MetadataNode, ObjectNames,
-    PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TabId, TableName,
+    Endpoint, Event, ExecuteTarget, FileEndpoint, FolderId, KeyMode, MetadataNode, ObjectNames,
+    PasswordSource, PasswordUpdate, RequestId, SavedEditor, SavedTab, SavedTabId, SavedText,
+    ServerEndpoint, ServerKind, SessionLayout, SettingValue, SettingsTable, TabId, TableName,
     TlsMode, Value, bridge,
 };
 use dbased_core::{
@@ -875,6 +876,122 @@ async fn read_only_query(rig: &mut Rig, connection: ConnectionId, sql: &str) -> 
             return rows[0][0].clone();
         }
     }
+}
+
+/// Folders, settings and the saved session answer alike (docs/PROJECT.md 17.3, 18.7).
+#[tokio::test]
+async fn the_core_arranges_and_saves_the_session_like_the_fake() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut real = Rig::start_with_session(directory.path()).await;
+    let server = ConnectionSettings::new("arranged", guard_endpoint(directory.path()));
+    let connection = real.save(server, PasswordUpdate::Keep).await;
+    let (ui, link) = bridge(256, 1024);
+    let task = tokio::spawn(FakeCore::new().serve(link));
+    let mut fake = Rig::from_parts(ui, task, None);
+    fake.expect_connections_changed().await;
+
+    let real_log = play_arrangement(&mut real, connection).await;
+    let fake_log = play_arrangement(&mut fake, FAKE_SERVER).await;
+
+    assert_eq!(real_log, fake_log);
+    real.close().await;
+    fake.close().await;
+}
+
+fn guard_endpoint(directory: &std::path::Path) -> Endpoint {
+    Endpoint::File(FileEndpoint {
+        path: directory.join("arranged.db"),
+        read_only: false,
+    })
+}
+
+async fn play_arrangement(rig: &mut Rig, connection: ConnectionId) -> Vec<Vec<String>> {
+    let folder = FolderId(1);
+    let mut log = Vec::new();
+    for name in ["Client", "client", " "] {
+        let events = rig
+            .ask(|request| Command::SaveFolder {
+                request,
+                id: None,
+                name: name.into(),
+            })
+            .await;
+        log.push(shapes(&events));
+    }
+    let events = rig
+        .ask(|request| Command::MoveConnection {
+            request,
+            id: connection,
+            folder: Some(folder),
+            before: None,
+        })
+        .await;
+    log.push(shapes(&events));
+    let events = rig
+        .ask(|request| Command::MoveFolder {
+            request,
+            id: folder,
+            before: Some(FolderId(9)),
+        })
+        .await;
+    log.push(shapes(&events));
+    for id in [folder, folder] {
+        let events = rig
+            .ask(|request| Command::DeleteFolder { request, id })
+            .await;
+        log.push(shapes(&events));
+    }
+    let events = rig
+        .ask(|request| Command::SaveSetting {
+            request,
+            table: SettingsTable::General,
+            key: "language".into(),
+            value: SettingValue::Text("en".into()),
+        })
+        .await;
+    log.push(shapes(&events));
+
+    let text = SavedText {
+        tab: SavedTabId(1),
+        text: "select 'a secret'".into(),
+    };
+    let debugged = format!("{text:?}");
+    assert!(!debugged.contains("secret"), "{debugged}");
+    let layout = SessionLayout {
+        tabs: vec![SavedTab::Editor(SavedEditor {
+            id: SavedTabId(1),
+            connection: None,
+            number: 1,
+            anchor: 0,
+            cursor: 0,
+            scroll: (0.0, 0.0),
+        })],
+        ..SessionLayout::default()
+    };
+    // @NOTE: first without its text, which is refused; then with it; then unchanged.
+    for texts in [Vec::new(), vec![text], Vec::new()] {
+        log.push(save_session(rig, &layout, texts).await);
+    }
+    let events = rig
+        .ask(|request| Command::SetSessionSaving {
+            request,
+            enabled: false,
+        })
+        .await;
+    log.push(shapes(&events));
+    log.push(save_session(rig, &layout, Vec::new()).await);
+    log
+}
+
+async fn save_session(rig: &mut Rig, layout: &SessionLayout, texts: Vec<SavedText>) -> Vec<String> {
+    let events = rig
+        .ask(|request| Command::SaveSession {
+            request,
+            layout: Box::new(layout.clone()),
+            texts,
+        })
+        .await;
+    shapes(&events)
 }
 
 #[cfg(feature = "integration")]

@@ -239,6 +239,7 @@ impl Harness {
             connection_store: ConnectionStore::new(config_path.clone()),
             secret_store,
             connector: connector.clone(),
+            session_store: None,
         });
         let core = tokio::spawn(core.run(link));
         let mut harness = Self {

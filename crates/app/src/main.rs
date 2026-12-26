@@ -154,6 +154,7 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _empty: bool) -> JoinHandl
         connection_store,
         secret_store,
         connector: Arc::new(DefaultConnector),
+        session_store: None,
     });
     runtime.spawn(core.run(core_link))
 }

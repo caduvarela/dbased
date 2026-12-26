@@ -6,6 +6,7 @@ pub mod drivers;
 mod error;
 mod files;
 mod service;
+pub mod session;
 mod user_sql;
 
 pub use driver::{

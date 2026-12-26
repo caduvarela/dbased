@@ -16,6 +16,7 @@ use dbased_commands::{
 };
 use dbased_sql::split_statements;
 use secrecy::SecretString;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::task::{Id as TaskId, JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -26,12 +27,14 @@ use self::metadata::PendingChildren;
 use super::error_info::error_info;
 use super::export::{ExportJob, run_export};
 use super::results::ResultStore;
+use super::session_task::{SessionJob, run_session};
 use super::tab::{
     PendingExecute, RunningSlot, TabHandle, TabMessage, dialect_of, new_tab, plan_statements,
 };
 use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
+use crate::session::SessionStore;
 use crate::{CoreError, Driver};
 
 struct ConnectionEntry {
@@ -83,6 +86,8 @@ enum TaskRole {
     },
     /// A task that emits its own terminal event.
     Request(RequestId),
+    /// Runs until shutdown and answers its own jobs.
+    Session,
     /// Emits its own terminal event and owns an entry in `exports`.
     Export(RequestId),
     Tab {
@@ -137,6 +142,9 @@ pub(super) struct Dispatcher {
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,
     events: Sender<Event>,
+    /// Taken at shutdown, which ends the session task once its jobs are done.
+    session: Option<UnboundedSender<SessionJob>>,
+    session_start: Option<(UnboundedReceiver<SessionJob>, Option<SessionStore>)>,
     connections: BTreeMap<ConnectionId, ConnectionEntry>,
     folders: Vec<FolderSummary>,
     // @NOTE: the display order, as last read from the config file.
@@ -154,11 +162,14 @@ pub(super) struct Dispatcher {
 
 impl Dispatcher {
     pub(super) fn new(dependencies: CoreDependencies, events: Sender<Event>) -> Self {
+        let (session, jobs) = unbounded_channel();
         Self {
             store: Arc::new(dependencies.connection_store),
             secrets: dependencies.secret_store,
             connector: dependencies.connector,
             events,
+            session: Some(session),
+            session_start: Some((jobs, dependencies.session_store)),
             connections: BTreeMap::new(),
             folders: Vec::new(),
             order: Vec::new(),
@@ -175,6 +186,7 @@ impl Dispatcher {
     }
 
     pub(super) async fn run(mut self, commands: Receiver<Command>) {
+        self.start_session_task();
         self.load_connections().await;
         loop {
             tokio::select! {
@@ -186,6 +198,25 @@ impl Dispatcher {
             }
         }
         self.shut_down().await;
+    }
+
+    fn start_session_task(&mut self) {
+        let Some((jobs, session)) = self.session_start.take() else {
+            return;
+        };
+        let task = run_session(jobs, session, self.store.clone(), self.events.clone());
+        self.spawn_task(TaskRole::Session, async move {
+            task.await;
+            Completion::Done
+        });
+    }
+
+    async fn send_to_session(&self, request: RequestId, job: SessionJob) {
+        let sent = self.session.as_ref().map(|session| session.send(job));
+        if !matches!(sent, Some(Ok(()))) {
+            let error = CoreError::Internal("the session task stopped".into());
+            self.fail(request, &error).await;
+        }
     }
 
     async fn load_connections(&mut self) {
@@ -348,9 +379,21 @@ impl Dispatcher {
                 key,
                 value,
             } => self.save_setting(request, table, key, value).await,
-            Command::SaveSession { request, .. } | Command::SetSessionSaving { request, .. } => {
-                self.fail(request, &CoreError::NotImplemented("saving this"))
-                    .await;
+            Command::SaveSession {
+                request,
+                layout,
+                texts,
+            } => {
+                let job = SessionJob::Save {
+                    request,
+                    layout,
+                    texts,
+                };
+                self.send_to_session(request, job).await;
+            }
+            Command::SetSessionSaving { request, enabled } => {
+                let job = SessionJob::SetSaving { request, enabled };
+                self.send_to_session(request, job).await;
             }
         }
     }
@@ -921,7 +964,8 @@ impl Dispatcher {
     async fn task_failed(&mut self, role: Option<TaskRole>) {
         let error = CoreError::Internal("a background task panicked".into());
         match role {
-            None => {}
+            // @NOTE: a later job finds the channel closed and fails there.
+            None | Some(TaskRole::Session) => {}
             Some(TaskRole::Connect { id, request }) => {
                 self.finish_connect(request, id, Err(error)).await;
             }
@@ -1055,6 +1099,7 @@ impl Dispatcher {
     /// Closes every tab session first, then every pool (11.2).
     async fn shut_down(&mut self) {
         self.shutting_down = true;
+        self.session = None;
         for entry in self.exports.values() {
             entry.token.cancel();
         }

@@ -7,6 +7,7 @@ use dbased_commands::fake::contract::is_terminal;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, Event, PasswordUpdate, RequestId, UiLink, bridge,
 };
+use dbased_core::session::SessionStore;
 use dbased_core::{
     ConnectionStore, Core, CoreDependencies, DefaultConnector, DriverConnector, InMemorySecretStore,
 };
@@ -29,12 +30,26 @@ impl Rig {
     }
 
     pub async fn start_with(connector: Arc<dyn DriverConnector>) -> Self {
+        Self::start_over(connector, None).await
+    }
+
+    /// A rig that saves the session under `root`.
+    pub async fn start_with_session(root: &std::path::Path) -> Self {
+        let (store, _) = dbased_core::session::open(root, true);
+        Self::start_over(Arc::new(DefaultConnector), Some(store)).await
+    }
+
+    async fn start_over(
+        connector: Arc<dyn DriverConnector>,
+        session_store: Option<SessionStore>,
+    ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let (link, core_link) = bridge(256, 1024);
         let core = Core::new(CoreDependencies {
             connection_store: ConnectionStore::new(directory.path().join("config.toml")),
             secret_store: Arc::new(InMemorySecretStore::default()),
             connector,
+            session_store,
         });
         let rig = Self::from_parts(link, tokio::spawn(core.run(core_link)), Some(directory));
         rig.expect_connections_changed().await;
