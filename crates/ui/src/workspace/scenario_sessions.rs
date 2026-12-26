@@ -2,8 +2,8 @@
 //! screenshot must show is checked.
 
 use dbased_commands::{
-    ConnectionId, RestoredSession, SavedConnection, SavedEditor, SavedTab, SavedTabId, SavedText,
-    SessionLayout, SessionNotice, StorageProblem, TableName,
+    ConnectionId, FolderId, RestoredSession, SavedConnection, SavedEditor, SavedTab, SavedTabId,
+    SavedText, SessionLayout, SessionNotice, StorageProblem, TableName,
 };
 
 /// A start, and whether the Core behind it refuses to save.
@@ -28,6 +28,14 @@ pub fn empty() -> RestoredSession {
 
 pub fn tabs() -> RestoredSession {
     tabs_bound_to("Local Postgres")
+}
+
+/// Restored on connections with environments and folders, the empty folder closed.
+pub fn production() -> RestoredSession {
+    let mut restored = tabs();
+    restored.layout.closed_folders = vec![FolderId(2)];
+    restored.notices = Vec::new();
+    restored
 }
 
 /// No connection of this name exists, so the active tab cannot be bound.

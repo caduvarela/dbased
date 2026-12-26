@@ -111,6 +111,7 @@ pub enum Scenario {
     SessionTooLarge,
     SessionQuit,
     SessionTurnOff,
+    SessionProduction,
 }
 
 impl Scenario {
@@ -175,6 +176,7 @@ impl Scenario {
         "session-too-large",
         "session-quit",
         "session-turn-off",
+        "session-production",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -239,6 +241,7 @@ impl Scenario {
             "session-too-large" => Self::SessionTooLarge,
             "session-quit" => Self::SessionQuit,
             "session-turn-off" => Self::SessionTurnOff,
+            "session-production" => Self::SessionProduction,
             _ => return None,
         };
         Some(scenario)
@@ -255,6 +258,7 @@ impl Scenario {
             Self::SessionRestored | Self::SessionTurnOff => restored::tabs(),
             Self::SessionUnknown => restored::unknown_connection(),
             Self::SessionNotLoaded => restored::table(),
+            Self::SessionProduction => restored::production(),
             Self::SessionNotSaving => return Some(restored::saving_nothing()),
             Self::SessionTooLarge | Self::SessionQuit | Self::Settings => restored::empty(),
             _ => return None,
@@ -285,6 +289,7 @@ impl Scenario {
                 | Self::Folders
                 | Self::FolderSearch
                 | Self::FolderPicker
+                | Self::SessionProduction
         )
     }
 
@@ -300,12 +305,14 @@ impl Scenario {
                 | Self::FolderDrag
                 | Self::FolderSearch
                 | Self::FolderPicker
+                | Self::SessionProduction
         )
     }
 
     fn steps(self) -> Vec<Step> {
         use Step::*;
         match self {
+            Self::SessionProduction => Vec::new(),
             Self::Empty => vec![],
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
