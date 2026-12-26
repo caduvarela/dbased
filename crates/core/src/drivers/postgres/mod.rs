@@ -76,6 +76,17 @@ impl DriverFactory for PostgresDriver {
         let pool = PgPoolOptions::new()
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))
+            // @NOTE: browsed values are read back as input and put into SQL the user may run.
+            // Only ISO output means the same under every `DateStyle` and names no zone by an
+            // abbreviation. The field order is kept, so typed dates still follow the server.
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    sqlx::raw_sql("SET datestyle = 'ISO'")
+                        .execute(connection)
+                        .await?;
+                    Ok(())
+                })
+            })
             .connect_lazy_with(options.clone());
         let canceller = Arc::new(PostgresCanceller::new(
             pool.clone(),

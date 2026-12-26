@@ -63,12 +63,14 @@ static SERVER: Mutex<Weak<Server>> = Mutex::new(Weak::new());
 static TLS_SERVER: Mutex<Weak<Server>> = Mutex::new(Weak::new());
 
 /// Serves TLS with a self-signed certificate made at start, as `compose.yaml` does. Plaintext
-/// clients are still accepted, which the helpers below rely on.
+/// clients are still accepted, which the helpers below rely on. Its own `DateStyle` and
+/// `TimeZone` are unusual ones, to show that sessions take the server's settings.
 const TLS_STARTUP: &str = "openssl req -new -x509 -days 1 -nodes -subj /CN=localhost \
     -keyout /tmp/server.key -out /tmp/server.crt \
     && chown postgres:postgres /tmp/server.key /tmp/server.crt && chmod 600 /tmp/server.key \
     && exec docker-entrypoint.sh postgres -c ssl=on \
-    -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key";
+    -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key \
+    -c datestyle='SQL, DMY' -c timezone=America/Sao_Paulo";
 
 fn start_server(tls: bool) -> Arc<Server> {
     let (port_sender, port_receiver) = mpsc::channel();
