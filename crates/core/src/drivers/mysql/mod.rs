@@ -4,6 +4,13 @@ mod browse;
 mod canceller;
 mod config;
 mod context;
+mod details;
+mod details_columns;
+mod details_ddl;
+mod details_grants;
+mod details_keys;
+mod details_text;
+mod details_triggers;
 mod dialect;
 mod errors;
 mod metadata;
@@ -16,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::ObjectNames;
+use dbased_commands::{DetailObject, DetailSection, Details, ObjectNames};
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
 use sqlx::{Connection, MySqlConnection};
 use tokio_util::sync::CancellationToken;
@@ -174,6 +181,14 @@ impl Driver for MysqlDriver {
 
     async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
         metadata::object_names(&self.pool, limit).await
+    }
+
+    async fn details(
+        &self,
+        object: &DetailObject,
+        section: DetailSection,
+    ) -> Result<Details, CoreError> {
+        details::load(&self.pool, object, section).await
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {

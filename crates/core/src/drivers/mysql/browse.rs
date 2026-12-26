@@ -134,7 +134,7 @@ fn zone_is_fixed(zone: &str, system_zone: &str) -> bool {
     is_utc || zone.starts_with(['+', '-'])
 }
 
-fn missing_table(table: &TableRef) -> CoreError {
+pub(super) fn missing_table(table: &TableRef) -> CoreError {
     CoreError::Database(DatabaseErrorInfo::new(
         NO_SUCH_TABLE,
         format!(
