@@ -92,6 +92,7 @@ pub const MENUS: &[MenuSpec] = &[
         selector: "menu-view",
         entries: &[
             Action(Id::Search),
+            Action(Id::History),
             Separator,
             Action(Id::ToggleExplorer),
             Separator,

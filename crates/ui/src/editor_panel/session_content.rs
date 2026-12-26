@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 
 use dbased_commands::SavedTabId;
 use gpui::{App, Context, Pixels, Point, Window, point, px};
-use gpui_component::{Rope, input::EditorState};
+use gpui_component::{Rope, RopeExt as _, input::EditorState};
 
 use super::{EditorPanel, EditorPanelEvent};
 use crate::state::TEXT_LIMIT;
@@ -100,6 +100,21 @@ impl EditorPanel {
         self.oversized = text.len() > TEXT_LIMIT;
         self.unfilled = Some((text, view));
         cx.notify();
+    }
+
+    /// Scrolls to the cursor once the text is on screen; only then is it known where.
+    pub fn reveal_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.clone();
+        cx.on_next_frame(window, move |panel, window, cx| {
+            // @NOTE: the next frame fills and lays out the text, the one after can scroll.
+            panel.fill(window, cx);
+            cx.on_next_frame(window, move |_, window, cx| {
+                editor.update(cx, |editor, cx| {
+                    let position = editor.text().offset_to_position(editor.cursor());
+                    editor.set_cursor_position(position, window, cx);
+                });
+            });
+        });
     }
 
     #[cfg(test)]

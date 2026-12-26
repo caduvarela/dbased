@@ -15,6 +15,7 @@ mod export;
 mod folders;
 mod format;
 mod hints;
+mod history;
 mod i18n;
 mod menu;
 mod metadata;

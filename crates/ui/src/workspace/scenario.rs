@@ -112,6 +112,13 @@ pub enum Scenario {
     SessionQuit,
     SessionTurnOff,
     SessionProduction,
+    History,
+    HistoryFailed,
+    HistoryScript,
+    HistoryFilter,
+    HistoryEmpty,
+    HistoryNoMatch,
+    HistoryDamaged,
 }
 
 impl Scenario {
@@ -177,6 +184,13 @@ impl Scenario {
         "session-quit",
         "session-turn-off",
         "session-production",
+        "history",
+        "history-failed",
+        "history-script",
+        "history-filter",
+        "history-empty",
+        "history-no-match",
+        "history-damaged",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -242,6 +256,13 @@ impl Scenario {
             "session-quit" => Self::SessionQuit,
             "session-turn-off" => Self::SessionTurnOff,
             "session-production" => Self::SessionProduction,
+            "history" => Self::History,
+            "history-failed" => Self::HistoryFailed,
+            "history-script" => Self::HistoryScript,
+            "history-filter" => Self::HistoryFilter,
+            "history-empty" => Self::HistoryEmpty,
+            "history-no-match" => Self::HistoryNoMatch,
+            "history-damaged" => Self::HistoryDamaged,
             _ => return None,
         };
         Some(scenario)
@@ -272,6 +293,24 @@ impl Scenario {
     /// Whether the scenario runs on a Core that refuses to save.
     pub fn saving_fails(self) -> bool {
         self.session().is_some_and(|session| session.saving_fails)
+    }
+
+    /// Whether the Core starts with the sample query history.
+    pub fn has_history(self) -> bool {
+        matches!(
+            self,
+            Self::History
+                | Self::HistoryFailed
+                | Self::HistoryScript
+                | Self::HistoryFilter
+                | Self::HistoryNoMatch
+                | Self::HistoryDamaged
+        )
+    }
+
+    /// Whether the history says that its file was damaged.
+    pub fn history_was_damaged(self) -> bool {
+        self == Self::HistoryDamaged
     }
 
     /// Whether the connections have environments: the first Production, the second Staging.
@@ -314,6 +353,11 @@ impl Scenario {
         match self {
             Self::SessionProduction => Vec::new(),
             Self::Empty => vec![],
+            Self::History | Self::HistoryEmpty | Self::HistoryDamaged => history(vec![]),
+            Self::HistoryFailed => history(vec![Key("down")]),
+            Self::HistoryScript => history(vec![Key("down"), Key("down"), Key("down")]),
+            Self::HistoryFilter => history(vec![ShowHistoryFilter]),
+            Self::HistoryNoMatch => history(vec![TypeHistory("invoices")]),
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
             Self::Browse => vec![Connect, ExpandPublic, OpenUsers],
@@ -497,6 +541,12 @@ impl Scenario {
     }
 }
 
+fn history(then: Vec<Step>) -> Vec<Step> {
+    let mut steps = vec![Step::Key("ctrl-shift-h")];
+    steps.extend(then);
+    steps
+}
+
 // @NOTE: typed key by key, since only typing opens the suggestions.
 fn typing(script: &'static str) -> Vec<Step> {
     use Step::*;
@@ -551,6 +601,8 @@ enum Step {
     Type(&'static str),
     TooLargeText,
     TurnSavingOff,
+    TypeHistory(&'static str),
+    ShowHistoryFilter,
 }
 
 impl Workspace {
@@ -651,6 +703,16 @@ impl Workspace {
                 }
             }
             Step::TurnSavingOff => self.ask_to_set_session_saving(false, window, cx),
+            Step::TypeHistory(text) => {
+                if let Some(dialog) = self.history_dialog.upgrade() {
+                    dialog.update(cx, |dialog, cx| dialog.type_text(text, window, cx));
+                }
+            }
+            Step::ShowHistoryFilter => {
+                if let Some(dialog) = self.history_dialog.upgrade() {
+                    dialog.update(cx, |dialog, cx| dialog.show_filter(window, cx));
+                }
+            }
             Step::Do(_)
             | Step::Click(_)
             | Step::RightClick(_)

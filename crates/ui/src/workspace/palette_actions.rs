@@ -10,10 +10,10 @@ use crate::{
         AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, CopyLineDown, CopyLineUp,
         DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, FormatSql,
-        MoveLineDown, MoveLineUp, NewConnection, OpenCommandPalette, OpenSearch, OpenSelectedTable,
-        OpenSettings, PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab, RevertRow,
-        SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout,
-        ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
+        MoveLineDown, MoveLineUp, NewConnection, OpenCommandPalette, OpenHistory, OpenSearch,
+        OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab,
+        RevertRow, SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull,
+        ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
     },
     browse_panel::BrowsePanel,
     editor_panel::{EditorPanel, LineCommand, Step},
@@ -36,6 +36,9 @@ impl Workspace {
             )
             .on_action(cx.listener(|workspace, _: &OpenSearch, window, cx| {
                 workspace.open_search("", window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &OpenHistory, window, cx| {
+                workspace.open_history(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NewConnection, window, cx| {
                 workspace.open_connection_dialog(None, window, cx);
@@ -236,6 +239,7 @@ impl Workspace {
         match id {
             ActionId::CommandPalette
             | ActionId::Search
+            | ActionId::History
             | ActionId::NewFolder
             | ActionId::NewConnection
             | ActionId::ToggleTheme

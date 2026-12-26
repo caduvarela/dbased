@@ -17,6 +17,7 @@ mod explorer_panel;
 mod export_dialog;
 mod folder_dialog;
 mod grid;
+mod history_dialog;
 mod icons;
 mod menus;
 mod password_dialog;

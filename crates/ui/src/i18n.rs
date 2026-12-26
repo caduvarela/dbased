@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use dbased_commands::{ErrorInfo, ErrorKind, StorageProblem};
+use dbased_commands::{ErrorInfo, ErrorKind, HistoryProblem, StorageProblem};
 
 pub const ENGLISH: &str = "en";
 pub const PORTUGUESE: &str = "pt-BR";
@@ -105,8 +105,7 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::InvalidChange => ("error.invalid_change", "invalid change set: "),
         ErrorKind::Storage => ("error.storage", "storage failure: "),
         ErrorKind::SessionStorage(problem) => return storage_problem(problem),
-        // @TODO: a text per problem comes with the history dialog (20.8, H5).
-        ErrorKind::HistoryStorage(_) => ("error.storage", "storage failure: "),
+        ErrorKind::HistoryStorage(problem) => return history_problem(problem),
         ErrorKind::SecretStore => ("error.secret_store", "secret store failure: "),
         ErrorKind::Internal => ("error.internal", "internal error: "),
         ErrorKind::TlsUnsupported => return fixed(error, "error.tls_unsupported"),
@@ -124,6 +123,23 @@ pub fn error_message(error: &ErrorInfo) -> String {
     match error.message.strip_prefix(prefix) {
         Some(detail) => tr!(key, detail = detail),
         None => error.message.clone(),
+    }
+}
+
+/// Why the query history cannot be read or written.
+pub fn history_problem(problem: HistoryProblem) -> String {
+    match problem {
+        HistoryProblem::Storage(StorageProblem::PermissionDenied) => {
+            tr!("history.problem.permission_denied")
+        }
+        HistoryProblem::Storage(StorageProblem::NoDirectory) => {
+            tr!("history.problem.no_directory")
+        }
+        // @NOTE: the other reasons read the same as the session's.
+        HistoryProblem::Storage(problem) => storage_problem(problem),
+        HistoryProblem::Busy => tr!("history.problem.busy"),
+        HistoryProblem::NewerVersion => tr!("history.problem.newer_version"),
+        HistoryProblem::Damaged => tr!("history.problem.damaged"),
     }
 }
 

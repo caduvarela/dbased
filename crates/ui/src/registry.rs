@@ -14,11 +14,12 @@ use crate::actions::{
     CopyLineDown, CopyLineUp, DeleteFolder, DeleteRow, DeleteSelectedConnection, DiscardChanges,
     DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
     FocusResults, FormatSql, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder,
-    NewConnection, NewConnectionHere, NewFolder, NewTab, OpenCommandPalette, OpenSearch,
-    OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata,
-    RenameFolder, ReopenClosedTab, RevertRow, RunAll, RunCurrent, SelectNextStatement,
-    SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, SuggestNames, ToggleExplorer,
-    ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
+    NewConnection, NewConnectionHere, NewFolder, NewTab, OpenCommandPalette, OpenHistory,
+    OpenSearch, OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT,
+    RefreshMetadata, RenameFolder, ReopenClosedTab, RevertRow, RunAll, RunCurrent,
+    SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout,
+    SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
+    WORKSPACE_CONTEXT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub enum ActionId {
     NewTab,
     CloseTab,
     ReopenTab,
+    History,
     RunCurrent,
     RunAll,
     Cancel,
@@ -113,6 +115,10 @@ pub const SUGGEST_NAMES_ALTERNATE: &str = secondary!("i");
 
 /// The search box's second way to act on a row (docs/PROJECT.md 14.5).
 pub const INSERT_NAME_KEYS: &str = secondary!("enter");
+
+/// The Query History's keys for the highlighted entry.
+pub const COPY_HISTORY_KEYS: &str = secondary!("shift-c");
+pub const REMOVE_HISTORY_KEYS: &str = "shift-delete";
 
 #[cfg(target_os = "macos")]
 const REDO: &str = "cmd-shift-z";
@@ -290,6 +296,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::ReopenTab,
         "action.reopen_tab",
         bound(secondary!("shift-t"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<OpenHistory>(
+        ActionId::History,
+        "action.history",
+        bound(secondary!("shift-h"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<RunCurrent>(
         ActionId::RunCurrent,

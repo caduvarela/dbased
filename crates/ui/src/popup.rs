@@ -51,6 +51,8 @@ impl Popup {
         if let Some(position) = self.position {
             anchor = anchor.position(position);
         }
-        deferred(anchor.child(div().occlude().child(self.menu.clone()))).with_priority(1)
+        // @NOTE: above the dialogs, one of which opens menus of its own.
+        deferred(anchor.child(div().occlude().child(self.menu.clone())))
+            .with_priority(gpui_base::POPUP_PRIORITY)
     }
 }
