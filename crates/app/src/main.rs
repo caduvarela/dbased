@@ -48,10 +48,10 @@ fn main() -> ExitCode {
     dbased_ui::run(ui_link);
 
     // @NOTE: the UI link is gone, so the Core sees the closed channel and shuts down on its own.
-    if runtime
-        .block_on(tokio::time::timeout(SHUTDOWN_BUDGET, core_task))
-        .is_err()
-    {
+    // @NOTE: the timer must be created inside the runtime, hence the async block.
+    let shutdown =
+        runtime.block_on(async { tokio::time::timeout(SHUTDOWN_BUDGET, core_task).await });
+    if shutdown.is_err() {
         eprintln!("the Core did not shut down within {SHUTDOWN_BUDGET:?}; exiting anyway");
     }
     ExitCode::SUCCESS
