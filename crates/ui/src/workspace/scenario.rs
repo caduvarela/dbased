@@ -473,9 +473,12 @@ fn type_text(script: &str, window: &mut Window, cx: &mut gpui::App) {
         } else {
             character.to_string()
         };
-        if let Ok(keystroke) = Keystroke::parse(&key) {
-            window.dispatch_keystroke(keystroke.with_simulated_ime(), cx);
-        }
+        let keystroke = Keystroke {
+            key,
+            key_char: Some(character.to_string()),
+            ..Keystroke::default()
+        };
+        window.dispatch_keystroke(keystroke, cx);
     }
 }
 
