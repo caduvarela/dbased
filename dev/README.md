@@ -64,14 +64,19 @@ Scenarios: `empty`, `connected`, `editor-result`, `browse`, `browse-editing`, `d
 Builds the release profile with the `perf` feature (the driver in `crates/ui/src/workspace/perf.rs`; release builds for users do not have it), runs it on FakeCore in a private Xvfb with software Vulkan and prints a table. Like the screenshots, it never touches the real desktop, and it gives the app an empty `HOME` and no session bus. Linux only; needs `Xvfb` and `mesa-vulkan-drivers`.
 
 ```
-scripts/perf.sh                      # frames, start and idle: about two minutes once built
+scripts/perf.sh                      # frames, start and idle: about three minutes once built
 scripts/perf.sh frames               # one of them
+scripts/perf.sh grid                 # only the grid cases of frames, to compare two builds
 SKIP_BUILD=1 scripts/perf.sh idle    # reuse target/release/dbased-perf
 ```
 
 A clean release build takes over eight minutes (fat LTO), and so does every rebuild after a change. `STARTS` sets the number of starts, `LP_NUM_THREADS` the rasterizer's threads (4).
 
 **What the numbers are.** A frame is one input (a scroll, a key) plus the draw it causes, timed on the main thread: element building, layout, painting into the scene. CPU time is the figure to compare; wall time is beside it to show preemption. The window is 1920x1080.
+
+**Frames after a present.** A frame drawn right after the platform presented costs about 45% more than one drawn back to back, and in real use every frame follows a present. So each scroll case waits for a present before every other frame and reports two rows: the one under the case's name counts those frames and is the figure to hold against 6 ms; "no present" counts the others. Typing, search and whole-action rows mix both and are not split.
+
+**Grid cases.** A 100,000 x 40 result at the usual height and dragged up to 18 rows, one of 400 columns, a table tab, and a table tab with staged changes on screen. The rows and columns each one draws are printed with the figures. `PERF_BINARY` measures a kept build, to alternate two of them.
 
 **What they are not.** Nothing after the scene: no GPU time and no present. The software rasterizer does that work here, on threads reported apart and at a cost no GPU would pay, so frame rate, tearing and input-to-screen latency cannot be judged. Nor the real Core: FakeCore holds no rows, so memory with a big result leaves out the result buffer. Frames requested against frames needed shows only in the idle counts.
 

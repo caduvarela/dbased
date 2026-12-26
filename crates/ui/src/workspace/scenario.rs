@@ -670,7 +670,7 @@ impl Workspace {
         });
     }
 
-    fn edit_users_cell(
+    pub(super) fn edit_users_cell(
         &mut self,
         row: usize,
         text: &str,
@@ -783,7 +783,7 @@ fn click(target: (f32, f32), button: MouseButton, window: &mut Window, cx: &mut 
     window.dispatch_event(PlatformInput::MouseUp(up), cx);
 }
 
-fn users_table() -> TableName {
+pub(super) fn users_table() -> TableName {
     TableName {
         schema: "public".to_string(),
         name: "users".to_string(),
