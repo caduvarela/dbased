@@ -12,6 +12,7 @@ use super::statement::{Driven, OpenStatement};
 use super::{
     Collector, MoreJob, ResultKind, TabActor, TabMessage, emit, failure_detail, result_outcome,
 };
+use crate::drivers::is_time_limit;
 use crate::{
     CloseReason, CoreError, Driver, Portion, Resume, Session, SessionHealth, StatementOutcome,
     StatementStatus, UserSql,
@@ -171,10 +172,12 @@ impl TabActor {
                 session,
                 executed,
             } => {
-                let dropped = was_dropped(&executed);
-                if dropped && !in_transaction && !job.token.is_cancelled() {
-                    let reason = CoreError::SessionClosed(CloseReason::ConnectionError);
-                    self.discard_session(session, &reason).await;
+                let lost = was_dropped(&executed);
+                let timed_out = hit_time_limit(&executed);
+                if (lost || timed_out) && !in_transaction && !job.token.is_cancelled() {
+                    // @NOTE: the pause caused it, so it is not shown; running again is safe
+                    // because only a plain read waits.
+                    self.give_up_session(session, executed, lost).await;
                     let result = job.result;
                     emit(&self.events, Event::PauseEnded { result }).await;
                     return self.run_again(job, driver, kind, wanted).await;
@@ -183,6 +186,24 @@ impl TabActor {
             }
         }
         Ok(())
+    }
+
+    /// The session of a paused statement that failed for having waited.
+    async fn give_up_session(
+        &mut self,
+        session: Box<dyn Session>,
+        executed: Result<StatementOutcome, CoreError>,
+        lost: bool,
+    ) {
+        match executed {
+            Ok(outcome) if !lost => {
+                self.keep_or_close(session, outcome.session).await;
+            }
+            _ => {
+                let reason = CoreError::SessionClosed(CloseReason::ConnectionError);
+                self.discard_session(session, &reason).await;
+            }
+        }
     }
 
     /// The end of a statement that was read on.
@@ -302,9 +323,21 @@ fn was_dropped(executed: &Result<StatementOutcome, CoreError>) -> bool {
         Err(_) => true,
         Ok(outcome) => {
             outcome.status == StatementStatus::Failed
-                && outcome.session == SessionHealth::Closed(CloseReason::ConnectionError)
+                && (outcome.session == SessionHealth::Closed(CloseReason::ConnectionError)
+                    || outcome
+                        .server_error
+                        .as_ref()
+                        .is_some_and(|error| error.sqlstate == "25P04"))
         }
     }
+}
+
+fn hit_time_limit(executed: &Result<StatementOutcome, CoreError>) -> bool {
+    let Ok(outcome) = executed else {
+        return false;
+    };
+    outcome.status == StatementStatus::Failed
+        && outcome.server_error.as_ref().is_some_and(is_time_limit)
 }
 
 fn statement_error(outcome: StatementOutcome) -> CoreError {
