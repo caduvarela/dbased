@@ -1,26 +1,41 @@
-//! What a result says about itself (docs/PROJECT.md 25.1): the bar at the end of the tab row,
-//! and the bands above the body.
+//! What a result says about itself (docs/PROJECT.md 25.1, 26): the bar at the end of the tab
+//! row, with loading more and the count, and the bands above the body.
 
 use dbased_commands::ResultStatus;
 use gpui::{
     Context, Div, Hsla, InteractiveElement as _, ParentElement as _, SharedString, Styled as _,
     div, px,
 };
-use gpui_component::{ActiveTheme as _, Sizable as _, h_flex};
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _, DropdownButton},
+    h_flex,
+    menu::PopupMenuItem,
+    spinner::Spinner,
+};
 use gpui_kit_assets::IconName;
 
 use super::ResultPanel;
-use crate::{registry::ActionId, state::ResultModel, toolbar};
+use crate::{
+    client,
+    registry::ActionId,
+    state::{ResultModel, Total, counted_tooltip, format_count},
+    toolbar,
+};
 
-/// Room for "5,000,000 rows" and for the two buttons.
+/// Room for "5,000,000 rows", for "Load 10,000 more" and for the two buttons.
 const STATUS_WIDTH: f32 = 112.0;
+const LOAD_WIDTH: f32 = 148.0;
 const ACTIONS_WIDTH: f32 = 44.0;
 
 /// What a tab without a result shows in place of the bar.
 // @NOTE: the dock scrolls to a new tab by the width the tabs had one frame earlier, so a bar
 // that appears or grows with that tab would cover it.
 pub(super) fn empty_bar() -> Div {
-    bar().child(status_slot()).child(actions_slot())
+    bar()
+        .child(load_slot())
+        .child(status_slot())
+        .child(actions_slot())
 }
 
 fn bar() -> Div {
@@ -28,8 +43,12 @@ fn bar() -> Div {
     h_flex().flex_shrink_0().gap_2().whitespace_nowrap()
 }
 
+fn load_slot() -> Div {
+    h_flex().min_w(px(LOAD_WIDTH)).justify_end().gap_1()
+}
+
 fn status_slot() -> Div {
-    div().min_w(px(STATUS_WIDTH)).text_xs().text_right()
+    h_flex().min_w(px(STATUS_WIDTH)).justify_end().text_xs()
 }
 
 fn actions_slot() -> Div {
@@ -39,19 +58,14 @@ fn actions_slot() -> Div {
 impl ResultPanel {
     /// The dock draws this in the tab row, for the displayed result of an open dock only.
     pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let model = self.state.read(cx).result(self.result)?;
-        let color = status_color(model, cx);
+        let model = self.state.read(cx).result(self.result)?.clone();
         let exportable = model.exportable_origin().is_some();
-        let status = SharedString::from(model.status_line());
-        let mut bar = bar().debug_selector(|| "result-bar".to_string()).child(
-            status_slot()
-                .debug_selector({
-                    let status = status.clone();
-                    move || format!("result-status:{status}")
-                })
-                .text_color(color)
-                .child(status),
-        );
+        let load = self.render_load(&model, cx);
+        let status = self.render_status(&model, cx);
+        let mut bar = bar()
+            .debug_selector(|| "result-bar".to_string())
+            .child(load)
+            .child(status);
         if let Some(line) = self.strip_texts(cx).line {
             let shown = SharedString::from(line.clone());
             bar = bar.child(
@@ -64,6 +78,109 @@ impl ResultPanel {
         }
         let bar = bar.child(self.render_actions(exportable, cx));
         Some(bar)
+    }
+
+    /// "Load 1,000 more" with its sizes, or what stops the load that is running.
+    fn render_load(&self, model: &ResultModel, cx: &mut Context<Self>) -> Div {
+        if model.loading.is_some() {
+            return load_slot()
+                .child(Spinner::new().xsmall())
+                .child(self.render_cancel_load(cx));
+        }
+        if !model.has_more_rows() {
+            return load_slot();
+        }
+        let state = self.state.read(cx);
+        let rows = state.portion_rows(model.tab);
+        let enabled = state.can_load_more(self.result);
+        let choices = state.portion_choices();
+        let again = model.status() == Some(ResultStatus::MoreRows);
+        let tooltip = if again {
+            tr!("totals.run_again_tooltip", count = format_count(rows))
+        } else {
+            tr!("totals.read_on_tooltip")
+        };
+        let mut button = Button::new("load-more")
+            .label(load_label(rows))
+            .tooltip(tooltip)
+            .disabled(!enabled)
+            .on_click(cx.listener(|panel, _, _, cx| panel.load_more(None, cx)));
+        if again {
+            button = button.icon(IconName::RefreshCw);
+        }
+        let panel = cx.entity().downgrade();
+        let split = DropdownButton::new("load-more-split")
+            .button(button)
+            .dropdown_menu(move |menu, _, _| {
+                choices.iter().copied().fold(menu, |menu, choice| {
+                    let panel = panel.clone();
+                    let item = PopupMenuItem::new(load_label(choice))
+                        .checked(choice == rows)
+                        .disabled(!enabled)
+                        .on_click(move |_, _, cx| {
+                            panel
+                                .update(cx, |panel, cx| panel.load_more(Some(choice), cx))
+                                .ok();
+                        });
+                    menu.item(item)
+                })
+            })
+            .menu_accessibility_label(tr!("totals.load_menu"))
+            .disabled(!enabled)
+            .outline()
+            .xsmall();
+        load_slot().child(toolbar::tagged("load-more", split))
+    }
+
+    fn render_cancel_load(&self, cx: &mut Context<Self>) -> Div {
+        let button = Button::new("cancel-load")
+            .label(tr!("totals.cancel_load"))
+            .tooltip(tr!("totals.cancel_load_tooltip"))
+            .outline()
+            .xsmall()
+            .on_click(cx.listener(|panel, _, _, cx| panel.cancel_load(cx)));
+        toolbar::tagged("cancel-load", button)
+    }
+
+    /// The rows, which count them all when there are more than the ones loaded.
+    fn render_status(&self, model: &ResultModel, cx: &mut Context<Self>) -> Div {
+        let color = status_color(model, cx);
+        let status = SharedString::from(model.status_line());
+        let slot = status_slot()
+            .debug_selector({
+                let status = status.clone();
+                move || format!("result-status:{status}")
+            })
+            .text_color(color);
+        if model.total.counting().is_some() {
+            let cancel = Button::new("cancel-count")
+                .label(tr!("totals.counting"))
+                .tooltip(tr!("totals.cancel_count_tooltip"))
+                .ghost()
+                .xsmall()
+                .on_click(cx.listener(|panel, _, _, cx| panel.cancel_count(cx)));
+            return slot
+                .gap_1()
+                .child(status)
+                .child(Spinner::new().xsmall())
+                .child(toolbar::tagged("cancel-count", cancel));
+        }
+        if !model.can_be_counted() {
+            return slot.child(status);
+        }
+        let tooltip = match &model.total {
+            Total::Counted(count) => counted_tooltip(*count),
+            _ => tr!("totals.count_tooltip"),
+        };
+        let count = Button::new("count-rows")
+            .icon(IconName::Sigma)
+            .label(status)
+            .tooltip(tooltip)
+            .ghost()
+            .xsmall()
+            .text_color(color)
+            .on_click(cx.listener(|panel, _, _, cx| panel.count_rows(cx)));
+        slot.child(toolbar::tagged("count-rows", count))
     }
 
     fn render_actions(&self, exportable: bool, cx: &mut Context<Self>) -> Div {
@@ -90,6 +207,43 @@ impl ResultPanel {
         actions_slot().children(autosize).children(export)
     }
 
+    pub fn load_more(&mut self, rows: Option<u64>, cx: &mut Context<Self>) {
+        let result = self.result;
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.load_more_result(result, rows)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+
+    fn cancel_load(&mut self, cx: &mut Context<Self>) {
+        let result = self.result;
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            let tab = state.result(result).map(|model| model.tab);
+            tab.map_or_else(Vec::new, |tab| state.cancel(tab))
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+
+    pub fn count_rows(&mut self, cx: &mut Context<Self>) {
+        let result = self.result;
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.count_result(result)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+
+    fn cancel_count(&mut self, cx: &mut Context<Self>) {
+        let result = self.result;
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.cancel_result_count(result)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+
     /// The long texts, each present only while there is something to say.
     pub(super) fn render_notices(&self, model: &ResultModel, cx: &Context<Self>) -> Vec<Div> {
         // @NOTE: without a grid the body says it, so a band would say it twice.
@@ -111,7 +265,14 @@ impl ResultPanel {
     }
 }
 
+fn load_label(rows: u64) -> String {
+    tr!("totals.load_more", count = format_count(rows))
+}
+
 fn status_color(model: &ResultModel, cx: &Context<ResultPanel>) -> Hsla {
+    if model.load_failure.is_some() || matches!(model.total, Total::Failed(_)) {
+        return cx.theme().danger;
+    }
     match model.status() {
         Some(ResultStatus::Failed) => cx.theme().danger,
         Some(ResultStatus::Cancelled | ResultStatus::Truncated) => cx.theme().warning,

@@ -142,7 +142,7 @@ pub fn format_count(count: u64) -> String {
     grouped
 }
 
-fn portuguese() -> bool {
+pub fn portuguese() -> bool {
     crate::i18n::current() == crate::i18n::PORTUGUESE
 }
 

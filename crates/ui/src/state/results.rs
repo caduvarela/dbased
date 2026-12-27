@@ -1,6 +1,6 @@
-use dbased_commands::{ColumnMeta, ResultId, ResultOutcome, ResultStatus, TabId};
+use dbased_commands::{ColumnMeta, RequestId, ResultId, ResultOutcome, ResultStatus, TabId};
 
-use super::export::ResultOrigin;
+use super::{export::ResultOrigin, total::Total};
 
 /// One result set as the UI tracks it. Rows are not here: the grid pulls them in windows.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,6 +13,19 @@ pub struct ResultModel {
     pub origin: Option<ResultOrigin>,
     /// `None` while the statement is still running.
     pub outcome: Option<ResultOutcome>,
+    /// The `LoadMore` that is running.
+    pub loading: Option<RequestId>,
+    /// Why the last one did not bring rows.
+    pub load_failure: Option<String>,
+    /// Set after a load that failed or was cancelled, so scrolling does not try it again.
+    pub scroll_blocked: bool,
+    /// How many times every row was replaced, so the grid knows when its rows are stale.
+    pub replaced: u64,
+    /// It stopped with more rows at least once.
+    pub had_more: bool,
+    /// Whether the statement can be counted; read once, as it can be long.
+    pub countable: bool,
+    pub total: Total,
 }
 
 impl ResultModel {
@@ -24,7 +37,28 @@ impl ResultModel {
             rows_buffered: 0,
             origin: None,
             outcome: None,
+            loading: None,
+            load_failure: None,
+            scroll_blocked: false,
+            replaced: 0,
+            had_more: false,
+            countable: false,
+            total: Total::NotCounted,
         }
+    }
+
+    /// There are rows left that `LoadMore` can bring.
+    pub fn has_more_rows(&self) -> bool {
+        matches!(
+            self.status(),
+            Some(ResultStatus::Paused | ResultStatus::MoreRows)
+        )
+    }
+
+    /// Whether an exact count would say more than the rows on screen.
+    pub fn can_be_counted(&self) -> bool {
+        let cut = self.status() == Some(ResultStatus::Truncated);
+        self.countable && self.loading.is_none() && (cut || self.has_more_rows())
     }
 
     pub fn status(&self) -> Option<ResultStatus> {
@@ -57,6 +91,9 @@ impl ResultModel {
     /// Rows the grid may ask for.
     pub fn row_count(&self) -> u64 {
         match &self.outcome {
+            Some(outcome) if self.loading.is_some() => {
+                outcome.rows_received.max(self.rows_buffered)
+            }
             Some(outcome) => outcome.rows_received,
             None => self.rows_buffered,
         }
@@ -69,39 +106,60 @@ impl ResultModel {
 
     /// The few words the tab row has room for.
     pub fn status_line(&self) -> String {
-        let Some(outcome) = &self.outcome else {
-            return tr_count!("result.running", self.rows_buffered);
+        let Some(outcome) = self.outcome.as_ref().filter(|_| self.loading.is_none()) else {
+            return tr_count!("result.running", self.row_count());
         };
         let rows = outcome.rows_received;
+        // @NOTE: a count no larger than what is loaded is of other data than these rows.
+        let total = self.total.counted().filter(|total| total.rows > rows);
         match outcome.status {
-            ResultStatus::Completed => completed_line(outcome, rows, self.has_grid()),
-            ResultStatus::Truncated => tr_count!("result.rows", rows),
+            ResultStatus::Completed => self.completed_line(outcome, rows),
+            ResultStatus::Truncated => match total {
+                Some(total) => loaded_of(rows, total.rows),
+                None => tr_count!("result.rows", rows),
+            },
             ResultStatus::Cancelled => tr_count!("result.cancelled_after", rows),
             ResultStatus::Failed => tr!("result.failed"),
-            ResultStatus::Paused | ResultStatus::MoreRows => tr_count!("result.more_rows", rows),
+            ResultStatus::Paused | ResultStatus::MoreRows => match total {
+                Some(total) => loaded_of(rows, total.rows),
+                None => tr_count!("result.more_rows", rows),
+            },
+        }
+    }
+
+    fn completed_line(&self, outcome: &ResultOutcome, rows: u64) -> String {
+        if self.had_more && rows > 1 {
+            return tr_count!("result.all_rows", rows);
+        }
+        if self.has_grid() {
+            return tr_count!("result.rows", rows);
+        }
+        match outcome.rows_affected {
+            Some(affected) => tr_count!("result.affected", affected),
+            None => tr!("result.ok"),
         }
     }
 
     /// What is too long for the tab row, if there is anything to add to it.
     pub fn notice(&self) -> Option<String> {
+        if let Some(failure) = &self.load_failure {
+            return Some(tr!("totals.load_failed", message = failure));
+        }
+        if let Total::Failed(failure) = &self.total {
+            return Some(tr!("totals.count_failed", message = failure));
+        }
         let outcome = self.outcome.as_ref()?;
         match outcome.status {
             ResultStatus::Truncated => Some(tr!("result.truncated_notice")),
             ResultStatus::Failed => failed_line(outcome),
-            ResultStatus::Completed | ResultStatus::Cancelled => None,
-            ResultStatus::Paused | ResultStatus::MoreRows => Some(tr!("result.more_notice")),
+            _ => None,
         }
     }
 }
 
-fn completed_line(outcome: &ResultOutcome, rows: u64, has_grid: bool) -> String {
-    if has_grid {
-        return tr_count!("result.rows", rows);
-    }
-    match outcome.rows_affected {
-        Some(affected) => tr_count!("result.affected", affected),
-        None => tr!("result.ok"),
-    }
+fn loaded_of(loaded: u64, total: u64) -> String {
+    let loaded = super::format_count(loaded);
+    tr_count!("result.loaded_of", total, loaded = loaded)
 }
 
 fn failed_line(outcome: &ResultOutcome) -> Option<String> {
@@ -165,7 +223,7 @@ mod tests {
             result.outcome = Some(outcome(status, 1_000));
 
             assert_eq!(result.status_line(), "1,000+ rows");
-            assert!(result.notice().is_some());
+            assert!(result.notice().is_none());
         }
     }
 

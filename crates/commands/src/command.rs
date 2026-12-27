@@ -63,6 +63,12 @@ pub enum Command {
         tab: TabId,
         mode: Option<TransactionMode>,
     },
+    /// The rows of a portion for what this tab runs and loads from now on; `None` follows
+    /// `rows_per_query`. Not saved. No reply.
+    SetPortionRows {
+        tab: TabId,
+        rows: Option<u64>,
+    },
     /// Commits or rolls back the tab's transaction, whoever opened it. A paused result is
     /// drained first; `Cancel` takes `request` and then nothing is committed. The terminal
     /// event is `RequestCompleted` or `RequestFailed`, after `TransactionChanged`.
@@ -77,8 +83,8 @@ pub enum Command {
         tab: TabId,
         statements: u32,
     },
-    /// Reads more of a result that is `Paused` or `MoreRows`: `rows` of them, or
-    /// `rows_per_query`. A statement still open is read on; otherwise it runs again and the
+    /// Reads more of a result that is `Paused` or `MoreRows`: `rows` of them, or the
+    /// tab's portion. A statement still open is read on; otherwise it runs again and the
     /// rows are replaced (`RowsReplaced`). Progress and `ResultFinished` follow, and the
     /// terminal event is `RequestCompleted` or `RequestFailed`. `Cancel` takes `request`.
     LoadMore {

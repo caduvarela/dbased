@@ -29,6 +29,7 @@ gpui_kit_assets::icon_assets!(
         MoveHorizontal,
         Pencil,
         Plug,
+        Sigma,
         SquareFunction,
         Sun,
         Table,

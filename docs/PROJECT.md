@@ -8918,6 +8918,23 @@ runs.
 - Table tabs have no filter yet (Part 13), so their count is of the whole table.
 - Counting from a tab with a paused result ends the pause, as exporting does.
 
+**Decided in P3** *(2026-12, P3)*:
+
+- **The bar.** "Load 1,000 more" has its own slot of fixed width, also when empty, so the bar never
+  grows over a tab that was just opened. The count is the text of the rows, with a sigma. The "there are
+  more rows" band is gone: the text and the button say it.
+- **Sizes.** Choosing 200, 1,000 or 10,000 (and the setting's own) loads that many and keeps the size
+  for the tab, its new runs included: `SetPortionRows`. It is not saved.
+- **After a pause ended** the button has a reload icon and its tooltip says that it runs again.
+- **A load** keeps the tab busy, so Escape and Cancel stop it. A cancelled or failed one does not start
+  again by scrolling.
+- **Replaced rows** drop the cached ones, and late answers for them are skipped. The selection and the
+  scroll stay, unless they name rows that are gone.
+- **Totals.** A table shows "Total: about 1.2 million" in its strip, two digits, hidden below the rows
+  loaded; a click counts. A counted result reads "1,000 of 4,312 rows", with the time in the tooltip.
+  Applying changes or reloading drops a table's count. A new run or a closed tab cancels its counts.
+- **A count or an export that waits for a drain** cancels it with its own cancel.
+
 ### 26.3 Settings and steps
 
 `[limits]` (Part 24): `rows_per_query = 1000` (50 to 100,000), `pause_seconds = 120` (5 to 3,600),

@@ -181,6 +181,8 @@ pub struct TabModel {
     pub mode: Option<TransactionMode>,
     /// The commit or rollback in flight, whose request `activity` holds.
     pub ending: Option<TransactionEnd>,
+    /// The rows of a portion the user chose for this tab; `None` follows the setting.
+    pub portion_rows: Option<u64>,
 }
 
 impl TabModel {
@@ -200,6 +202,7 @@ impl TabModel {
             transaction: None,
             mode: None,
             ending: None,
+            portion_rows: None,
         }
     }
 
