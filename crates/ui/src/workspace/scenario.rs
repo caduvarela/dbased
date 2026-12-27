@@ -51,6 +51,7 @@ use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
 use super::scenario_export::ExportShot;
 use super::scenario_portions::{PortionShot, PortionStep};
+use super::scenario_tls::{self, TlsShot, TlsStep};
 use super::scenario_transactions::TransactionShot;
 
 const POSTGRES: ConnectionId = ConnectionId(1);
@@ -150,6 +151,7 @@ pub enum Scenario {
     HistoryDamaged,
     HistoryOff,
     Dialog(DialogShot),
+    Tls(TlsShot),
 }
 
 impl Scenario {
@@ -171,6 +173,23 @@ impl Scenario {
         "dialog-errors",
         "dialog-environment-error",
         "dialog-tab-focus",
+        "dialog-tls-encrypted",
+        "dialog-tls-if-possible",
+        "dialog-tls-off",
+        "dialog-tls-unknown-authority",
+        "dialog-tls-wrong-name",
+        "dialog-tls-no-name",
+        "dialog-tls-expired",
+        "dialog-tls-not-yet-valid",
+        "dialog-tls-self-signed",
+        "dialog-tls-none-verified",
+        "dialog-tls-none-encrypted",
+        "dialog-tls-question",
+        "dialog-tls-file-error",
+        "dialog-tls-narrow",
+        "notice-tls",
+        "notice-tls-none",
+        "notice-tls-narrow",
         "palette",
         "search",
         "search-query",
@@ -371,6 +390,7 @@ impl Scenario {
                 Self::Transaction(TransactionShot::parse(name)?)
             }
             _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
+            _ if let Some(shot) = scenario_tls::parse(name) => Self::Tls(shot),
             _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
                 (Some(shot), _) => Self::Dialog(shot),
                 (None, Some(shot)) => Self::Export(shot),
@@ -490,6 +510,7 @@ impl Scenario {
             Self::HistoryFilter => history(vec![ShowHistoryFilter]),
             Self::HistoryNoMatch => history(vec![TypeHistory("invoices")]),
             Self::Dialog(shot) => shot.steps(),
+            Self::Tls(shot) => shot.steps(),
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
             Self::Browse => vec![Connect, ExpandPublic, OpenUsers],
@@ -758,6 +779,7 @@ pub(super) enum Step {
     DialogKind(DatabaseKind),
     ShowTab(DialogTab),
     SubmitDialog,
+    Tls(TlsStep),
     /// The export dialog for a statement no fake result comes from.
     OpenExport(&'static str),
     /// The format the next export dialog opens with.
@@ -882,6 +904,7 @@ impl Workspace {
             Step::Environment(_) | Step::DialogKind(_) | Step::ShowTab(_) | Step::SubmitDialog => {
                 self.apply_dialog_step(step, window, cx)
             }
+            Step::Tls(step) => self.apply_tls_step(*step, window, cx),
             Step::Sql(script) => {
                 if let Some(editor) = self.active_editor(cx) {
                     editor.update(cx, |editor, cx| {
