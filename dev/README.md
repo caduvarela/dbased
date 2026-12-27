@@ -41,6 +41,36 @@ The certificate MySQL makes names no server, so it cannot be verified. After pul
 
 To test the "server without TLS" path, connect with `require` to a plain server, for example a throwaway `docker run postgres:17` (the integration tests do this with testcontainers).
 
+## SSH tunnels by hand
+
+The tests (`cargo test -p dbased-core --features integration --test openssh_database`, needs Docker) cover the Core. These scenarios check the screens with a real OpenSSH server. Use a throwaway `HOME` and XDG directories, so that nothing of yours is read or written.
+
+```
+docker network create ssh-try
+docker run -d --name ssh-try-pg --network ssh-try -e POSTGRES_PASSWORD=try postgres:17
+docker build -t ssh-try - < crates/core/tests/fixtures/openssh.Dockerfile
+docker run -d --name ssh-try-server --network ssh-try -p 127.0.0.1::22 ssh-try
+docker port ssh-try-server          # the SSH port
+```
+
+Users `ana` (password and keys), `bob` (only "keyboard-interactive") and `carl` (may not forward), all with the password `correct horse`. Keys of `ana` go in `/etc/ssh/test_keys` of the container. In the connection, the database host is `ssh-try-pg` and the SSH server `127.0.0.1`.
+
+**`HOME` alone does not isolate `ssh`.** `ssh -G` reads the config, and names the `known_hosts` files, from the home of the system's user database. Put a script named `ssh` first in `PATH` that runs `/usr/bin/ssh -F <throwaway>/config "$@"`, with `UserKnownHostsFile <throwaway>/known_hosts` and `GlobalKnownHostsFile none` in that config.
+
+| Scenario | How | Expected |
+|---|---|---|
+| Unknown key | first connect | the dialog, with the fingerprint `ssh-keygen -lf` shows for the server's key |
+| Changed key | in the container: `rm /etc/ssh/ssh_host_*; ssh-keygen -A; kill -HUP 1` | refused, "Forget the old key" only when it is DBased's |
+| Revoked, strict | `@revoked` before the line in `known_hosts`; `StrictHostKeyChecking yes` | refused, no way to accept |
+| Login | key files with and without passphrase, `ssh-agent`, password; wrong ones | a wrong passphrase is asked again |
+| Refused setting | `ProxyJump` or `ProxyCommand` in the config | said by name, nothing connects |
+| Forwarding, target | user `carl`; a database host that does not exist | told apart from a failed SSH server |
+| Drop, abrupt | `kill -9` the `sshd-session` processes in the container | one notice, the next run reconnects, nothing runs again |
+| Drop, silent | `docker pause ssh-try-server` | the same, after three unanswered keepalives (`[limits] ssh_keepalive_seconds`) |
+| Verified | a server certificate naming `ssh-try-pg`, its authority as the certificate file | connects; another file or the server's address as the host are refused |
+
+Remove the containers and the network afterwards.
+
 ## Seed contents
 
 Postgres schemas `public`, `sales`, `inventory`. MySQL equivalents are databases `dbased_dev`, `dbased_sales`, `dbased_inventory`.

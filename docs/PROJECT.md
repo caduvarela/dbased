@@ -9414,6 +9414,12 @@ secret_saved = true
 - On Windows the tunnel is a loopback port, and sqlx-mysql cannot name the server apart from the address
   it dials: Verified MySQL through SSH is refused there unless the host is `127.0.0.1`.
 
+*(2026-12, K8)* What the UI says about an SSH failure comes as data in the `ErrorKind` (server and
+cause, login problem, secret asked, what is unsupported), never parsed out of the Core's sentences;
+the common network causes are a `NetworkCause`, translated by the UI. A wrong passphrase on a connect
+is asked for again; a wrong SSH or database password is only told. A test that ends in a question shows
+no error behind it. A running statement that loses its tunnel fails with the tunnel's reason.
+
 ### 28.9 Tests, steps
 
 - **Most SSH tests need no container:** russh is also a server, so one runs inside the test, on Linux and
