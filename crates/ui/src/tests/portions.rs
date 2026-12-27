@@ -70,6 +70,8 @@ fn the_button_loads_the_next_portion(cx: &mut TestAppContext) {
     assert_eq!(loads(&sent), [Some(1_000), Some(1_000)]);
 }
 
+// @NOTE: Ctrl+Down does not go to the last row in the library's grid.
+#[cfg(not(feature = "table-grid"))]
 #[gpui::test]
 fn reaching_the_end_of_the_grid_loads_one_portion(cx: &mut TestAppContext) {
     let (workspace, sent, cx) = launch_portioned(cx);
