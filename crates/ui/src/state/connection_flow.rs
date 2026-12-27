@@ -3,7 +3,7 @@ use std::{collections::HashMap, path::PathBuf};
 use super::parameters::RunValues;
 use super::{
     Retry, WorkAtRisk, is_refusal, retry_for,
-    ssh_flow::{Questions, Retest, Target, Tested, Typed},
+    ssh_flow::{Questions, Retest, Saved, Target, Tested, Typed},
 };
 use dbased_commands::{
     BrowseId, ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, ServerEndpoint,
@@ -304,7 +304,12 @@ impl ConnectionFlow {
     }
 
     /// `None` when the request is not one of ours.
-    pub fn failed(&mut self, request: RequestId, error: &ErrorInfo) -> Option<Outcome> {
+    pub fn failed(
+        &mut self,
+        request: RequestId,
+        error: &ErrorInfo,
+        saved: Saved,
+    ) -> Option<Outcome> {
         let pending = self.pending.remove(&request)?;
         let typed = self.typed.remove(&request).unwrap_or_default();
         let outcome = match pending {
@@ -321,7 +326,10 @@ impl ConnectionFlow {
                     };
                     // @NOTE: the question says what failed; a red line behind it would say it
                     // twice.
-                    if self.questions.ask(error, Target::Test(tested), typed) {
+                    if self
+                        .questions
+                        .ask(error, Target::Test(tested), typed, saved)
+                    {
                         self.test = TestStatus::Idle;
                     }
                 }
@@ -341,7 +349,7 @@ impl ConnectionFlow {
             }
             Pending::Connect { connection, resume } => {
                 let target = Target::Connect { connection, resume };
-                if self.questions.ask(error, target, typed) {
+                if self.questions.ask(error, target, typed, saved) {
                     Outcome::None
                 } else if is_refusal(&error.kind) {
                     Outcome::Refused {

@@ -8,6 +8,7 @@ use dbased_commands::{
 use secrecy::SecretString;
 
 use super::tests::Harness;
+use crate::state::ssh_flow::Secret;
 
 const KEY_FINGERPRINT: &str = "SHA256:shown";
 
@@ -138,7 +139,7 @@ fn a_wrong_passphrase_on_connect_is_asked_for_again() {
     let prompt = harness.state.flow.questions.password_prompt.take();
     let prompt = prompt.expect("a prompt");
     assert!(prompt.wrong);
-    assert_eq!(prompt.key_file.as_deref(), Some("/keys/work"));
+    assert_eq!(prompt.detail.as_deref(), Some("/keys/work"));
 
     let secret = SecretString::from("open sesame");
     let commands = harness.state.submit_secret(prompt, secret, false);
@@ -171,4 +172,64 @@ fn a_connect_that_succeeds_clears_the_old_trouble_and_nothing_else() {
     harness.state.apply(Event::Error { error: storage });
     harness.state.apply(connected);
     assert!(harness.state.notice.is_some(), "not about connecting");
+}
+
+/// A disconnected connection with both secrets saved, or with none.
+fn secrets_saved(harness: &mut Harness, saved: bool) {
+    let mut connections = harness.state.connections.items().to_vec();
+    for connection in &mut connections {
+        connection.password_saved = saved;
+        connection.ssh_secret_saved = saved;
+        connection.state = ConnectionState::Disconnected;
+    }
+    harness.state.connections.replace(connections);
+}
+
+fn rejected_kinds() -> [(ErrorKind, Secret); 2] {
+    let ssh = ErrorKind::SshLoginRefused(SshLoginProblem::PasswordRejected);
+    [
+        (ErrorKind::Authentication, Secret::Database),
+        (ssh, Secret::Ssh),
+    ]
+}
+
+#[test]
+fn a_refused_saved_password_is_asked_for_once_per_attempt_until_cancelled() {
+    for (kind, secret) in rejected_kinds() {
+        let mut harness = Harness::new();
+        secrets_saved(&mut harness, true);
+        refused(&mut harness, ssh_error(kind.clone(), None));
+        let prompt = harness.state.flow.questions.password_prompt.take();
+        let prompt = prompt.expect("a prompt");
+        assert_eq!((prompt.secret, prompt.wrong), (secret, true));
+
+        let typed = SecretString::from("still wrong");
+        let commands = harness.state.submit_secret(prompt, typed, false);
+        let Some(Command::Connect { request, .. }) = commands.first() else {
+            panic!("a connect");
+        };
+        assert!(!harness.state.flow.questions.is_asking(), "not on its own");
+        let error = ssh_error(kind, None);
+        let replies = harness.state.apply(Event::RequestFailed {
+            request: *request,
+            error,
+        });
+
+        assert!(replies.is_empty(), "nothing retries by itself");
+        assert!(harness.state.flow.questions.is_asking(), "asked again");
+        harness.state.cancel_password();
+        assert!(!harness.state.flow.questions.is_asking());
+    }
+}
+
+#[test]
+fn a_refusal_without_a_password_sent_is_only_told() {
+    for (kind, _) in rejected_kinds() {
+        let mut harness = Harness::new();
+        secrets_saved(&mut harness, false);
+
+        refused(&mut harness, ssh_error(kind, None));
+
+        assert!(!harness.state.flow.questions.is_asking());
+    }
 }

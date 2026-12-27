@@ -867,13 +867,16 @@ impl UiState {
         // `Disconnected` does, so the next expand starts over.
         if let Some(connection) = self.flow.expanding(request) {
             self.explorer.forget_connection(connection);
-            // @NOTE: a password prompt follows, and the reveal goes on after it.
-            if !ssh_flow::asks(&error) {
-                self.explorer.end_reveal();
-            }
         }
         let connecting = self.flow.connecting(request);
-        match self.flow.failed(request, &error) {
+        let expanding = self.flow.expanding(request).is_some();
+        let saved = connecting.map(|connection| self.saved_secrets(connection));
+        let outcome = self.flow.failed(request, &error, saved.unwrap_or_default());
+        // @NOTE: after a question, the reveal goes on once it is answered.
+        if expanding && !self.flow.questions.is_asking() {
+            self.explorer.end_reveal();
+        }
+        match outcome {
             Some(Outcome::Notice(message)) => match connecting {
                 Some(connection) => self.show_trouble(Some(connection), message),
                 None => self.show_notice(message),
@@ -881,6 +884,21 @@ impl UiState {
             Some(Outcome::Refused { connection, error }) => self.report_refusal(connection, &error),
             Some(_) => {}
             None => self.execution_request_failed(request, error),
+        }
+    }
+
+    /// What a connect of `connection` sends by itself. Nothing for one that is connected: a
+    /// refusal then is not about a secret a new connect would replace.
+    fn saved_secrets(&self, connection: ConnectionId) -> ssh_flow::Saved {
+        let summary = self.connections.get(connection);
+        let state = self.connections.state_of(Some(connection));
+        let connected = state == Some(ConnectionState::Connected);
+        match summary.filter(|_| !connected) {
+            Some(summary) => ssh_flow::Saved {
+                password: summary.password_saved,
+                ssh: summary.ssh_secret_saved,
+            },
+            None => ssh_flow::Saved::default(),
         }
     }
 
@@ -896,19 +914,24 @@ impl UiState {
             self.ask_about_implicit_commit(run, statements);
             return;
         }
-        if let Some(model) = self.tabs.by_request_mut(request) {
-            if ssh_flow::asks(&error)
-                && let Some(execute) = execute
-            {
-                model.activity = Activity::Idle;
+        let bound = self.tabs.by_request_mut(request);
+        if let Some(connection) = bound.map(|model| model.connection) {
+            let saved = self.saved_secrets(connection);
+            if let Some(execute) = execute {
                 let target = ssh_flow::Target::Connect {
-                    connection: model.connection,
+                    connection,
                     resume: Some(Resume::Execute(execute)),
                 };
                 let typed = Default::default();
-                self.flow.questions.ask(&error, target, typed);
-                return;
+                if self.flow.questions.ask(&error, target, typed, saved) {
+                    if let Some(model) = self.tabs.by_request_mut(request) {
+                        model.activity = Activity::Idle;
+                    }
+                    return;
+                }
             }
+        }
+        if let Some(model) = self.tabs.by_request_mut(request) {
             model.activity = Activity::Idle;
             let connection = model.connection;
             model.last_run = Some(LastRun::from_error(&error));

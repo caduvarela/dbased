@@ -491,6 +491,8 @@ password:
   passphrase_title: "SSH passphrase required"
   passphrase_explanation: "Enter the passphrase of the SSH key for \"%{connection}\". It is used for this session unless you save it."
   passphrase_wrong: "That passphrase does not open the SSH key of \"%{connection}\". Enter it again."
+  wrong: "The server did not accept the password of \"%{connection}\". Enter it again."
+  ssh_wrong: "The SSH server did not accept the password of \"%{connection}\". Enter it again."
   save_passphrase: "Save passphrase"
   test: "Test connection"
   title: "Password required"

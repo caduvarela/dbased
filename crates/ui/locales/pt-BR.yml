@@ -491,6 +491,8 @@ password:
   passphrase_title: "Frase secreta do SSH necessária"
   passphrase_explanation: "Digite a frase secreta da chave SSH de \"%{connection}\". Ela vale para esta sessão, a menos que você a salve."
   passphrase_wrong: "Essa frase secreta não abre a chave SSH de \"%{connection}\". Digite de novo."
+  wrong: "O servidor não aceitou a senha de \"%{connection}\". Digite-a novamente."
+  ssh_wrong: "O servidor SSH não aceitou a senha de \"%{connection}\". Digite-a novamente."
   save_passphrase: "Salvar a frase secreta"
   test: "Testar conexão"
   title: "Senha necessária"
