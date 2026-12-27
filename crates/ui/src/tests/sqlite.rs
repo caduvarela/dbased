@@ -18,7 +18,7 @@ const SERVER_FIELDS: [&str; 6] = [
     "field-Database",
     "field-User",
     "field-Password",
-    "field-TLS",
+    "field-Encryption",
 ];
 
 fn open_sqlite_dialog(

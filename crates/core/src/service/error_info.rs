@@ -1,6 +1,9 @@
-use dbased_commands::{DatabaseError, ErrorInfo, ErrorKind, IdentityProblem, ParameterRefusal};
+use dbased_commands::{
+    DatabaseError, ErrorInfo, ErrorKind, HostKey, IdentityProblem, KnownKey, ParameterRefusal,
+};
 use dbased_sql::ValueRefusal;
 
+use crate::ssh::SshError;
 use crate::{CertificateFailure, CoreError, DatabaseErrorInfo};
 
 /// The only mapping from `CoreError` to the contract's error shape (docs/PROJECT.md 3.4).
@@ -19,14 +22,59 @@ pub fn error_info(error: &CoreError) -> ErrorInfo {
 }
 
 fn identity(error: &CoreError) -> Option<Box<IdentityProblem>> {
-    let CoreError::Certificate(problem) = error else {
-        return None;
+    let problem = match error {
+        CoreError::Certificate(problem) => problem,
+        CoreError::Ssh(error) => return host_key_problem(error).map(Box::new),
+        _ => return None,
     };
     Some(Box::new(IdentityProblem::Certificate {
         names: problem.names.clone(),
         valid_from: problem.valid_from,
         valid_until: problem.valid_until,
     }))
+}
+
+fn host_key_problem(error: &SshError) -> Option<IdentityProblem> {
+    let (presented, known, may_trust) = match error {
+        SshError::HostKeyUnknown { key, strict } => (key, None, !strict),
+        SshError::HostKeyChanged { presented, known }
+        | SshError::HostKeyRevoked { presented, known } => (presented, Some(known), false),
+        _ => return None,
+    };
+    Some(IdentityProblem::HostKey {
+        presented: HostKey {
+            host: presented.host.clone(),
+            port: presented.port,
+            openssh: presented.openssh.clone(),
+            fingerprint: presented.fingerprint.clone(),
+        },
+        known: known.map(|known| KnownKey {
+            fingerprint: known.fingerprint.clone(),
+            file: known.file.clone(),
+            line: known.line,
+            forgettable: known.in_own_file,
+        }),
+        may_trust,
+    })
+}
+
+fn ssh_error_kind(error: &SshError) -> ErrorKind {
+    match error {
+        SshError::Unreachable { .. } => ErrorKind::SshUnreachable,
+        SshError::HostKeyUnknown { .. } => ErrorKind::SshHostKeyUnknown,
+        SshError::HostKeyChanged { .. } => ErrorKind::SshHostKeyChanged,
+        SshError::HostKeyRevoked { .. } => ErrorKind::SshHostKeyRevoked,
+        SshError::SecretRequired(_) => ErrorKind::SshSecretRequired,
+        SshError::LoginRefused(_) => ErrorKind::SshLoginRefused,
+        SshError::ForwardingRefused => ErrorKind::SshForwardingRefused,
+        SshError::TargetUnreachable { .. } => ErrorKind::SshTargetUnreachable,
+        SshError::Unsupported(_) => ErrorKind::SshUnsupported,
+        SshError::Lost(_) => ErrorKind::SshLost,
+        SshError::Config(_) | SshError::KeyFile { .. } => ErrorKind::Configuration,
+        SshError::KnownHostsFile { .. } => ErrorKind::Storage,
+        SshError::Socket(_) => ErrorKind::Internal,
+        SshError::Protocol(_) => ErrorKind::Protocol,
+    }
 }
 
 pub(crate) fn database_error(info: &DatabaseErrorInfo) -> DatabaseError {
@@ -51,6 +99,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
             CertificateFailure::OutsideDates => ErrorKind::TlsExpired,
             CertificateFailure::SelfSigned => ErrorKind::TlsSelfSigned,
         },
+        CoreError::Ssh(error) => ssh_error_kind(error),
         CoreError::SshUnsupported(_) => ErrorKind::SshUnsupported,
         CoreError::Timeout(_) | CoreError::ConnectTimeout(_) => ErrorKind::Timeout,
         CoreError::Configuration(_) => ErrorKind::Configuration,

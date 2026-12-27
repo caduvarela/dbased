@@ -47,7 +47,7 @@ fn a_new_form_has_the_safe_defaults() {
     let form = ConnectionForm::new();
     assert_eq!(form.kind, DatabaseKind::Postgres);
     assert_eq!(form.port, "5432");
-    assert_eq!(form.tls, TlsMode::Require);
+    assert_eq!(form.tls, TlsMode::VerifyFull);
     assert!(form.save_password);
     assert_eq!(form.editing(), None);
 }

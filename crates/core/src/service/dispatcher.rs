@@ -5,24 +5,24 @@ mod count;
 mod layout;
 mod limits;
 mod metadata;
+mod opening;
 mod portions;
 mod transaction;
+mod tunnel;
 mod values;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use dbased_commands::BrowseId;
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, Endpoint,
-    ErrorInfo, Event, ExecuteTarget, ExportFormat, FileEndpoint, FolderId, FolderSummary,
-    HistoryProblem, Limits, Parameters, PasswordSource, RequestId, ResultId, TabId,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, ErrorInfo,
+    Event, ExecuteTarget, ExportFormat, FileEndpoint, FolderId, FolderSummary, HistoryProblem,
+    Limits, Parameters, RequestId, ResultId, TabId,
 };
 use dbased_sql::split_statements;
-use secrecy::SecretString;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::task::{Id as TaskId, JoinError, JoinSet};
@@ -32,6 +32,7 @@ use self::browse::{BrowseCompletion, BrowseEntry, PendingOpen};
 use self::connections::check_file;
 use self::copy::RunningCopy;
 use self::metadata::PendingChildren;
+use self::opening::{Secrets, Sources, ssh_login};
 use super::error_info::error_info;
 use super::export::{ExportJob, PendingContext, run_export};
 use super::history_task::{self, HistoryJob, HistoryMailbox, Recorder, RunContext, run_history};
@@ -44,10 +45,10 @@ use super::tab::{
 use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
-use crate::error::SSH_NOT_YET;
 use crate::history::{HistoryStore, Retention};
 use crate::opened_files::OpenedFiles;
 use crate::session::SessionStore;
+use crate::ssh::SshError;
 use crate::{CoreError, Driver, SessionLimits};
 
 /// What an `Export` asks for.
@@ -77,6 +78,9 @@ struct ConnectionEntry {
     // @NOTE: metadata asked for while an attempt was running, so expanding a disconnected
     // connection works; it loads once connected or fails with the attempt's error.
     waiting_children: Vec<PendingChildren>,
+    /// What a tunnelled connection was opened with, for the reconnect after a drop. Cleared
+    /// by a disconnect, a save and a refused login.
+    kept: Option<Secrets>,
     /// Abandons the running connect.
     attempt: CancellationToken,
     // @NOTE: a `Disconnect` that abandoned the attempt completes once the attempt has ended.
@@ -95,6 +99,7 @@ impl ConnectionEntry {
             waiting_executes: Vec::new(),
             joined_connects: Vec::new(),
             waiting_children: Vec::new(),
+            kept: None,
             attempt: CancellationToken::new(),
             abandoning: Vec::new(),
         }
@@ -145,7 +150,11 @@ enum Completion {
         id: ConnectionId,
         /// What the attempt connected with, which a save may have replaced meanwhile.
         settings: Box<ConnectionSettings>,
-        result: Result<Arc<dyn Driver>, CoreError>,
+        result: Result<(Arc<dyn Driver>, Secrets), CoreError>,
+    },
+    /// The tunnel of a connection's driver ended; it may have been closed on purpose.
+    Lost {
+        id: ConnectionId,
     },
     Closed {
         request: Option<RequestId>,
@@ -203,6 +212,8 @@ pub(super) struct Dispatcher {
     roles: HashMap<TaskId, TaskRole>,
     next_generation: u64,
     shutting_down: bool,
+    /// Ends the tasks that only wait for something to happen.
+    stopping: CancellationToken,
 }
 
 impl Dispatcher {
@@ -238,6 +249,7 @@ impl Dispatcher {
             roles: HashMap::new(),
             next_generation: 0,
             shutting_down: false,
+            stopping: CancellationToken::new(),
         }
     }
 
@@ -246,6 +258,7 @@ impl Dispatcher {
         self.start_history_task();
         self.load_connections().await;
         self.remove_leftover_copies();
+        self.remove_stale_sockets();
         loop {
             tokio::select! {
                 command = commands.recv() => match command {
@@ -317,6 +330,19 @@ impl Dispatcher {
         self.spawn_task(TaskRole::Service, task);
     }
 
+    fn remove_stale_sockets(&mut self) {
+        let task = async move {
+            let variables = std::env::vars_os()
+                .filter_map(|(name, value)| {
+                    Some((name.into_string().ok()?, value.into_string().ok()?))
+                })
+                .collect();
+            crate::ssh::remove_stale_sockets(&variables).await;
+            Completion::Done
+        };
+        self.spawn_task(TaskRole::Service, task);
+    }
+
     async fn load_connections(&mut self) {
         let store = self.store.clone();
         let loaded = blocking(move || {
@@ -348,6 +374,7 @@ impl Dispatcher {
     }
 
     async fn handle(&mut self, command: Command) {
+        self.drop_lost_connections().await;
         match command {
             Command::SaveConnection {
                 request,
@@ -367,18 +394,28 @@ impl Dispatcher {
                 id,
                 settings,
                 password,
-                ssh_secret: _,
-            } => self.test_connection(request, id, settings, password),
+                ssh_secret,
+            } => {
+                let sources = Sources {
+                    password,
+                    ssh: ssh_secret,
+                };
+                self.test_connection(request, id, settings, sources);
+            }
             Command::Connect {
                 request,
                 id,
                 password,
-                ssh_secret: _,
-            } => self.connect(request, id, password).await,
-            Command::TrustHostKey { request, .. } | Command::ForgetHostKey { request, .. } => {
-                self.fail(request, &CoreError::SshUnsupported(SSH_NOT_YET))
-                    .await;
+                ssh_secret,
+            } => {
+                let sources = Sources {
+                    password,
+                    ssh: ssh_secret,
+                };
+                self.connect(request, id, sources).await;
             }
+            Command::TrustHostKey { request, key } => self.trust_host_key(request, key).await,
+            Command::ForgetHostKey { request, key } => self.forget_host_key(request, key).await,
             Command::Disconnect { request, id } => self.disconnect(request, id).await,
             Command::LoadChildren {
                 request,
@@ -677,6 +714,19 @@ impl Dispatcher {
             .filter(|tab| tab.connection == connection)
         {
             handle.running.cancel_current();
+        }
+        released.extend(self.ask_to_release(connection));
+        released
+    }
+
+    /// Asks every tab of the connection to close its session, after what it is doing.
+    fn ask_to_release(&self, connection: ConnectionId) -> Vec<oneshot::Receiver<()>> {
+        let mut released = Vec::new();
+        for handle in self
+            .tabs
+            .values()
+            .filter(|tab| tab.connection == connection)
+        {
             let (done, acknowledged) = oneshot::channel();
             if handle
                 .messages
@@ -855,8 +905,7 @@ impl Dispatcher {
             entry.waiting_executes.push(pending);
             if must_connect {
                 // @NOTE: the Connecting state is visible to the UI, so this is not hidden magic.
-                self.begin_connect(connection, None, PasswordSource::Saved)
-                    .await;
+                self.begin_connect(connection, None, Sources::saved()).await;
             }
             return Ok(());
         };
@@ -933,19 +982,14 @@ impl Dispatcher {
         request: RequestId,
         id: Option<ConnectionId>,
         settings: ConnectionSettings,
-        password: PasswordSource,
+        sources: Sources,
     ) {
-        let secrets = self.secrets.clone();
-        let connector = self.connector.clone();
-        let timeout = self.limits.connect_timeout();
+        let saved = self.saved_secrets_of(id, &settings);
+        let opening = self.opening(settings, saved);
         let events = self.events.clone();
-        let saved = id.and_then(|id| self.saved_password_of(id));
         let task = async move {
             let outcome = async {
-                let opening = open_driver(
-                    secrets, connector, &events, saved, &settings, password, timeout,
-                );
-                let driver = opening.await?;
+                let (driver, _) = opening.open(sources).await?;
                 driver.close().await;
                 Ok::<(), CoreError>(())
             }
@@ -956,13 +1000,7 @@ impl Dispatcher {
         self.spawn_task(TaskRole::Request(request), task);
     }
 
-    /// The id to read the keychain with, when the connection says a password is stored there.
-    fn saved_password_of(&self, id: ConnectionId) -> Option<ConnectionId> {
-        let entry = self.connections.get(&id)?;
-        entry.password_saved.then_some(id)
-    }
-
-    async fn connect(&mut self, request: RequestId, id: ConnectionId, password: PasswordSource) {
+    async fn connect(&mut self, request: RequestId, id: ConnectionId, sources: Sources) {
         let Some(entry) = self.connections.get_mut(&id) else {
             self.fail(request, &CoreError::UnknownConnection).await;
             return;
@@ -978,40 +1016,38 @@ impl Dispatcher {
             }
             ConnectionState::Disconnected => {}
         }
-        self.begin_connect(id, Some(request), password).await;
+        self.begin_connect(id, Some(request), sources).await;
     }
 
     async fn begin_connect(
         &mut self,
         id: ConnectionId,
         request: Option<RequestId>,
-        password: PasswordSource,
+        sources: Sources,
     ) {
+        let Some(entry) = self.connections.get(&id) else {
+            return;
+        };
+        let settings = entry.settings.clone();
+        let sources = sources.or_kept(entry.kept.as_ref());
+        let saved = self.saved_secrets_of(Some(id), &settings);
+        let opening = self.opening(settings.clone(), saved);
         let Some(entry) = self.connections.get_mut(&id) else {
             return;
         };
         entry.state = ConnectionState::Connecting;
         entry.attempt = CancellationToken::new();
         let attempt = entry.attempt.clone();
-        let settings = entry.settings.clone();
-        let saved = entry.password_saved.then_some(id);
         self.emit(Event::ConnectionStateChanged {
             id,
             state: ConnectionState::Connecting,
         })
         .await;
 
-        let secrets = self.secrets.clone();
-        let connector = self.connector.clone();
-        let timeout = self.limits.connect_timeout();
-        let events = self.events.clone();
         let task = async move {
-            let opening = open_driver(
-                secrets, connector, &events, saved, &settings, password, timeout,
-            );
             let result = tokio::select! {
                 () = attempt.cancelled() => Err(abandoned_attempt()),
-                result = opening => result,
+                result = opening.open(sources) => result,
             };
             Completion::Connected {
                 request,
@@ -1028,6 +1064,7 @@ impl Dispatcher {
             self.fail(request, &CoreError::UnknownConnection).await;
             return;
         };
+        entry.kept = None;
         if entry.state == ConnectionState::Connecting {
             entry.attempt.cancel();
             entry.abandoning.push(request);
@@ -1042,6 +1079,29 @@ impl Dispatcher {
 
     /// Releases every session of an open connection, then closes its driver.
     async fn close_connection(&mut self, id: ConnectionId, request: Option<RequestId>) {
+        if self
+            .connections
+            .get(&id)
+            .is_none_or(|entry| entry.driver.is_none())
+        {
+            return;
+        }
+        let released = self.release_sessions(id);
+        self.drop_driver(id, request, released).await;
+    }
+
+    /// Like `close_connection`, for a driver that leads nowhere: what runs is left to fail.
+    async fn release_lost_connection(&mut self, id: ConnectionId) {
+        let released = self.ask_to_release(id);
+        self.drop_driver(id, None, released).await;
+    }
+
+    async fn drop_driver(
+        &mut self,
+        id: ConnectionId,
+        request: Option<RequestId>,
+        mut released: Vec<oneshot::Receiver<()>>,
+    ) {
         let Some(entry) = self.connections.get_mut(&id) else {
             return;
         };
@@ -1050,7 +1110,6 @@ impl Dispatcher {
         };
         entry.state = ConnectionState::Disconnected;
         self.stop_browses_of(id);
-        let mut released = self.release_sessions(id);
         released.extend(self.apply_waiters_of(id));
         self.emit(Event::ConnectionStateChanged {
             id,
@@ -1194,6 +1253,7 @@ impl Dispatcher {
             }
             Completion::Closed { request } => self.complete_closed(request).await,
             Completion::Browse(done) => self.complete_browse(done).await,
+            Completion::Lost { id } => self.drop_lost_connection(id).await,
             Completion::Connected {
                 request,
                 id,
@@ -1211,20 +1271,20 @@ impl Dispatcher {
         &self,
         id: ConnectionId,
         used: &ConnectionSettings,
-        result: Result<Arc<dyn Driver>, CoreError>,
-    ) -> Result<Arc<dyn Driver>, CoreError> {
+        result: Result<(Arc<dyn Driver>, Secrets), CoreError>,
+    ) -> Result<(Arc<dyn Driver>, Secrets), CoreError> {
         let entry = self.connections.get(&id);
         let replaced = entry.is_some_and(|entry| !entry.settings.same_connection(used));
         // @NOTE: the attempt may have succeeded just before it was abandoned.
         let abandoned = entry.is_some_and(|entry| entry.attempt.is_cancelled());
         match result {
-            Ok(driver) if replaced => {
+            Ok((driver, _)) if replaced => {
                 driver.close().await;
                 Err(CoreError::Connection(
                     "the connection settings changed while connecting".to_owned(),
                 ))
             }
-            Ok(driver) if abandoned => {
+            Ok((driver, _)) if abandoned => {
                 driver.close().await;
                 Err(abandoned_attempt())
             }
@@ -1309,12 +1369,12 @@ impl Dispatcher {
         &mut self,
         request: Option<RequestId>,
         id: ConnectionId,
-        result: Result<Arc<dyn Driver>, CoreError>,
+        result: Result<(Arc<dyn Driver>, Secrets), CoreError>,
     ) {
         let Some(entry) = self.connections.get_mut(&id) else {
             // @NOTE: the connection was deleted while connecting; its waiting executes were
             // already failed by the delete.
-            if let Ok(driver) = result {
+            if let Ok((driver, _)) = result {
                 driver.close().await;
             }
             // @NOTE: joined connects were already failed by the delete.
@@ -1331,7 +1391,7 @@ impl Dispatcher {
             .chain(std::mem::take(&mut entry.joined_connects))
             .collect();
         match result {
-            Ok(driver) if self.shutting_down => {
+            Ok((driver, _)) if self.shutting_down => {
                 entry.state = ConnectionState::Disconnected;
                 driver.close().await;
                 let error = CoreError::Connection("the core is shutting down".into());
@@ -1341,7 +1401,8 @@ impl Dispatcher {
                 self.fail_children(children, &error_info(&error)).await;
                 self.fail_waiting(waiting, &error_info(&error)).await;
             }
-            Ok(driver) => {
+            Ok((driver, secrets)) => {
+                entry.kept = ssh_login(&entry.settings).is_some().then_some(secrets);
                 entry.driver = Some(driver.clone());
                 entry.state = ConnectionState::Connected;
                 self.emit(Event::ConnectionStateChanged {
@@ -1358,8 +1419,14 @@ impl Dispatcher {
                 for pending in waiting {
                     self.forward(pending, driver.clone()).await;
                 }
+                self.watch_loss(id, driver.as_ref());
             }
             Err(error) => {
+                // @NOTE: a server that blocks after failed logins must not be tried again
+                // with what it has just refused.
+                if refuses_the_login(&error) {
+                    entry.kept = None;
+                }
                 entry.state = ConnectionState::Disconnected;
                 self.emit(Event::ConnectionStateChanged {
                     id,
@@ -1381,6 +1448,7 @@ impl Dispatcher {
     /// Closes every tab session first, then every pool (11.2).
     async fn shut_down(&mut self) {
         self.shutting_down = true;
+        self.stopping.cancel();
         self.session = None;
         // @NOTE: the runs cancelled below are still written: each tab keeps its own sender.
         self.history = None;
@@ -1433,25 +1501,12 @@ fn abandoned_attempt() -> CoreError {
     CoreError::Connection("the connection attempt was cancelled".to_owned())
 }
 
-/// Validates the endpoint, fetches the password it needs, if any, and connects.
-async fn open_driver(
-    secrets: Arc<dyn SecretStore>,
-    connector: Arc<dyn DriverConnector>,
-    events: &Sender<Event>,
-    saved: Option<ConnectionId>,
-    settings: &ConnectionSettings,
-    source: PasswordSource,
-    timeout: Duration,
-) -> Result<Arc<dyn Driver>, CoreError> {
-    if let Endpoint::File(file) = &settings.endpoint {
-        check_file(file)?;
+fn refuses_the_login(error: &CoreError) -> bool {
+    match error {
+        CoreError::Authentication(_) => true,
+        CoreError::Ssh(error) => matches!(**error, SshError::LoginRefused(_)),
+        _ => false,
     }
-    let password = if settings.needs_password() {
-        resolve_password(secrets, events, saved, source).await?
-    } else {
-        None
-    };
-    connector.connect(settings, password, timeout).await
 }
 
 fn terminal_event(request: RequestId, outcome: Result<(), CoreError>) -> Event {
@@ -1472,30 +1527,4 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| CoreError::Internal(format!("blocking task failed: {error}")))?
-}
-
-async fn resolve_password(
-    secrets: Arc<dyn SecretStore>,
-    events: &Sender<Event>,
-    // @NOTE: only a connection that says so has one; a leftover entry under its id may belong
-    // to another server.
-    saved: Option<ConnectionId>,
-    source: PasswordSource,
-) -> Result<Option<SecretString>, CoreError> {
-    match source {
-        PasswordSource::Typed(password) => Ok(Some(password)),
-        PasswordSource::None => Ok(None),
-        PasswordSource::Saved => {
-            let id = saved.ok_or(CoreError::PasswordRequired)?;
-            let read = blocking(move || secrets.get(id)).await;
-            // @NOTE: a locked or missing keychain must not stop the user from typing the
-            // password; the notice says why they are asked.
-            if let Err(error) = &read {
-                let error = error_info(error);
-                events.send(Event::Error { error }).await.ok();
-            }
-            let password = read.ok().flatten();
-            password.map(Some).ok_or(CoreError::PasswordRequired)
-        }
-    }
 }

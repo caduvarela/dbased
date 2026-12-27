@@ -21,7 +21,13 @@ mod ids;
 mod matcher;
 mod name_index;
 mod name_indexes;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "wired to the editor by step M2")
+)]
+mod occurrences;
 mod results;
+mod retry;
 mod search;
 mod session;
 mod staging;
@@ -60,6 +66,7 @@ pub use grid_selection::{GridMove, GridTarget, SelectModifiers, SelectionDrag};
 pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
 pub use name_index::{NameIndex, is_routine};
 pub use results::ResultModel;
+pub use retry::{Retry, is_refusal, retry_for};
 pub use search::{
     COMMAND_PREFIX, CommandSource, RecentObject, RowKind, SearchResults, SearchRow, SearchSources,
     SectionTitle, Target, search,

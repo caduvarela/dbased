@@ -88,6 +88,9 @@ pub fn system_locale() -> &'static str {
 /// Puts an error of the contract into words. The core's own part is translated from the
 /// kind; whatever detail follows it, and every database message, is shown as sent.
 pub fn error_message(error: &ErrorInfo) -> String {
+    if let Some(message) = crate::certificate_texts::certificate(error, None) {
+        return message;
+    }
     let (key, prefix) = match error.kind {
         ErrorKind::Connection => ("error.connection", "could not connect: "),
         ErrorKind::Authentication => ("error.authentication", "authentication failed: "),
@@ -110,10 +113,11 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::SecretStore => ("error.secret_store", "secret store failure: "),
         ErrorKind::Internal => ("error.internal", "internal error: "),
         ErrorKind::TlsUnsupported => return fixed(error, "error.tls_unsupported"),
-        ErrorKind::TlsUnknownAuthority => return fixed(error, "error.tls_unknown_authority"),
-        ErrorKind::TlsWrongName => return fixed(error, "error.tls_wrong_name"),
-        ErrorKind::TlsExpired => return fixed(error, "error.tls_expired"),
-        ErrorKind::TlsSelfSigned => return fixed(error, "error.tls_self_signed"),
+        // @NOTE: told above, from what the certificate says.
+        ErrorKind::TlsUnknownAuthority
+        | ErrorKind::TlsWrongName
+        | ErrorKind::TlsExpired
+        | ErrorKind::TlsSelfSigned => return error.message.clone(),
         ErrorKind::SshUnreachable => return fixed(error, "error.ssh_unreachable"),
         ErrorKind::SshHostKeyUnknown => return fixed(error, "error.ssh_host_key_unknown"),
         ErrorKind::SshHostKeyChanged => return fixed(error, "error.ssh_host_key_changed"),

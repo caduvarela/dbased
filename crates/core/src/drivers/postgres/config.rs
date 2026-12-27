@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use dbased_commands::TlsMode;
@@ -6,7 +7,9 @@ use secrecy::SecretString;
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 
 use crate::SessionLimits;
+use crate::drivers::carrier::Carrier;
 use crate::drivers::session_support::CONNECT_TIMEOUT;
+use crate::ssh::Endpoint;
 
 #[derive(Debug, Clone)]
 pub struct PostgresConfig {
@@ -18,6 +21,9 @@ pub struct PostgresConfig {
     pub tls: TlsMode,
     /// Authorities trusted besides the system's, with `VerifyFull`.
     pub ca_file: Option<PathBuf>,
+    /// The tunnel the connections go through; `host` stays the name the certificate is
+    /// checked against.
+    pub carrier: Option<Arc<dyn Carrier>>,
     /// How long a connection or a session may take to open.
     pub connect_timeout: Duration,
     pub limits: SessionLimits,
@@ -45,6 +51,7 @@ impl PostgresConfig {
             database: database.into(),
             tls: TlsMode::Require,
             ca_file: None,
+            carrier: None,
             connect_timeout: CONNECT_TIMEOUT,
             limits: SessionLimits::default(),
             drain_timeout: Duration::from_secs(10),
@@ -66,9 +73,21 @@ impl PostgresConfig {
             .database(&self.database)
             .application_name("dbased")
             .ssl_mode(ssl_mode(self.tls));
+        let options = self.through_carrier(options);
         match authorities {
             Some(authorities) => options.ssl_root_cert_from_pem(authorities),
             None => options,
+        }
+    }
+
+    // @NOTE: `host` is left as it is: sqlx checks the certificate against it.
+    fn through_carrier(&self, options: PgConnectOptions) -> PgConnectOptions {
+        match self.carrier.as_ref().map(|carrier| carrier.endpoint()) {
+            None => options,
+            Some(Endpoint::Unix { directory, .. }) => options.socket(directory),
+            Some(Endpoint::Loopback(address)) => {
+                options.hostaddr(address.ip()).port(address.port())
+            }
         }
     }
 }

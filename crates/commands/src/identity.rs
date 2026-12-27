@@ -59,5 +59,8 @@ pub enum IdentityProblem {
     HostKey {
         presented: HostKey,
         known: Option<KnownKey>,
+        /// Whether `TrustHostKey` may be offered: only for a key never seen, on a server the
+        /// user's configuration does not forbid adding.
+        may_trust: bool,
     },
 }

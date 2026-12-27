@@ -76,6 +76,8 @@ mod scenario_portions;
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
 pub(crate) mod scenario_sessions;
 #[cfg(feature = "scenarios")]
+mod scenario_tls;
+#[cfg(feature = "scenarios")]
 mod scenario_transactions;
 #[cfg(feature = "scenarios")]
 mod scenario_value;

@@ -1,8 +1,8 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use super::WorkAtRisk;
+use super::{Retry, WorkAtRisk, is_refusal, retry_for};
 use dbased_commands::{
-    BrowseId, ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId,
+    BrowseId, ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId, TlsMode,
 };
 
 /// The dialog's "Test connection" result, straight from the request's terminal event.
@@ -13,8 +13,14 @@ pub enum TestStatus {
     Testing,
     Success,
     Failed(String),
-    /// The server has no TLS; the dialog offers an explicit unencrypted retry (docs/PROJECT.md 5.3).
-    TlsUnsupported(String),
+    /// The server could not be accepted (docs/PROJECT.md 28.1).
+    Refused {
+        message: String,
+        /// The weaker way the dialog may offer, if any.
+        retry: Option<Retry>,
+        /// Whether choosing the authority file could fix it.
+        choose_file: bool,
+    },
 }
 
 /// Where a `SaveConnection` from the connection dialog stands.
@@ -97,7 +103,10 @@ impl DeleteConfirmation {
 /// What a request in flight was for, so its terminal event can be routed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pending {
-    Test,
+    Test {
+        host: String,
+        tls: TlsMode,
+    },
     Save,
     /// A save the user did not see: "remember this password" from the prompt.
     SilentSave,
@@ -108,8 +117,8 @@ pub enum Pending {
         connection: ConnectionId,
         resume: Option<Resume>,
     },
-    /// The save that switches a connection to unencrypted, followed by a connect.
-    AllowUnencrypted(ConnectionId),
+    /// The save of a weaker mode the user accepted, followed by a connect.
+    AllowRetry(ConnectionId),
 }
 
 /// What the state must do after a request ended.
@@ -122,11 +131,23 @@ pub enum Outcome {
     Expand(ConnectionId),
     LoadBrowse(BrowseId),
     Notice(String),
-    /// A connect failed only because the server has no TLS: notify, and offer the retry.
-    UnencryptedOffer {
+    /// A connect did not accept the server: the notice says why, and may offer a retry.
+    Refused {
         connection: ConnectionId,
-        message: String,
+        error: Box<ErrorInfo>,
     },
+}
+
+fn test_failure(error: &ErrorInfo, host: &str, tls: TlsMode) -> TestStatus {
+    if !is_refusal(&error.kind) {
+        return TestStatus::Failed(crate::i18n::error_message(error));
+    }
+    let unknown_authority = error.kind == ErrorKind::TlsUnknownAuthority;
+    TestStatus::Refused {
+        message: crate::certificate_texts::refusal(error, host, tls),
+        retry: retry_for(&error.kind, tls),
+        choose_file: unknown_authority && tls == TlsMode::VerifyFull,
+    }
 }
 
 /// Requests of the connection features and their dialogs' progress (docs/PROJECT.md
@@ -153,7 +174,7 @@ impl ConnectionFlow {
     pub fn clear_test_result(&mut self) {
         if matches!(
             self.test,
-            TestStatus::Success | TestStatus::Failed(_) | TestStatus::TlsUnsupported(_)
+            TestStatus::Success | TestStatus::Failed(_) | TestStatus::Refused { .. }
         ) {
             self.test = TestStatus::Idle;
         }
@@ -204,7 +225,7 @@ impl ConnectionFlow {
         self.executes.remove(&request)
     }
 
-    /// `Some` when the saved connection was switched to unencrypted by the user: connect it.
+    /// `Some` when the user accepted a weaker mode for the saved connection: connect it.
     pub fn saved(&mut self, request: RequestId, id: ConnectionId) -> Option<ConnectionId> {
         match self.pending.get(&request) {
             Some(Pending::Save) => {
@@ -212,7 +233,7 @@ impl ConnectionFlow {
                 self.save = SaveStatus::Saved(id);
                 None
             }
-            Some(Pending::AllowUnencrypted(connection)) => {
+            Some(Pending::AllowRetry(connection)) => {
                 let connection = *connection;
                 self.pending.remove(&request);
                 Some(connection)
@@ -223,7 +244,7 @@ impl ConnectionFlow {
 
     pub fn completed(&mut self, request: RequestId) -> Outcome {
         match self.pending.remove(&request) {
-            Some(Pending::Test) => {
+            Some(Pending::Test { .. }) => {
                 self.test = TestStatus::Success;
                 Outcome::None
             }
@@ -253,12 +274,8 @@ impl ConnectionFlow {
     pub fn failed(&mut self, request: RequestId, error: &ErrorInfo) -> Option<Outcome> {
         let pending = self.pending.remove(&request)?;
         let outcome = match pending {
-            Pending::Test => {
-                self.test = if error.kind == ErrorKind::TlsUnsupported {
-                    TestStatus::TlsUnsupported(crate::i18n::error_message(error))
-                } else {
-                    TestStatus::Failed(crate::i18n::error_message(error))
-                };
+            Pending::Test { host, tls } => {
+                self.test = test_failure(error, &host, tls);
                 Outcome::None
             }
             Pending::Save => {
@@ -273,21 +290,21 @@ impl ConnectionFlow {
                 self.create_file = CreateFileStatus::Failed(crate::i18n::error_message(error));
                 Outcome::None
             }
-            Pending::Connect { connection, resume } => match error.kind {
+            Pending::Connect { connection, resume } => match &error.kind {
                 ErrorKind::PasswordRequired => {
                     self.ask_password(connection, resume);
                     Outcome::None
                 }
-                ErrorKind::TlsUnsupported => Outcome::UnencryptedOffer {
+                kind if is_refusal(kind) => Outcome::Refused {
                     connection,
-                    message: crate::i18n::error_message(error),
+                    error: Box::new(error.clone()),
                 },
                 _ => Outcome::Notice(crate::i18n::error_message(error)),
             },
             Pending::SilentSave
             | Pending::Delete
             | Pending::Disconnect
-            | Pending::AllowUnencrypted(_) => Outcome::Notice(crate::i18n::error_message(error)),
+            | Pending::AllowRetry(_) => Outcome::Notice(crate::i18n::error_message(error)),
         };
         Some(outcome)
     }

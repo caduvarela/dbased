@@ -18,7 +18,8 @@ use dbased_core::browse::{PageCursor, ShapeIdentity, TableShape};
 use dbased_core::drivers::sqlite::SqliteConfig;
 use dbased_core::drivers::sqlite::SqliteDriver;
 use dbased_core::{
-    Column, CoreError, DefaultConnector, DriverConnector, Routine, Schema, Session, ViewRef,
+    Column, ConnectOptions, CoreError, DefaultConnector, DriverConnector, Routine, Schema, Session,
+    ViewRef,
 };
 use dbased_core::{Driver, DriverFactory, TableRef};
 use secrecy::SecretString;
@@ -1145,10 +1146,10 @@ impl DriverConnector for PanickingConnector {
         &self,
         settings: &ConnectionSettings,
         password: Option<SecretString>,
-        timeout: std::time::Duration,
+        options: ConnectOptions,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         let Endpoint::File(file) = &settings.endpoint else {
-            return DefaultConnector.connect(settings, password, timeout).await;
+            return DefaultConnector.connect(settings, password, options).await;
         };
         let driver = SqliteDriver::connect(SqliteConfig::new(file.path.clone())).await?;
         Ok(Arc::new(PanickingDriver(driver)))

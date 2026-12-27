@@ -93,6 +93,7 @@ impl ConnectionDialog {
             (errors.host, &self.host),
             (errors.port, &self.port),
             (errors.user, &self.user),
+            (errors.ca_file, &self.ca_file),
             (errors.path, &self.path),
         ]
         .into_iter()

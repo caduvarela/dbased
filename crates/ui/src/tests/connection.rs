@@ -10,7 +10,7 @@ use super::{dialog_open, launch, open_dialog, set_text};
 use crate::{
     connection_dialog::{ConnectionDialog, Field},
     explorer_panel::ExplorerEvent,
-    state::{SaveStatus, TestStatus},
+    state::{Retry, SaveStatus, TestStatus},
     workspace::Workspace,
 };
 
@@ -39,7 +39,7 @@ fn the_new_connection_button_opens_the_dialog_with_safe_defaults(cx: &mut TestAp
     let form = dialog.read_with(cx, |dialog, cx| dialog.collect(cx));
     assert_eq!(form.kind, DatabaseKind::Postgres);
     assert_eq!(form.port, "5432");
-    assert_eq!(form.tls, TlsMode::Require);
+    assert_eq!(form.tls, TlsMode::VerifyFull);
     assert!(form.save_password, "Save password starts checked");
     assert!(form.editing().is_none());
 }
@@ -144,7 +144,7 @@ fn enter_saves_the_connection_and_closes_the_dialog(cx: &mut TestAppContext) {
     let Endpoint::Server(server) = saved.settings.endpoint else {
         panic!("expected a server endpoint");
     };
-    assert_eq!(server.tls, TlsMode::Require);
+    assert_eq!(server.tls, TlsMode::VerifyFull);
     assert!(saved.password_saved);
     assert!(!dialog_open(cx), "the dialog closes after the save");
 }
@@ -376,6 +376,7 @@ fn tested_against_the_no_tls_host(
     let dialog = open_dialog(workspace, None, cx);
     fill_required(&dialog, cx);
     set_text(&dialog, Field::Host, NO_TLS_HOST, cx);
+    dialog.update(cx, |dialog, cx| dialog.set_tls(TlsMode::Require, cx));
     dialog.update_in(cx, |dialog, window, cx| dialog.test(window, cx));
     cx.run_until_parked();
     dialog
@@ -387,11 +388,11 @@ fn a_test_against_a_server_without_tls_offers_the_unencrypted_retry(cx: &mut Tes
     let dialog = tested_against_the_no_tls_host(&workspace, cx);
     assert!(matches!(
         test_status(&workspace, cx),
-        TestStatus::TlsUnsupported(_)
+        TestStatus::Refused { .. }
     ));
 
     dialog.update_in(cx, |dialog, window, cx| {
-        dialog.confirm_unencrypted(window, cx);
+        dialog.confirm_retry(Retry::Unencrypted, window, cx);
     });
     cx.run_until_parked();
     assert_eq!(
@@ -416,7 +417,7 @@ fn declining_the_unencrypted_retry_keeps_tls_required(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let dialog = tested_against_the_no_tls_host(&workspace, cx);
     dialog.update_in(cx, |dialog, window, cx| {
-        dialog.confirm_unencrypted(window, cx);
+        dialog.confirm_retry(Retry::Unencrypted, window, cx);
     });
     cx.run_until_parked();
     cx.simulate_keystrokes("escape");
@@ -425,7 +426,7 @@ fn declining_the_unencrypted_retry_keeps_tls_required(cx: &mut TestAppContext) {
     assert_eq!(tls_of_form(&dialog, cx), TlsMode::Require);
     assert!(matches!(
         test_status(&workspace, cx),
-        TestStatus::TlsUnsupported(_)
+        TestStatus::Refused { .. }
     ));
 }
 
@@ -435,6 +436,7 @@ fn a_connect_failure_notice_offers_the_retry_and_confirming_connects(cx: &mut Te
     let dialog = open_dialog(&workspace, None, cx);
     fill_required(&dialog, cx);
     set_text(&dialog, Field::Host, NO_TLS_HOST, cx);
+    dialog.update(cx, |dialog, cx| dialog.set_tls(TlsMode::Require, cx));
     dialog.update_in(cx, |dialog, window, cx| dialog.submit(window, cx));
     cx.run_until_parked();
     let legacy = ConnectionId(4);
@@ -445,11 +447,11 @@ fn a_connect_failure_notice_offers_the_retry_and_confirming_connects(cx: &mut Te
         let state = workspace.state().read(cx);
         (state.notice_offer, state.notice.clone())
     });
-    assert_eq!(offer, Some(legacy));
+    assert_eq!(offer, Some((legacy, Retry::Unencrypted)));
     assert!(notice.is_some());
 
     workspace.update_in(cx, |workspace, window, cx| {
-        workspace.confirm_unencrypted(legacy, window, cx);
+        workspace.confirm_retry(legacy, Retry::Unencrypted, window, cx);
     });
     cx.run_until_parked();
     let tls = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {

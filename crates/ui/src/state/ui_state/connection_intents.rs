@@ -2,13 +2,12 @@ use std::path::PathBuf;
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, Endpoint, PasswordSource, PasswordUpdate, RequestId,
-    TlsMode,
 };
 use secrecy::SecretString;
 
 use super::UiState;
 use crate::state::{
-    WorkAtRisk,
+    Retry, WorkAtRisk,
     connection_flow::{
         CreateFileStatus, DeleteConfirmation, Outcome, Pending, SaveStatus, TestStatus,
     },
@@ -26,7 +25,12 @@ impl UiState {
         }
         let request = self.ids.request();
         self.flow.test = TestStatus::Testing;
-        self.flow.track(request, Pending::Test);
+        let tested = match &settings.endpoint {
+            Endpoint::Server(server) => (server.host.clone(), server.tls),
+            Endpoint::File(_) => (String::new(), form.tls),
+        };
+        let (host, tls) = tested;
+        self.flow.track(request, Pending::Test { host, tls });
         Ok(vec![Command::TestConnection {
             request,
             id: form.editing(),
@@ -126,12 +130,12 @@ impl UiState {
         }]
     }
 
-    /// The user confirmed "Connect without encryption (this connection only)": switches
-    /// this connection's TLS mode to `disable`, saves it, and connects once the save is
-    /// confirmed. Nothing else changes, least of all the default for new connections.
-    // @NOTE: `disable`, not `prefer`: the server has no TLS at all, so `prefer` would only add a
-    // silent downgrade path for the day the certificate breaks.
-    pub fn connect_unencrypted(&mut self, connection: ConnectionId) -> Vec<Command> {
+    /// The user accepted a weaker mode for this connection alone: saves it, and connects
+    /// once the save is confirmed. Nothing else changes, least of all the default for new
+    /// connections.
+    // @NOTE: the mode is checked again because the connection may have been edited since
+    // the offer, which must never lower it from anywhere else.
+    pub fn connect_with(&mut self, connection: ConnectionId, retry: Retry) -> Vec<Command> {
         self.notice_offer = None;
         let Some(summary) = self.connections.get(connection) else {
             return Vec::new();
@@ -140,11 +144,13 @@ impl UiState {
         let Endpoint::Server(server) = &mut settings.endpoint else {
             return Vec::new();
         };
-        server.tls = TlsMode::Disable;
+        if server.tls != retry.offered_in() {
+            return Vec::new();
+        }
+        server.tls = retry.accepted_as();
         self.notice = None;
         let request = self.ids.request();
-        self.flow
-            .track(request, Pending::AllowUnencrypted(connection));
+        self.flow.track(request, Pending::AllowRetry(connection));
         vec![Command::SaveConnection {
             request,
             id: Some(connection),
@@ -297,11 +303,8 @@ impl UiState {
                 self.show_notice(message);
                 Vec::new()
             }
-            Outcome::UnencryptedOffer {
-                connection,
-                message,
-            } => {
-                self.offer_unencrypted(connection, message);
+            Outcome::Refused { connection, error } => {
+                self.report_refusal(connection, &error);
                 Vec::new()
             }
             Outcome::None => Vec::new(),

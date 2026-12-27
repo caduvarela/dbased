@@ -25,6 +25,8 @@ pub const SELF_SIGNED_HOST: &str = "self-signed.test";
 pub const SSH_UNREACHABLE_HOST: &str = "ssh-unreachable.test";
 /// Unknown until `TrustHostKey`.
 pub const SSH_UNKNOWN_KEY_HOST: &str = "ssh-unknown-key.test";
+/// Unknown, and `StrictHostKeyChecking yes` forbids adding it.
+pub const SSH_STRICT_KEY_HOST: &str = "ssh-strict-key.test";
 /// Changed, with the old key in DBased's file: `ForgetHostKey`, then `TrustHostKey`.
 pub const SSH_CHANGED_KEY_HOST: &str = "ssh-changed-key.test";
 /// Changed, with the old key in `~/.ssh/known_hosts`: nothing gets past it.
@@ -143,10 +145,12 @@ fn host_key_failure(
     message: &str,
     ssh: &SshTunnel,
     known: Option<KnownKey>,
+    may_trust: bool,
 ) -> ErrorInfo {
     let identity = IdentityProblem::HostKey {
         presented: presented_key(ssh),
         known,
+        may_trust,
     };
     with_identity(kind, message, identity)
 }
@@ -187,11 +191,19 @@ impl FakeCore {
                 "the SSH server could not be reached",
             )),
             SSH_UNKNOWN_KEY_HOST if !trusted => Some(unknown_key(ssh)),
+            SSH_STRICT_KEY_HOST => Some(host_key_failure(
+                ErrorKind::SshHostKeyUnknown,
+                "the SSH server's key is not known, and its configuration forbids adding it",
+                ssh,
+                None,
+                false,
+            )),
             SSH_CHANGED_KEY_HOST if !forgotten => Some(host_key_failure(
                 ErrorKind::SshHostKeyChanged,
                 "the SSH server's key has changed",
                 ssh,
                 Some(known_key(true)),
+                false,
             )),
             SSH_CHANGED_KEY_HOST if !trusted => Some(unknown_key(ssh)),
             SSH_CHANGED_SYSTEM_KEY_HOST => Some(host_key_failure(
@@ -199,12 +211,14 @@ impl FakeCore {
                 "the SSH server's key has changed",
                 ssh,
                 Some(known_key(false)),
+                false,
             )),
             SSH_REVOKED_KEY_HOST => Some(host_key_failure(
                 ErrorKind::SshHostKeyRevoked,
                 "the SSH server's key is marked as revoked",
                 ssh,
                 Some(known_key(false)),
+                false,
             )),
             _ if needs_secret && !has_secret => Some(plain(
                 ErrorKind::SshSecretRequired,
@@ -297,5 +311,6 @@ fn unknown_key(ssh: &SshTunnel) -> ErrorInfo {
         "the SSH server's key is not known",
         ssh,
         None,
+        true,
     )
 }

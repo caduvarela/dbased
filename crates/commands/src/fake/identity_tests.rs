@@ -201,3 +201,21 @@ fn the_ssh_secret_is_forgotten_with_another_login_or_no_tunnel() {
     let direct = server("db", TlsMode::Require, None);
     assert!(!save(&mut core, id, direct, PasswordUpdate::Keep));
 }
+
+#[test]
+fn a_strict_configuration_offers_no_trust() {
+    let mut core = FakeCore::new();
+    let may_trust = |core: &mut FakeCore, host| {
+        let settings = server("db", TlsMode::Require, Some(host));
+        match test(core, settings).and_then(|error| error.identity) {
+            Some(identity) => match *identity {
+                IdentityProblem::HostKey { may_trust, .. } => may_trust,
+                other => panic!("unexpected problem: {other:?}"),
+            },
+            None => panic!("no key was shown"),
+        }
+    };
+    assert!(may_trust(&mut core, SSH_UNKNOWN_KEY_HOST));
+    assert!(!may_trust(&mut core, SSH_STRICT_KEY_HOST));
+    assert!(!may_trust(&mut core, SSH_CHANGED_KEY_HOST));
+}

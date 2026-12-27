@@ -55,6 +55,8 @@ mod test_support;
 mod tests;
 #[cfg(test)]
 mod transaction_tests;
+#[cfg(test)]
+mod tunnel_tests;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,7 +65,7 @@ use dbased_commands::{CoreLink, Limits};
 
 use crate::session::SessionStore;
 
-pub use self::connector::{DefaultConnector, DriverConnector};
+pub use self::connector::{ConnectOptions, DefaultConnector, DriverConnector, connect_in};
 pub(crate) use self::error_info::database_error;
 pub use self::error_info::error_info;
 pub use self::keychain::KeychainSecretStore;

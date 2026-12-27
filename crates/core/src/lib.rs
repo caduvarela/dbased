@@ -25,8 +25,9 @@ pub use driver::{
 pub use error::{CertificateFailure, CertificateProblem, CoreError, DatabaseErrorInfo};
 pub use portion::{Portion, Resume};
 pub use service::{
-    ConnectionChange, ConnectionStore, Core, CoreDependencies, DefaultConnector, DriverConnector,
-    InMemorySecretStore, KeychainSecretStore, SecretStore, Snapshot, StoredConnection, error_info,
+    ConnectOptions, ConnectionChange, ConnectionStore, Core, CoreDependencies, DefaultConnector,
+    DriverConnector, InMemorySecretStore, KeychainSecretStore, SecretStore, Snapshot,
+    StoredConnection, connect_in, error_info,
 };
 pub use transaction::{ControlReport, TransactionControl};
 pub use user_sql::UserSql;
