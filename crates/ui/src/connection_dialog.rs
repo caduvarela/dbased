@@ -27,6 +27,7 @@ mod connection_fields;
 mod environment_fields;
 mod file_endpoint;
 mod tabs;
+mod transaction_fields;
 
 #[cfg(any(test, feature = "scenarios"))]
 pub use tabs::DialogTab;

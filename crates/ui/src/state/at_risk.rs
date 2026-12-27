@@ -14,19 +14,14 @@ impl WorkAtRisk {
         self.open_transactions == 0 && self.staged_changes == 0 && self.unsaved_texts == 0
     }
 
-    /// One sentence for each kind of loss, empty when there is none.
+    /// One sentence for each kind of loss, empty when there is none. Open transactions are
+    /// not one: the user is asked whether to commit them (docs/PROJECT.md Part 27).
     pub fn consequence(&self) -> String {
         let staged = (self.staged_changes > 0)
             .then(|| staged_consequence(self.staged_changes, &self.staged_tables));
-        let rolled_back =
-            (self.open_transactions > 0).then(|| rollback_consequence(self.open_transactions));
         let unsaved = (self.unsaved_texts > 0)
             .then(|| tr_count!("confirm.unsaved_texts", self.unsaved_texts));
-        let sentences: Vec<String> = staged
-            .into_iter()
-            .chain(rolled_back)
-            .chain(unsaved)
-            .collect();
+        let sentences: Vec<String> = staged.into_iter().chain(unsaved).collect();
         sentences.join(" ")
     }
 
@@ -35,17 +30,8 @@ impl WorkAtRisk {
         if self.unsaved_texts > 0 {
             return crate::i18n::text("session.quit_anyway");
         }
-        match (self.staged_changes > 0, self.open_transactions > 0) {
-            (true, true) => crate::i18n::text("confirm.quit_both"),
-            (true, false) => crate::i18n::text("confirm.quit_discard"),
-            _ => crate::i18n::text("confirm.quit_rollback"),
-        }
+        crate::i18n::text("confirm.quit_discard")
     }
-}
-
-/// What every confirmation that releases sessions says about their transactions.
-pub fn rollback_consequence(transactions: usize) -> String {
-    tr_count!("confirm.rollback", transactions)
 }
 
 /// What every confirmation that drops staged row changes says about them.
@@ -71,21 +57,16 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_of_loss_gets_its_sentence_and_the_button_says_both() {
+    fn each_kind_of_loss_gets_its_sentence_and_transactions_are_asked_apart() {
         assert_eq!(
             at_risk(2, 3).consequence(),
             "3 staged changes in public.users, public.orders have not been applied and will be \
-             lost. 2 open transactions will be rolled back."
+             lost."
         );
-        assert_eq!(at_risk(2, 3).quit_label(), "Discard, roll back and quit");
-        assert_eq!(
-            at_risk(1, 0).consequence(),
-            "The open transaction will be rolled back."
-        );
-        assert_eq!(at_risk(1, 0).quit_label(), "Roll back and quit");
+        assert_eq!(at_risk(1, 0).consequence(), "");
+        assert!(!at_risk(1, 0).is_empty());
         assert_eq!(at_risk(0, 1).quit_label(), "Discard and quit");
         assert!(WorkAtRisk::default().is_empty());
-        assert_eq!(WorkAtRisk::default().consequence(), "");
     }
 
     #[test]

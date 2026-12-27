@@ -134,6 +134,9 @@ impl Workspace {
             | ActionId::ViewKeys
             | ActionId::ViewTriggers
             | ActionId::ViewDdl => self.shown_view_is(id, cx),
+            ActionId::TransactionOff | ActionId::TransactionSmart | ActionId::TransactionManual => {
+                self.tab_mode_is(id, cx)
+            }
             _ => false,
         };
         EntryState {

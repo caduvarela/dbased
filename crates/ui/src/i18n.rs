@@ -127,8 +127,10 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::TransactionAborted => return fixed(error, "error.transaction_aborted"),
         ErrorKind::TransactionLost => return fixed(error, "error.transaction_lost"),
         ErrorKind::CommitUnknown => return fixed(error, "error.commit_unknown"),
-        // @NOTE: the message ends with what the server said.
-        ErrorKind::CommitRolledBack => return error.message.clone(),
+        ErrorKind::CommitRolledBack => (
+            "error.commit_rolled_back",
+            "the commit failed and the database undid the changes: ",
+        ),
         ErrorKind::CommitCancelled => return fixed(error, "error.commit_cancelled"),
         ErrorKind::Database => return error.message.clone(),
     };

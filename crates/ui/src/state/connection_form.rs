@@ -82,7 +82,7 @@ pub struct ConnectionForm {
     pub custom_color: EnvironmentColor,
     pub confirm_writes: bool,
     // @TODO: the dialog does not show it yet; kept so saving does not erase it.
-    transaction_mode: TransactionMode,
+    pub transaction_mode: TransactionMode,
     loaded_environment: Option<Environment>,
 }
 

@@ -20,6 +20,7 @@ mod grid_copy;
 mod grid_keys;
 mod history_dialog;
 mod icons;
+mod leave_dialog;
 mod limits_page;
 mod menus;
 mod modal;
@@ -38,6 +39,8 @@ mod state;
 mod theme;
 mod toolbar;
 mod toolbar_actions;
+mod transaction_dialogs;
+mod transaction_texts;
 mod unencrypted_alert;
 // @TODO: drop the allowance when the value panel (docs/PROJECT.md 23.10, V4) uses this.
 #[allow(dead_code)]
