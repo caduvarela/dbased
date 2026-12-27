@@ -164,6 +164,10 @@ fn loaded_of(loaded: u64, total: u64) -> String {
 
 fn failed_line(outcome: &ResultOutcome) -> Option<String> {
     let error = outcome.error.as_ref()?;
+    // @NOTE: a failure of the connection itself has no SQLSTATE.
+    if error.sqlstate.is_empty() {
+        return Some(tr!("result.failed_plain", message = error.message));
+    }
     let line = match error.position {
         Some(position) => tr!(
             "result.failed_at",
@@ -279,6 +283,22 @@ mod tests {
         result.outcome = Some(done);
         assert!(!result.has_grid());
         assert_eq!(result.status_line(), "OK, 3 rows affected");
+    }
+
+    #[test]
+    fn a_failure_of_the_connection_shows_no_sqlstate() {
+        let mut failed = outcome(ResultStatus::Failed, 0);
+        failed.error = Some(DatabaseError {
+            sqlstate: String::new(),
+            message: "the connection was lost".to_string(),
+            detail: None,
+            hint: None,
+            position: None,
+        });
+
+        let line = failed_line(&failed);
+
+        assert_eq!(line.as_deref(), Some("Failed: the connection was lost"));
     }
 
     #[test]

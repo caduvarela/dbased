@@ -244,6 +244,7 @@ impl TabActor {
                 self.keep_or_close(session, outcome.session).await;
             }
             Err(error) => {
+                let error = self.explain_loss(error);
                 self.continuable.remove(&result);
                 let outcome = ResultOutcome {
                     status: ResultStatus::Failed,

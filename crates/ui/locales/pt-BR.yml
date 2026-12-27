@@ -286,6 +286,7 @@ result:
   failed: "Falhou"
   failed_at: "Falhou: %{message} (SQLSTATE %{sqlstate}, posição %{position})"
   failed_with: "Falhou: %{message} (SQLSTATE %{sqlstate})"
+  failed_plain: "Falhou: %{message}"
 
 totals:
   about: "cerca de %{number}"

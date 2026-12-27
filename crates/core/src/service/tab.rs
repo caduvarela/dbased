@@ -441,6 +441,23 @@ impl TabActor {
         }
     }
 
+    /// A statement whose way to the server is gone fails for that reason, not for what the
+    /// driver saw of it: its socket closing (docs/PROJECT.md 28.6).
+    fn explain_loss(&self, error: CoreError) -> CoreError {
+        let by_the_way = matches!(
+            error,
+            CoreError::Connection(_)
+                | CoreError::Protocol(_)
+                | CoreError::Tls(_)
+                | CoreError::SessionClosed(_)
+        );
+        let driver = self.driver.as_ref().and_then(Weak::upgrade);
+        let lost = driver
+            .filter(|_| by_the_way)
+            .and_then(|driver| driver.lost());
+        lost.unwrap_or(error)
+    }
+
     /// After a session-level error the protocol state is unknown, so it is not reused.
     async fn discard_session(&mut self, session: Box<dyn Session>, error: &CoreError) {
         session.close().await;
@@ -647,6 +664,7 @@ impl TabActor {
                     .await
             }
             Err(error) => {
+                let error = self.explain_loss(error);
                 self.abort_statement(session, collector, &error).await;
                 Err(error)
             }
