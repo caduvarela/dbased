@@ -79,6 +79,9 @@ pub struct ValuePanel {
     save_when_shown: bool,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
+    /// Times drawn, to hold the budget of 23.9 in tests.
+    #[cfg(test)]
+    renders: usize,
 }
 
 impl ValuePanel {
@@ -135,6 +138,8 @@ impl ValuePanel {
             save_when_shown: false,
             focus_handle: cx.focus_handle(),
             _subscriptions: vec![observe_state, observe_grid, release],
+            #[cfg(test)]
+            renders: 0,
         };
         panel.sync(window, cx);
         panel

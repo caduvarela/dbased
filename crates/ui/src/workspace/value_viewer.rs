@@ -1,7 +1,8 @@
 //! The value viewer's actions, and the answers that belong to one of its panels.
 
 use dbased_commands::Event;
-use gpui::{App, Context, Entity, InteractiveElement, Window};
+use gpui::{App, Bounds, Context, Entity, InteractiveElement, Pixels, Window};
+use gpui_component::dock::DockPlacement;
 
 #[cfg(feature = "scenarios")]
 use gpui::Focusable as _;
@@ -117,6 +118,17 @@ impl Workspace {
         let results = results.filter_map(|panel| panel.read(cx).value_panel().cloned());
         let browses = self.browses.iter();
         let browses = browses.filter_map(|panel| panel.read(cx).value_panel().cloned());
+        results.chain(browses).collect()
+    }
+
+    /// The panels to draw this frame and where. A closed dock draws none of its tabs, so
+    /// the room they last kept is not theirs any more.
+    pub(crate) fn placed_values(&self, cx: &App) -> Vec<(Entity<ValuePanel>, Bounds<Pixels>)> {
+        let results_shown = self.dock.read(cx).is_dock_open(DockPlacement::Bottom);
+        let results = self.results.iter().filter(|_| results_shown);
+        let results = results.filter_map(|panel| panel.read(cx).placed_value());
+        let browses = self.browses.iter();
+        let browses = browses.filter_map(|panel| panel.read(cx).placed_value());
         results.chain(browses).collect()
     }
 

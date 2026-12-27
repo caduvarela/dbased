@@ -1,8 +1,8 @@
 use dbased_commands::{BrowseId, ConnectionId, Environment, LimitKey, ResultId, Value};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -184,6 +184,10 @@ impl BrowsePanel {
         in_grid
             || self.details.read(cx).is_focused(window, cx)
             || self.focus_handle.contains_focused(window, cx)
+            || self
+                .viewer
+                .panel()
+                .is_some_and(|panel| panel.read(cx).contains_focus(window, cx))
     }
 
     #[cfg(test)]
@@ -592,6 +596,10 @@ impl BrowsePanel {
 
     pub fn value_panel(&self) -> Option<&Entity<ValuePanel>> {
         self.viewer.panel()
+    }
+
+    pub fn placed_value(&self) -> Option<(Entity<ValuePanel>, Bounds<Pixels>)> {
+        self.viewer.placed()
     }
 
     pub fn focus_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {

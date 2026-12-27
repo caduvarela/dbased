@@ -56,6 +56,7 @@ mod preferences;
 mod search_targets;
 mod session;
 mod tab_cycle;
+mod value_layer;
 mod value_viewer;
 pub use menu_bar::install_native_menus;
 #[cfg(all(feature = "perf", target_os = "linux"))]
@@ -121,8 +122,8 @@ pub struct Workspace {
     pending_zoom_save: Option<Task<()>>,
     session: session::Session,
     subscriptions: Vec<Subscription>,
-    /// Frames drawn, for the benchmark: the root view renders on every one.
-    #[cfg(feature = "perf")]
+    /// Frames drawn, for the benchmark and tests: the workspace renders on every one.
+    #[cfg(any(test, feature = "perf"))]
     draws: u64,
 }
 
@@ -217,7 +218,7 @@ impl Workspace {
             limits_awaiting_count: Vec::new(),
             pending_zoom_save: None,
             session,
-            #[cfg(feature = "perf")]
+            #[cfg(any(test, feature = "perf"))]
             draws: 0,
             subscriptions: vec![
                 observe_state,
@@ -807,6 +808,11 @@ impl Workspace {
         self.dock.read(cx).is_dock_open(DockPlacement::Bottom)
     }
 
+    #[cfg(test)]
+    pub fn draws(&self) -> u64 {
+        self.draws
+    }
+
     pub fn placeholder_shown(&self) -> bool {
         self.placeholder_shown
     }
@@ -873,7 +879,7 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(feature = "perf")]
+        #[cfg(any(test, feature = "perf"))]
         {
             self.draws += 1;
         }
@@ -926,6 +932,7 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)
             .child(self.bars.status())
+            .child(value_layer::ValueLayer::new(cx.entity()))
             .children(modal::backdrop(window, cx))
     }
 }

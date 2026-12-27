@@ -23,15 +23,15 @@ const TEXT: usize = 2;
 const PAYLOAD: usize = 3;
 const DATA: usize = 5;
 
-struct Viewer<'a> {
-    workspace: Entity<Workspace>,
-    tab: Entity<BrowsePanel>,
-    sent: Sent,
-    cx: &'a mut VisualTestContext,
+pub(super) struct Viewer<'a> {
+    pub(super) workspace: Entity<Workspace>,
+    pub(super) tab: Entity<BrowsePanel>,
+    pub(super) sent: Sent,
+    pub(super) cx: &'a mut VisualTestContext,
 }
 
 /// Opens `name` of `public` and puts the keyboard on its grid.
-fn open<'a>(name: &str, cx: &'a mut TestAppContext) -> Viewer<'a> {
+pub(super) fn open<'a>(name: &str, cx: &'a mut TestAppContext) -> Viewer<'a> {
     let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
     open_public(&workspace, cx);
     let table = TableName {
@@ -55,7 +55,7 @@ fn open<'a>(name: &str, cx: &'a mut TestAppContext) -> Viewer<'a> {
 }
 
 impl Viewer<'_> {
-    fn select(&mut self, row: usize, column: usize) {
+    pub(super) fn select(&mut self, row: usize, column: usize) {
         let grid = self
             .tab
             .read_with(self.cx, |tab, _| tab.table().expect("a grid").clone());
@@ -66,19 +66,19 @@ impl Viewer<'_> {
         settle(self.cx);
     }
 
-    fn selected(&mut self) -> Option<(usize, usize)> {
+    pub(super) fn selected(&mut self) -> Option<(usize, usize)> {
         let tab = self.tab.clone();
         tab.read_with(self.cx, |tab, cx| {
             tab.table().expect("a grid").read(cx).selected_cell(cx)
         })
     }
 
-    fn press(&mut self, keys: &str) {
+    pub(super) fn press(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         settle(self.cx);
     }
 
-    fn show(&mut self, row: usize, column: usize) -> Entity<ValuePanel> {
+    pub(super) fn show(&mut self, row: usize, column: usize) -> Entity<ValuePanel> {
         self.select(row, column);
         if self.value_panel().is_none() {
             self.press("f7");
@@ -86,12 +86,12 @@ impl Viewer<'_> {
         self.value_panel().expect("the panel is open")
     }
 
-    fn value_panel(&mut self) -> Option<Entity<ValuePanel>> {
+    pub(super) fn value_panel(&mut self) -> Option<Entity<ValuePanel>> {
         let tab = self.tab.clone();
         tab.read_with(self.cx, |tab, _| tab.value_panel().cloned())
     }
 
-    fn fetched(&self) -> usize {
+    pub(super) fn fetched(&self) -> usize {
         let sent = commands(&self.sent);
         let fetches = sent
             .iter()

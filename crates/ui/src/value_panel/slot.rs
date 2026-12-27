@@ -1,12 +1,14 @@
-//! The place of the panel beside one grid: makes it while the viewer is open, drops it
-//! otherwise, and lays both out by the room there is (docs/PROJECT.md 23.1).
+//! The room for the panel beside one grid: makes the panel while the viewer is open, drops it
+//! otherwise, and lays grid and room out by the space there is (docs/PROJECT.md 23.1).
+//!
+//! The room stays empty: the workspace draws the panel over it (23.9).
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
-    Pixels, Size, StyleRefinement, Styled as _, Subscription, Window, canvas, div, px, size,
+    AnyElement, AppContext as _, Bounds, Context, Entity, IntoElement as _, ParentElement as _,
+    Pixels, Size, Styled as _, Subscription, Window, canvas, div, px, size,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -44,6 +46,8 @@ pub struct ViewerSlot {
     panel: Option<Entity<ValuePanel>>,
     choices: Choices,
     split: Option<(Entity<ResizableState>, Subscription)>,
+    /// Where the empty room was last drawn.
+    place: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The size of grid and panel together, as last drawn.
     room: Rc<Cell<Size<Pixels>>>,
     focus_wanted: bool,
@@ -56,6 +60,7 @@ impl Default for ViewerSlot {
             panel: None,
             choices: Choices::default(),
             split: None,
+            place: Rc::default(),
             room: Rc::new(Cell::new(size(px(1000.0), px(600.0)))),
             focus_wanted: false,
             save_wanted: false,
@@ -76,6 +81,11 @@ impl ViewerSlot {
         self.panel.as_ref()
     }
 
+    /// The panel and where to draw it. Read it once the tabs of this frame are laid out.
+    pub fn placed(&self) -> Option<(Entity<ValuePanel>, Bounds<Pixels>)> {
+        self.panel.clone().zip(self.place.get())
+    }
+
     /// Puts the keyboard in the panel once it is drawn.
     pub fn focus_when_shown(&mut self) {
         self.focus_wanted = true;
@@ -90,6 +100,7 @@ impl ViewerSlot {
         let Some(panel) = self.panel.take() else {
             return;
         };
+        self.place.set(None);
         let had_focus = panel.read(cx).contains_focus(window, cx);
         panel.update(cx, |panel, _| panel.release_image(window));
         if had_focus {
@@ -122,7 +133,7 @@ impl ViewerSlot {
         let split = self.split(&state, window, cx);
         let width = px(state.read(cx).viewer.width);
         let room = self.room.get();
-        let view = AnyView::from(panel).cached(StyleRefinement::default().size_full());
+        let empty = self.empty_room();
         let body = match arrangement(room) {
             Arrangement::Beside => h_resizable("value-split")
                 .with_state(&split)
@@ -141,7 +152,7 @@ impl ViewerSlot {
                                 .size_full()
                                 .border_l_1()
                                 .border_color(cx.theme().border)
-                                .child(view),
+                                .child(empty),
                         ),
                 )
                 .into_any_element(),
@@ -153,11 +164,11 @@ impl ViewerSlot {
                             .size_full()
                             .border_t_1()
                             .border_color(cx.theme().border)
-                            .child(view),
+                            .child(empty),
                     ),
                 )
                 .into_any_element(),
-            Arrangement::Instead => div().size_full().child(view).into_any_element(),
+            Arrangement::Instead => div().size_full().child(empty).into_any_element(),
         };
         div()
             .relative()
@@ -217,6 +228,11 @@ impl ViewerSlot {
             (split, resized)
         });
         split.clone()
+    }
+
+    fn empty_room(&self) -> impl gpui::IntoElement + use<> {
+        let place = self.place.clone();
+        canvas(move |bounds, _, _| place.set(Some(bounds)), |_, _, _, _| {}).size_full()
     }
 
     /// Notes how much room there is, and draws again when that changes the arrangement.

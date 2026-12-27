@@ -1,8 +1,8 @@
 use dbased_commands::{CopyFormat, LimitKey, ResultId, ResultStatus, Value};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, WeakEntity, Window, div,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Subscription, WeakEntity, Window, div,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -393,6 +393,7 @@ impl ResultPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(grid) = &self.table else {
+            self.viewer.drop_panel(window, cx);
             return body;
         };
         let host = Host {
@@ -411,6 +412,10 @@ impl ResultPanel {
 
     pub fn value_panel(&self) -> Option<&Entity<ValuePanel>> {
         self.viewer.panel()
+    }
+
+    pub fn placed_value(&self) -> Option<(Entity<ValuePanel>, Bounds<Pixels>)> {
+        self.viewer.placed()
     }
 
     pub fn focus_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {

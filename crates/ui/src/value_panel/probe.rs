@@ -12,6 +12,10 @@ impl ValuePanel {
         self.line_two(cx)
     }
 
+    pub fn renders(&self) -> usize {
+        self.renders
+    }
+
     pub fn column_shown(&self) -> Option<&str> {
         self.header.as_ref().map(|header| header.column.as_str())
     }

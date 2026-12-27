@@ -36,6 +36,10 @@ const VIEWS: [ViewAs; 7] = [
 
 impl Render for ValuePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.renders += 1;
+        }
         let line = self.line_two(cx);
         let label = self.header.as_ref().map(|header| match header.row_number {
             Some(row) => tr!("value.group_label", column = header.column, row = row),
