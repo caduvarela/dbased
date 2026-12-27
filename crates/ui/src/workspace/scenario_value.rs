@@ -44,7 +44,14 @@ impl ValueShot {
 
     pub(super) fn steps(self) -> Vec<Step> {
         use Step::*;
-        vec![Connect, ExpandPublic, OpenSamples, ShowValue(self)]
+        // @NOTE: selected twice: on a loaded machine the first can come before the rows.
+        vec![
+            Connect,
+            ExpandPublic,
+            OpenSamples,
+            ShowValue(self),
+            ShowValue(self),
+        ]
     }
 }
 
