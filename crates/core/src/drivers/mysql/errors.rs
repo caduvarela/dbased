@@ -66,9 +66,22 @@ pub(super) fn map_sqlx_error(error: sqlx::Error) -> CoreError {
         sqlx::Error::Tls(error) => CoreError::from_tls_failure(error.to_string()),
         sqlx::Error::PoolTimedOut => CoreError::Timeout("acquiring a pool connection"),
         sqlx::Error::PoolClosed => CoreError::Connection("the connection pool is closed".into()),
-        sqlx::Error::Configuration(error) => CoreError::Configuration(error.to_string()),
+        sqlx::Error::Configuration(error) => configuration_error(error.to_string()),
         other => CoreError::Protocol(other.to_string()),
     }
+}
+
+// @NOTE: sqlx sends an uncached password only over TLS and names a build feature when it
+// cannot; the driver tests through a tunnel fail if the words change.
+fn configuration_error(message: String) -> CoreError {
+    if message.contains("RSA auth backend disabled") {
+        return CoreError::Configuration(
+            "the server takes this password only over an encrypted connection; \
+             set Encryption to Encrypted"
+                .to_owned(),
+        );
+    }
+    CoreError::Configuration(message)
 }
 
 fn map_database_error(info: DatabaseErrorInfo, number: Option<u16>) -> CoreError {

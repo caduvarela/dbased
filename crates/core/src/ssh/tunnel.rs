@@ -11,6 +11,7 @@ use russh::keys::{PublicKey, PublicKeyOrCertificate};
 use russh::{ChannelOpenFailure, Disconnect};
 use secrecy::SecretString;
 use tokio::net::{TcpStream, lookup_host};
+use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
 use super::config::{AddressFamily, ResolvedServer, ServerRequest, SshEnvironment, resolve};
@@ -59,7 +60,7 @@ pub struct Tunnel {
 /// Why the tunnel or its last channel failed.
 #[derive(Debug, Default)]
 struct State {
-    lost: Mutex<Option<String>>,
+    lost: watch::Sender<Option<String>>,
     channel: Mutex<Option<SshError>>,
 }
 
@@ -108,13 +109,23 @@ impl Tunnel {
 
     /// Whether the SSH connection is gone. It is not opened again: that is a new tunnel.
     pub fn is_lost(&self) -> bool {
-        self.session.is_closed() || lock(&self.state.lost).is_some()
+        self.session.is_closed() || self.state.lost.borrow().is_some()
+    }
+
+    /// Resolves once the SSH connection has ended, closed by us or not.
+    pub fn loss(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut lost = self.state.lost.subscribe();
+        async move {
+            // @NOTE: an error means the tunnel is gone altogether, which is the same answer.
+            lost.wait_for(Option::is_some).await.map(drop).ok();
+        }
     }
 
     /// What the database driver could not see: its socket was only closed. A drop wins over the
     /// failure of one channel.
     pub fn failure(&self) -> Option<SshError> {
-        if let Some(reason) = lock(&self.state.lost).clone() {
+        let lost = self.state.lost.borrow().clone();
+        if let Some(reason) = lost {
             return Some(SshError::Lost(reason));
         }
         if self.session.is_closed() {
@@ -284,11 +295,13 @@ impl Handler for Client {
                     "the server closed it ({:?}) {}",
                     info.reason_code, info.message
                 );
-                *lock(&self.state.lost) = Some(said.trim_end().to_string());
+                self.state
+                    .lost
+                    .send_replace(Some(said.trim_end().to_string()));
                 Ok(())
             }
             DisconnectReason::Error(error) => {
-                *lock(&self.state.lost) = Some(error.to_string());
+                self.state.lost.send_replace(Some(error.to_string()));
                 Err(error)
             }
         }

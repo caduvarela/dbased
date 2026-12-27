@@ -9390,8 +9390,15 @@ secret_saved = true
 - `[limits] ssh_keepalive_seconds = 15` (0 to 600; 0 is off). `connect_seconds` counts for SSH and for
   the database separately. The 5 tries are the server's limit, not a setting (Part 24).
 
-*(2026-12, K1)* `KnownKey` also says whether the old key can be forgotten. Until K5 the Core refuses
-every connection with SSH (`SshUnsupported`), before anything is opened, and will not save its secret.
+*(2026-12, K1)* `KnownKey` also says whether the old key can be forgotten.
+
+*(2026-12, K5)*
+- `HostKey` problems also carry `may_trust`: false for a strict `ssh` configuration, changed and revoked
+  keys, so no "Trust" is offered.
+- A drop is noticed by watching the tunnel. Running statements and exports are not cancelled: they fail
+  by themselves and are reported as above. Only a run or a `Connect` reconnects.
+- On Windows the tunnel is a loopback port, and sqlx-mysql cannot name the server apart from the address
+  it dials: Verified MySQL through SSH is refused there unless the host is `127.0.0.1`.
 
 ### 28.9 Tests, steps
 

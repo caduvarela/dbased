@@ -1,4 +1,5 @@
 mod binding;
+pub mod carrier;
 mod certificate;
 mod column_rows;
 pub mod mysql;

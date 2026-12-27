@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use dbased_commands::{
     ColumnMeta, DetailObject, DetailSection, Details, LimitKey, Limits, ObjectNames, Value,
 };
+use futures_util::future::BoxFuture;
 use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -404,6 +405,18 @@ pub trait Driver: Send + Sync {
     /// The caps that bound a browse buffer too (2.3, 13.1).
     fn session_limits(&self) -> SessionLimits {
         SessionLimits::default()
+    }
+
+    /// Why the server can no longer be reached at all, once that is so (docs/PROJECT.md 28.6).
+    /// Only a new driver gets back.
+    fn lost(&self) -> Option<CoreError> {
+        None
+    }
+
+    /// Resolves when `lost` may start to answer, which closing the driver also does. `None`
+    /// for a driver that cannot be lost.
+    fn loss(&self) -> Option<BoxFuture<'static, ()>> {
+        None
     }
 
     /// Closes the pool. Callers close every session first: cancels use the pool (2.2).
