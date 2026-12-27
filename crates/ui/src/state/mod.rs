@@ -22,6 +22,7 @@ mod matcher;
 mod name_index;
 mod name_indexes;
 mod results;
+mod retry;
 mod search;
 mod session;
 mod staging;
@@ -60,6 +61,7 @@ pub use grid_selection::{GridMove, GridTarget, SelectModifiers, SelectionDrag};
 pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
 pub use name_index::{NameIndex, is_routine};
 pub use results::ResultModel;
+pub use retry::{Retry, is_refusal, retry_for};
 pub use search::{
     COMMAND_PREFIX, CommandSource, RecentObject, RowKind, SearchResults, SearchRow, SearchSources,
     SectionTitle, Target, search,

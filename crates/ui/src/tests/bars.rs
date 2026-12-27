@@ -14,7 +14,7 @@ use super::{
 use crate::{
     connection_dialog::{EnvironmentPick, Field},
     settings::{InterfaceSize, Language, Setting},
-    state::EnvironmentChoice,
+    state::{EnvironmentChoice, Retry},
     theme::ThemeChoice,
     workspace::{Workspace, scenario_sessions},
 };
@@ -149,7 +149,7 @@ fn an_offer_to_connect_unencrypted_reaches_the_status_bar(cx: &mut TestAppContex
     check(&workspace, Changes::Status, cx, |cx| {
         workspace.update(cx, |workspace, cx| {
             workspace.state().update(cx, |state, cx| {
-                state.notice_offer = Some(ConnectionId(1));
+                state.notice_offer = Some((ConnectionId(1), Retry::Unencrypted));
                 cx.notify();
             });
         });

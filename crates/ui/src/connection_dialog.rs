@@ -21,12 +21,14 @@ use crate::{
     toolbar,
 };
 
-use crate::{modal, unencrypted_alert};
+use crate::modal;
 
 mod connection_fields;
+mod encryption_fields;
 mod environment_fields;
 mod file_endpoint;
 mod tabs;
+mod test_result;
 mod transaction_fields;
 
 #[cfg(any(test, feature = "scenarios"))]
@@ -53,6 +55,7 @@ pub struct ConnectionDialog {
     user: Entity<InputState>,
     password: Entity<InputState>,
     path: Entity<InputState>,
+    ca_file: Entity<InputState>,
     custom_name: Entity<InputState>,
     /// Why a file prompt gave nothing usable.
     prompt_error: Option<String>,
@@ -123,6 +126,11 @@ impl ConnectionDialog {
         let user = text_input(&form.user, window, cx);
         let path = text_input(&form.path, window, cx);
         let custom_name = text_input(&form.custom_name, window, cx);
+        let ca_file = text_input(&form.ca_file, window, cx);
+        ca_file.update(cx, |input, cx| {
+            let placeholder = crate::i18n::text("form.ca_file_placeholder");
+            input.set_placeholder(placeholder, window, cx);
+        });
         custom_name.update(cx, |input, cx| {
             let placeholder = crate::i18n::text("environment.name_placeholder");
             input.set_placeholder(placeholder, window, cx);
@@ -148,6 +156,7 @@ impl ConnectionDialog {
             &user,
             &password,
             &path,
+            &ca_file,
             &custom_name,
         ] {
             subscriptions.push(cx.subscribe_in(
@@ -171,6 +180,7 @@ impl ConnectionDialog {
             user,
             password,
             path,
+            ca_file,
             custom_name,
             prompt_error: None,
             errors: None,
@@ -217,6 +227,7 @@ impl ConnectionDialog {
         form.user = self.user.read(cx).value().to_string();
         form.path = self.path.read(cx).value().to_string();
         form.custom_name = self.custom_name.read(cx).value().to_string();
+        form.ca_file = self.ca_file.read(cx).value().to_string();
         // @NOTE: the input keeps its own copy of the text; this only limits ours.
         form.password = SecretString::from(self.password.read(cx).value().to_string());
         form
@@ -240,6 +251,8 @@ impl ConnectionDialog {
 
     pub fn set_tls(&mut self, tls: TlsMode, cx: &mut Context<Self>) {
         self.form.tls = tls;
+        // @NOTE: an offer made for the previous mode must not stay on screen.
+        self.edited(cx);
         cx.notify();
     }
 
@@ -285,6 +298,15 @@ impl ConnectionDialog {
         cx.notify();
     }
 
+    #[cfg(feature = "scenarios")]
+    pub fn fill(&mut self, field: Field, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.input(field)
+            .clone()
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+        self.edited(cx);
+    }
+
     #[cfg(test)]
     pub fn errors(&self) -> Option<&FormErrors> {
         self.errors.as_ref()
@@ -296,7 +318,7 @@ impl ConnectionDialog {
         self.shown_path_error(&self.errors.clone().unwrap_or_default(), cx)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "scenarios"))]
     pub fn input(&self, field: Field) -> &Entity<InputState> {
         match field {
             Field::Name => &self.name,
@@ -306,6 +328,7 @@ impl ConnectionDialog {
             Field::User => &self.user,
             Field::Password => &self.password,
             Field::Path => &self.path,
+            Field::CaFile => &self.ca_file,
             Field::CustomName => &self.custom_name,
         }
     }
@@ -361,6 +384,12 @@ impl ConnectionDialog {
                 .on_click(cx.listener(move |dialog, _, window, cx| {
                     on_pick(dialog, value, window, cx);
                 }));
+            // @NOTE: four encryption modes only fit beside their label when tight.
+            let button = if id == "tls" {
+                button.compact()
+            } else {
+                button
+            };
             let button = if value == selected {
                 button.primary()
             } else {
@@ -370,61 +399,12 @@ impl ConnectionDialog {
         }
         row.into_any_element()
     }
-
-    /// Switches this form (and so this connection only) to unencrypted and tests again.
-    fn allow_unencrypted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_tls(TlsMode::Disable, cx);
-        self.test(window, cx);
-    }
-
-    pub fn confirm_unencrypted(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.name.read(cx).value().to_string();
-        let dialog = cx.entity();
-        unencrypted_alert::open(
-            &name,
-            move |window, cx| {
-                dialog.update(cx, |dialog, cx| dialog.allow_unencrypted(window, cx));
-            },
-            window,
-            cx,
-        );
-    }
-
-    fn render_test_result(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let (text, color) = match &self.state.read(cx).flow.test {
-            TestStatus::TlsUnsupported(message) => {
-                let message = SharedString::from(message.clone());
-                let color = theme.danger;
-                return v_flex()
-                    .gap_1()
-                    .child(div().text_sm().text_color(color).child(message))
-                    .child(
-                        Button::new("connect-unencrypted")
-                            .label(unencrypted_alert::action_label())
-                            .outline()
-                            .small()
-                            .on_click(cx.listener(|dialog, _, window, cx| {
-                                dialog.confirm_unencrypted(window, cx);
-                            })),
-                    )
-                    .into_any_element();
-            }
-            TestStatus::Idle => return div().into_any_element(),
-            TestStatus::Testing => (tr!("form.testing"), theme.muted_foreground),
-            TestStatus::Success => (tr!("form.test_success"), theme.success),
-            TestStatus::Failed(message) => (message.clone(), theme.danger),
-        };
-        div()
-            .text_sm()
-            .text_color(color)
-            .child(SharedString::from(text))
-            .into_any_element()
-    }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "scenarios"))]
 #[derive(Debug, Clone, Copy)]
+// @NOTE: the scenarios fill only some of them.
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum Field {
     Name,
     Host,
@@ -433,6 +413,7 @@ pub enum Field {
     User,
     Password,
     Path,
+    CaFile,
     CustomName,
 }
 

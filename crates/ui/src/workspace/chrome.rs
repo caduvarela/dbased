@@ -21,9 +21,10 @@ use crate::{
     icons::with_hint,
     password_dialog,
     registry::{self, ActionId},
-    state::{ConnectionForm, Departure},
+    retry_alert,
+    state::{ConnectionForm, Departure, Retry},
     theme::ThemeChoice,
-    toolbar, unencrypted_alert,
+    toolbar,
 };
 
 const STATUS_BAR_HEIGHT: Pixels = px(24.0);
@@ -214,22 +215,25 @@ impl Workspace {
         client::dispatch(&self.sink, &self.state, commands, cx);
     }
 
-    /// Asks before retrying a connection without TLS; confirming changes only that connection.
-    pub fn confirm_unencrypted(
+    /// Asks before retrying a connection in a weaker mode; confirming changes only that
+    /// connection.
+    pub fn confirm_retry(
         &mut self,
         connection: ConnectionId,
+        retry: Retry,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let name = self.state.read(cx).connections.name(connection);
         let state = self.state.clone();
         let sink = self.sink.clone();
-        unencrypted_alert::open(
+        retry_alert::open(
+            retry,
             &name,
             move |_, cx| {
                 let commands = state.update(cx, |state, cx| {
                     cx.notify();
-                    state.connect_unencrypted(connection)
+                    state.connect_with(connection, retry)
                 });
                 client::dispatch(&sink, &state, commands, cx);
             },
@@ -278,7 +282,7 @@ impl Workspace {
             .status_connection()
             .and_then(|connection| connection.settings.environment.clone());
         let notice = state.notice.clone();
-        let offer = state.notice_offer;
+        let offer = state.notice_retry();
         let danger = cx.theme().danger;
         let muted = cx.theme().muted_foreground;
         h_flex()
@@ -334,13 +338,13 @@ impl Workspace {
                         });
                     }))
             }))
-            .children(offer.map(|connection| {
-                Button::new("connect-unencrypted")
-                    .label(unencrypted_alert::action_label())
+            .children(offer.map(|(connection, retry)| {
+                Button::new("retry-connection")
+                    .label(retry_alert::action_label(retry))
                     .outline()
                     .xsmall()
                     .on_click(cx.listener(move |workspace, _, window, cx| {
-                        workspace.confirm_unencrypted(connection, window, cx);
+                        workspace.confirm_retry(connection, retry, window, cx);
                     }))
             }))
             .children(self.render_recovered(cx))

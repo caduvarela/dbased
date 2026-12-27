@@ -23,7 +23,7 @@ pub fn tls_label(tls: TlsMode) -> &'static str {
     match tls {
         TlsMode::Disable => crate::i18n::text("form.tls_off"),
         TlsMode::Prefer => crate::i18n::text("form.tls_preferred"),
-        TlsMode::Require => crate::i18n::text("form.tls_required"),
+        TlsMode::Require => crate::i18n::text("form.tls_encrypted"),
         TlsMode::VerifyFull => crate::i18n::text("form.tls_verified"),
     }
 }
@@ -33,7 +33,7 @@ pub fn tls_explanation(tls: TlsMode) -> &'static str {
     match tls {
         TlsMode::Disable => crate::i18n::text("form.tls_off_explanation"),
         TlsMode::Prefer => crate::i18n::text("form.tls_preferred_explanation"),
-        TlsMode::Require => crate::i18n::text("form.tls_required_explanation"),
+        TlsMode::Require => crate::i18n::text("form.tls_encrypted_explanation"),
         TlsMode::VerifyFull => crate::i18n::text("form.tls_verified_explanation"),
     }
 }
@@ -69,9 +69,12 @@ pub struct ConnectionForm {
     pub password: SecretString,
     pub save_password: bool,
     pub tls: TlsMode,
-    // @TODO: the dialog does not show these yet; kept so saving does not erase them, which
+    /// The authority file of `VerifyFull`, as typed; empty for the system's authorities.
+    pub ca_file: String,
+    // @NOTE: as loaded, so that a path written by hand does not block saving anything else.
+    loaded_ca_file: String,
+    // @TODO: the dialog does not show it yet; kept so saving does not erase it, which
     // would connect a tunnelled connection directly.
-    ca_file: Option<PathBuf>,
     ssh: Option<SshTunnel>,
     /// The SQLite database file, as typed.
     pub path: String,
@@ -100,6 +103,7 @@ pub struct FormErrors {
     pub port: Option<&'static str>,
     pub user: Option<&'static str>,
     pub path: Option<&'static str>,
+    pub ca_file: Option<&'static str>,
     pub environment: Option<&'static str>,
 }
 
@@ -116,8 +120,8 @@ impl Default for ConnectionForm {
 }
 
 impl ConnectionForm {
-    /// A new connection: Postgres on its default port, TLS required (docs/PROJECT.md
-    /// 5.3), password saved unless the user unchecks it.
+    /// A new connection: Postgres on its default port, the server verified (docs/PROJECT.md
+    /// 28.1), password saved unless the user unchecks it.
     pub fn new() -> Self {
         Self {
             name: String::new(),
@@ -128,8 +132,9 @@ impl ConnectionForm {
             user: String::new(),
             password: SecretString::from(String::new()),
             save_password: true,
-            tls: TlsMode::Require,
-            ca_file: None,
+            tls: TlsMode::VerifyFull,
+            ca_file: String::new(),
+            loaded_ca_file: String::new(),
             ssh: None,
             path: String::new(),
             read_only: false,
@@ -176,7 +181,13 @@ impl ConnectionForm {
         self.database = server.database.clone();
         self.user = server.user.clone();
         self.tls = server.tls;
-        self.ca_file = server.ca_file.clone();
+        // @NOTE: a stored path is always valid UTF-8, as a database file's is.
+        self.ca_file = server
+            .ca_file
+            .as_ref()
+            .map(|file| file.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.loaded_ca_file = self.ca_file.clone();
         self.ssh = server.ssh.clone();
         self.port_driver = server.kind.into();
     }
@@ -294,8 +305,24 @@ impl ConnectionForm {
             port: self.port_error(),
             user: required(&self.user, crate::i18n::text("form.user_required")),
             path: None,
+            ca_file: self.ca_file_error(),
             environment: self.environment_error(),
         }
+    }
+
+    /// A relative path would be read from wherever DBased happens to run.
+    pub fn ca_file_error(&self) -> Option<&'static str> {
+        let unused = self.tls != TlsMode::VerifyFull || self.ca_file == self.loaded_ca_file;
+        if unused {
+            return None;
+        }
+        let path = self.chosen_ca_file()?;
+        (!path.is_absolute()).then(|| crate::i18n::text("form.path_relative"))
+    }
+
+    fn chosen_ca_file(&self) -> Option<PathBuf> {
+        let text = self.ca_file.trim();
+        (!text.is_empty()).then(|| PathBuf::from(text))
     }
 
     /// The same checks the Core runs on a database file path (docs/PROJECT.md 12.2).
@@ -358,7 +385,7 @@ impl ConnectionForm {
             user: self.user.trim().to_string(),
             database: self.database.trim().to_string(),
             tls: self.tls,
-            ca_file: self.ca_file.clone(),
+            ca_file: self.chosen_ca_file(),
             ssh: self.ssh.clone(),
         })
     }
