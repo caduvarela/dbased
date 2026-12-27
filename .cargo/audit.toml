@@ -1,0 +1,8 @@
+# Known advisories accepted for now, each with its reason and when to look again.
+[advisories]
+ignore = [
+    # zbus: another program of the same user session can cut us off from D-Bus (keychain, file
+    # dialogs) until a restart. GPUI and the keychain store need zbus 5, which has no fix.
+    # Look again whenever either is upgraded.
+    "RUSTSEC-2026-0724",
+]
