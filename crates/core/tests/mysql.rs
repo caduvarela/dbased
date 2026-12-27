@@ -212,6 +212,50 @@ async fn value_matrix() {
 }
 
 #[tokio::test]
+async fn text_with_a_binary_collation_is_still_text() {
+    let database = TestDatabase::create().await;
+    let (_driver, mut session) = open(&database).await;
+    run(
+        &mut session,
+        "CREATE TABLE codes (
+            short CHAR(3) COLLATE utf8mb4_bin, code VARCHAR(20) COLLATE utf8mb4_0900_bin,
+            note TEXT COLLATE utf8mb4_bin, kind ENUM('Ab') COLLATE utf8mb4_bin,
+            raw_code VARBINARY(20), raw_note BLOB)",
+    )
+    .await;
+    run(
+        &mut session,
+        "INSERT INTO codes VALUES ('Ab', 'caf\u{e9}', 'Ab', 'Ab', 'Ab', 'Ab')",
+    )
+    .await;
+
+    let result = run(&mut session, "SELECT * FROM codes").await;
+
+    let text = |value: &str| Value::Text(value.to_owned());
+    let bytes = || Value::Bytes(b"Ab".to_vec());
+    assert_eq!(
+        result.rows,
+        vec![vec![
+            text("Ab"),
+            text("caf\u{e9}"),
+            text("Ab"),
+            text("Ab"),
+            bytes(),
+            bytes()
+        ]]
+    );
+    let types: Vec<_> = result
+        .columns
+        .iter()
+        .map(|column| column.type_name.as_str())
+        .collect();
+    assert_eq!(
+        types,
+        ["CHAR", "VARCHAR", "TEXT", "CHAR", "VARBINARY", "BLOB"]
+    );
+}
+
+#[tokio::test]
 async fn the_server_defaults_are_left_alone_on_connect() {
     let database = TestDatabase::create().await;
     let (_driver, mut session) = open(&database).await;

@@ -1,6 +1,6 @@
 use dbased_commands::Value;
-use sqlx::mysql::MySqlRow;
-use sqlx::{Column as _, Row as _, TypeInfo as _};
+use sqlx::mysql::{MySql, MySqlRow, MySqlTypeInfo};
+use sqlx::{Column as _, Row as _, Type, TypeInfo as _};
 
 use crate::CoreError;
 
@@ -17,6 +17,25 @@ pub(super) fn is_binary_type(type_name: &str) -> bool {
             | "LONGBLOB"
             | "GEOMETRY"
     )
+}
+
+/// The type name of a result column, telling text from bytes by its character set.
+// @NOTE: the server flags text with a `_bin` collation as binary too, and the library's name
+// follows that flag alone.
+pub(super) fn result_type_name(info: &MySqlTypeInfo) -> &str {
+    let name = info.name();
+    if !<str as Type<MySql>>::compatible(info) {
+        return name;
+    }
+    match name {
+        "BINARY" => "CHAR",
+        "VARBINARY" => "VARCHAR",
+        "TINYBLOB" => "TINYTEXT",
+        "BLOB" => "TEXT",
+        "MEDIUMBLOB" => "MEDIUMTEXT",
+        "LONGBLOB" => "LONGTEXT",
+        _ => name,
+    }
 }
 
 /// Maps one server-rendered cell to the common model (docs/PROJECT.md 2.5).
@@ -97,7 +116,10 @@ pub(super) fn convert_row(row: &MySqlRow) -> Result<Vec<Value>, CoreError> {
         let bytes = row
             .try_get_unchecked::<Option<&[u8]>, _>(index)
             .map_err(|error| CoreError::Protocol(format!("cannot read column {index}: {error}")))?;
-        values.push(value_from_bytes(column.type_info().name(), bytes));
+        values.push(value_from_bytes(
+            result_type_name(column.type_info()),
+            bytes,
+        ));
     }
     Ok(values)
 }
