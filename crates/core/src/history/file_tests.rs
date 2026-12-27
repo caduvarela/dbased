@@ -98,7 +98,7 @@ async fn a_newer_version_is_left_untouched() {
     let directory = TempDir::new().unwrap();
     fs::create_dir_all(directory.path().join("history")).unwrap();
     let mut other = raw(&file(&directory)).await;
-    sqlx::query("pragma user_version = 2")
+    sqlx::query("pragma user_version = 3")
         .execute(&mut other)
         .await
         .unwrap();

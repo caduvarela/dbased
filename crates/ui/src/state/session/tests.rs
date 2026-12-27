@@ -12,6 +12,8 @@ const SECOND: SavedTabId = SavedTabId(2);
 
 fn editor(id: SavedTabId, cursor: usize) -> SavedEditor {
     SavedEditor {
+        parameters: Vec::new(),
+        asks_parameters: true,
         id,
         connection: None,
         number: id.0,

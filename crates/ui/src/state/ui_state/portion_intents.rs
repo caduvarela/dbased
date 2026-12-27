@@ -136,6 +136,7 @@ impl UiState {
         }
         model.total = Total::Counting(request);
         let target = CountTarget::Statement {
+            parameters: dbased_commands::Parameters::AsWritten,
             connection: origin.connection,
             tab: origin.tab,
             sql: origin.sql,

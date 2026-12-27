@@ -92,6 +92,7 @@ impl Fixture {
 
 pub(super) fn execute(request: RequestId, script: &str, target: ExecuteTarget) -> Command {
     Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request,
         tab: TAB,
         script: script.to_owned(),

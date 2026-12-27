@@ -19,6 +19,8 @@ fn connection() -> SavedConnection {
 
 fn editor(id: u64) -> SavedEditor {
     SavedEditor {
+        parameters: Vec::new(),
+        asks_parameters: true,
         id: SavedTabId(id),
         connection: Some(connection()),
         number: id,

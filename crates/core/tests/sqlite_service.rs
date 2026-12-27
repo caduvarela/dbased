@@ -99,6 +99,7 @@ impl Service {
     fn export(&mut self, sql: &str, path: &Path) -> (RequestId, Command) {
         let request = self.request_id();
         let command = Command::Export {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             connection: self.connection,
             tab: None,
@@ -139,6 +140,7 @@ fn file_settings(path: &Path) -> ConnectionSettings {
 
 fn execute(request: RequestId, tab: TabId, script: &str) -> Command {
     Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request,
         tab,
         script: script.to_owned(),

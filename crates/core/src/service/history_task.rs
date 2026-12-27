@@ -1,6 +1,7 @@
 //! The history has its own task, the only user of its file, so a locked or slow disk never
 //! delays a run. It takes jobs in order from one bounded channel (docs/PROJECT.md 20.4).
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,9 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use async_channel::Sender;
 use dbased_commands::{
     ConnectionId, ConnectionSettings, Endpoint, Event, ExecuteTarget, ExecutionStatus, HistoryId,
-    HistoryOutcome, HistoryQuery, HistoryRows, RequestId, SavedConnection, StatementSpan,
+    HistoryOutcome, HistoryQuery, HistoryRows, Parameter, Parameters, RequestId, SavedConnection,
+    SavedParameter, StatementSpan, quotes_a_secret,
 };
-use dbased_sql::Dialect;
+use dbased_sql::{Dialect, parameters_in, split_statements};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -108,6 +110,10 @@ pub(super) struct RunContext {
     database: Option<String>,
     /// The part of the script the entry holds.
     text: Range<usize>,
+    /// What the entry keeps of the values.
+    parameters: Vec<SavedParameter>,
+    /// The values no message of the server may carry into the file.
+    secrets: Vec<Parameter>,
 }
 
 impl RunContext {
@@ -139,6 +145,46 @@ impl RunContext {
             },
             database,
             text,
+            parameters: Vec::new(),
+            secrets: Vec::new(),
+        }
+    }
+
+    /// Adds the values of the names the entry's text holds.
+    pub(super) fn with_parameters(
+        mut self,
+        parameters: &Parameters,
+        script: &str,
+        dialect: Dialect,
+    ) -> Self {
+        let Parameters::Values(values) = parameters else {
+            return self;
+        };
+        let text = script.get(self.text.clone()).unwrap_or_default();
+        let named: HashSet<&str> = split_statements(text, dialect)
+            .iter()
+            .flat_map(|statement| {
+                let statement = statement.text(text);
+                parameters_in(statement, dialect)
+                    .into_iter()
+                    .map(|marker| marker.name(statement))
+            })
+            .collect();
+        let used = |value: &&Parameter| named.contains(value.name.as_str());
+        self.parameters = values.iter().filter(used).map(Parameter::saved).collect();
+        self.secrets = values
+            .iter()
+            .filter(used)
+            .filter(|value| value.secret)
+            .cloned()
+            .collect();
+        self
+    }
+
+    fn without_secrets(&self, message: String) -> String {
+        match quotes_a_secret(&message, &self.secrets) {
+            true => String::new(),
+            false => message,
         }
     }
 }
@@ -193,11 +239,11 @@ impl RunTrace {
             ExecutionStatus::Completed => HistoryOutcome::Completed,
             ExecutionStatus::StoppedOnError { statement } => HistoryOutcome::Failed {
                 statement: statement + 1,
-                message: self.message,
+                message: context.without_secrets(self.message),
             },
             ExecutionStatus::Aborted { statement, error } => HistoryOutcome::Failed {
                 statement: statement + 1,
-                message: error.message.clone(),
+                message: context.without_secrets(error.message.clone()),
             },
             ExecutionStatus::Cancelled { statement } => HistoryOutcome::Cancelled {
                 statement: statement + 1,
@@ -214,6 +260,7 @@ impl RunTrace {
             elapsed: started.elapsed(),
             rows: self.rows.filter(|_| completed && statements == 1),
             outcome,
+            parameters: context.parameters.clone(),
         })
     }
 }
@@ -375,6 +422,7 @@ mod tests {
             elapsed: std::time::Duration::ZERO,
             rows: None,
             outcome: HistoryOutcome::Completed,
+            parameters: Vec::new(),
         }
     }
 

@@ -57,6 +57,7 @@ pub async fn open_tab(rig: &Rig, tab: TabId, connection: ConnectionId) {
 
 pub fn execute(request: RequestId, tab: TabId, script: &str) -> Command {
     Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request,
         tab,
         script: script.into(),

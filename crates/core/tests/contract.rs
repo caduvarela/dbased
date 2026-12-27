@@ -443,6 +443,7 @@ impl Harness {
     async fn start(&mut self, steps: &[Step], target: ExecuteTarget) -> RequestId {
         let request = self.request_id();
         self.send(Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab: TAB,
             script: render(steps, self.flavor),
@@ -834,6 +835,7 @@ async fn play_guard(
         .await;
     let export = rig
         .ask(|request| Command::Export {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             connection,
             sql: "delete from kept returning id".into(),
@@ -852,6 +854,7 @@ async fn play_guard(
 
 async fn execute(rig: &mut Rig, sql: &str, confirmed: bool) -> Vec<Event> {
     rig.ask(|request| Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request,
         tab: TabId(7),
         script: sql.into(),
@@ -870,6 +873,7 @@ async fn read_only_query(rig: &mut Rig, connection: ConnectionId, sql: &str) -> 
     })
     .await;
     rig.send(Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request,
         tab: TabId(8),
         script: sql.into(),
@@ -979,6 +983,8 @@ async fn play_arrangement(rig: &mut Rig, connection: ConnectionId) -> Vec<Vec<St
     assert!(!debugged.contains("secret"), "{debugged}");
     let layout = SessionLayout {
         tabs: vec![SavedTab::Editor(SavedEditor {
+            parameters: Vec::new(),
+            asks_parameters: true,
             id: SavedTabId(1),
             connection: None,
             number: 1,

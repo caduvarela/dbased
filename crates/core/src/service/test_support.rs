@@ -475,7 +475,7 @@ pub(super) fn terminal_request(event: &Event) -> Option<RequestId> {
 
 pub(super) fn failed_kind(event: &Event) -> ErrorKind {
     match event {
-        Event::RequestFailed { error, .. } => error.kind,
+        Event::RequestFailed { error, .. } => error.kind.clone(),
         other => panic!("expected RequestFailed, got {other:?}"),
     }
 }

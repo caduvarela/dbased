@@ -97,6 +97,7 @@ fn row_77_waits_until_released() {
     });
     let request = RequestId(2);
     core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request,
         tab: TabId(1),
         script: "select 100".to_string(),

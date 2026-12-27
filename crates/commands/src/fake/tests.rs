@@ -31,6 +31,7 @@ fn opened() -> FakeCore {
 
 fn execute(core: &mut FakeCore, request: u64, script: &str) -> Vec<Event> {
     core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(request),
         tab: TAB,
         script: script.to_string(),
@@ -201,6 +202,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
         (
             5,
             Command::Execute {
+                parameters: crate::Parameters::AsWritten,
                 request: RequestId(5),
                 tab: TAB,
                 script: "select 2".into(),
@@ -211,6 +213,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
         (
             6,
             Command::Execute {
+                parameters: crate::Parameters::AsWritten,
                 request: RequestId(6),
                 tab: TabId(99),
                 script: "select 2".into(),
@@ -221,6 +224,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
         (
             7,
             Command::Execute {
+                parameters: crate::Parameters::AsWritten,
                 request: RequestId(7),
                 tab: TAB,
                 script: "  ".into(),
@@ -408,6 +412,7 @@ fn execute_failures_use_the_documented_kinds() {
         other => panic!("expected RequestFailed, got {other:?}"),
     };
     let unknown_tab = core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(1),
         tab: TabId(42),
         script: "select 1".into(),
@@ -432,6 +437,7 @@ fn execute_targets_pick_statements_with_script_offsets() {
     };
 
     let current = core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(1),
         tab: TAB,
         script: script.into(),
@@ -443,6 +449,7 @@ fn execute_targets_pick_statements_with_script_offsets() {
     assert_eq!(&script[statements[0].start..statements[0].end], "select 22");
 
     let selection = core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(2),
         tab: TAB,
         script: script.into(),
@@ -687,6 +694,7 @@ fn serve_answers_over_the_bridge_and_stops_when_the_ui_leaves() {
             &ui_link.commands,
             &ui_link.events,
             Command::Execute {
+                parameters: crate::Parameters::AsWritten,
                 request: RequestId(1),
                 tab: TAB,
                 script: "select 5; select 6".into(),
@@ -717,6 +725,7 @@ fn serve_answers_over_the_bridge_and_stops_when_the_ui_leaves() {
 
 fn export(core: &mut FakeCore, request: u64, sql: &str) -> Vec<Event> {
     core.handle(Command::Export {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(request),
         connection: POSTGRES,
         tab: None,
@@ -795,7 +804,7 @@ fn creating_a_database_file_succeeds_once_and_never_overwrites() {
         });
         match events.as_slice() {
             [Event::RequestCompleted { .. }] => None,
-            [Event::RequestFailed { error, .. }] => Some(error.kind),
+            [Event::RequestFailed { error, .. }] => Some(error.kind.clone()),
             other => panic!("expected one terminal event: {other:?}"),
         }
     };
@@ -995,6 +1004,7 @@ fn a_third_word_sets_the_width_of_a_select() {
 
 fn export_as(core: &mut FakeCore, request: u64, format: ExportFormat) -> Vec<Event> {
     core.handle(Command::Export {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(request),
         connection: POSTGRES,
         tab: None,

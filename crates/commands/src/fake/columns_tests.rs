@@ -74,6 +74,7 @@ fn failure(event: Event) -> ErrorKind {
 
 fn run(core: &mut FakeCore, script: &str) -> Vec<String> {
     let events = core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(3),
         tab: TAB,
         script: script.to_owned(),

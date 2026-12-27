@@ -60,6 +60,7 @@ impl UiState {
         let request = self.ids.request();
         self.exports.start(request, path.clone());
         let command = Command::Export {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             connection: origin.connection,
             tab: origin.tab,

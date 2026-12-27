@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionId, CsvOptions, ErrorKind, Event, ExportFormat, ExportStatus,
-    PasswordSource, PasswordUpdate, RequestId, TabId,
+    Command, ConnectionId, CsvOptions, ErrorKind, Event, ExecuteTarget, ExportFormat, ExportStatus,
+    Parameters, PasswordSource, PasswordUpdate, RequestId, TabId,
 };
 use tempfile::TempDir;
 
@@ -50,6 +50,7 @@ impl Fixture {
     async fn start(&self, request: u64, sql: &str, path: &Path, options: CsvOptions) {
         self.harness
             .send(Command::Export {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request: RequestId(request),
                 connection: self.connection,
                 tab: None,
@@ -352,6 +353,7 @@ async fn an_unconfirmed_writing_export_from_a_tab_is_refused() {
     let events = harness
         .request(
             Command::Export {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request: RequestId(3),
                 connection,
                 tab: Some(tab),
@@ -382,6 +384,7 @@ async fn export_needs_a_known_open_connection() {
     fixture
         .harness
         .send(Command::Export {
+            parameters: dbased_commands::Parameters::AsWritten,
             request: RequestId(11),
             connection: ConnectionId(99),
             tab: None,
@@ -498,4 +501,35 @@ async fn a_panicking_export_fails_once_and_leaves_no_partial_file() {
 
     let rest = fixture.harness.shut_down().await;
     assert_eq!(terminal_count(&rest, 10), 0);
+}
+
+#[tokio::test]
+async fn a_marker_without_a_value_sends_nothing() {
+    let harness = Harness::new().await;
+    let log = harness.connector.sessions.clone();
+    let connection = harness.save(1, None, "db").await;
+    harness.connect(2, connection, PasswordSource::None).await;
+    let tab = TabId(1);
+    harness.send(Command::OpenTab { tab, connection }).await;
+
+    let events = harness
+        .request(
+            Command::Execute {
+                request: RequestId(3),
+                tab,
+                script: "select 1; select :id".to_owned(),
+                target: ExecuteTarget::All,
+                confirmed: false,
+                parameters: Parameters::Values(Vec::new()),
+            },
+            RequestId(3),
+        )
+        .await;
+
+    let names = vec![":id".to_owned()];
+    assert_eq!(
+        events.last().map(failed_kind),
+        Some(ErrorKind::ParametersMissing { names })
+    );
+    assert_eq!(log.opens.load(Ordering::SeqCst), 0);
 }

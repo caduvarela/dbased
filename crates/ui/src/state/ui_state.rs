@@ -266,7 +266,7 @@ impl UiState {
             message = format!("{message} {}", tr!("tls.edit_to_choose"));
         }
         self.notice = Some(message);
-        self.notice_offer = retry_for(error.kind, tls).map(|retry| (connection, retry));
+        self.notice_offer = retry_for(&error.kind, tls).map(|retry| (connection, retry));
     }
 
     fn server_of(&self, connection: ConnectionId) -> Option<(String, TlsMode)> {
@@ -421,6 +421,8 @@ impl UiState {
             allowed_commit.map(|statements| Command::AllowImplicitCommit { tab, statements }),
         );
         commands.push(Command::Execute {
+            // @TODO: ask for the values of `:name` parameters.
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab,
             script,
@@ -856,7 +858,7 @@ impl UiState {
             model.activity = Activity::Idle;
             let connection = model.connection;
             model.last_run = Some(LastRun::from_error(&error));
-            if is_refusal(error.kind) {
+            if is_refusal(&error.kind) {
                 self.report_refusal(connection, &error);
             }
             return;

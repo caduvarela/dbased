@@ -56,6 +56,7 @@ impl Fixture {
         let script = "SELECT 'ab😀cd', x'000102ff', NULL, printf('%.*c', 5000, 'x')";
         let events = rig
             .ask(|request| Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request,
                 tab: TAB,
                 script: script.to_string(),
@@ -112,7 +113,7 @@ impl Fixture {
 
 fn failed_as(event: &Event) -> ErrorKind {
     match event {
-        Event::RequestFailed { error, .. } => error.kind,
+        Event::RequestFailed { error, .. } => error.kind.clone(),
         other => panic!("expected RequestFailed, got {other:?}"),
     }
 }

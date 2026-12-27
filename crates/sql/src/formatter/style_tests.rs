@@ -383,3 +383,22 @@ fn the_indentation_changes_only_the_blanks_that_open_lines() {
         assert_eq!(again.as_deref(), Ok(formatted.as_str()));
     }
 }
+
+#[test]
+fn markers_stay_whole_and_touching_colons_stay_colons() {
+    use crate::parameters_in;
+    for dialect in [Dialect::Postgres, Dialect::MySql] {
+        for source in [
+            "select json_object('a':x), :y from t",
+            "select array[:a, :b] from t",
+            "select a[1:n], a[:(:n)] from t",
+        ] {
+            let formatted = format_sql(source, dialect).unwrap();
+            assert_eq!(
+                parameters_in(&formatted, dialect).len(),
+                parameters_in(source, dialect).len(),
+                "{dialect:?}: {formatted}"
+            );
+        }
+    }
+}

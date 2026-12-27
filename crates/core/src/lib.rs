@@ -8,6 +8,7 @@ mod files;
 pub mod history;
 pub mod opened_files;
 mod portion;
+mod saved_parameters;
 mod service;
 pub mod session;
 pub mod ssh;

@@ -74,6 +74,7 @@ pub async fn everything(rig: &mut Rig, id: ConnectionId, database: &Server) {
     let path = directory.path().join("rows.csv");
     let exported = rig
         .ask(|request| Command::Export {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             connection: id,
             tab: None,
@@ -94,6 +95,7 @@ pub async fn everything(rig: &mut Rig, id: ConnectionId, database: &Server) {
         .ask(|request| Command::CountRows {
             request,
             target: CountTarget::Statement {
+                parameters: dbased_commands::Parameters::AsWritten,
                 connection: id,
                 tab: None,
                 sql: many.into(),

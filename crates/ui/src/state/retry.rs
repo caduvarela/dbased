@@ -29,11 +29,11 @@ impl Retry {
 }
 
 /// Whether the error is about who the server is, or about it having no TLS.
-pub fn is_refusal(kind: ErrorKind) -> bool {
-    kind == ErrorKind::TlsUnsupported || is_certificate_failure(kind)
+pub fn is_refusal(kind: &ErrorKind) -> bool {
+    *kind == ErrorKind::TlsUnsupported || is_certificate_failure(kind)
 }
 
-pub fn is_certificate_failure(kind: ErrorKind) -> bool {
+pub fn is_certificate_failure(kind: &ErrorKind) -> bool {
     matches!(
         kind,
         ErrorKind::TlsUnknownAuthority
@@ -45,8 +45,8 @@ pub fn is_certificate_failure(kind: ErrorKind) -> bool {
 
 /// Encryption is never offered off to a `VerifyFull` connection: an impostor saying it has no
 /// TLS would get the password in the clear.
-pub fn retry_for(kind: ErrorKind, mode: TlsMode) -> Option<Retry> {
-    let retry = if kind == ErrorKind::TlsUnsupported {
+pub fn retry_for(kind: &ErrorKind, mode: TlsMode) -> Option<Retry> {
+    let retry = if *kind == ErrorKind::TlsUnsupported {
         Retry::Unencrypted
     } else if is_certificate_failure(kind) {
         Retry::Unchecked
@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn a_verified_connection_is_never_offered_anything_below_require() {
-        for kind in KINDS {
+        for kind in &KINDS {
             let retry = retry_for(kind, TlsMode::VerifyFull);
 
             assert!(
@@ -86,7 +86,7 @@ mod tests {
             );
         }
         assert_eq!(
-            retry_for(ErrorKind::TlsUnsupported, TlsMode::VerifyFull),
+            retry_for(&ErrorKind::TlsUnsupported, TlsMode::VerifyFull),
             None
         );
     }
@@ -95,13 +95,13 @@ mod tests {
     fn each_offer_belongs_to_one_mode() {
         let offered: Vec<_> = KINDS
             .iter()
-            .flat_map(|kind| MODES.map(|mode| retry_for(*kind, mode)))
+            .flat_map(|kind| MODES.map(|mode| retry_for(kind, mode)))
             .flatten()
             .collect();
 
         assert_eq!(offered.len(), 5);
         assert_eq!(
-            retry_for(ErrorKind::TlsUnsupported, TlsMode::Require),
+            retry_for(&ErrorKind::TlsUnsupported, TlsMode::Require),
             Some(Retry::Unencrypted)
         );
     }

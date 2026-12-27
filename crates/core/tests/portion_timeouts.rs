@@ -131,6 +131,7 @@ async fn cancel_the_waiting_run(tab: &mut Tab) -> Vec<Event> {
     let script = "SELECT 1".to_owned();
     tab.rig
         .send(Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab: TAB,
             script,
@@ -234,6 +235,7 @@ async fn postgres_cancels_the_drain_a_count_or_an_export_waits_for() {
         let sql = "SELECT 1".to_owned();
         let (ask, stop) = if export {
             let ask = Command::Export {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request,
                 connection,
                 tab: Some(TAB),
@@ -245,6 +247,7 @@ async fn postgres_cancels_the_drain_a_count_or_an_export_waits_for() {
             (ask, Command::CancelExport { request })
         } else {
             let target = CountTarget::Statement {
+                parameters: dbased_commands::Parameters::AsWritten,
                 connection,
                 tab: Some(TAB),
                 sql,

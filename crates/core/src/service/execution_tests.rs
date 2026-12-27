@@ -84,6 +84,7 @@ impl Fixture {
     async fn send_execute(&self, request: u64, tab: TabId, script: &str, target: ExecuteTarget) {
         self.harness
             .send(Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request: RequestId(request),
                 tab,
                 script: script.to_owned(),
@@ -605,6 +606,7 @@ async fn auto_connect_without_a_saved_password_asks_for_one() {
         .await;
     harness
         .send(Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request: RequestId(2),
             tab: TAB,
             script: "rows 1".into(),

@@ -144,6 +144,7 @@ async fn tab_autocommit(rig: &mut Rig, connection: ConnectionId) -> Value {
     rig.send(Command::OpenTab { tab, connection }).await;
     let events = rig
         .ask(|request| Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab,
             script: "SELECT @@autocommit".to_owned(),

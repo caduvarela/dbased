@@ -14,6 +14,7 @@ const BEFORE_CANCEL: Duration = Duration::from_millis(500);
 
 pub fn statement(connection: ConnectionId, tab: Option<TabId>, sql: &str) -> CountTarget {
     CountTarget::Statement {
+        parameters: dbased_commands::Parameters::AsWritten,
         connection,
         tab,
         sql: sql.to_owned(),
@@ -84,6 +85,7 @@ impl Rig {
     pub async fn run(&mut self, tab: TabId, script: &str) {
         let events = self
             .ask(|request| Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request,
                 tab,
                 script: script.to_owned(),

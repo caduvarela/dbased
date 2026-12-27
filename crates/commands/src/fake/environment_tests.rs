@@ -31,6 +31,7 @@ fn opened(connection: ConnectionId) -> FakeCore {
 
 fn run(core: &mut FakeCore, script: &str, confirmed: bool) -> Vec<Event> {
     core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: REQUEST,
         tab: TAB,
         script: script.to_owned(),
@@ -80,6 +81,7 @@ fn a_connection_that_does_not_ask_takes_any_statement() {
 fn an_export_of_a_possible_write_needs_the_confirmation() {
     let mut core = opened(PRODUCTION);
     let export = |confirmed| Command::Export {
+        parameters: crate::Parameters::AsWritten,
         request: REQUEST,
         connection: PRODUCTION,
         tab: None,

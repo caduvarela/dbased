@@ -53,6 +53,7 @@ fn rows_of(events: &[Event]) -> u64 {
 
 fn statement(connection: ConnectionId, sql: &str) -> CountTarget {
     CountTarget::Statement {
+        parameters: crate::Parameters::AsWritten,
         connection,
         tab: None,
         sql: sql.to_string(),

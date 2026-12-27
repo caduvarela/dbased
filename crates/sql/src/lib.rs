@@ -1,6 +1,7 @@
 //! Pure SQL text handling for Postgres, MySQL and SQLite: a lossless tolerant scanner, statement
 //! splitting, parameter marker detection, identifier quoting, formatting, read-only, transaction and schema change recognition, and what a half-typed statement asks to complete. No I/O, no async, no UI.
 
+mod bind;
 mod blank_line;
 mod block;
 mod completion;
@@ -23,8 +24,10 @@ mod token;
 mod transaction_effect;
 mod transaction_flow;
 mod trigger;
+mod valueless;
 mod write_check;
 
+pub use bind::{BindError, Bound, PositionMap, ValueSlot, bind, mixed_marker};
 pub use completion::{
     CompletionContext, Cte, Name, Output, Place, Relation, Scope, Silence, Source,
     completion_context,
@@ -36,7 +39,7 @@ pub use formatter::{
 };
 pub use indentation::{Indentation, MAX_INDENT, detect_indentation};
 pub use keyword::first_keyword;
-pub use params::{Parameter, find_parameters};
+pub use params::{Marker, MarkerPlace, Parameter, find_parameters, parameters_in};
 pub use password::may_hold_password;
 pub use quote::quote_if_needed;
 pub use read_only::is_clearly_read_only;
@@ -53,6 +56,7 @@ pub use transaction_flow::{
     Boundary, Opens, Pending, commits_unasked, opens_transaction, saved_unasked,
     transaction_boundary, waits_to_be_saved,
 };
+pub use valueless::{ValueRefusal, value_refusal};
 pub use write_check::needs_write_confirmation;
 
 #[cfg(test)]
@@ -63,6 +67,8 @@ mod completion_tests;
 mod indentation_tests;
 #[cfg(test)]
 mod keyword_tests;
+#[cfg(test)]
+mod parameter_tests;
 #[cfg(test)]
 mod quote_tests;
 #[cfg(test)]

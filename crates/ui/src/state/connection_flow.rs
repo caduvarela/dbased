@@ -139,13 +139,13 @@ pub enum Outcome {
 }
 
 fn test_failure(error: &ErrorInfo, host: &str, tls: TlsMode) -> TestStatus {
-    if !is_refusal(error.kind) {
+    if !is_refusal(&error.kind) {
         return TestStatus::Failed(crate::i18n::error_message(error));
     }
     let unknown_authority = error.kind == ErrorKind::TlsUnknownAuthority;
     TestStatus::Refused {
         message: crate::certificate_texts::refusal(error, host, tls),
-        retry: retry_for(error.kind, tls),
+        retry: retry_for(&error.kind, tls),
         choose_file: unknown_authority && tls == TlsMode::VerifyFull,
     }
 }
@@ -290,7 +290,7 @@ impl ConnectionFlow {
                 self.create_file = CreateFileStatus::Failed(crate::i18n::error_message(error));
                 Outcome::None
             }
-            Pending::Connect { connection, resume } => match error.kind {
+            Pending::Connect { connection, resume } => match &error.kind {
                 ErrorKind::PasswordRequired => {
                     self.ask_password(connection, resume);
                     Outcome::None

@@ -1,3 +1,4 @@
+mod colon;
 mod sqlite;
 
 use crate::token::{Dialect, ParameterKind, Span, Token, TokenKind};
@@ -15,7 +16,8 @@ pub struct Scanner<'a> {
     source: &'a str,
     dialect: Dialect,
     position: usize,
-    bracket_depth: usize,
+    open: Vec<colon::Open>,
+    behind: colon::Behind,
     delimiter: Option<String>,
 }
 
@@ -25,7 +27,8 @@ impl<'a> Scanner<'a> {
             source,
             dialect,
             position: 0,
-            bracket_depth: 0,
+            open: Vec::new(),
+            behind: colon::Behind::default(),
             delimiter: None,
         }
     }
@@ -37,6 +40,7 @@ impl<'a> Scanner<'a> {
     /// Moves the scan position forward; used by the splitter to consume a `DELIMITER` line.
     pub fn skip_to(&mut self, position: usize) {
         self.position = position.clamp(self.position, self.source.len());
+        self.behind = colon::Behind::default();
     }
 
     /// `None` restores the default, the plain `;` punctuation.
@@ -109,15 +113,11 @@ impl<'a> Scanner<'a> {
             b'?' => self.scan_question_mark(),
             b':' => self.scan_colon(),
             _ if is_word_start(byte, self.dialect) => self.scan_word(),
-            b'[' => {
-                self.bracket_depth += 1;
-                self.advance_punctuation()
-            }
-            b']' => {
-                self.bracket_depth = self.bracket_depth.saturating_sub(1);
-                self.advance_punctuation()
-            }
-            b',' | b';' | b'(' | b')' | b'.' | b'{' | b'}' => self.advance_punctuation(),
+            b'[' => self.open_bracket(),
+            b']' => self.close_bracket(),
+            b'(' => self.open_parenthesis(),
+            b')' => self.close_parenthesis(),
+            b',' | b';' | b'.' | b'{' | b'}' => self.advance_punctuation(),
             _ if self.scan_operator() => TokenKind::Operator,
             _ => self.scan_unknown(),
         }
@@ -303,23 +303,6 @@ impl<'a> Scanner<'a> {
         TokenKind::Parameter(ParameterKind::Anonymous)
     }
 
-    fn scan_colon(&mut self) -> TokenKind {
-        let next = self.byte_at(self.position + 1);
-        if matches!(next, Some(b':' | b'=')) {
-            self.position += 2;
-            return TokenKind::Operator;
-        }
-        // @NOTE: inside `[...]` a colon is an array slice (`a[1:n]`), never a parameter.
-        let starts_name = next.is_some_and(|b| b.is_ascii_alphabetic() || b == b'_');
-        if starts_name && self.bracket_depth == 0 {
-            self.position += 1;
-            self.consume_while(|b| b.is_ascii_alphanumeric() || b == b'_');
-            return TokenKind::Parameter(ParameterKind::Named);
-        }
-        self.position += 1;
-        TokenKind::Punctuation
-    }
-
     fn scan_operator(&mut self) -> bool {
         let candidates = THREE_CHAR_OPERATORS.iter().chain(TWO_CHAR_OPERATORS.iter());
         for operator in candidates {
@@ -362,13 +345,13 @@ impl Iterator for Scanner<'_> {
         }
         let start = self.position;
         let kind = self.scan_token();
-        Some(Token {
-            kind,
-            span: Span {
-                start,
-                end: self.position,
-            },
-        })
+        let span = Span {
+            start,
+            end: self.position,
+        };
+        let token = Token { kind, span };
+        self.behind.note(token);
+        Some(token)
     }
 }
 

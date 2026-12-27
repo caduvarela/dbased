@@ -227,7 +227,7 @@ pub fn failure(events: &[Event]) -> &ErrorInfo {
 }
 
 pub fn failure_kind(events: &[Event]) -> ErrorKind {
-    failure(events).kind
+    failure(events).kind.clone()
 }
 
 pub fn text(value: &str) -> EditValue {

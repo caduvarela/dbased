@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::{ConnectionId, FolderId, MetadataNode, SavedTabId, TableName};
+use crate::{ConnectionId, FolderId, MetadataNode, SavedParameter, SavedTabId, TableName};
 
 /// The text of one editor tab.
 #[derive(Clone, PartialEq, Eq)]
@@ -42,6 +42,10 @@ pub struct SavedEditor {
     pub anchor: usize,
     pub cursor: usize,
     pub scroll: (f32, f32),
+    /// The values the tab remembers, by name.
+    pub parameters: Vec<SavedParameter>,
+    /// Off: the tab runs its text as written. On for a new tab.
+    pub asks_parameters: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

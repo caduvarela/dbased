@@ -42,6 +42,7 @@ pub(super) fn run(sql: &str, ran_at_ms: i64) -> NewRun {
         elapsed: Duration::from_millis(35),
         rows: Some(HistoryRows::Returned(3)),
         outcome: HistoryOutcome::Completed,
+        parameters: Vec::new(),
     }
 }
 

@@ -265,6 +265,7 @@ async fn run(harness: &Harness, request: u64, script: &str) -> Vec<Event> {
         script: script.into(),
         target: ExecuteTarget::All,
         confirmed: true,
+        parameters: dbased_commands::Parameters::AsWritten,
     };
     harness.send(command).await;
     let mut seen = Vec::new();

@@ -12,6 +12,8 @@ mod read;
 mod takeover;
 
 #[cfg(test)]
+mod parameter_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};

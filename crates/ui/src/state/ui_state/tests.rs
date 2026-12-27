@@ -959,6 +959,7 @@ mod metadata {
         );
 
         harness.core.handle(Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request: RequestId(9_000),
             tab: harness.first_tab(),
             script: "drop table orders".into(),

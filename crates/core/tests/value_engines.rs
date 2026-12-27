@@ -33,6 +33,7 @@ async fn run(settings: ConnectionSettings, password: &str, script: &str) -> (Rig
     .await;
     let events = rig
         .ask(|request| Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab: TAB,
             script: script.to_string(),
