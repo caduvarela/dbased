@@ -14,6 +14,9 @@ use crate::CancelReason;
 use crate::bound_sql::{BoundSql, BoundValue};
 use crate::drivers::session_support::{CancelContext, CancelState};
 
+// @NOTE: the server parses a list of assignments by recursion: some 21,000 overrun its default
+// thread stack, and smaller servers have a smaller one.
+const VALUES_PER_SET: usize = 1_000;
 const PREPARE: &str = "PREPARE dbased_statement FROM @dbased_sql";
 const DEALLOCATE: &str = "DEALLOCATE PREPARE dbased_statement";
 /// `DEALLOCATE` of a statement that was never prepared.
@@ -28,20 +31,38 @@ pub(super) async fn prepare(
     cancellation: &CancelContext<'_>,
     report: &mut RunReport,
 ) {
-    let setting = set_values(bound).execute(&mut *connection);
-    let set = stoppable(setting, token, cancel, cancellation).await;
-    if !record(set, report) || cancel.reason.is_some() {
-        return;
+    for (start, values) in value_chunks(bound) {
+        let text = (start == 0).then_some(bound.sql.as_str());
+        let setting = set_values(text, start, values).execute(&mut *connection);
+        let set = stoppable(setting, token, cancel, cancellation).await;
+        if !record(set, report) || cancel.reason.is_some() {
+            return;
+        }
     }
     let preparing = sqlx::raw_sql(PREPARE).execute(&mut *connection);
     let prepared = stoppable(preparing, token, cancel, cancellation).await;
     record(prepared, report);
 }
 
+/// The values of one `SET`, with the index of the first; there is always one, for the text.
+fn value_chunks(bound: &BoundSql) -> impl Iterator<Item = (usize, &[BoundValue])> {
+    let empty: (usize, &[BoundValue]) = (0, &[]);
+    let chunks = bound.values.chunks(VALUES_PER_SET).enumerate();
+    let without = bound.values.is_empty().then_some(empty);
+    chunks
+        .map(|(index, values)| (index * VALUES_PER_SET, values))
+        .chain(without)
+}
+
 /// `SET @dbased_sql = ?, @dbased_1 = ?, ...`, which binds the text too.
-fn set_values(bound: &BoundSql) -> Query<'_, MySql, MySqlArguments> {
-    let mut text = String::from("SET @dbased_sql = ?");
-    for (index, value) in bound.values.iter().enumerate() {
+fn set_values<'q>(
+    sql: Option<&'q str>,
+    start: usize,
+    values: &'q [BoundValue],
+) -> Query<'q, MySql, MySqlArguments> {
+    let mut assignments: Vec<String> = Vec::with_capacity(values.len() + 1);
+    assignments.extend(sql.map(|_| "@dbased_sql = ?".to_owned()));
+    for (offset, value) in values.iter().enumerate() {
         let placed = match value {
             // @NOTE: the sizes are validated integers, the only thing written into the text.
             BoundValue::Decimal {
@@ -49,12 +70,14 @@ fn set_values(bound: &BoundSql) -> Query<'_, MySql, MySqlArguments> {
             } => format!("CAST(? AS DECIMAL({precision},{scale}))"),
             _ => "?".to_owned(),
         };
-        text.push_str(&format!(", {} = {placed}", variable(index)));
+        assignments.push(format!("{} = {placed}", variable(start + offset)));
     }
-    let mut query = sqlx::query(AssertSqlSafe(text))
-        .persistent(false)
-        .bind(bound.sql.as_str());
-    for value in &bound.values {
+    let text = format!("SET {}", assignments.join(", "));
+    let mut query = sqlx::query(AssertSqlSafe(text)).persistent(false);
+    if let Some(sql) = sql {
+        query = query.bind(sql);
+    }
+    for value in values {
         query = match value {
             BoundValue::Null => query.bind(None::<String>),
             BoundValue::Text(text) | BoundValue::Decimal { text, .. } => {
@@ -138,14 +161,17 @@ pub(super) async fn clear(
     if report.fatal.is_some() || report.drain_timed_out || report.describe_timed_out {
         return;
     }
-    let emptied: Vec<String> = (0..bound.values.len())
-        .map(|index| format!(", {} = NULL", variable(index)))
-        .collect();
-    let empty = format!("SET @dbased_sql = NULL{}", emptied.concat());
+    let variables: Vec<String> = (0..bound.values.len()).map(variable).collect();
+    let mut emptying = vec!["SET @dbased_sql = NULL".to_owned()];
+    emptying.extend(variables.chunks(VALUES_PER_SET).map(|chunk| {
+        let emptied: Vec<String> = chunk.iter().map(|name| format!("{name} = NULL")).collect();
+        format!("SET {}", emptied.join(", "))
+    }));
+    emptying.push(DEALLOCATE.to_owned());
     let clearing = async {
         // @NOTE: the describe of an empty result leaves the statement in the driver's cache.
         sqlx::Connection::clear_cached_statements(connection).await?;
-        for statement in [empty.as_str(), DEALLOCATE] {
+        for statement in &emptying {
             run_cleanup(connection, statement).await?;
         }
         Ok::<_, sqlx::Error>(())

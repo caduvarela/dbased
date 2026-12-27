@@ -179,3 +179,21 @@ async fn a_cancel_and_a_portion_end_a_statement_with_values() {
     assert_eq!(portion.outcome.status, StatementStatus::MoreRows);
     assert_eq!(portion.rows.len(), 100);
 }
+
+#[tokio::test]
+async fn the_longest_list_is_taken_and_one_more_is_refused() {
+    let (_database, mut session) = open().await;
+    let statement = "SELECT 7 IN (:ids)";
+
+    let found = done(
+        &mut session,
+        DIALECT,
+        statement,
+        &[list(":ids", 1..=32_766)],
+    )
+    .await;
+
+    assert_eq!(found.rows, int(1));
+    let one_more = [list(":ids", 1..=32_767)];
+    assert!(UserSql::with_parameters(statement, DIALECT, &one_more).is_err());
+}

@@ -10,8 +10,8 @@ use std::time::Duration;
 use dbased_commands::{ParameterKind, Value};
 use dbased_core::drivers::mysql::{MysqlConfig, MysqlDriver};
 use dbased_core::{
-    Driver, DriverFactory, Session, SessionHealth, SessionLimits, StatementStatus,
-    TransactionControl, UserSql,
+    Driver, DriverFactory, Portion, Resume, RowSink, RowSinkMessage, Session, SessionHealth,
+    SessionLimits, StatementStatus, TransactionControl, UserSql,
 };
 use dbased_sql::Dialect;
 use sqlx::{Connection as _, MySqlConnection};
@@ -347,6 +347,65 @@ async fn portions_pause_and_go_on_and_the_row_cap_stops() {
     assert_eq!(capped.rows.len(), 10);
     assert_eq!(capped.outcome.session, SessionHealth::Healthy);
     assert_nothing_left(&database, session.as_ref()).await;
+}
+
+#[tokio::test]
+async fn ending_a_pause_leaves_the_session_usable_and_clean() {
+    let database = TestDatabase::create().await;
+    database.create_numbers(5000).await;
+    let (_driver, mut session) = open(&database).await;
+    let statement = "SELECT n FROM nums WHERE n > :a ORDER BY n";
+    let sql = UserSql::with_parameters(statement, DIALECT, &[one(":a", "0")]).expect("binds");
+    let portion = Portion {
+        rows: 100,
+        keep_open: true,
+        pause: Duration::from_secs(60),
+    };
+    let (sink, mut receiver, resume) = RowSink::portioned(64, portion);
+    let ending = async {
+        let mut rows = 0;
+        while let Some(message) = receiver.recv().await {
+            match message {
+                RowSinkMessage::Row(_) => rows += 1,
+                RowSinkMessage::Paused => {
+                    let token = CancellationToken::new();
+                    resume.send(Resume::End { token }).expect("waiting");
+                }
+                _ => {}
+            }
+        }
+        rows
+    };
+
+    let (executed, rows) =
+        tokio::join!(session.execute(sql, sink, CancellationToken::new()), ending);
+
+    let outcome = executed.expect("the session holds");
+    assert_eq!(rows, 100);
+    assert_eq!(outcome.status, StatementStatus::MoreRows);
+    assert_eq!(outcome.session, SessionHealth::Healthy);
+    assert_eq!(
+        single(&mut session, "SELECT 1").await,
+        Value::Int(1),
+        "the session goes on"
+    );
+    assert_nothing_left(&database, session.as_ref()).await;
+}
+
+#[tokio::test]
+async fn the_longest_list_is_taken_and_one_more_is_refused() {
+    let database = TestDatabase::create().await;
+    database.create_numbers(10).await;
+    let (_driver, mut session) = open(&database).await;
+    let statement = "SELECT count(*) FROM nums WHERE n IN (:ids)";
+
+    let longest = [list(":ids", 1..=65_534)];
+    let found = done(&mut session, DIALECT, statement, &longest).await;
+
+    assert_eq!(found.rows, [[Value::Int(10)]]);
+    assert_nothing_left(&database, session.as_ref()).await;
+    let one_more = [list(":ids", 1..=65_535)];
+    assert!(UserSql::with_parameters(statement, DIALECT, &one_more).is_err());
 }
 
 /// Runs `statement` while `blocker` holds what it needs, cancels, and returns what came of it.
