@@ -8607,6 +8607,32 @@ SessionLayout { …, viewer: SavedPanel }     // absent in the file: closed
   `EditValue::Text` (13.4), so preview, conflicts and apply do not change; the laid out text is never
   what is staged. Bytes wait for "load from file" (OPEN-16). Until then `F2` edits in the grid.
 
+**Where the panel is drawn** *(2026-12, built)*. A cached view inside another cached view is
+drawn again whenever the outer one is, and the dock caches each tab, so a panel inside the tab was
+built on every step of a scroll. The tab now keeps only the room, with its divider, and notes its
+bounds; the workspace draws the panel over that room, after the dock, from the bounds of the same
+frame. Dialogs and popups are deferred and stay above it. Following from this:
+
+- A tab reused from the cache keeps the bounds it last noted, so what stops the drawing is the
+  panel being dropped (tab hidden, another view) or the results dock being closed.
+- In the focus, key dispatch and accessibility trees the panel is a child of the workspace, not of
+  its tab, and `Tab` reaches its buttons after the dock's own stops.
+- While the cell moves the panel is drawn once, to dim the old value, and then once per value
+  shown. The first frame after its text first appears draws it once more.
+- The scroll case of `scripts/perf.sh` uses a table taller than the window.
+
+**Other differences from the design** *(2026-12, built)*.
+
+- `Event::RowsWindow` also says `whole`.
+- The 60 ms and 200 ms waits are constants, not settings (Part 24).
+- Load All is a setting of 8 to 256 MB, 64 MB by default, and the Core cuts at that value.
+- The side of an image (16,384 px), the memory to decode it (256 MB) and the nesting depth are
+  fixed ceilings.
+- Save Value As with the panel closed opens the panel first.
+- XML is colored with the HTML grammar (`tree-sitter-html` 0.23.2, MIT).
+- The result bar keeps room for three buttons.
+- Not yet run: Windows, the manual list of 23.10, a screen reader.
+
 ### 23.10 Implementation plan
 
 | Step | Needs | Parallel with |
