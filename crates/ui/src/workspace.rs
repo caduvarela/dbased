@@ -1,8 +1,8 @@
 use std::{rc::Rc, sync::Arc};
 
 use dbased_commands::{
-    BrowseId, Command, ConnectionId, Event, ObjectNames, RequestId, ResultId, TabId, TableName,
-    UiLink, Value,
+    BrowseId, Command, ConnectionId, CopyOutcome, Event, ObjectNames, RequestId, ResultId, TabId,
+    TableName, UiLink, Value,
 };
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
@@ -30,6 +30,7 @@ use crate::{
     editor_panel::{EditorPanel, RunMode},
     explorer_panel::{ExplorerEvent, ExplorerPanel},
     folder_dialog::FolderNameDialog,
+    grid_copy,
     history_dialog::HistoryDialog,
     modal,
     password_dialog::PasswordDialog,
@@ -290,6 +291,10 @@ impl Workspace {
                 self.route_rows(result, start, rows, window, cx);
                 continue;
             }
+            if let Event::RowsCopied { request, outcome } = event {
+                self.write_copy(request, outcome, cx);
+                continue;
+            }
             if let Event::ObjectNamesLoaded {
                 request,
                 connection,
@@ -366,6 +371,16 @@ impl Workspace {
         }
         if let Some(panel) = self.browse_panel_of_result(result, cx) {
             panel.update(cx, |panel, cx| panel.apply_window(start, rows, window, cx));
+        }
+    }
+
+    fn write_copy(&mut self, request: RequestId, outcome: CopyOutcome, cx: &mut Context<Self>) {
+        let text = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.copy_answered(request, outcome)
+        });
+        if let Some(text) = text {
+            grid_copy::write(text, cx);
         }
     }
 

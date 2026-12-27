@@ -9,13 +9,17 @@ use gpui_base::actions::{
     Cancel, SelectDown, SelectFirst, SelectLast, SelectNextColumn, SelectPageDown, SelectPageUp,
     SelectPrevColumn, SelectUp,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, input::SelectAll};
 
-use super::{
-    GridEvent,
-    view::{GridView, Outline},
+use super::{GridEvent, view::GridView};
+use crate::{
+    actions::{SelectColumns, SelectRows},
+    grid_keys::{
+        ExtendDown, ExtendEnd, ExtendHome, ExtendLeft, ExtendPageDown, ExtendPageUp, ExtendRight,
+        ExtendToBottom, ExtendToTop, ExtendUp, JumpToBottom, JumpToTop,
+    },
+    state::{GridHit, GridMove, GridSelection},
 };
-use crate::state::{GridHit, GridMove, GridSelection};
 
 /// A column edge being dragged.
 #[derive(Debug, Clone, Copy)]
@@ -39,7 +43,7 @@ pub(super) struct Resize {
 }
 
 impl GridView {
-    fn hit(&self, position: Point<Pixels>, cx: &Context<Self>) -> GridHit {
+    pub(super) fn hit(&self, position: Point<Pixels>, cx: &Context<Self>) -> GridHit {
         let viewport = self.scroll.bounds();
         if !viewport.contains(&position) {
             return GridHit::Outside;
@@ -53,46 +57,21 @@ impl GridView {
         )
     }
 
-    /// A press and a release in the same cell. A second one selects its row.
+    /// The press selected already; only a double click says more.
     fn click(&mut self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ClickEvent::Mouse(mouse) = event else {
             return;
         };
+        if event.click_count() != 2 {
+            return;
+        }
         let pressed = self.hit(mouse.down.position, cx);
         if pressed != self.hit(mouse.up.position, cx) {
             return;
         }
-        let modifiers = event.modifiers();
-        let plain = !(modifiers.secondary(cx) || modifiers.shift);
-        match pressed {
-            GridHit::Cell(row, column) => {
-                let double = event.click_count() == 2;
-                let again = self.selection.single_cell() == Some((row, column));
-                if again && !double && plain {
-                    self.select_row(row, cx);
-                    return;
-                }
-                self.select_cell(row, column, cx);
-                if double {
-                    cx.emit(GridEvent::DoubleClickedCell(row, column));
-                }
-            }
-            GridHit::Row(row) if plain => self.select_row(row, cx),
-            GridHit::Row(_) | GridHit::Outside => {}
+        if let GridHit::Cell(row, column) = pressed {
+            cx.emit(GridEvent::DoubleClickedCell(row, column));
         }
-    }
-
-    fn right_click(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        match self.hit(event.position, cx) {
-            GridHit::Cell(row, column) => {
-                cx.stop_propagation();
-                self.outline = Some(Outline::Cell(row, column));
-                cx.emit(GridEvent::RightClickedCell(row, column));
-            }
-            GridHit::Row(row) => self.outline = Some(Outline::Row(row)),
-            GridHit::Outside => return,
-        }
-        cx.notify();
     }
 
     /// Redraws only when the pointer reaches another row.
@@ -116,7 +95,8 @@ impl GridView {
         E: gpui::StatefulInteractiveElement,
     {
         body.on_click(cx.listener(Self::click))
-            .on_mouse_down(MouseButton::Right, cx.listener(Self::right_click))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_body))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::right_press_body))
             .on_mouse_move(cx.listener(Self::hover))
             .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
                 if !hovered {
@@ -139,28 +119,73 @@ impl GridView {
                 view.clear_selection(cx);
             }))
             .on_action(cx.listener(|view, _: &SelectUp, _, cx| {
-                view.move_selection(GridMove::Up, cx);
+                view.move_selection(GridMove::Up, false, cx);
             }))
             .on_action(cx.listener(|view, _: &SelectDown, _, cx| {
-                view.move_selection(GridMove::Down, cx);
+                view.move_selection(GridMove::Down, false, cx);
             }))
             .on_action(cx.listener(|view, _: &SelectPrevColumn, _, cx| {
-                view.move_selection(GridMove::Left, cx);
+                view.move_selection(GridMove::Left, false, cx);
             }))
             .on_action(cx.listener(|view, _: &SelectNextColumn, _, cx| {
-                view.move_selection(GridMove::Right, cx);
+                view.move_selection(GridMove::Right, false, cx);
             }))
             .on_action(cx.listener(|view, _: &SelectFirst, _, cx| {
-                view.move_selection(GridMove::Home, cx);
+                view.move_selection(GridMove::Home, false, cx);
             }))
             .on_action(cx.listener(|view, _: &SelectLast, _, cx| {
-                view.move_selection(GridMove::End, cx);
+                view.move_selection(GridMove::End, false, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendUp, _, cx| {
+                view.move_selection(GridMove::Up, true, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendDown, _, cx| {
+                view.move_selection(GridMove::Down, true, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendLeft, _, cx| {
+                view.move_selection(GridMove::Left, true, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendRight, _, cx| {
+                view.move_selection(GridMove::Right, true, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendHome, _, cx| {
+                view.move_selection(GridMove::Home, true, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendEnd, _, cx| {
+                view.move_selection(GridMove::End, true, cx);
+            }))
+            .on_action(cx.listener(|view, _: &JumpToTop, _, cx| {
+                view.move_selection(GridMove::Top, false, cx);
+            }))
+            .on_action(cx.listener(|view, _: &JumpToBottom, _, cx| {
+                view.move_selection(GridMove::Bottom, false, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendToTop, _, cx| {
+                view.move_selection(GridMove::Top, true, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendToBottom, _, cx| {
+                view.move_selection(GridMove::Bottom, true, cx);
             }))
             .on_action(cx.listener(|view, _: &SelectPageUp, _, cx| {
-                view.move_selection(GridMove::PageUp(view.page_rows()), cx);
+                view.move_selection(GridMove::PageUp(view.page_rows()), false, cx);
             }))
             .on_action(cx.listener(|view, _: &SelectPageDown, _, cx| {
-                view.move_selection(GridMove::PageDown(view.page_rows()), cx);
+                view.move_selection(GridMove::PageDown(view.page_rows()), false, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendPageUp, _, cx| {
+                view.move_selection(GridMove::PageUp(view.page_rows()), true, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ExtendPageDown, _, cx| {
+                view.move_selection(GridMove::PageDown(view.page_rows()), true, cx);
+            }))
+            .on_action(cx.listener(|view, _: &SelectAll, _, cx| {
+                view.change_selection(GridSelection::all, cx);
+            }))
+            .on_action(cx.listener(|view, _: &SelectRows, _, cx| {
+                view.change_selection(GridSelection::whole_rows, cx);
+            }))
+            .on_action(cx.listener(|view, _: &SelectColumns, _, cx| {
+                view.change_selection(GridSelection::whole_columns, cx);
             }))
             .on_drag_move(cx.listener(Self::drag_edge))
     }
@@ -219,7 +244,8 @@ impl GridView {
     /// Follows an edge dragged past the left side of the grid.
     fn scroll_at_edge(&self, column: usize, pointer: Pixels) {
         let viewport = self.scroll.bounds();
-        if pointer >= viewport.left() {
+        let first = viewport.left() + px(self.layout().gutter());
+        if pointer >= first {
             return;
         }
         let layout = self.layout();
@@ -227,7 +253,7 @@ impl GridView {
         let edge = viewport.left()
             + offset.x
             + px(layout.column_left(column) + layout.column_width(column));
-        if edge < viewport.left() + px(20.) {
+        if edge < first + px(20.) {
             offset.x += px(1.);
             self.scroll.set_offset(offset);
         }

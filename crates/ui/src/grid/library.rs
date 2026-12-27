@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, EntityId, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Stateful, Styled as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Stateful, Styled as _,
     Subscription, Window, div, px,
 };
 use gpui_component::{
@@ -38,11 +38,18 @@ impl LibraryGrid {
                 .cell_selectable(true)
                 .row_header(false)
         });
-        let events = cx.subscribe(&table, |_, _, event: &TableEvent, cx| match *event {
+        let events = cx.subscribe(&table, |_, table, event: &TableEvent, cx| match *event {
             TableEvent::DoubleClickedCell(row, column) => {
                 cx.emit(GridEvent::DoubleClickedCell(row, column));
             }
             TableEvent::RightClickedCell(row, column) => {
+                // @NOTE: the menu acts on the selection, which must hold what was clicked.
+                table.update(cx, |table, cx| {
+                    if !matches!(table.selection(), TableSelection::Cell(at_row, at_column) if (at_row, at_column) == (row, column))
+                    {
+                        table.set_selected_cell(row, column, cx);
+                    }
+                });
                 cx.emit(GridEvent::RightClickedCell(row, column));
             }
             _ => {}
@@ -72,18 +79,9 @@ impl LibraryGrid {
     pub(super) fn selection(&self, cx: &App) -> GridSelection {
         match self.table.read(cx).selection() {
             TableSelection::None => GridSelection::None,
-            TableSelection::Cell(row, column) => GridSelection::Cells {
-                anchor: (row, column),
-                active: (row, column),
-            },
-            TableSelection::Row(row) => GridSelection::Rows {
-                ranges: std::iter::once(row..row + 1).collect(),
-                active: (row, 0),
-            },
-            TableSelection::Column(column) => GridSelection::Columns {
-                ranges: std::iter::once(column..column + 1).collect(),
-                active: (0, column),
-            },
+            TableSelection::Cell(row, column) => GridSelection::cell(row, column),
+            TableSelection::Row(row) => GridSelection::row(row),
+            TableSelection::Column(column) => GridSelection::column(column),
         }
     }
 
@@ -94,6 +92,21 @@ impl LibraryGrid {
 
     pub(super) fn clear_selection(&self, cx: &mut App) {
         self.table.update(cx, |table, cx| table.clear_selection(cx));
+    }
+
+    // @NOTE: the library's table selects no more than one of anything.
+    pub(super) fn select_rows(&self, _cx: &mut App) {}
+
+    pub(super) fn select_columns(&self, _cx: &mut App) {}
+
+    // @NOTE: the library does not say where its cells are.
+    pub(super) fn cell_corner(
+        &self,
+        _row: usize,
+        _column: usize,
+        _cx: &App,
+    ) -> Option<Point<Pixels>> {
+        None
     }
 
     pub(super) fn scroll_to_row(&self, row: usize, cx: &mut App) {
@@ -136,6 +149,12 @@ impl LibraryGrid {
     #[cfg(test)]
     pub(super) fn col_width(&self, column: usize, cx: &App) -> Option<Pixels> {
         self.table.read(cx).col_width(column)
+    }
+
+    // @NOTE: the library's table has no row numbers here.
+    #[cfg(test)]
+    pub(super) fn gutter_width(&self, _cx: &App) -> Pixels {
+        px(0.)
     }
 
     #[cfg(test)]

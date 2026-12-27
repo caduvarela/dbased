@@ -11,12 +11,14 @@ use gpui::{
 use gpui_component::Size;
 
 use super::{Sent, browse_ids, launch_on, open_public, open_with_enter, panel, run_script, settle};
+#[cfg(not(feature = "table-grid"))]
+use crate::state::GridSelection;
 use crate::{browse_panel::BrowsePanel, grid, workspace::Workspace};
 
-type Grid = Entity<grid::Grid>;
+pub(super) type Grid = Entity<grid::Grid>;
 
 /// Opens `public.users` in a window small enough for its grid to scroll both ways.
-fn users(
+pub(super) fn users(
     cx: &mut TestAppContext,
 ) -> (
     Entity<Workspace>,
@@ -34,23 +36,19 @@ fn users(
     (workspace, panel, sent, cx)
 }
 
-fn grid(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> Grid {
+pub(super) fn grid(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> Grid {
     panel.read_with(cx, |panel, _| panel.table().expect("a grid").clone())
 }
 
-fn selected_cell(grid: &Grid, cx: &mut VisualTestContext) -> Option<(usize, usize)> {
+pub(super) fn selected_cell(grid: &Grid, cx: &mut VisualTestContext) -> Option<(usize, usize)> {
     grid.read_with(cx, |grid, cx| grid.selected_cell(cx))
 }
 
-fn selected_row(grid: &Grid, cx: &mut VisualTestContext) -> Option<usize> {
-    grid.read_with(cx, |grid, cx| grid.selected_row(cx))
-}
-
-fn column_width(grid: &Grid, column: usize, cx: &mut VisualTestContext) -> Pixels {
+pub(super) fn column_width(grid: &Grid, column: usize, cx: &mut VisualTestContext) -> Pixels {
     grid.read_with(cx, |grid, cx| grid.col_width(column, cx).expect("a column"))
 }
 
-fn scroll_to(grid: &Grid, row: usize, column: usize, cx: &mut VisualTestContext) {
+pub(super) fn scroll_to(grid: &Grid, row: usize, column: usize, cx: &mut VisualTestContext) {
     grid.update(cx, |grid, cx| {
         grid.scroll_to_row(row, cx);
         grid.scroll_to_col(column, cx);
@@ -58,12 +56,12 @@ fn scroll_to(grid: &Grid, row: usize, column: usize, cx: &mut VisualTestContext)
     settle(cx);
 }
 
-fn row_height() -> Pixels {
+pub(super) fn row_height() -> Pixels {
     Size::default().table_row_height()
 }
 
 /// The top left corner of a cell, where it is now in the window.
-fn cell_origin(
+pub(super) fn cell_origin(
     grid: &Grid,
     row: usize,
     column: usize,
@@ -74,13 +72,13 @@ fn cell_origin(
         let origin = grid.viewport(cx).origin;
         let offset = grid.scroll_position(cx);
         point(
-            origin.x + left + offset.x,
+            origin.x + grid.gutter_width(cx) + left + offset.x,
             origin.y + row_height() * row as f32 + offset.y,
         )
     })
 }
 
-fn cell_center(
+pub(super) fn cell_center(
     grid: &Grid,
     row: usize,
     column: usize,
@@ -90,12 +88,12 @@ fn cell_center(
     cell_origin(grid, row, column, cx) + point(width / 2., row_height() / 2.)
 }
 
-fn click(position: Point<Pixels>, cx: &mut VisualTestContext) {
+pub(super) fn click(position: Point<Pixels>, cx: &mut VisualTestContext) {
     cx.simulate_click(position, Modifiers::none());
     settle(cx);
 }
 
-fn double_click(position: Point<Pixels>, cx: &mut VisualTestContext) {
+pub(super) fn double_click(position: Point<Pixels>, cx: &mut VisualTestContext) {
     for click_count in [1, 2] {
         cx.simulate_event(MouseDownEvent {
             position,
@@ -115,7 +113,11 @@ fn double_click(position: Point<Pixels>, cx: &mut VisualTestContext) {
 }
 
 /// The point on the header where the right edge of `column` is dragged.
-fn resize_handle(grid: &Grid, column: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
+pub(super) fn resize_handle(
+    grid: &Grid,
+    column: usize,
+    cx: &mut VisualTestContext,
+) -> Point<Pixels> {
     let width = column_width(grid, column, cx);
     cell_origin(grid, 0, column, cx) + point(width - px(2.), -row_height() / 2.)
 }
@@ -136,7 +138,7 @@ fn is_focused(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> bool {
     panel.update_in(cx, |panel, window, cx| panel.is_focused(window, cx))
 }
 
-fn is_editing(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn is_editing(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> bool {
     panel.read_with(cx, |panel, _| panel.is_editing())
 }
 
@@ -178,8 +180,9 @@ fn a_click_selects_the_cell_under_it_after_scrolling_both_ways(cx: &mut TestAppC
     assert!(is_focused(&panel, cx));
 }
 
+#[cfg(not(feature = "table-grid"))]
 #[gpui::test]
-fn a_second_click_on_a_cell_selects_its_row(cx: &mut TestAppContext) {
+fn a_second_click_on_a_cell_keeps_the_cell_selected(cx: &mut TestAppContext) {
     let (_workspace, panel, _, cx) = users(cx);
     let grid = grid(&panel, cx);
     let position = cell_center(&grid, 2, 1, cx);
@@ -187,23 +190,28 @@ fn a_second_click_on_a_cell_selects_its_row(cx: &mut TestAppContext) {
     click(position, cx);
     click(position, cx);
 
-    assert_eq!(selected_row(&grid, cx), Some(2));
-    assert_eq!(selected_cell(&grid, cx), None);
+    assert_eq!(selected_cell(&grid, cx), Some((2, 1)));
 }
 
+#[cfg(not(feature = "table-grid"))]
 #[gpui::test]
-fn a_press_in_one_cell_and_a_release_in_another_selects_nothing(cx: &mut TestAppContext) {
+fn a_drag_selects_from_the_pressed_cell_to_the_released_one(cx: &mut TestAppContext) {
     let (_workspace, panel, _, cx) = users(cx);
     let grid = grid(&panel, cx);
     let pressed = cell_center(&grid, 1, 0, cx);
     let released = cell_center(&grid, 4, 1, cx);
 
     cx.simulate_mouse_down(pressed, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(released, Some(MouseButton::Left), Modifiers::none());
     cx.simulate_mouse_up(released, MouseButton::Left, Modifiers::none());
     settle(cx);
 
-    assert_eq!(selected_cell(&grid, cx), None);
-    assert_eq!(selected_row(&grid, cx), None);
+    let selection = grid.read_with(cx, |grid, cx| grid.selection(cx));
+    let expected = GridSelection::Cells {
+        anchor: (1, 0),
+        active: (4, 1),
+    };
+    assert_eq!(selection, expected);
 }
 
 #[gpui::test]
@@ -348,7 +356,7 @@ fn a_jump_asks_for_the_same_rows(cx: &mut TestAppContext) {
     assert_eq!(windows, [(4800, 200), (5000, 200), (5200, 200)]);
 }
 
-fn result_grid(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Grid {
+pub(super) fn result_grid(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Grid {
     let grid = workspace.read_with(cx, |workspace, cx| {
         workspace.result_tables(cx).first().cloned()
     });

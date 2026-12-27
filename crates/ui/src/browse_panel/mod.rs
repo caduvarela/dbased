@@ -15,10 +15,10 @@ use gpui_component::{
 
 use crate::{
     actions::BROWSE_GRID_CONTEXT,
-    cell_copy::CellCopy,
     client::{self, CommandSink},
     discard_alert, environment,
     grid::{Grid, GridDelegate, GridEvent},
+    grid_copy::{self, GridCopy},
     modal,
     popup::Popup,
     smooth_scroll::SmoothScroll,
@@ -27,12 +27,14 @@ use crate::{
 };
 
 mod context_menu;
+mod copying;
 mod data_toolbar;
 mod details;
 mod details_list;
 mod details_text;
 mod editing;
 mod preview;
+mod rows;
 mod views;
 
 pub use details::{DetailsEvent, DetailsPane};
@@ -52,7 +54,7 @@ pub struct BrowsePanel {
     editor: Option<CellEditor>,
     /// An edit waiting for the full row it starts from.
     pending_fetch: Option<PendingEdit>,
-    copy: CellCopy,
+    copy: GridCopy,
     /// How many reloads of the buffer the grid has taken in.
     seen_reloads: u64,
     preview_open: bool,
@@ -88,7 +90,7 @@ impl BrowsePanel {
             table: None,
             editor: None,
             pending_fetch: None,
-            copy: CellCopy::default(),
+            copy: GridCopy::default(),
             seen_reloads: 0,
             preview_open: false,
             context_menu: None,
@@ -331,9 +333,7 @@ impl BrowsePanel {
                 window,
                 |panel, _, event: &GridEvent, window, cx| match *event {
                     GridEvent::DoubleClickedCell(..) => panel.start_edit(None, window, cx),
-                    GridEvent::RightClickedCell(row, column) => {
-                        panel.open_context_menu(row, column, window, cx);
-                    }
+                    GridEvent::RightClickedCell(..) => panel.open_context_menu(window, cx),
                 },
             ));
             // @NOTE: the panel held the focus while there was no grid yet.
@@ -347,6 +347,8 @@ impl BrowsePanel {
             self.seen_reloads = model.reloads;
             if let Some((_, table)) = &self.table {
                 table.update(cx, |table, cx| {
+                    // @NOTE: the positions it held are of other rows now.
+                    table.clear_selection(cx);
                     table.update_delegate(cx, |delegate, cx| delegate.reload(total, cx));
                 });
             }
@@ -386,6 +388,20 @@ impl BrowsePanel {
         let offers_all_columns = model.offers_all_columns_key();
         let muted = cx.theme().muted_foreground;
         let warning = cx.theme().warning;
+        let grid_texts = self.strip_texts(cx);
+        let selection = grid_texts.line.map(|line| {
+            let shown = SharedString::from(line.clone());
+            div()
+                .debug_selector(move || format!("browse-selection:{line}"))
+                .text_color(muted)
+                .child(shown)
+        });
+        let copy_problem = grid_texts.problem.map(|problem| {
+            div()
+                .debug_selector(|| "copy-notice".to_string())
+                .text_color(warning)
+                .child(SharedString::from(problem))
+        });
         toolbar::strip(cx)
             .h(px(26.0))
             .px_3()
@@ -396,6 +412,8 @@ impl BrowsePanel {
                     .text_color(status_color)
                     .child(SharedString::from(status)),
             )
+            .children(selection)
+            .children(copy_problem)
             .children(unknown_connection.map(|name| {
                 div()
                     .debug_selector(|| "browse-saved-connection".to_string())
@@ -556,28 +574,30 @@ impl Render for BrowsePanel {
         };
         let table = self.table.as_ref().filter(|_| on_data);
         let body = match table {
-            Some((_, table)) => div()
-                .flex_1()
-                .min_h_0()
-                .key_context(BROWSE_GRID_CONTEXT)
-                .on_action(cx.listener(|panel, _: &Escape, window, cx| {
-                    panel.cancel_edit(window, cx);
-                }))
-                .on_action(
-                    cx.listener(|panel, _: &crate::actions::EditCell, window, cx| {
-                        panel.start_edit(None, window, cx);
-                    }),
-                )
-                .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
-                .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
-                    panel.on_grid_key(event, window, cx);
-                }))
-                .child(self.smooth_scroll.wrap(
-                    table.read(cx).scrolled(cx),
-                    table.read(cx).view_id(),
-                    table.read(cx).element(),
-                ))
-                .into_any_element(),
+            Some((_, table)) => {
+                grid_copy::listen_to_copy_as(div(), cx, Self::copy_as, Self::open_copy_menu)
+                    .flex_1()
+                    .min_h_0()
+                    .key_context(BROWSE_GRID_CONTEXT)
+                    .on_action(cx.listener(|panel, _: &Escape, window, cx| {
+                        panel.cancel_edit(window, cx);
+                    }))
+                    .on_action(
+                        cx.listener(|panel, _: &crate::actions::EditCell, window, cx| {
+                            panel.start_edit(None, window, cx);
+                        }),
+                    )
+                    .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
+                    .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
+                        panel.on_grid_key(event, window, cx);
+                    }))
+                    .child(self.smooth_scroll.wrap(
+                        table.read(cx).scrolled(cx),
+                        table.read(cx).view_id(),
+                        table.read(cx).element(),
+                    ))
+                    .into_any_element()
+            }
             None if !on_data => div()
                 .flex_1()
                 .min_h_0()

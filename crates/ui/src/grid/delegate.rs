@@ -1,14 +1,17 @@
 use std::ops::Range;
 
-use dbased_commands::{BrowseId, ColumnMeta, Command, EditValue, LimitKey, ResultId, Value};
+use dbased_commands::{
+    BrowseId, ColumnMeta, Command, CopySelection, EditValue, LimitKey, ResultId, Value,
+};
 use gpui::{App, Entity, SharedString, TextRun, Window};
 use gpui_component::{ActiveTheme as _, input::TextareaState};
 
 use crate::{
     client::{self, CommandSink},
     state::{
-        CellLookup, FetchRequest, MEASURED_CELLS, RowRef, UiState, WindowCache, display_edit_value,
-        fit_content_width, is_numeric_type, longest_texts,
+        CellLookup, CopyStatus, Extent, FetchRequest, GridSelection, MEASURED_CELLS, RowRef,
+        UiState, WindowCache, copy_selection, display_edit_value, fit_content_width,
+        is_numeric_type, longest_texts,
     },
 };
 
@@ -110,6 +113,31 @@ impl GridDelegate {
         self
     }
 
+    pub fn extent(&self, cx: &App) -> Extent {
+        Extent {
+            rows: self.rows_count(cx),
+            columns: self.columns_count(),
+        }
+    }
+
+    /// The selection as the Core takes it.
+    pub fn copy_selection(&self, selection: &GridSelection, cx: &App) -> CopySelection {
+        let staging = self
+            .browse
+            .and_then(|id| self.state.read(cx).browse(id))
+            .map(|model| &model.staging);
+        copy_selection(selection, self.extent(cx), self.new_row_count(cx), staging)
+    }
+
+    /// What is known about a copy of exactly this selection of this grid.
+    pub fn copy_status<'a>(
+        &self,
+        selection: &GridSelection,
+        cx: &'a App,
+    ) -> Option<&'a CopyStatus> {
+        self.state.read(cx).copy.status(self.result, selection)
+    }
+
     pub fn result(&self) -> ResultId {
         self.result
     }
@@ -136,7 +164,7 @@ impl GridDelegate {
     }
 
     /// New rows pinned above the loaded ones (docs/PROJECT.md 13.4).
-    fn new_row_count(&self, cx: &App) -> usize {
+    pub(super) fn new_row_count(&self, cx: &App) -> usize {
         let Some(browse) = self.browse else {
             return 0;
         };

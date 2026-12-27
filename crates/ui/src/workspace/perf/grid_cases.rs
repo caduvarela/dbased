@@ -2,12 +2,15 @@
 
 use std::time::Duration;
 
-use gpui::{App, AsyncWindowContext, Entity, px};
+use gpui::{
+    App, AsyncWindowContext, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PlatformInput, Window, px,
+};
 use gpui_component::dock::DockPlacement;
 
 use super::{
-    GRID, POSTGRES, SCROLL_FRAMES, SETTLE, connect_and_select, pause, scenario, scroll, set_script,
-    wheel,
+    GRID, POSTGRES, SCROLL_FRAMES, SETTLE, Samples, at, connect_and_select, frame, hover, pause,
+    present, scenario, scroll, set_script, wheel,
 };
 use crate::{editor_panel::RunMode, workspace::Workspace};
 
@@ -32,6 +35,7 @@ pub(super) async fn small_and_tall(
     )
     .await?;
     scroll("grid scroll horizontal", GRID, (-60.0, 0.0), 80, cx).await?;
+    selecting(cx).await?;
     set_dock_height(workspace, TALL_DOCK, cx)?;
     pause(cx, SETTLE).await;
     report_size(workspace, "grid, tall", cx)?;
@@ -52,6 +56,67 @@ pub(super) async fn small_and_tall(
     )
     .await?;
     set_dock_height(workspace, USUAL_DOCK, cx)
+}
+
+/// A drag frame, and a scroll with everything selected, to set beside the plain scroll.
+async fn selecting(cx: &mut AsyncWindowContext) -> Option<()> {
+    let below = (GRID.0 + 200.0, GRID.1 + 100.0);
+    cx.update(|window, cx| {
+        hover(GRID, window, cx);
+        button(GRID, true, window, cx);
+    })
+    .ok()?;
+    pause(cx, SETTLE).await;
+    let mut samples = Samples::default();
+    for index in 0..SCROLL_FRAMES / 2 {
+        present(cx).await?;
+        let target = if index.is_multiple_of(2) { below } else { GRID };
+        frame(&mut samples, cx, |window, cx| drag_to(target, window, cx))?;
+    }
+    samples.report("grid drag, the selection changes");
+    cx.update(|window, cx| {
+        button(GRID, false, window, cx);
+        scenario::press("ctrl-a", window, cx);
+    })
+    .ok()?;
+    scroll(
+        "grid scroll vertical, everything selected",
+        GRID,
+        (0.0, -78.0),
+        SCROLL_FRAMES,
+        cx,
+    )
+    .await?;
+    cx.update(|window, cx| scenario::press("escape", window, cx))
+        .ok()
+}
+
+fn button(target: (f32, f32), down: bool, window: &mut Window, cx: &mut App) {
+    let event = if down {
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at(target),
+            click_count: 1,
+            ..Default::default()
+        })
+    } else {
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: at(target),
+            click_count: 1,
+            ..Default::default()
+        })
+    };
+    window.dispatch_event(event, cx);
+}
+
+fn drag_to(target: (f32, f32), window: &mut Window, cx: &mut App) {
+    let moved = MouseMoveEvent {
+        position: at(target),
+        pressed_button: Some(MouseButton::Left),
+        ..Default::default()
+    };
+    window.dispatch_event(PlatformInput::MouseMove(moved), cx);
 }
 
 pub(super) async fn wide(workspace: &Entity<Workspace>, cx: &mut AsyncWindowContext) -> Option<()> {

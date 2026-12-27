@@ -2,14 +2,21 @@
 //! horizontal offset.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Point, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{ActiveTheme as _, Size, StyleSized as _, h_flex};
 
-use super::view::{GridView, row_height};
-use crate::icons::with_hint;
+use super::{
+    gutter,
+    view::{GridView, row_height},
+};
+use crate::{
+    icons::with_hint,
+    state::{GridSelection, GridTarget},
+};
 
 /// Grab room on each side of a column edge.
 const HANDLE_PADDING: Pixels = px(4.);
@@ -51,6 +58,9 @@ pub(super) fn render(
         .border_b_1()
         .border_color(cx.theme().border)
         .children(cells)
+        .when(layout.gutter() > 0., |this| {
+            this.child(gutter::corner(view, cx))
+        })
 }
 
 /// One column: its name, and the handles of the two edges that meet its sides.
@@ -76,7 +86,23 @@ fn column_header(
         .role(gpui::Role::ColumnHeader)
         .aria_label(name)
         .aria_column_index(column)
-        .on_click(cx.listener(move |view, _, _, cx| view.select_column(column, cx)))
+        .when(is_selected(view, column), |this| {
+            this.bg(cx.theme().tokens.table_active)
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                let target = GridTarget::Column(column);
+                view.press(target, event.modifiers, event.position, cx);
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                view.right_press(GridTarget::Column(column), event.position, cx);
+            }),
+        )
+        .on_a11y_action(accesskit::Action::Click, select_on_request(column, cx))
         .child(
             h_flex()
                 .size_full()
@@ -97,6 +123,30 @@ fn column_header(
         .child(cell)
         .child(handle(view, column, cx))
         .children(leading)
+}
+
+/// Lets a screen reader click a column header.
+fn select_on_request(
+    column: usize,
+    cx: &Context<GridView>,
+) -> impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static {
+    let view = cx.entity();
+    move |_, _, cx| {
+        view.update(cx, |view, cx| {
+            let target = GridTarget::Column(column);
+            view.press(target, Modifiers::none(), Point::default(), cx);
+            view.end_drag();
+        });
+    }
+}
+
+/// Whether whole columns are selected and this is one.
+fn is_selected(view: &GridView, column: usize) -> bool {
+    let whole = matches!(
+        view.selection,
+        GridSelection::Columns { .. } | GridSelection::All { .. }
+    );
+    whole && view.selection.contains(0, column)
 }
 
 fn column_title(

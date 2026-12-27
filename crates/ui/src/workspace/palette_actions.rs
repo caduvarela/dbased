@@ -1,6 +1,6 @@
 //! What the workspace does for the actions that arrived with the command palette.
 
-use dbased_commands::{ConnectionId, ConnectionState};
+use dbased_commands::{ConnectionId, ConnectionState, CopyFormat};
 use gpui::{App, Context, Entity, InteractiveElement, Window};
 use gpui_component::ActiveTheme as _;
 
@@ -12,11 +12,14 @@ use crate::{
         EditSelectedConnection, ExportResult, FocusEditor, FocusExplorer, FocusResults, FormatSql,
         MoveLineDown, MoveLineUp, NewConnection, OpenCommandPalette, OpenHistory, OpenSearch,
         OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab,
-        RevertRow, SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull,
-        ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
+        RevertRow, SelectColumns, SelectNextStatement, SelectPreviousStatement, SelectRows,
+        SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme,
+        UseLightTheme, UseSystemTheme,
     },
     browse_panel::BrowsePanel,
     editor_panel::{EditorPanel, LineCommand, Step},
+    grid::Grid,
+    grid_copy::listen_to_copy_as,
     registry::ActionId,
     results_panel::ResultPanel,
     state::{COMMAND_PREFIX, Direction},
@@ -28,7 +31,7 @@ impl Workspace {
         element: E,
         cx: &mut Context<Self>,
     ) -> E {
-        element
+        Self::register_grid_actions(element, cx)
             .on_action(
                 cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
                     workspace.open_search(&COMMAND_PREFIX.to_string(), window, cx);
@@ -196,6 +199,61 @@ impl Workspace {
             }))
     }
 
+    /// What reaches the workspace acts on the grid on screen: the palette and the menus, when
+    /// no grid has the keyboard.
+    fn register_grid_actions<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
+        let element = listen_to_copy_as(element, cx, Self::copy_as, Self::open_copy_menu);
+        element
+            .on_action(cx.listener(|workspace, _: &SelectRows, _, cx| {
+                if let Some(table) = workspace.grid_on_screen(cx) {
+                    table.update(cx, |table, cx| table.select_rows(cx));
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &SelectColumns, _, cx| {
+                if let Some(table) = workspace.grid_on_screen(cx) {
+                    table.update(cx, |table, cx| table.select_columns(cx));
+                }
+            }))
+    }
+
+    /// The grid of the tab on screen: a table's Data, or else the result shown.
+    pub(super) fn grid_on_screen(&self, cx: &App) -> Option<Entity<Grid>> {
+        if self.active_browse(cx).is_some() {
+            return self.browse_on_data(cx)?.read(cx).table().cloned();
+        }
+        self.shown_result(cx)?.read(cx).table().cloned()
+    }
+
+    fn copy_as(&mut self, format: CopyFormat, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(panel) = self.browse_on_data(cx) {
+            panel.update(cx, |panel, cx| panel.copy_as(format, window, cx));
+        } else if self.active_browse(cx).is_none()
+            && let Some(panel) = self.shown_result(cx)
+        {
+            panel.update(cx, |panel, cx| panel.copy_as(format, window, cx));
+        }
+    }
+
+    fn open_copy_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(panel) = self.browse_on_data(cx) {
+            panel.update(cx, |panel, cx| panel.open_copy_menu(window, cx));
+        } else if self.active_browse(cx).is_none()
+            && let Some(panel) = self.shown_result(cx)
+        {
+            panel.update(cx, |panel, cx| panel.open_copy_menu(window, cx));
+        }
+    }
+
+    /// How many columns the grid on screen has selected.
+    fn columns_selected_on_screen(&self, cx: &App) -> usize {
+        let Some(table) = self.grid_on_screen(cx) else {
+            return 0;
+        };
+        let grid = table.read(cx);
+        grid.selection(cx)
+            .column_count(grid.delegate(cx).extent(cx))
+    }
+
     fn select_statement(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor_on_screen(cx) {
             editor.update(cx, |editor, cx| editor.select_statement(step, window, cx));
@@ -327,12 +385,15 @@ impl Workspace {
             ActionId::CopyDdl | ActionId::OpenDdlInQuery => self
                 .active_details(cx)
                 .is_some_and(|details| details.read(cx).shown_ddl(cx).is_some()),
-            ActionId::EditCell
-            | ActionId::SetCellNull
-            | ActionId::SetCellDefault
-            | ActionId::AddRow
-            | ActionId::DeleteRow
-            | ActionId::RevertRow => self.browse_can_edit(cx),
+            ActionId::SetCellNull | ActionId::SetCellDefault => {
+                let several = self
+                    .browse_on_data(cx)
+                    .is_some_and(|panel| panel.read(cx).has_several_cells(cx));
+                self.browse_can_edit(cx) && !several
+            }
+            ActionId::EditCell | ActionId::AddRow | ActionId::DeleteRow | ActionId::RevertRow => {
+                self.browse_can_edit(cx)
+            }
             ActionId::DiscardChanges | ActionId::PreviewChanges | ActionId::ApplyChanges => {
                 let on_data = self.browse_on_data(cx).map(|_| ());
                 let Some(browse) = on_data.and(state.browses.active()) else {
@@ -341,6 +402,16 @@ impl Workspace {
                 let staged = state.staged_change_count(browse) > 0;
                 let can_send = id == ActionId::DiscardChanges || self.browse_can_edit(cx);
                 staged && can_send && !state.browse(browse).is_some_and(|model| model.is_busy())
+            }
+            ActionId::CopyAs
+            | ActionId::CopyWithHeaders
+            | ActionId::CopyAsCsv
+            | ActionId::CopyAsJson
+            | ActionId::CopyAsMarkdown
+            | ActionId::CopyAsInsert => self.columns_selected_on_screen(cx) > 0,
+            ActionId::CopyAsInList => self.columns_selected_on_screen(cx) == 1,
+            ActionId::SelectRows | ActionId::SelectColumns => {
+                !cfg!(feature = "table-grid") && self.columns_selected_on_screen(cx) > 0
             }
             ActionId::ExportResult => self
                 .shown_result(cx)

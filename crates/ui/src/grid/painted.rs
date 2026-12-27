@@ -1,7 +1,8 @@
 //! [`Grid`](super::Grid) with a body of our own that paints its cells (docs/PROJECT.md 21.3).
 
 use gpui::{
-    App, AppContext as _, Context, Entity, EntityId, FocusHandle, IntoElement, Subscription, Window,
+    App, AppContext as _, Context, Entity, EntityId, FocusHandle, IntoElement, Pixels, Point,
+    Subscription, Window,
 };
 
 use super::{Grid, GridEvent, delegate::GridDelegate, view::GridView};
@@ -42,7 +43,24 @@ impl PaintedGrid {
     }
 
     pub(super) fn selection(&self, cx: &App) -> GridSelection {
-        self.view.read(cx).selection.clone()
+        self.view.read(cx).current_selection(cx)
+    }
+
+    pub(super) fn select_rows(&self, cx: &mut App) {
+        self.view.update(cx, |view, cx| {
+            view.change_selection(GridSelection::whole_rows, cx);
+        });
+    }
+
+    pub(super) fn select_columns(&self, cx: &mut App) {
+        self.view.update(cx, |view, cx| {
+            view.change_selection(GridSelection::whole_columns, cx);
+        });
+    }
+
+    /// The lower left corner, so that a menu there leaves the cell in sight.
+    pub(super) fn cell_corner(&self, row: usize, column: usize, cx: &App) -> Option<Point<Pixels>> {
+        self.view.read(cx).cell_corner(row, column)
     }
 
     pub(super) fn set_selected_cell(&self, row: usize, column: usize, cx: &mut App) {
@@ -99,6 +117,11 @@ impl PaintedGrid {
     pub(super) fn scroll_to_col(&self, column: usize, cx: &mut App) {
         self.view
             .update(cx, |view, cx| view.scroll_to_column(column, cx));
+    }
+
+    #[cfg(test)]
+    pub(super) fn gutter_width(&self, cx: &App) -> gpui::Pixels {
+        gpui::px(self.view.read(cx).layout().gutter())
     }
 
     #[cfg(test)]
