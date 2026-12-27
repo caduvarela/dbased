@@ -8,7 +8,7 @@ Updated 2026-12-27. Read `docs/PROJECT.md` first (Part A constitution, Part B de
 - `feat/version-0.2` (`ec7e2bd`) is feature complete, version 0.2.0, green on Linux and Windows. The installers handed to the product owner (`dbased-wt/installers-0.2.0/`, from `2dee2c3`) lack two later fixes: MySQL text with a `_bin` collation shown as bytes, and the history main button.
 - `feat/version-0.3` holds 0.2 plus verified servers and SSH tunnels (Part 28, K1 to K7), query parameters on MySQL and SQLite (Part 29, Q1 to Q7), and the design and finder of several cursors (Part 30, M1). `3d37965` is green on Linux and Windows.
 - `feat/ssh-proof` (worktree `ssh-proof`): the proof with a real SSH server (K8, done) with its fixes, not merged yet. On top of it, in progress: messages still in English, a wrong saved password asked for again, the wait after a cancel as a setting, focus after splitting a tab, and the parameters proven in the real app (Q8).
-- `feat/gpui-component-1.1` (worktree `gpui-update`): the interface library update (U1), in progress, only to be merged if its gate passes (Part 30).
+- `feat/gpui-component-1.1` (worktree `gpui-update`): the interface library update (U1). Code done, 2,047 tests pass. Missing from its gate: screens compared (`u1/shots-before` in the scratchpad may be gone), `scripts/perf.sh`, binary size, Windows, core integration tests. Do not merge before that (Part 30).
 - `sqlx-postgres` comes patched from the repository `sqlx-postgres-dbased`, pinned by `rev`: update it whenever sqlx is upgraded.
 
 ## Next steps
@@ -16,9 +16,10 @@ Updated 2026-12-27. Read `docs/PROJECT.md` first (Part A constitution, Part B de
 1. Finish `feat/ssh-proof`, review it, merge it into 0.3 and run every suite.
 2. Finish U1 and judge its gate. Enter must never run a dangerous button. If it passes: M2 and M3 (the several cursors commands). If not, they move to 0.4.
 3. Parameters on Postgres, once OPEN-58 is answered.
-4. Close 0.2: measure the grid on an idle machine (`scripts/perf.sh`; under 6 ms per frame, p95; record in Part 21), build new installers, write release notes, remove `HANDOFF.md`. One pull request for the whole version. Opening it, merging, tagging and publishing are the product owner's decisions.
-5. Release notes of 0.3: 0.1 ignores a saved tunnel, and 0.2 keeps no history once 0.3 has opened the file.
-6. Visual explain is proposed for 0.4.
+4. **Fix in 0.2 before release (also in 0.1):** with the focus on Cancel, Enter still confirms deleting a connection, saves a folder, exports, or submits the password prompt. Found and fixed in U1 (`9d9f413`, `modal.rs` and `tests/dialog_enter`) for the new library; it needs its own fix on 0.9.1.
+5. Close 0.2: measure the grid on an idle machine (`scripts/perf.sh`; under 6 ms per frame, p95; record in Part 21), build new installers, write release notes, remove `HANDOFF.md`. One pull request for the whole version. Opening it, merging, tagging and publishing are the product owner's decisions.
+6. Release notes of 0.3: 0.1 ignores a saved tunnel, and 0.2 keeps no history once 0.3 has opened the file.
+7. Visual explain is proposed for 0.4.
 
 ## Product decisions worth remembering
 
