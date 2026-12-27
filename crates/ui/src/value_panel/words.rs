@@ -55,7 +55,10 @@ pub fn description(presented: &Presented, stored: bool, partly: Option<&Partly>)
             }
             None => {
                 parts.push(word("value.hex"));
-                parts.push(format_bytes(bytes.len() as u64));
+                // @NOTE: a part says both sizes further on.
+                if partly.is_none() {
+                    parts.push(format_bytes(bytes.len() as u64));
+                }
             }
         },
         Body::Text(_) => {

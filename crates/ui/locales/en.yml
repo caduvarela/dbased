@@ -741,7 +741,7 @@ detail:
   returns: "Returns: %{result}"
 limits:
   title: "Limits"
-  summary: "Rows, history, editor, search and connection"
+  summary: "Rows, history, editor, search, connection and value viewer"
   open: "Change limits"
   back: "Back"
   filter: "Filter limits"

@@ -741,7 +741,7 @@ detail:
   returns: "Retorna: %{result}"
 limits:
   title: "Limites"
-  summary: "Linhas, histórico, editor, busca e conexão"
+  summary: "Linhas, histórico, editor, busca, conexão e visualizador de valor"
   open: "Alterar limites"
   back: "Voltar"
   filter: "Filtrar limites"
