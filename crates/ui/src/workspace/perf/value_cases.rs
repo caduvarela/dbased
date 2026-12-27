@@ -8,6 +8,8 @@ use super::{GRID, POSTGRES, SETTLE, Samples, answered, breathe, frame, pause, sc
 use crate::workspace::Workspace;
 
 const MOVES: usize = 200;
+const ROUNDS: usize = 3;
+const SIDES: [(bool, &str); 2] = [(false, "closed"), (true, "open")];
 /// The column of the JSON values, and of the long texts.
 const PAYLOAD: usize = 3;
 const TEXT: usize = 2;
@@ -18,28 +20,61 @@ pub(super) async fn measure(
     workspace: &Entity<Workspace>,
     cx: &mut AsyncWindowContext,
 ) -> Option<()> {
+    open(
+        workspace,
+        crate::workspace::scenario_value::samples_table(),
+        cx,
+    )
+    .await?;
+    // @NOTE: closed and open take turns, so that a change of load falls on both.
+    for round in 1..=ROUNDS {
+        for (open, told) in SIDES {
+            show(workspace, open, cx).await?;
+            let name = format!("value: Down over 2 KB JSON, {told}, round {round}");
+            holding_down(&name, cx).await?;
+        }
+    }
+    select(workspace, 0, PAYLOAD, cx)?;
+    large(workspace, "value: first 5,000 lines", LINES_ROW, cx).await?;
+    large(workspace, "value: one 40 KB line", LONG_LINE_ROW, cx).await?;
+
+    // @NOTE: the samples fit the window, so scrolling is measured on a table that does not.
+    open(workspace, scenario::users_table(), cx).await?;
+    for round in 1..=ROUNDS {
+        for (open, told) in SIDES {
+            show(workspace, open, cx).await?;
+            let name = format!("value: table scroll, {told}, round {round}");
+            scroll(&name, GRID, (0.0, -26.0), 4, cx).await?;
+        }
+    }
+    set_open(workspace, false, cx)
+}
+
+async fn open(
+    workspace: &Entity<Workspace>,
+    table: TableName,
+    cx: &mut AsyncWindowContext,
+) -> Option<()> {
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
-            let table = TableName {
-                schema: "public".to_string(),
-                name: "samples".to_string(),
-            };
             workspace.open_table(POSTGRES, table, window, cx);
         });
     })
     .ok()?;
     pause(cx, SETTLE).await;
+    Some(())
+}
+
+/// The panel open or closed over the first cell that has something to say.
+async fn show(
+    workspace: &Entity<Workspace>,
+    open: bool,
+    cx: &mut AsyncWindowContext,
+) -> Option<()> {
+    set_open(workspace, open, cx)?;
     select(workspace, 0, PAYLOAD, cx)?;
-    holding_down("value: Down over 2 KB JSON, closed", cx).await?;
-    scroll("value: table scroll, closed", GRID, (0.0, -26.0), 4, cx).await?;
-    select(workspace, 0, PAYLOAD, cx)?;
-    set_open(workspace, true, cx)?;
     pause(cx, SETTLE).await;
-    holding_down("value: Down over 2 KB JSON, open", cx).await?;
-    scroll("value: table scroll, open", GRID, (0.0, -26.0), 4, cx).await?;
-    large(workspace, "value: first 5,000 lines", LINES_ROW, cx).await?;
-    large(workspace, "value: one 40 KB line", LONG_LINE_ROW, cx).await?;
-    set_open(workspace, false, cx)
+    Some(())
 }
 
 async fn holding_down(name: &str, cx: &mut AsyncWindowContext) -> Option<()> {
