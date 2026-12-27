@@ -21,6 +21,11 @@ mod ids;
 mod matcher;
 mod name_index;
 mod name_indexes;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "wired to the editor by step M2")
+)]
+mod occurrences;
 mod results;
 mod search;
 mod session;

@@ -9597,6 +9597,9 @@ impl Occurrences {
 - `editor_panel/cursors.rs` reads `selections()`, asks, calls `set_selections()`, scrolls to the new one and
   turns folding off or on (30.6). `may_have_cursors` is deleted: "several" is `selections().len() > 1`.
 - `steps` holds one entry per press, at most as many as the limit; entries are changes, not whole lists.
+- *(2026-12, M1)* `newest()` gives M2 the range to scroll to. With a cursor, Skip only selects the words,
+  as `Ctrl+D` does; Select All from cursors on different words does the same. Matches that touch stay
+  separate here, but 1.1.0 joins touching selections: M2 has to deal with it.
 
 ### 30.6 Performance
 
