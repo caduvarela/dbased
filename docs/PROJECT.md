@@ -8869,12 +8869,17 @@ so an `ALTER TABLE` waits: hence the time limit. MySQL drops a client that does 
 Proven on Postgres 17 and MySQL 8.4: `statement_timeout`, `transaction_timeout` (which also ends the
 session) and `max_execution_time` count the paused time; `idle_in_transaction_session_timeout` does
 not. So a statement is not kept open (`MoreRows`; in a transaction the rest is drained) when the
-session has one of the three. The driver asks just before a statement that could stay open, never
-remembering the answer, because `SET` and functions change it: one more round trip for a clearly
-read-only statement that is last in its run, none otherwise. Postgres asks with `SHOW`, which takes
+session has one of the three. The driver asks just before a statement that could stay open and,
+outside a transaction, remembers the answer for the session: asking cost a round trip on every
+read, felt on a remote server *(2026-12, T1)*. It asks again after any statement that is not
+clearly read-only (which covers `SET`), after a server error that was not its own cancel, on a new
+session, and always inside a transaction, where a failure loses work. A function can still set a
+limit unseen: then loading more that fails on a limit (57014, 25P04, MySQL 3024) outside a
+transaction runs the statement again and never shows the error. Postgres asks with `SHOW`, which takes
 no snapshot. Also not kept open: a text with `set_config`; on MySQL, `SHOW`, a `MAX_EXECUTION_TIME`
 hint, and `ROW_COUNT`, `FOUND_ROWS` or a warning or error count, which the question would overwrite.
-Not covered: a function that sets `transaction_timeout` while its own statement runs.
+Not covered in a transaction: a function that sets `transaction_timeout` while its own statement
+runs.
 
 **Decided in P1** *(2026-12, P1)*:
 
@@ -8980,6 +8985,24 @@ A paused result (26.1) in a transaction is drained before Commit.
   open they are still sent, and the server's answer is shown.
 - After `CALL` and `EXECUTE` on MySQL the state is read again: they can commit unseen.
 - A typed `COMMIT`, or `SET autocommit = 1`, saves without a question: the user asked for it.
+
+**The contract and the Core** *(2026-12, T1)*
+
+- `ConnectionSettings.transaction_mode` is saved as `transaction_mode`; absent is Off, and a value
+  that is not understood is Manual, so nothing is saved unasked. `SetTransactionMode` is the tab's
+  override. `TransactionChanged` says since when, how many wait and whether it is aborted.
+- `EndTransaction` commits or rolls back. A refused commit that keeps the transaction is `Database`;
+  one the server undid (a Postgres deferred constraint) is `CommitRolledBack`. A connection gone
+  before the commit is `TransactionLost`; gone during it, `CommitUnknown`: nobody can tell.
+- `ChangesLost` is sent whenever a session ends with a transaction open. `CloseTab` and `Disconnect`
+  stay unconditional: the dialog sends `EndTransaction`, and closes only after it succeeded. A
+  settings change that reconnects and a deleted connection discard too, so the UI asks first.
+- The MySQL question is the typed refusal `ImplicitCommit { statements }`, given before anything of
+  the script runs; `AllowImplicitCommit` lets the next run through. `BEGIN` with changes waiting
+  asks too, as it saves them. Off with a typed `BEGIN` asks nothing.
+- DBased's `COMMIT` and `ROLLBACK` on MySQL say `AND NO CHAIN NO RELEASE`, whatever
+  `completion_type` is. They are not kept in the history.
+- Loading more by running the statement again opens a transaction in Manual, as any run.
 
 **Not affected:** saving a table tab's edits is one transaction of its own (Part 13); exports, counts and
 the explorer use other connections, so they do not see what is not saved, as 3.3 already warns.

@@ -207,6 +207,7 @@ pub fn server_settings(
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     }
 }
 

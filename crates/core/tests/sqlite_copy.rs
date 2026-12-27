@@ -25,6 +25,7 @@ async fn open() -> (CopyTab, TempDir) {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     };
     (
         CopyTab::open(settings, PasswordSource::Saved).await,

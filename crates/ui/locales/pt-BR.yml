@@ -559,6 +559,14 @@ error:
   browse_busy: "já há uma solicitação em andamento nesta tabela"
   stale_browse: "a tabela está desatualizada; atualize"
   write_not_confirmed: "não executado: confirme antes"
+  implicit_commit:
+    one: "não executado: este comando também salva o %{count} comando anterior"
+    other: "não executado: este comando também salva os %{count} comandos anteriores"
+  no_transaction: "não há transação aberta"
+  transaction_aborted: "a transação falhou; só é possível fazer rollback"
+  transaction_lost: "a conexão caiu antes do commit: as alterações foram perdidas"
+  commit_unknown: "a conexão caiu durante o commit: o banco pode ou não ter salvado as alterações; confira antes de executar de novo"
+  commit_cancelled: "o commit foi cancelado; nada foi salvo"
   invalid_change: "conjunto de alterações inválido: %{detail}"
   unknown_result: "resultado desconhecido"
   invalid_selection: "seleção inválida: %{detail}"
@@ -800,6 +808,7 @@ limits:
     suggestion_rows: "Linhas de sugestão visíveis"
     indexed_objects: "Nomes de objetos lidos por conexão"
     connect_seconds: "Tempo para conectar"
+    transaction_reminder_minutes: "Avisar de transação aberta após (0 é nunca)"
   unit:
     rows: "linhas"
     characters: "caracteres"
@@ -812,3 +821,4 @@ limits:
     suggestions: "sugestões"
     names: "nomes"
     seconds: "segundos"
+    minutes: "minutos"

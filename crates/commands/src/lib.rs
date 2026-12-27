@@ -19,6 +19,7 @@ mod limits;
 mod object_names;
 mod session;
 mod setting;
+mod transaction;
 mod value;
 
 #[cfg(feature = "fake")]
@@ -68,6 +69,7 @@ pub use session::{
     SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice, StorageProblem,
 };
 pub use setting::{SettingValue, SettingsTable};
+pub use transaction::{TransactionEnd, TransactionInfo, TransactionMode};
 pub use value::{ColumnMeta, Value};
 
 /// Channel capacities from docs/PROJECT.md 11.1.

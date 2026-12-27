@@ -9,7 +9,7 @@ use async_channel::Sender;
 use dbased_commands::{
     ConnectionId, DatabaseError, DatabaseKind, Event, ExecuteTarget, ExecutionStatus, HistoryRows,
     RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
-    StatementSpan, TabId,
+    StatementSpan, TabId, TransactionInfo, TransactionMode,
 };
 use dbased_sql::{
     Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker,
@@ -21,10 +21,13 @@ use tokio_util::sync::CancellationToken;
 mod collector;
 mod portions;
 mod statement;
+mod transaction;
 
 use self::collector::Collector;
 use self::portions::Paused;
 use self::statement::{Driven, OpenStatement};
+pub(super) use self::transaction::EndJob;
+use self::transaction::Waiting;
 use super::error_info::{database_error, error_info};
 use super::history_task::{Recorder, RunContext, RunTrace};
 use super::results::ResultStore;
@@ -106,6 +109,9 @@ pub(super) struct PendingExecute {
     pub(super) limits: SessionLimits,
     /// The portion of each statement; the last one of the script may stay open (26.1).
     pub(super) portion: Portion,
+    pub(super) mode: TransactionMode,
+    /// How many waiting statements the user agreed this run may save by itself.
+    pub(super) allowed_commit: Option<u32>,
 }
 
 /// An accepted `LoadMore`.
@@ -116,6 +122,7 @@ pub(super) struct MoreJob {
     pub(super) token: CancellationToken,
     pub(super) limits: SessionLimits,
     pub(super) pause: Duration,
+    pub(super) mode: TransactionMode,
 }
 
 impl PendingExecute {
@@ -147,8 +154,13 @@ pub(super) enum TabMessage {
         job: MoreJob,
         driver: Arc<dyn Driver>,
     },
+    EndTransaction {
+        job: EndJob,
+    },
     /// The UI let go of a result.
-    Released { result: ResultId },
+    Released {
+        result: ResultId,
+    },
     /// Raised by the actor itself.
     PauseExpired,
     /// Answers what the tab's session holds, once the running statement is over.
@@ -156,9 +168,13 @@ pub(super) enum TabMessage {
         done: oneshot::Sender<Result<SessionContext, CoreError>>,
     },
     /// Closes the session and keeps the tab. The dispatcher cancels a running statement first.
-    ReleaseSession { done: oneshot::Sender<()> },
+    ReleaseSession {
+        done: oneshot::Sender<()>,
+    },
     /// Same, then releases the tab's results, emits `TabClosed` and ends the actor.
-    Close { done: oneshot::Sender<()> },
+    Close {
+        done: oneshot::Sender<()>,
+    },
 }
 
 pub(super) struct TabHandle {
@@ -167,6 +183,10 @@ pub(super) struct TabHandle {
     pub(super) running: RunningSlot,
     /// Tells this actor apart from an earlier one that served the same `TabId`.
     pub(super) generation: u64,
+    /// The tab's own transaction mode; `None` follows its connection.
+    pub(super) mode: Option<TransactionMode>,
+    /// Taken by the next run.
+    pub(super) allowed_commit: Option<u32>,
 }
 
 /// The handle and the actor's run future; the dispatcher owns the task so it sees a panic.
@@ -200,12 +220,17 @@ pub(super) fn new_tab(
         trace: RunTrace::default(),
         paused: None,
         continuable: HashMap::new(),
+        waiting: None,
+        reported_transaction: None,
+        dialect: Dialect::Postgres,
     };
     let handle = TabHandle {
         connection,
         messages,
         running,
         generation,
+        mode: None,
+        allowed_commit: None,
     };
     (handle, actor.run(mailbox))
 }
@@ -247,6 +272,11 @@ struct TabActor {
     paused: Option<Paused>,
     /// The results with more rows, and what runs them again.
     continuable: HashMap<ResultId, ResultKind>,
+    /// The open transaction, and what was last said about it.
+    waiting: Option<Waiting>,
+    reported_transaction: Option<TransactionInfo>,
+    /// Of the session, set by each run.
+    dialect: Dialect,
 }
 
 impl TabActor {
@@ -263,6 +293,7 @@ impl TabActor {
             match message {
                 TabMessage::Execute { job, driver } => self.execute(job, driver).await,
                 TabMessage::LoadMore { job, driver } => self.continue_result(job, driver).await,
+                TabMessage::EndTransaction { job } => self.end_transaction(job).await,
                 TabMessage::Released { result } => {
                     self.continuable.remove(&result);
                     if self.is_paused_on(result) {
@@ -299,7 +330,9 @@ impl TabActor {
     }
 
     async fn set_state(&mut self, state: SessionState) {
+        self.follow_transaction(state).await;
         if self.state == state {
+            self.report_transaction().await;
             return;
         }
         self.state = state;
@@ -311,6 +344,7 @@ impl TabActor {
             },
         )
         .await;
+        self.report_transaction().await;
     }
 
     /// Always calls `close()`: a dropped session would only be cancelled lazily (3.2.4).
@@ -409,6 +443,7 @@ impl TabActor {
         self.end_pause(job.token.clone()).await;
         self.edit_dialect = driver.edit_dialect();
         self.driver = Some(Arc::downgrade(&driver));
+        self.dialect = job.dialect;
         let terminal = match self.prepare(&job, driver.as_ref()).await {
             Ok(()) => {
                 self.trace = RunTrace::start(self.current_database.as_deref());
@@ -463,6 +498,7 @@ impl TabActor {
         job: &PendingExecute,
         driver: &dyn Driver,
     ) -> Result<(), CoreError> {
+        self.check_unasked_commit(job)?;
         // @NOTE: a cancelled request opens no session (it may sit behind a ReleaseSession);
         // `run_plan` then reports it cancelled before statement 0.
         if !job.token.is_cancelled() {
@@ -540,6 +576,9 @@ impl TabActor {
             .session
             .take()
             .ok_or_else(|| CoreError::Internal("the tab has no session".to_owned()))?;
+        let session = self
+            .open_transaction_for(session, text, dialect, job.mode)
+            .await?;
 
         let collector = Collector::new(
             self.events.clone(),
@@ -563,6 +602,8 @@ impl TabActor {
         let (mut collector, session, executed) = match open.drive().await {
             Driven::Paused(open) => {
                 self.observe(text, dialect, true);
+                self.count_statement(text, dialect, job.mode, None);
+                self.report_transaction().await;
                 self.pause(open, job.portion.pause).await;
                 return Ok(None);
             }
@@ -586,6 +627,7 @@ impl TabActor {
         self.observe(text, dialect, succeeded);
         match executed {
             Ok(outcome) => {
+                self.count_statement(text, dialect, job.mode, Some(&outcome));
                 collector.ensure_started().await;
                 self.finish_statement(session, collector, span, outcome, more_follow)
                     .await

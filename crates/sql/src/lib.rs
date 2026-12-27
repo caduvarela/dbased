@@ -21,6 +21,7 @@ mod source_table;
 mod split;
 mod token;
 mod transaction_effect;
+mod transaction_flow;
 mod trigger;
 mod write_check;
 
@@ -48,6 +49,10 @@ pub use source_table::names_table_once;
 pub use split::{Statement, split_statements, statement_at, statement_from};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
 pub use transaction_effect::{TransactionEffect, transaction_effect};
+pub use transaction_flow::{
+    Boundary, Opens, Pending, commits_unasked, opens_transaction, saved_unasked,
+    transaction_boundary, waits_to_be_saved,
+};
 pub use write_check::needs_write_confirmation;
 
 #[cfg(test)]
@@ -74,5 +79,7 @@ mod sqlite_tests;
 mod tests;
 #[cfg(test)]
 mod transaction_effect_tests;
+#[cfg(test)]
+mod transaction_flow_tests;
 #[cfg(test)]
 mod write_check_tests;

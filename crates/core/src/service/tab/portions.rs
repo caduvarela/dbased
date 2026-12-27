@@ -2,8 +2,9 @@
 //! ending the pause and running again (docs/PROJECT.md 26.1).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
-use dbased_commands::{Event, ResultId, ResultOutcome, ResultStatus, SessionState};
+use dbased_commands::{Event, ResultId, ResultOutcome, ResultStatus, SessionState, TransactionEnd};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
@@ -12,6 +13,7 @@ use super::statement::{Driven, OpenStatement};
 use super::{
     Collector, MoreJob, ResultKind, TabActor, TabMessage, emit, failure_detail, result_outcome,
 };
+use crate::drivers::is_time_limit;
 use crate::{
     CloseReason, CoreError, Driver, Portion, Resume, Session, SessionHealth, StatementOutcome,
     StatementStatus, UserSql,
@@ -121,6 +123,12 @@ impl TabActor {
                     match &message {
                         TabMessage::Execute { job, .. } => waiting = Some(job.token.clone()),
                         TabMessage::LoadMore { job, .. } => waiting = Some(job.token.clone()),
+                        TabMessage::EndTransaction { job } => {
+                            waiting = Some(job.token.clone());
+                            if job.end == TransactionEnd::Rollback {
+                                hand.cancel();
+                            }
+                        }
                         TabMessage::ReleaseSession { .. } | TabMessage::Close { .. } => {
                             hand.cancel();
                         }
@@ -171,10 +179,12 @@ impl TabActor {
                 session,
                 executed,
             } => {
-                let dropped = was_dropped(&executed);
-                if dropped && !in_transaction && !job.token.is_cancelled() {
-                    let reason = CoreError::SessionClosed(CloseReason::ConnectionError);
-                    self.discard_session(session, &reason).await;
+                let lost = was_dropped(&executed);
+                let timed_out = hit_time_limit(&executed);
+                if (lost || timed_out) && !in_transaction && !job.token.is_cancelled() {
+                    // @NOTE: the pause caused it, so it is not shown; running again is safe
+                    // because only a plain read waits.
+                    self.give_up_session(session, executed, lost).await;
                     let result = job.result;
                     emit(&self.events, Event::PauseEnded { result }).await;
                     return self.run_again(job, driver, kind, wanted).await;
@@ -183,6 +193,24 @@ impl TabActor {
             }
         }
         Ok(())
+    }
+
+    /// The session of a paused statement that failed for having waited.
+    async fn give_up_session(
+        &mut self,
+        session: Box<dyn Session>,
+        executed: Result<StatementOutcome, CoreError>,
+        lost: bool,
+    ) {
+        match executed {
+            Ok(outcome) if !lost => {
+                self.keep_or_close(session, outcome.session).await;
+            }
+            _ => {
+                let reason = CoreError::SessionClosed(CloseReason::ConnectionError);
+                self.discard_session(session, &reason).await;
+            }
+        }
     }
 
     /// The end of a statement that was read on.
@@ -241,9 +269,13 @@ impl TabActor {
             return Ok(());
         }
         self.ensure_session(driver).await?;
-        let Some(mut session) = self.session.take() else {
+        let Some(session) = self.session.take() else {
             return Err(CoreError::Internal("the tab has no session".to_owned()));
         };
+        let dialect = self.dialect;
+        let mut session = self
+            .open_transaction_for(session, &kind.statement, dialect, job.mode)
+            .await?;
         session.set_limits(job.limits.within(driver.session_limits()));
         let portion = Portion {
             rows: wanted,
@@ -258,9 +290,12 @@ impl TabActor {
             job.result,
             kind,
         );
+        let text = Arc::clone(&collector.kind.statement);
         let open = OpenStatement::new(session, sql, portion, job.token.clone(), collector);
         match open.drive().await {
             Driven::Paused(mut open) => {
+                self.count_statement(&text, dialect, job.mode, None);
+                self.report_transaction().await;
                 open.collector.commit().await?;
                 self.pause(open, job.pause).await;
             }
@@ -276,7 +311,9 @@ impl TabActor {
                         return Err(error);
                     }
                 };
+                self.count_statement(&text, dialect, job.mode, Some(&outcome));
                 self.keep_or_close(session, outcome.session).await;
+                self.report_transaction().await;
                 match outcome.status {
                     StatementStatus::Cancelled => {}
                     StatementStatus::Failed => return Err(statement_error(outcome)),
@@ -302,9 +339,21 @@ fn was_dropped(executed: &Result<StatementOutcome, CoreError>) -> bool {
         Err(_) => true,
         Ok(outcome) => {
             outcome.status == StatementStatus::Failed
-                && outcome.session == SessionHealth::Closed(CloseReason::ConnectionError)
+                && (outcome.session == SessionHealth::Closed(CloseReason::ConnectionError)
+                    || outcome
+                        .server_error
+                        .as_ref()
+                        .is_some_and(|error| error.sqlstate == "25P04"))
         }
     }
+}
+
+fn hit_time_limit(executed: &Result<StatementOutcome, CoreError>) -> bool {
+    let Ok(outcome) = executed else {
+        return false;
+    };
+    outcome.status == StatementStatus::Failed
+        && outcome.server_error.as_ref().is_some_and(is_time_limit)
 }
 
 fn statement_error(outcome: StatementOutcome) -> CoreError {

@@ -132,6 +132,7 @@ fn file_settings(path: &Path) -> ConnectionSettings {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     }
 }
 

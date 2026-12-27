@@ -9,6 +9,7 @@ pub mod history;
 mod portion;
 mod service;
 pub mod session;
+mod transaction;
 mod user_sql;
 
 pub use driver::{
@@ -23,4 +24,5 @@ pub use service::{
     ConnectionChange, ConnectionStore, Core, CoreDependencies, DefaultConnector, DriverConnector,
     InMemorySecretStore, KeychainSecretStore, SecretStore, Snapshot, StoredConnection, error_info,
 };
+pub use transaction::{ControlReport, TransactionControl};
 pub use user_sql::UserSql;

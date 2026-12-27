@@ -10,8 +10,9 @@ use dbased_commands::{ColumnMeta, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    CancelHandle, Canceller, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionHealth, SessionId, StatementOutcome, StatementStatus, UserSql,
+    CancelHandle, Canceller, CloseReason, ControlReport, CoreError, DatabaseErrorInfo, RowSink,
+    RowSinkMessage, Session, SessionHealth, SessionId, StatementOutcome, StatementStatus,
+    TransactionControl, UserSql,
 };
 
 #[derive(Default)]
@@ -24,6 +25,20 @@ pub(super) struct SessionLog {
     pub(super) started: AtomicUsize,
     pub(super) slow_rows_sent: AtomicBool,
     pub(super) search_path_reads: AtomicUsize,
+    pub(super) controls: Mutex<Vec<TransactionControl>>,
+    pub(super) inside_transaction: AtomicBool,
+}
+
+impl SessionLog {
+    fn health(&self) -> SessionHealth {
+        let inside = self.inside_transaction.load(Ordering::SeqCst);
+        SessionHealth::Healthy.within_transaction(inside)
+    }
+
+    fn ran(&self, part: &str) -> bool {
+        let executed = self.executed.lock().unwrap();
+        executed.iter().any(|text| text.contains(part))
+    }
 }
 
 pub(super) struct ScriptedSession {
@@ -236,7 +251,37 @@ impl Session for ScriptedSession {
                 outcome(StatementStatus::Completed, 1)
             }
         };
+        let mut result = result;
+        if result.session == SessionHealth::Healthy {
+            result.session = self.log.health();
+        }
         finish(&sink, result).await
+    }
+
+    /// A `Commit` fails after a `refuse_commit` ran and loses the session after a
+    /// `lose_commit`.
+    async fn control(&mut self, control: TransactionControl) -> Result<ControlReport, CoreError> {
+        self.log.controls.lock().unwrap().push(control);
+        let commits = control == TransactionControl::Commit;
+        if commits && self.log.ran("lose_commit") {
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        }
+        let refused = commits && self.log.ran("refuse_commit");
+        if !refused {
+            let begins = control == TransactionControl::Begin;
+            self.log.inside_transaction.store(begins, Ordering::SeqCst);
+        }
+        let error = refused.then(|| DatabaseErrorInfo {
+            sqlstate: "23503".into(),
+            message: "a constraint is violated".into(),
+            detail: None,
+            hint: None,
+            position: None,
+        });
+        Ok(ControlReport {
+            session: self.log.health(),
+            error,
+        })
     }
 
     /// Answers `read1`, `read2`, ... so a test can tell how often it was asked.
@@ -256,7 +301,7 @@ impl Session for ScriptedSession {
     }
 
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError> {
-        Ok(SessionHealth::Healthy)
+        Ok(self.log.health())
     }
 
     async fn close(self: Box<Self>) {

@@ -990,6 +990,7 @@ fn file_settings(database: &Database) -> ConnectionSettings {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     }
 }
 

@@ -5,6 +5,7 @@ use sqlx::{PgConnection, Row as _};
 use tokio::time::timeout;
 
 use super::errors::TRANSACTION_ABORTED;
+use crate::TransactionControl;
 
 /// Statements that can never begin or end a transaction block on their own. Anything else
 /// (BEGIN, COMMIT, DO, CALL, EXECUTE, ...) makes the state unknown until the next probe.
@@ -37,6 +38,14 @@ pub(super) enum TransactionState {
 }
 
 impl TransactionState {
+    /// After DBased's own `control` succeeded.
+    pub(super) fn after_control(control: TransactionControl) -> Self {
+        match control {
+            TransactionControl::Begin => Self::InTransaction,
+            TransactionControl::Commit | TransactionControl::Rollback => Self::Idle,
+        }
+    }
+
     /// Unknown counts as inside a transaction: skipping a cancel only costs time, cancelling
     /// would abort the user's work.
     pub(super) fn protects_user_work(self) -> bool {

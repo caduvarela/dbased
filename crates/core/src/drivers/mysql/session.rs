@@ -17,7 +17,7 @@ use super::errors::{
 use super::source::column_origins;
 use super::sql::{looks_row_returning, may_return_several_results};
 use super::timeouts;
-use super::transaction::{TransactionTracker, probe_transaction_state};
+use super::transaction::{TransactionState, TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use super::write_timeout;
 use crate::drivers::session_support::{
@@ -26,9 +26,9 @@ use crate::drivers::session_support::{
 };
 use crate::user_sql::assert_user_sql;
 use crate::{
-    CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionContext, SessionHealth, SessionId, SessionLimits, StatementOutcome,
-    StatementStatus, UserSql,
+    CancelHandle, CancelReason, CloseReason, ControlReport, CoreError, DatabaseErrorInfo, RowSink,
+    RowSinkMessage, Session, SessionContext, SessionHealth, SessionId, SessionLimits,
+    StatementOutcome, StatementStatus, TransactionControl, UserSql,
 };
 
 pub(super) struct MysqlSession {
@@ -40,6 +40,8 @@ pub(super) struct MysqlSession {
     settings: SessionSettings,
     /// The `net_write_timeout` this session was raised to.
     write_timeout: Duration,
+    /// Whether the session has a time limit, as last asked outside a transaction.
+    time_limit: Option<bool>,
 }
 
 impl MysqlSession {
@@ -58,6 +60,7 @@ impl MysqlSession {
             transaction: TransactionTracker::new(autocommit),
             settings,
             write_timeout: Duration::ZERO,
+            time_limit: None,
         }
     }
 
@@ -166,14 +169,28 @@ impl MysqlSession {
             sink.close_at_portion();
             return Ok(());
         }
+        // @NOTE: inside a transaction a wrong answer would lose work, so it is always asked.
+        let in_transaction = self.transaction.protects_user_work();
+        if let Some(limited) = self.time_limit.filter(|_| !in_transaction) {
+            if limited {
+                sink.close_at_portion();
+            }
+            return Ok(());
+        }
         let Some(connection) = self.connection.as_mut() else {
             return Ok(());
         };
         let limit = self.settings.health_check_timeout;
         let reason = match timeout(limit, timeouts::is_limited(connection)).await {
-            Ok(Ok(false)) => return Ok(()),
+            Ok(Ok(limited)) => {
+                self.time_limit = (!in_transaction).then_some(limited);
+                if limited {
+                    sink.close_at_portion();
+                }
+                return Ok(());
+            }
             // @NOTE: not knowing is treated as having one.
-            Ok(Ok(true) | Err(sqlx::Error::Database(_))) => {
+            Ok(Err(sqlx::Error::Database(_))) => {
                 sink.close_at_portion();
                 return Ok(());
             }
@@ -230,6 +247,9 @@ impl Session for MysqlSession {
         }
         self.lifecycle = Lifecycle::Busy;
         self.raise_write_timeout(&sink).await?;
+        if timeouts::may_change_one(sql.as_str()) {
+            self.time_limit = None;
+        }
         self.close_if_limited(sql.as_str(), &mut sink).await?;
         let Some(connection) = self.connection.as_mut() else {
             self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
@@ -281,11 +301,54 @@ impl Session for MysqlSession {
                 health = SessionHealth::Closed(reason);
             }
         }
+        // @NOTE: not our own cancel, which ends every pause.
+        if report.server_error.is_some() && !report.cancel_sent {
+            self.time_limit = None;
+        }
         self.finish_operation();
         let health = health.within_transaction(self.transaction.protects_user_work());
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
+    }
+
+    async fn control(&mut self, control: TransactionControl) -> Result<ControlReport, CoreError> {
+        self.ensure_open().await?;
+        self.lifecycle = Lifecycle::Busy;
+        let Some(connection) = self.connection.as_mut() else {
+            self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let sent = sqlx::raw_sql(control.sql(Dialect::MySql))
+            .execute(connection)
+            .await;
+        let error = match sent {
+            Ok(_) => {
+                self.transaction.after_control(control);
+                None
+            }
+            Err(sqlx::Error::Database(error)) => {
+                let number = error_number(error.as_ref());
+                let info = database_error_info(error.as_ref());
+                if error_means_session_lost(&info.sqlstate, number) {
+                    self.release_connection(CloseReason::ConnectionError).await;
+                    return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+                }
+                self.transaction.resolve(TransactionState::Unknown);
+                self.refresh_transaction_state().await;
+                Some(info)
+            }
+            Err(_) => {
+                self.release_connection(CloseReason::ConnectionError).await;
+                return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+            }
+        };
+        self.finish_operation();
+        let session = match self.lifecycle {
+            Lifecycle::Closed(reason) => SessionHealth::Closed(reason),
+            _ => SessionHealth::Healthy.within_transaction(self.transaction.protects_user_work()),
+        };
+        Ok(ControlReport { session, error })
     }
 
     async fn session_context(&mut self) -> Result<SessionContext, CoreError> {
@@ -318,6 +381,7 @@ impl Session for MysqlSession {
             return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
         };
         let limit = self.settings.health_check_timeout;
+        self.time_limit = None;
         timeout(limit, context::adopt(connection, context))
             .await
             .map_err(|_| CoreError::Timeout("preparing the session"))?

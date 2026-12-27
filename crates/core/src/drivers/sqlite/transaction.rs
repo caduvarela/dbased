@@ -4,6 +4,7 @@ use sqlx::SqliteConnection;
 use tokio::time::timeout;
 
 use super::errors::{database_error_info, is_generic_error, is_io_error};
+use crate::TransactionControl;
 
 /// Statements that never begin or end a transaction when they succeed.
 const STATE_PRESERVING_KEYWORDS: &[&str] = &[
@@ -25,6 +26,14 @@ pub(super) enum TransactionState {
 }
 
 impl TransactionState {
+    /// After DBased's own `control` succeeded.
+    pub(super) fn after_control(control: TransactionControl) -> Self {
+        match control {
+            TransactionControl::Begin => Self::InTransaction,
+            TransactionControl::Commit | TransactionControl::Rollback => Self::Idle,
+        }
+    }
+
     /// Unknown counts as inside a transaction: skipping an interrupt only costs time,
     /// interrupting could undo the user's work.
     pub(super) fn protects_user_work(self) -> bool {

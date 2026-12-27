@@ -559,6 +559,14 @@ error:
   browse_busy: "the browse already has a request in flight"
   stale_browse: "the browse is out of date; refresh it"
   write_not_confirmed: "not run: confirm it first"
+  implicit_commit:
+    one: "not run: this statement also saves the %{count} statement before it"
+    other: "not run: this statement also saves the %{count} statements before it"
+  no_transaction: "there is no open transaction"
+  transaction_aborted: "the transaction has failed; it can only be rolled back"
+  transaction_lost: "the connection was lost before the commit: the changes are lost"
+  commit_unknown: "the connection was lost during the commit: the database may or may not have saved the changes; check before running them again"
+  commit_cancelled: "the commit was cancelled; nothing was saved"
   invalid_change: "invalid change set: %{detail}"
   unknown_result: "unknown result"
   invalid_selection: "invalid selection: %{detail}"
@@ -800,6 +808,7 @@ limits:
     suggestion_rows: "Suggestion rows visible"
     indexed_objects: "Object names read per connection"
     connect_seconds: "Time to connect"
+    transaction_reminder_minutes: "Warn about an open transaction after (0 is never)"
   unit:
     rows: "rows"
     characters: "characters"
@@ -812,3 +821,4 @@ limits:
     suggestions: "suggestions"
     names: "names"
     seconds: "seconds"
+    minutes: "minutes"
