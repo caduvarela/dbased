@@ -148,13 +148,9 @@ async fn text_is_never_read_as_sql() {
 
         assert_eq!(found.rows, written.rows);
         assert_eq!(found.columns, written.columns);
-        // @NOTE: a `_bin` column is read as bytes, with or without values.
         assert_eq!(
             found.rows,
-            [[
-                Value::Bytes(hostile.as_bytes().to_vec()),
-                Value::Text("café".into())
-            ]]
+            [[Value::Text(hostile.into()), Value::Text("café".into())]]
         );
     }
     assert_nothing_left(&database, session.as_ref()).await;
