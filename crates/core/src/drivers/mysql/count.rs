@@ -1,0 +1,37 @@
+//! The exact count of a table tab (docs/PROJECT.md 26.2).
+
+use sqlx::mysql::MySqlPool;
+use sqlx::{MySql, Row as _};
+use tokio_util::sync::CancellationToken;
+
+use super::dialect::DIALECT;
+use super::errors::map_sqlx_error;
+use crate::browse::count_template;
+use crate::drivers::binding::query_builder;
+use crate::drivers::session_support::run_stoppable;
+use crate::{Canceller, CoreError, SessionId, TableRef};
+
+pub(super) async fn count_table(
+    pool: &MySqlPool,
+    canceller: &dyn Canceller,
+    table: &TableRef,
+    stop: &CancellationToken,
+) -> Result<Option<u64>, CoreError> {
+    let mut connection = pool.acquire().await.map_err(map_sqlx_error)?;
+    let backend = sqlx::query_scalar::<_, u64>("SELECT CONNECTION_ID()")
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(map_sqlx_error)?;
+    let session = SessionId(backend);
+    let template = count_template(&DIALECT, table);
+    let mut builder = query_builder::<MySql>(&template);
+    let counting = builder.build().fetch_one(&mut *connection);
+    let Some(counted) = run_stoppable(counting, stop, canceller, session).await else {
+        drop(connection.detach());
+        return Ok(None);
+    };
+    let rows: i64 = counted
+        .and_then(|row| row.try_get(0))
+        .map_err(map_sqlx_error)?;
+    Ok(Some(u64::try_from(rows).unwrap_or_default()))
+}

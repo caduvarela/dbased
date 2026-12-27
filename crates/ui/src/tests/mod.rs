@@ -16,6 +16,7 @@ mod editor_keys;
 mod environments;
 mod error_underline;
 mod export;
+mod export_formats;
 mod folders;
 mod format;
 mod grid;

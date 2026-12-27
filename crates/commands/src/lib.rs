@@ -5,6 +5,7 @@ mod bridge;
 mod browse;
 mod command;
 mod copy;
+mod count;
 mod details;
 mod dto;
 mod environment;
@@ -18,6 +19,7 @@ mod limits;
 mod object_names;
 mod session;
 mod setting;
+mod transaction;
 mod value;
 mod viewer;
 
@@ -32,6 +34,7 @@ pub use browse::{
 };
 pub use command::Command;
 pub use copy::{CopiedText, CopyFormat, CopyNote, CopyOutcome, CopySelection};
+pub use count::{CountOutcome, CountTarget, RowCount};
 pub use details::{
     ColumnDetail, ColumnExtra, Ddl, DdlGap, DdlNote, DdlOrigin, DetailLimit, DetailObject,
     DetailSection, DetailUnavailable, Details, IndexColumn, IndexCondition, IndexDetail,
@@ -67,6 +70,7 @@ pub use session::{
     SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice, StorageProblem,
 };
 pub use setting::{SettingValue, SettingsTable};
+pub use transaction::{TransactionEnd, TransactionInfo, TransactionMode};
 pub use value::{ColumnMeta, Value};
 pub use viewer::{
     OpenAs, SaveSource, SaveTarget, ValuePart, file_stem, safe_file_stem, shortened, stored_bytes,

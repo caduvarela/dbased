@@ -11,6 +11,8 @@ pub fn name(key: LimitKey) -> &'static str {
         LimitKey::CopyMb => "limits.name.copy_mb",
         LimitKey::MaxRows => "limits.name.max_rows",
         LimitKey::MaxResultMb => "limits.name.max_result_mb",
+        LimitKey::RowsPerQuery => "limits.name.rows_per_query",
+        LimitKey::PauseSeconds => "limits.name.pause_seconds",
         LimitKey::HistoryDays => "limits.name.history_days",
         LimitKey::HistoryEntries => "limits.name.history_entries",
         LimitKey::HistoryMb => "limits.name.history_mb",
@@ -27,6 +29,7 @@ pub fn name(key: LimitKey) -> &'static str {
         LimitKey::ViewerFormatMb => "limits.name.viewer_format_mb",
         LimitKey::ViewerLines => "limits.name.viewer_lines",
         LimitKey::ViewerImageMegapixels => "limits.name.viewer_image_megapixels",
+        LimitKey::TransactionReminderMinutes => "limits.name.transaction_reminder_minutes",
     })
 }
 
@@ -55,5 +58,6 @@ pub fn unit(unit: LimitUnit) -> &'static str {
         LimitUnit::Seconds => "limits.unit.seconds",
         LimitUnit::Lines => "limits.unit.lines",
         LimitUnit::Megapixels => "limits.unit.megapixels",
+        LimitUnit::Minutes => "limits.unit.minutes",
     })
 }

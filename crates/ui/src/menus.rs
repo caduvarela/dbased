@@ -47,7 +47,7 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::CloseTab),
             Action(Id::ReopenTab),
             Separator,
-            Action(Id::ExportCsv),
+            Action(Id::ExportResult),
             Action(Id::SaveValueAs),
             Separator,
             Action(Id::Settings),

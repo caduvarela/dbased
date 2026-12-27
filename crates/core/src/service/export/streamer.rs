@@ -92,6 +92,8 @@ impl Streamer {
                 RowSinkMessage::Origins(sources) => self.sources = sources,
                 RowSinkMessage::Row(row) => self.append(row).await,
                 RowSinkMessage::Outcome(_) => return,
+                // @NOTE: an export asks for no portion.
+                RowSinkMessage::Paused => {}
             }
         }
     }

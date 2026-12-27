@@ -32,7 +32,8 @@ use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
     DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, Limits, MetadataItem, MetadataNode,
-    RequestId, ResultId, ResultOutcome, SavedNode, SessionState, StatementSpan, TabId,
+    RequestId, ResultId, ResultOutcome, ResultStatus, SavedNode, SessionState, StatementSpan,
+    TabId,
 };
 use dbased_sql::Dialect;
 
@@ -43,7 +44,7 @@ use super::{
     connections::{ConnectionsModel, kind_label},
     error_marker::ErrorMarkers,
     explorer::{ExplorerModel, LoadFailure, NodeKey},
-    export::{ExportsModel, ResultOrigin},
+    export::{ExportKind, ExportsModel, ResultOrigin},
     history::HistoryModel,
     ids::IdAllocator,
     name_indexes::NameIndexes,
@@ -74,6 +75,9 @@ pub struct UiState {
     pub flow: ConnectionFlow,
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
+    /// The format of the last export, which the dialog opens with.
+    pub export_format: ExportKind,
+    table_lookup: Option<export_intents::TableLookup>,
     pub browses: BrowsesModel,
     pub names: NameIndexes,
     pub history: HistoryModel,
@@ -494,6 +498,8 @@ impl UiState {
                 rows_buffered,
             } => self.result_progress(result, rows_buffered),
             Event::ResultFinished { result, outcome } => self.result_finished(result, outcome),
+            Event::PauseEnded { result } => self.pause_ended(result),
+            Event::RowsReplaced { result, columns } => self.rows_replaced(result, columns),
             Event::ExecutionFinished { request, status } => {
                 self.execution_finished(request, status);
             }
@@ -545,6 +551,8 @@ impl UiState {
             Event::DetailsLoaded { request, details } => self.details_loaded(request, details),
             Event::HistoryLoaded { request, page } => return self.history_loaded(request, page),
             Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
+            // @TODO: the toolbar and the close dialog show these (27, T2).
+            Event::TransactionChanged { .. } | Event::ChangesLost { .. } => {}
             Event::ExportProgress {
                 request,
                 rows_written,
@@ -555,13 +563,13 @@ impl UiState {
                 status,
                 rows_written,
                 bytes_written,
-                // @TODO: the dialog that offers other formats says what they left out.
-                notes: _,
+                notes,
             } => self
                 .exports
-                .finished(request, status, rows_written, bytes_written),
-            // @NOTE: asked only by the export dialog, which does not offer `INSERT` yet.
-            Event::SourceTableLoaded { .. } => {}
+                .finished(request, status, rows_written, bytes_written, notes),
+            Event::SourceTableLoaded { request, table } => self.source_table_loaded(request, table),
+            // @TODO: totals are shown by step P3 (docs/PROJECT.md 26.3).
+            Event::RowsCounted { .. } => {}
             Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
         }
         Vec::new()
@@ -643,6 +651,24 @@ impl UiState {
         }
     }
 
+    fn pause_ended(&mut self, result: ResultId) {
+        let outcome = self
+            .results
+            .get_mut(&result)
+            .and_then(|model| model.outcome.as_mut());
+        if let Some(outcome) = outcome {
+            outcome.status = ResultStatus::MoreRows;
+        }
+    }
+
+    // @TODO: the grid drops its cached windows here once the UI can load more (26.3, P3).
+    fn rows_replaced(&mut self, result: ResultId, columns: Vec<ColumnMeta>) {
+        if let Some(model) = self.results.get_mut(&result) {
+            model.columns = columns;
+            model.outcome = None;
+        }
+    }
+
     fn execution_finished(&mut self, request: RequestId, status: ExecutionStatus) {
         self.flow.take_execute(request);
         self.markers.finished(request);
@@ -683,6 +709,9 @@ impl UiState {
             .exports
             .failed(request, &crate::i18n::error_message(&error))
         {
+            return;
+        }
+        if self.end_table_lookup(request) {
             return;
         }
         if self.detail_request_failed(request, &error) {

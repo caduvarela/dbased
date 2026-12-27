@@ -8,7 +8,7 @@ use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    CancelHandle, CancelOutcome, CancelReason, Canceller, CloseReason, CoreError, RowSink,
+    CancelHandle, CancelOutcome, CancelReason, Canceller, CloseReason, CoreError, Resume, RowSink,
     RowSinkMessage, SessionId, SessionLimits, StatementOutcome,
 };
 
@@ -208,6 +208,72 @@ impl CancelState {
             }
             Ok(Err(error)) if !self.delivered => self.error = Some(error.to_string()),
             _ => {}
+        }
+    }
+}
+
+/// Where a statement stops and waits, or ends (docs/PROJECT.md 26.1).
+pub(super) struct Portions<'a> {
+    sink: &'a RowSink,
+    /// Rows to deliver before stopping; `None` reads to the end.
+    limit: Option<u64>,
+    keeps_open: bool,
+}
+
+impl<'a> Portions<'a> {
+    /// A statement that may write always runs to its end.
+    pub(super) fn new(sink: &'a RowSink, clearly_read_only: bool) -> Self {
+        let portion = sink
+            .portion
+            .as_ref()
+            .map(|gate| gate.portion)
+            .filter(|_| clearly_read_only);
+        Self {
+            sink,
+            limit: portion.map(|portion| portion.rows),
+            keeps_open: portion.is_some_and(|portion| portion.keep_open),
+        }
+    }
+
+    /// For a driver that never keeps a statement open.
+    pub(super) fn closing(mut self) -> Self {
+        self.keeps_open = false;
+        self
+    }
+
+    /// Called with each row in hand, so a result that ends at the portion is complete. Returns
+    /// whether the row is wanted; past a portion this waits, and `token` becomes the one that
+    /// cancels from then on.
+    pub(super) async fn admit(
+        &mut self,
+        delivered: u64,
+        token: &mut CancellationToken,
+        cancel: &mut CancelState,
+        context: &CancelContext<'_>,
+    ) -> bool {
+        let reached = self.limit.is_some_and(|limit| delivered >= limit);
+        if !reached {
+            return true;
+        }
+        let gate = self.sink.portion.as_ref().filter(|_| self.keeps_open);
+        let Some(gate) = gate else {
+            cancel.request(context, CancelReason::PortionEnd).await;
+            return false;
+        };
+        if !send_or_cancel(self.sink, RowSinkMessage::Paused, token, cancel, context).await {
+            return false;
+        }
+        match gate.wait().await {
+            Resume::More { rows, token: next } => {
+                *token = next;
+                self.limit = Some(delivered.saturating_add(rows));
+                true
+            }
+            Resume::End { token: next } => {
+                *token = next;
+                cancel.request(context, CancelReason::PortionEnd).await;
+                false
+            }
         }
     }
 }

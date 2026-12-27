@@ -14,11 +14,13 @@ use super::{
     ADAPT_INDENTATION, EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize, LANGUAGE, Language,
     Settings, TAB_SIZE, THEME, clamp_editor_font_size, clamp_tab_size,
 };
-use crate::theme::ThemeChoice;
+use crate::{state::ExportKind, theme::ThemeChoice};
 
 const FILE_NAME: &str = "config.toml";
 const HISTORY_TABLE: &str = "history";
 const HISTORY_KEEP: &str = "keep";
+/// In `[general]`, written when an export starts.
+const EXPORT_FORMAT: &str = "export_format";
 /// Where earlier versions kept the theme choice.
 const LEGACY_THEME_FILE: &str = "theme";
 #[derive(Debug)]
@@ -44,6 +46,7 @@ pub struct Loaded {
     pub settings: Settings,
     /// `[history] keep`: the Core owns it, the UI only has to know it before the first frame.
     pub keep_history: bool,
+    pub export_format: ExportKind,
     /// `[limits]`: written by the Core, needed here before the first frame.
     pub limits: Limits,
     /// The keys of `[limits]` that are not used as the file writes them.
@@ -87,6 +90,7 @@ impl SettingsStore {
         Loaded {
             settings,
             keep_history: keeps_history(&document),
+            export_format: export_format(&document),
             limits,
             corrections,
             problem,
@@ -120,6 +124,16 @@ fn keeps_history(document: &DocumentMut) -> bool {
         .and_then(|history| history.get(HISTORY_KEEP))
         .and_then(Item::as_bool)
         .unwrap_or(true)
+}
+
+fn export_format(document: &DocumentMut) -> ExportKind {
+    document
+        .get(SettingsTable::General.name())
+        .and_then(Item::as_table_like)
+        .and_then(|general| general.get(EXPORT_FORMAT))
+        .and_then(Item::as_str)
+        .and_then(ExportKind::from_name)
+        .unwrap_or_default()
 }
 
 fn limits_in(document: &DocumentMut) -> (Limits, Vec<Correction>) {
@@ -254,6 +268,22 @@ mod tests {
             let (_directory, store) = store_with(config);
 
             assert_eq!(store.load().keep_history, keep, "{config}");
+        }
+    }
+
+    #[test]
+    fn the_last_export_format_is_read_and_an_unknown_one_is_csv() {
+        for (config, expected) in [
+            ("", ExportKind::Csv),
+            (
+                "[general]\nexport_format = \"json_lines\"\n",
+                ExportKind::JsonLines,
+            ),
+            ("[general]\nexport_format = \"parquet\"\n", ExportKind::Csv),
+        ] {
+            let (_directory, store) = store_with(config);
+
+            assert_eq!(store.load().export_format, expected, "{config}");
         }
     }
 

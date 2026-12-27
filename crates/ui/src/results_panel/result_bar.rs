@@ -62,7 +62,7 @@ impl ResultPanel {
         let export = exportable.then(|| {
             toolbar::tagged(
                 "export-csv",
-                toolbar::icon_button("export-csv", IconName::Download, ActionId::ExportCsv)
+                toolbar::icon_button("export-csv", IconName::Download, ActionId::ExportResult)
                     .xsmall()
                     .on_click(cx.listener(|panel, _, window, cx| panel.open_export(window, cx))),
             )

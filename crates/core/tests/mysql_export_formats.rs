@@ -26,6 +26,7 @@ async fn open(database: &TestDatabase) -> CopyTab {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     };
     CopyTab::open(
         settings,

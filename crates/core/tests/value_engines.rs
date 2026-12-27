@@ -103,6 +103,7 @@ fn server(
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     }
 }
 

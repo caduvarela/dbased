@@ -8865,6 +8865,31 @@ so an `ALTER TABLE` waits: hence the time limit. MySQL drops a client that does 
 `net_write_timeout` (60 s by default), so the driver raises it on its own sessions above
 `pause_seconds`, and a dropped session during a pause counts as a pause that ended.
 
+**Server time limits** *(2026-12, P1)*. A pause never makes a statement fail or a transaction abort.
+Proven on Postgres 17 and MySQL 8.4: `statement_timeout`, `transaction_timeout` (which also ends the
+session) and `max_execution_time` count the paused time; `idle_in_transaction_session_timeout` does
+not. So a statement is not kept open (`MoreRows`; in a transaction the rest is drained) when the
+session has one of the three. The driver asks just before a statement that could stay open and,
+outside a transaction, remembers the answer for the session: asking cost a round trip on every
+read, felt on a remote server *(2026-12, T1)*. It asks again after any statement that is not
+clearly read-only (which covers `SET`), after a server error that was not its own cancel, on a new
+session, and always inside a transaction, where a failure loses work. A function can still set a
+limit unseen: then loading more that fails on a limit (57014, 25P04, MySQL 3024) outside a
+transaction runs the statement again and never shows the error. Postgres asks with `SHOW`, which takes
+no snapshot. Also not kept open: a text with `set_config`; on MySQL, `SHOW`, a `MAX_EXECUTION_TIME`
+hint, and `ROW_COUNT`, `FOUND_ROWS` or a warning or error count, which the question would overwrite.
+Not covered in a transaction: a function that sets `transaction_timeout` while its own statement
+runs.
+
+**Decided in P1** *(2026-12, P1)*:
+
+- Disconnect and close cancel even inside a transaction, which ends with the session anyway.
+- Releasing the paused result, or exporting from its tab, also ends the pause.
+- History records a paused run when it pauses, without a row count. Loading more records nothing.
+- Loading more needs an open connection; it does not reconnect.
+- The contract has the portion per request (`LoadMore.rows`); a tab's own choice for new runs is P3.
+- The fake loads in portions only as `FakeCore::portioned()`.
+
 ### 26.2 Totals
 
 | Where | At once, for free | On request |
@@ -8883,6 +8908,15 @@ so an `ALTER TABLE` waits: hence the time limit. MySQL drops a client that does 
   the export's (3.3), with the same refusals. MySQL refuses two columns of one name in a subquery;
   the error then says so.
 - A count is of its own moment: rows may have changed since. The tooltip gives the time.
+
+**Decided in P2** *(2026-12, P2)*:
+
+- `CountRows` takes a table tab or a statement (`CountTarget`) and ends in `RowsCounted`, cancelled by
+  `CancelCount`. `is_countable` in `sql` says when to offer it. The estimate comes with `BrowseInfo`.
+- MySQL reports 0 rows also for stale statistics, so 0 is no estimate. A partitioned Postgres table sums
+  its parts, and has no estimate when one was never analyzed.
+- Table tabs have no filter yet (Part 13), so their count is of the whole table.
+- Counting from a tab with a paused result ends the pause, as exporting does.
 
 ### 26.3 Settings and steps
 
@@ -8941,6 +8975,34 @@ reads as "opens transactions by itself".
 **The opening is ours, not the user's SQL:** `BEGIN` on Postgres, `START TRANSACTION` on MySQL, `BEGIN` on
 SQLite, sent just before the statement and never shown as something the user ran in the history.
 A paused result (26.1) in a transaction is drained before Commit.
+
+**What each statement does** *(2026-12, T1)* is `transaction_effect` in `sql`; in doubt it says "may write".
+
+- Settings (`SET`, `USE`, `SHOW`, also `SET GLOBAL`) open nothing in Smart: there is no data to save, and
+  Roll back would undo the setting (Postgres) or could not (MySQL). `SET LOCAL` does open one.
+- SQLite runs `ATTACH` and `DETACH` inside a transaction, so they are not special.
+- "Does not fit" also covers forms the text cannot tell apart, such as every Postgres `REINDEX`: with one
+  open they are still sent, and the server's answer is shown.
+- After `CALL` and `EXECUTE` on MySQL the state is read again: they can commit unseen.
+- A typed `COMMIT`, or `SET autocommit = 1`, saves without a question: the user asked for it.
+
+**The contract and the Core** *(2026-12, T1)*
+
+- `ConnectionSettings.transaction_mode` is saved as `transaction_mode`; absent is Off, and a value
+  that is not understood is Manual, so nothing is saved unasked. `SetTransactionMode` is the tab's
+  override. `TransactionChanged` says since when, how many wait and whether it is aborted.
+- `EndTransaction` commits or rolls back. A refused commit that keeps the transaction is `Database`;
+  one the server undid (a Postgres deferred constraint) is `CommitRolledBack`. A connection gone
+  before the commit is `TransactionLost`; gone during it, `CommitUnknown`: nobody can tell.
+- `ChangesLost` is sent whenever a session ends with a transaction open. `CloseTab` and `Disconnect`
+  stay unconditional: the dialog sends `EndTransaction`, and closes only after it succeeded. A
+  settings change that reconnects and a deleted connection discard too, so the UI asks first.
+- The MySQL question is the typed refusal `ImplicitCommit { statements }`, given before anything of
+  the script runs; `AllowImplicitCommit` lets the next run through. `BEGIN` with changes waiting
+  asks too, as it saves them. Off with a typed `BEGIN` asks nothing.
+- DBased's `COMMIT` and `ROLLBACK` on MySQL say `AND NO CHAIN NO RELEASE`, whatever
+  `completion_type` is. They are not kept in the history.
+- Loading more by running the statement again opens a transaction in Manual, as any run.
 
 **Not affected:** saving a table tab's edits is one transaction of its own (Part 13); exports, counts and
 the explorer use other connections, so they do not see what is not saved, as 3.3 already warns.

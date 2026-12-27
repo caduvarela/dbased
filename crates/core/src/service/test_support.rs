@@ -423,6 +423,7 @@ pub(super) fn settings(name: &str) -> ConnectionSettings {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     }
 }
 
@@ -440,7 +441,8 @@ pub(super) fn terminal_request(event: &Event) -> Option<RequestId> {
         | Event::HistoryOverLimits { request, .. }
         | Event::ExecutionFinished { request, .. }
         | Event::ExportFinished { request, .. }
-        | Event::RowsCopied { request, .. } => Some(*request),
+        | Event::RowsCopied { request, .. }
+        | Event::RowsCounted { request, .. } => Some(*request),
         _ => None,
     }
 }

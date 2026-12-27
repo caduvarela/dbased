@@ -5,7 +5,8 @@
 use async_channel::{Receiver, Sender};
 
 use crate::{
-    ApplyOutcome, ChangeRejection, Command, CopyOutcome, Details, Event, RequestId, ResultId,
+    ApplyOutcome, ChangeRejection, Command, CopyOutcome, CountOutcome, Details, Event, RequestId,
+    ResultId,
 };
 
 /// True when `event` is the terminal event of `request` (docs/PROJECT.md 11.1).
@@ -19,6 +20,7 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::ColumnsLoaded { request: other, .. }
         | Event::DetailsLoaded { request: other, .. }
         | Event::RowsCopied { request: other, .. }
+        | Event::RowsCounted { request: other, .. }
         | Event::HistoryLoaded { request: other, .. }
         | Event::HistoryOverLimits { request: other, .. }
         | Event::ExecutionFinished { request: other, .. }
@@ -144,6 +146,8 @@ pub fn event_shape(event: &Event) -> String {
         }
         Event::ResultStarted { .. } => "ResultStarted".to_string(),
         Event::ResultProgress { .. } => "ResultProgress".to_string(),
+        Event::PauseEnded { .. } => "PauseEnded".to_string(),
+        Event::RowsReplaced { .. } => "RowsReplaced".to_string(),
         Event::ResultFinished { outcome, .. } => format!("ResultFinished({:?})", outcome.status),
         Event::ExecutionFinished { status, .. } => format!("ExecutionFinished({status:?})"),
         Event::RowsWindow { .. } => "RowsWindow".to_string(),
@@ -153,6 +157,10 @@ pub fn event_shape(event: &Event) -> String {
         Event::ExportProgress { .. } => "ExportProgress".to_string(),
         Event::SourceTableLoaded { .. } => "SourceTableLoaded".to_string(),
         Event::ExportFinished { status, .. } => format!("ExportFinished({status:?})"),
+        Event::RowsCounted { outcome, .. } => match outcome {
+            CountOutcome::Counted(_) => "RowsCounted(Counted)".to_string(),
+            CountOutcome::Cancelled => "RowsCounted(Cancelled)".to_string(),
+        },
         Event::ChildrenLoaded { .. } => "ChildrenLoaded".to_string(),
         Event::MetadataInvalidated { .. } => "MetadataInvalidated".to_string(),
         Event::ObjectNamesLoaded { names, .. } => format!(
@@ -183,6 +191,14 @@ pub fn event_shape(event: &Event) -> String {
         },
         Event::BrowseStale { .. } => "BrowseStale".to_string(),
         Event::BrowseClosed { .. } => "BrowseClosed".to_string(),
+        Event::TransactionChanged { transaction, .. } => match transaction {
+            Some(open) => format!(
+                "TransactionChanged({}, aborted: {})",
+                open.statements, open.aborted
+            ),
+            None => "TransactionChanged(none)".to_string(),
+        },
+        Event::ChangesLost { statements, .. } => format!("ChangesLost({statements})"),
     }
 }
 

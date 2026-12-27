@@ -72,6 +72,23 @@ pub enum CoreError {
     /// A connection that confirms writes got a possible write without the confirmation.
     #[error("the statement may write and was not confirmed")]
     WriteNotConfirmed,
+    #[error("the statement commits by itself, which would save the {0} waiting statements")]
+    ImplicitCommit(u32),
+    #[error("there is no open transaction")]
+    NoTransaction,
+    #[error("the transaction has failed; it can only be rolled back")]
+    TransactionAborted,
+    #[error("the connection was lost before the commit: the changes are lost")]
+    TransactionLost,
+    #[error(
+        "the connection was lost during the commit: the database may or may not have saved \
+         the changes; check before running them again"
+    )]
+    CommitUnknown,
+    #[error("the commit failed and the database undid the changes: {}", .0.message)]
+    CommitRolledBack(DatabaseErrorInfo),
+    #[error("the commit was cancelled; nothing was saved")]
+    CommitCancelled,
     #[error("unknown browse")]
     UnknownBrowse,
     #[error("the browse already has a request in flight")]

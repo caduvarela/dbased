@@ -21,6 +21,23 @@ pub enum ErrorKind {
     EmptyScript,
     /// The connection asks before writing and the command was not confirmed (16.5).
     WriteNotConfirmed,
+    /// MySQL would save the waiting statements by itself; `AllowImplicitCommit` answers (27).
+    /// Nothing ran.
+    ImplicitCommit {
+        statements: u32,
+    },
+    /// Commit or roll back with no transaction open.
+    NoTransaction,
+    /// The transaction has failed: only a rollback works.
+    TransactionAborted,
+    /// The connection was lost before the commit was sent: the changes are lost.
+    TransactionLost,
+    /// The connection was lost during the commit: the database may or may not have saved.
+    CommitUnknown,
+    /// The commit failed and the database undid the changes itself.
+    CommitRolledBack,
+    /// Stopped before the commit was sent; nothing was saved.
+    CommitCancelled,
     UnknownBrowse,
     BrowseBusy,
     StaleBrowse,

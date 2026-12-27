@@ -41,7 +41,9 @@ pub use connection_form::{
 pub use connections::{kind_label, state_label};
 pub use details::{DetailView, Routine, table_is_locked};
 pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind, RevealTarget};
-pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
+pub use export::{
+    Delimiter, ExportForm, ExportJob, ExportKind, ExportPhase, ResultOrigin, with_extension,
+};
 pub use format::{copy_text, display_edit_value, format_bytes, format_count, is_numeric_type};
 pub use glide::Glide;
 #[cfg(not(feature = "table-grid"))]

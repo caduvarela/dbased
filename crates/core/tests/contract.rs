@@ -343,6 +343,7 @@ impl Harness {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         Self::real(Flavor::Scripted, Arc::new(ScriptedConnector), settings).await
     }
@@ -356,6 +357,7 @@ impl Harness {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         Self::real(
             Flavor::Sqlite,
@@ -738,6 +740,7 @@ async fn the_sqlite_core_refuses_unconfirmed_writes_like_the_fake() {
     let mut real = Rig::start().await;
     let settings = ConnectionSettings {
         confirm_writes: true,
+        transaction_mode: Default::default(),
         ..ConnectionSettings::new(
             "guard",
             Endpoint::File(FileEndpoint {
@@ -1022,6 +1025,7 @@ async fn the_postgres_core_matches_the_fake() {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     };
     let real = Harness::real(
         Flavor::Postgres,
@@ -1185,6 +1189,7 @@ mod browse {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         let save = ask(rig, |request| Command::SaveConnection {
             request,
@@ -1225,6 +1230,7 @@ mod browse {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         let mut real = Harness::real(
             Flavor::Postgres,

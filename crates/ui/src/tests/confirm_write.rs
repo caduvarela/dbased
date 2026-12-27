@@ -201,7 +201,7 @@ fn exporting_a_write_asks_once_and_starts_on_cancel(cx: &mut TestAppContext) {
     };
     let open = |cx: &mut VisualTestContext| {
         let (state, sink, origin) = (state.clone(), sink.clone(), origin.clone());
-        cx.update(|window, cx| export_dialog::open(state, sink, origin, window, cx));
+        cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));
         settle(cx);
     };
 
@@ -246,7 +246,7 @@ fn exporting_a_write_from_an_open_transaction_says_both_and_sends_the_tab(cx: &m
         sql: "delete from users returning *".to_string(),
     };
 
-    let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, window, cx));
+    let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));
     settle(cx);
     click("start-export", cx);
 
@@ -269,4 +269,27 @@ fn exporting_a_write_from_an_open_transaction_says_both_and_sends_the_tab(cx: &m
         })
         .collect();
     assert_eq!(tabs, [(Some(tab), true)]);
+}
+
+#[gpui::test]
+fn the_export_question_starts_with_the_whole_statement_open(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = on_production(cx);
+    run_script(&workspace, "select 1", cx);
+    let result = workspace.read_with(cx, |workspace, cx| {
+        let tab = workspace.state().read(cx).tabs.active()?;
+        workspace.result_panel(*tab.results.first()?, cx)
+    });
+    let (state, sink) = result
+        .expect("a result panel")
+        .read_with(cx, |panel, _| panel.export_context());
+    let origin = ResultOrigin {
+        connection: ConnectionId(1),
+        tab: None,
+        sql: format!("delete from users where id in ({})", "1,\n".repeat(200)),
+    };
+    cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));
+    settle(cx);
+
+    assert!(cx.debug_bounds("statement-row-5").is_some());
+    assert!(cx.debug_bounds("show-statement").is_none());
 }

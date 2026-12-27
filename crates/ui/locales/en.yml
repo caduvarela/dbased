@@ -47,7 +47,7 @@ action:
   select_all: "Select all"
   suggest_names: "Suggest names"
   format_sql: "Format SQL"
-  export_csv: "Export CSV…"
+  export: "Export…"
   autosize_columns: "Autosize all columns"
   new_connection: "New connection…"
   edit_connection: "Edit connection…"
@@ -249,6 +249,10 @@ result:
   running:
     one: "%{count} row..."
     other: "%{count} rows..."
+  more_rows:
+    one: "%{count}+ row"
+    other: "%{count}+ rows"
+  more_notice: "There are more rows: only the first ones were loaded."
   truncated_notice: "Truncated at the row or memory limit (Settings > Limits): only the first rows were loaded."
   cancelled_after:
     one: "Cancelled after %{count} row"
@@ -391,8 +395,26 @@ tls:
   description: "The server does not support TLS. Without encryption the password and all data travel unencrypted, readable by anyone on the network path. TLS is turned off for %{target} only; new connections still require it."
 
 export:
-  title: "Export CSV"
+  title: "Export"
+  format: "Format"
   file: "File"
+  table: "Table"
+  table_missing: "Type the table the rows are inserted into."
+  table_incomplete: "A part of the name is empty. Use table or schema.table."
+  table_looking: "Looking up the table..."
+  table_unknown: "The columns do not come from a single table. Type its name."
+  json_hint: "One list with an object for each row."
+  json_lines_hint: "One object per line, without a list around them."
+  lines:
+    one: "%{count} line"
+    other: "%{count} lines"
+  show_all: "Show all"
+  values_cut:
+    one: "%{count} value was cut: Excel holds 32,767 characters per cell"
+    other: "%{count} values were cut: Excel holds 32,767 characters per cell"
+  generated_left_out:
+    one: "%{count} generated column was left out"
+    other: "%{count} generated columns were left out"
   delimiter: "Delimiter"
   options: "Options"
   comma: "Comma"
@@ -540,6 +562,14 @@ error:
   browse_busy: "the browse already has a request in flight"
   stale_browse: "the browse is out of date; refresh it"
   write_not_confirmed: "not run: confirm it first"
+  implicit_commit:
+    one: "not run: this statement also saves the %{count} statement before it"
+    other: "not run: this statement also saves the %{count} statements before it"
+  no_transaction: "there is no open transaction"
+  transaction_aborted: "the transaction has failed; it can only be rolled back"
+  transaction_lost: "the connection was lost before the commit: the changes are lost"
+  commit_unknown: "the connection was lost during the commit: the database may or may not have saved the changes; check before running them again"
+  commit_cancelled: "the commit was cancelled; nothing was saved"
   invalid_change: "invalid change set: %{detail}"
   unknown_result: "unknown result"
   invalid_selection: "invalid selection: %{detail}"
@@ -769,6 +799,8 @@ limits:
     copy_mb: "Largest copy"
     max_rows: "Most rows kept in a result"
     max_result_mb: "Most memory for one result"
+    rows_per_query: "Rows a query loads at a time"
+    pause_seconds: "Time a partly loaded query stays open"
     history_days: "Keep history for"
     history_entries: "Most history entries"
     history_mb: "Most history text"
@@ -785,6 +817,7 @@ limits:
     viewer_format_mb: "Largest formatted or decoded text"
     viewer_lines: "Lines of text shown"
     viewer_image_megapixels: "Largest image drawn"
+    transaction_reminder_minutes: "Warn about an open transaction after (0 is never)"
   unit:
     rows: "rows"
     characters: "characters"
@@ -799,6 +832,7 @@ limits:
     seconds: "seconds"
     lines: "lines"
     megapixels: "megapixels"
+    minutes: "minutes"
 
 value:
   title: "Value"

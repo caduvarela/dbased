@@ -40,7 +40,13 @@ impl ResultModel {
     pub fn exportable_origin(&self) -> Option<&ResultOrigin> {
         let ended_well = matches!(
             self.status(),
-            Some(ResultStatus::Completed | ResultStatus::Truncated | ResultStatus::Cancelled)
+            Some(
+                ResultStatus::Completed
+                    | ResultStatus::Truncated
+                    | ResultStatus::Cancelled
+                    | ResultStatus::Paused
+                    | ResultStatus::MoreRows
+            )
         );
         if !ended_well || !self.has_grid() {
             return None;
@@ -72,6 +78,7 @@ impl ResultModel {
             ResultStatus::Truncated => tr_count!("result.rows", rows),
             ResultStatus::Cancelled => tr_count!("result.cancelled_after", rows),
             ResultStatus::Failed => tr!("result.failed"),
+            ResultStatus::Paused | ResultStatus::MoreRows => tr_count!("result.more_rows", rows),
         }
     }
 
@@ -82,6 +89,7 @@ impl ResultModel {
             ResultStatus::Truncated => Some(tr!("result.truncated_notice")),
             ResultStatus::Failed => failed_line(outcome),
             ResultStatus::Completed | ResultStatus::Cancelled => None,
+            ResultStatus::Paused | ResultStatus::MoreRows => Some(tr!("result.more_notice")),
         }
     }
 }
@@ -147,6 +155,17 @@ mod tests {
             error: None,
             cancel_error: None,
             transaction_rolled_back: false,
+        }
+    }
+
+    #[test]
+    fn a_result_with_more_rows_does_not_look_complete() {
+        let mut result = model(1);
+        for status in [ResultStatus::Paused, ResultStatus::MoreRows] {
+            result.outcome = Some(outcome(status, 1_000));
+
+            assert_eq!(result.status_line(), "1,000+ rows");
+            assert!(result.notice().is_some());
         }
     }
 

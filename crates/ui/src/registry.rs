@@ -12,7 +12,7 @@ use gpui_component::{
 use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
     CopyLineDown, CopyLineUp, DeleteFolder, DeleteRow, DeleteSelectedConnection, DiscardChanges,
-    DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
+    DisconnectSelected, EditCell, EditSelectedConnection, ExportResult, FocusEditor, FocusExplorer,
     FocusResults, FormatSql, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder,
     NewConnection, NewConnectionHere, NewFolder, NewTab, NextTab, OpenCommandPalette, OpenHistory,
     OpenSearch, OpenSelectedTable, OpenSettings, PreviewChanges, PreviousTab, Quit,
@@ -58,7 +58,7 @@ pub enum ActionId {
     SelectAll,
     SuggestNames,
     FormatSql,
-    ExportCsv,
+    ExportResult,
     AutosizeColumns,
     NewConnection,
     EditConnection,
@@ -455,9 +455,9 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.format_sql",
         bound("shift-alt-f", IN_EDITOR),
     ),
-    spec::<ExportCsv>(
-        ActionId::ExportCsv,
-        "action.export_csv",
+    spec::<ExportResult>(
+        ActionId::ExportResult,
+        "action.export",
         bound(secondary!("shift-x"), WORKSPACE),
     ),
     spec::<AutosizeColumns>(ActionId::AutosizeColumns, "action.autosize_columns", None),

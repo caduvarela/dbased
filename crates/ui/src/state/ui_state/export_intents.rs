@@ -1,12 +1,24 @@
 use std::path::PathBuf;
 
-use dbased_commands::{Command, CsvOptions, ExportFormat, RequestId, ResultId, SessionState};
+use dbased_commands::{
+    Command, ExportFormat, RequestId, ResultId, SessionState, SettingValue, SettingsTable,
+};
 use dbased_sql::is_clearly_read_only;
 
 use super::UiState;
-use crate::state::export::ResultOrigin;
+use crate::state::export::{ExportKind, ResultOrigin};
 
-/// User intents about CSV export (docs/PROJECT.md 3.3).
+const FORMAT_KEY: &str = "export_format";
+
+/// The table name the dialog asked for, to fill in an `INSERT`.
+#[derive(Debug)]
+pub(super) struct TableLookup {
+    request: RequestId,
+    /// `None` until the Core answers; then the name, if one table is certain.
+    answer: Option<Option<String>>,
+}
+
+/// User intents about export (docs/PROJECT.md 3.3, Part 25).
 impl UiState {
     /// What exporting `result` would run; `None` when it has nothing to export.
     pub fn export_origin(&self, result: ResultId) -> Option<&ResultOrigin> {
@@ -42,7 +54,7 @@ impl UiState {
         &mut self,
         origin: ResultOrigin,
         path: PathBuf,
-        options: CsvOptions,
+        format: ExportFormat,
         confirmed: bool,
     ) -> (RequestId, Command) {
         let request = self.ids.request();
@@ -53,10 +65,63 @@ impl UiState {
             tab: origin.tab,
             sql: origin.sql,
             path,
-            format: ExportFormat::Csv(options),
+            format,
             confirmed,
         };
         (request, command)
+    }
+
+    /// Remembers `kind` for the next dialog; `None` when it is already the one kept.
+    pub fn remember_export_format(&mut self, kind: ExportKind) -> Option<Command> {
+        if self.export_format == kind {
+            return None;
+        }
+        self.export_format = kind;
+        let request = self.ids.request();
+        self.setting_saves.insert(request);
+        Some(Command::SaveSetting {
+            request,
+            table: SettingsTable::General,
+            key: FORMAT_KEY.to_string(),
+            value: SettingValue::Text(kind.name().to_string()),
+        })
+    }
+
+    pub fn ask_source_table(&mut self, result: ResultId) -> (RequestId, Command) {
+        let request = self.ids.request();
+        self.table_lookup = Some(TableLookup {
+            request,
+            answer: None,
+        });
+        (request, Command::LoadSourceTable { request, result })
+    }
+
+    /// The answer to `request`, once there is one.
+    pub fn source_table(&self, request: RequestId) -> Option<Option<&str>> {
+        let lookup = self.table_lookup.as_ref()?;
+        if lookup.request != request {
+            return None;
+        }
+        lookup.answer.as_ref().map(Option::as_deref)
+    }
+
+    pub(super) fn source_table_loaded(&mut self, request: RequestId, table: Option<String>) {
+        let asked = self.table_lookup.as_mut();
+        if let Some(lookup) = asked.filter(|lookup| lookup.request == request) {
+            lookup.answer = Some(table);
+        }
+    }
+
+    /// True when `request` was the lookup, which then ends without a name.
+    pub fn end_table_lookup(&mut self, request: RequestId) -> bool {
+        let pending = self
+            .table_lookup
+            .as_ref()
+            .is_some_and(|lookup| lookup.request == request && lookup.answer.is_none());
+        if pending {
+            self.source_table_loaded(request, None);
+        }
+        pending
     }
 
     pub fn cancel_export(&mut self, request: RequestId) -> Vec<Command> {

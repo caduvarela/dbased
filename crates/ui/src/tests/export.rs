@@ -16,9 +16,12 @@ use crate::{
 };
 
 // @NOTE: under a directory that does not exist, so no run finds a file to replace.
-const TARGET: &str = "//nonexistent-dbased-test/share/orders.csv";
+pub(super) const TARGET: &str = "//nonexistent-dbased-test/share/orders.csv";
 
-fn first_result(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<ResultPanel> {
+pub(super) fn first_result(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Entity<ResultPanel> {
     workspace
         .read_with(cx, |workspace, cx| {
             let tab = workspace.state().read(cx).tabs.active()?;
@@ -27,7 +30,7 @@ fn first_result(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> En
         .expect("a result panel")
 }
 
-fn open_from_toolbar(
+pub(super) fn open_from_toolbar(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Entity<ExportDialog> {
@@ -39,7 +42,7 @@ fn open_from_toolbar(
 }
 
 /// Opens the dialog for a statement of the test's choosing, on the connected Postgres.
-fn open_for(
+pub(super) fn open_for(
     workspace: &Entity<Workspace>,
     sql: &str,
     cx: &mut VisualTestContext,
@@ -52,25 +55,25 @@ fn open_for(
         sql: sql.to_string(),
     };
     let (state, sink) = panel.read_with(cx, |panel, _| panel.export_context());
-    let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, window, cx));
+    let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));
     settle(cx);
     dialog
 }
 
-fn type_path(dialog: &Entity<ExportDialog>, path: &str, cx: &mut VisualTestContext) {
+pub(super) fn type_path(dialog: &Entity<ExportDialog>, path: &str, cx: &mut VisualTestContext) {
     let input = dialog.read_with(cx, |dialog, _| dialog.path_input().clone());
     let path = path.to_string();
     input.update_in(cx, |input, window, cx| input.set_value(path, window, cx));
     cx.run_until_parked();
 }
 
-fn jobs(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<ExportJob> {
+pub(super) fn jobs(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<ExportJob> {
     workspace.read_with(cx, |workspace, cx| {
         workspace.state().read(cx).exports.jobs().to_vec()
     })
 }
 
-fn apply(workspace: &Entity<Workspace>, event: Event, cx: &mut VisualTestContext) {
+pub(super) fn apply(workspace: &Entity<Workspace>, event: Event, cx: &mut VisualTestContext) {
     workspace.update_in(cx, |workspace, window, cx| {
         workspace.apply_events(vec![event], window, cx);
     });
@@ -222,7 +225,7 @@ fn the_palette_exports_the_result_on_screen(cx: &mut TestAppContext) {
     let palette = workspace
         .read_with(cx, |workspace, _| workspace.search_box())
         .expect("a palette");
-    assert!(palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportCsv)));
+    assert!(palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportResult)));
     cx.simulate_input("export");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
@@ -246,5 +249,5 @@ fn export_is_unavailable_without_rows(cx: &mut TestAppContext) {
     let palette = workspace
         .read_with(cx, |workspace, _| workspace.search_box())
         .expect("a palette");
-    assert!(!palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportCsv)));
+    assert!(!palette.read_with(cx, |palette, _| palette.is_enabled(ActionId::ExportResult)));
 }

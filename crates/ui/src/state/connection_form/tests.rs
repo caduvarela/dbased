@@ -31,6 +31,7 @@ fn summary(password_saved: bool) -> ConnectionSummary {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         },
         password_saved,
         state: ConnectionState::Disconnected,

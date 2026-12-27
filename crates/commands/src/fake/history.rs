@@ -375,6 +375,7 @@ fn ending_of(events: &[Event]) -> Option<(HistoryOutcome, Option<HistoryRows>)> 
                     outcome.status,
                     ResultStatus::Completed | ResultStatus::Truncated
                 );
+                // @NOTE: a portion records no count: the history cannot say "or more".
                 rows = if columns {
                     Some(HistoryRows::Returned(outcome.rows_received))
                 } else {

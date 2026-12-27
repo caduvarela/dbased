@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use dbased_commands::{
     ConnectionId, ConnectionSettings, Endpoint, Environment, EnvironmentColor, FileEndpoint,
-    FolderId, FolderSummary, ServerEndpoint, ServerKind, TlsMode,
+    FolderId, FolderSummary, ServerEndpoint, ServerKind, TlsMode, TransactionMode,
 };
 use serde::Deserialize;
 
@@ -19,6 +19,7 @@ pub(super) const FOLDERS: &str = "folders";
 /// never be taken for that of a new connection.
 pub(super) const IDS: &str = "ids";
 pub(super) const LAST_CONNECTION: &str = "last_connection";
+pub(super) const TRANSACTION_MODE: &str = "transaction_mode";
 
 pub(super) const COLORS: [(&str, EnvironmentColor); 8] = [
     ("red", EnvironmentColor::Red),
@@ -203,12 +204,17 @@ fn add_connection(contents: &mut Contents, table: toml::Table) -> Result<(), Cor
             value.as_bool().unwrap_or(true)
         });
 
+    let transaction_mode = table
+        .get(TRANSACTION_MODE)
+        .map_or(TransactionMode::Off, transaction_mode_of);
+
     let record: ConnectionRecord = toml::Value::Table(table)
         .try_into()
         .map_err(|error| CoreError::Storage(format!("invalid [[connections]]: {error}")))?;
     let mut connection = record.decode()?;
     connection.settings.environment = environment.map(|(environment, _)| environment);
     connection.settings.confirm_writes = confirm_writes;
+    connection.settings.transaction_mode = transaction_mode;
     connection.folder = folder.map(FolderId);
 
     contents.highest_connection_id = contents.highest_connection_id.max(connection.id.0);
@@ -224,6 +230,15 @@ fn add_connection(contents: &mut Contents, table: toml::Table) -> Result<(), Cor
         position,
     });
     Ok(())
+}
+
+/// What is not understood becomes `Manual`: nothing is then saved without a commit.
+pub(super) fn transaction_mode_of(value: &toml::Value) -> TransactionMode {
+    match value.as_str() {
+        Some("off") => TransactionMode::Off,
+        Some("smart") => TransactionMode::Smart,
+        _ => TransactionMode::Manual,
+    }
 }
 
 /// The environment a value names, and whether it confirms writes unless told otherwise. What

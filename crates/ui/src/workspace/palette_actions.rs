@@ -9,7 +9,7 @@ use crate::{
     actions::{
         AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, CopyLineDown, CopyLineUp,
         DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
-        EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, FormatSql,
+        EditSelectedConnection, ExportResult, FocusEditor, FocusExplorer, FocusResults, FormatSql,
         MoveLineDown, MoveLineUp, NewConnection, OpenCommandPalette, OpenHistory, OpenSearch,
         OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab,
         RevertRow, SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull,
@@ -83,7 +83,7 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &RefreshMetadata, _, cx| {
                 workspace.refresh_metadata(cx);
             }))
-            .on_action(cx.listener(|workspace, _: &ExportCsv, window, cx| {
+            .on_action(cx.listener(|workspace, _: &ExportResult, window, cx| {
                 if let Some(panel) = workspace.shown_result(cx) {
                     panel.update(cx, |panel, cx| panel.open_export(window, cx));
                 }
@@ -344,7 +344,7 @@ impl Workspace {
             }
             ActionId::ShowValue => true,
             ActionId::GoToValue | ActionId::SaveValueAs => self.has_value_grid(cx),
-            ActionId::ExportCsv => self
+            ActionId::ExportResult => self
                 .shown_result(cx)
                 .is_some_and(|panel| panel.read(cx).can_export(cx)),
         }

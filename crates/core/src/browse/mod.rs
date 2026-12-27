@@ -3,6 +3,7 @@
 //! supply an `EditDialect` and run what comes out.
 
 mod builder;
+mod count;
 mod dialect;
 mod page;
 mod preview;
@@ -15,6 +16,7 @@ pub(crate) mod fixtures;
 mod tests;
 
 pub use builder::{ApplyReport, EditPlan, LoadedRow, PlannedStatement, plan_changes};
+pub use count::count_template;
 pub use dbased_commands::ChangeKind;
 pub use dialect::{Bind, EditDialect, Part, Template};
 pub use dialect::{hex, quoted_text};

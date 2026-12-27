@@ -7,14 +7,18 @@
 
 pub mod browse;
 pub mod copy;
+pub mod count;
 pub mod details_corpus;
 pub mod details_corpus_more;
 pub mod details_server;
 pub mod mysql;
 pub mod mysql_details;
 pub mod names;
+pub mod portions;
+pub mod proxy;
 pub mod rig;
 pub mod sqlite;
+pub mod transactions;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
@@ -251,6 +255,7 @@ pub async fn run_with(
                 RowSinkMessage::Row(row) => rows.push(row),
                 RowSinkMessage::Outcome(found) => outcome = Some(found),
                 RowSinkMessage::Origins(_) => {}
+                RowSinkMessage::Paused => panic!("no portion was asked for"),
             }
         }
         (columns, rows, outcome)

@@ -47,7 +47,7 @@ action:
   select_all: "Selecionar tudo"
   suggest_names: "Sugerir nomes"
   format_sql: "Formatar SQL"
-  export_csv: "Exportar CSV…"
+  export: "Exportar…"
   autosize_columns: "Ajustar largura das colunas"
   new_connection: "Nova conexão…"
   edit_connection: "Editar conexão…"
@@ -249,6 +249,10 @@ result:
   running:
     one: "%{count} linha..."
     other: "%{count} linhas..."
+  more_rows:
+    one: "%{count}+ linha"
+    other: "%{count}+ linhas"
+  more_notice: "Há mais linhas: só as primeiras foram carregadas."
   truncated_notice: "Cortado no limite de linhas ou de memória (Configurações > Limites): só as primeiras linhas foram carregadas."
   cancelled_after:
     one: "Cancelado após %{count} linha"
@@ -391,8 +395,26 @@ tls:
   description: "O servidor não tem suporte a TLS. Sem criptografia, a senha e todos os dados trafegam abertos, legíveis por qualquer um no caminho da rede. Somente %{target} deixa de usar TLS; novas conexões continuam exigindo TLS."
 
 export:
-  title: "Exportar CSV"
+  title: "Exportar"
+  format: "Formato"
   file: "Arquivo"
+  table: "Tabela"
+  table_missing: "Digite a tabela em que as linhas serão inseridas."
+  table_incomplete: "Falta uma parte do nome. Use tabela ou esquema.tabela."
+  table_looking: "Procurando a tabela..."
+  table_unknown: "As colunas não vêm de uma única tabela. Digite o nome dela."
+  json_hint: "Uma lista com um objeto para cada linha."
+  json_lines_hint: "Um objeto por linha do arquivo, sem uma lista em volta."
+  lines:
+    one: "%{count} linha"
+    other: "%{count} linhas"
+  show_all: "Mostrar tudo"
+  values_cut:
+    one: "%{count} valor foi cortado: o Excel aceita 32.767 caracteres por célula"
+    other: "%{count} valores foram cortados: o Excel aceita 32.767 caracteres por célula"
+  generated_left_out:
+    one: "%{count} coluna gerada ficou de fora"
+    other: "%{count} colunas geradas ficaram de fora"
   delimiter: "Delimitador"
   options: "Opções"
   comma: "Vírgula"
@@ -540,6 +562,14 @@ error:
   browse_busy: "já há uma solicitação em andamento nesta tabela"
   stale_browse: "a tabela está desatualizada; atualize"
   write_not_confirmed: "não executado: confirme antes"
+  implicit_commit:
+    one: "não executado: este comando também salva o %{count} comando anterior"
+    other: "não executado: este comando também salva os %{count} comandos anteriores"
+  no_transaction: "não há transação aberta"
+  transaction_aborted: "a transação falhou; só é possível fazer rollback"
+  transaction_lost: "a conexão caiu antes do commit: as alterações foram perdidas"
+  commit_unknown: "a conexão caiu durante o commit: o banco pode ou não ter salvado as alterações; confira antes de executar de novo"
+  commit_cancelled: "o commit foi cancelado; nada foi salvo"
   invalid_change: "conjunto de alterações inválido: %{detail}"
   unknown_result: "resultado desconhecido"
   invalid_selection: "seleção inválida: %{detail}"
@@ -769,6 +799,8 @@ limits:
     copy_mb: "Maior cópia"
     max_rows: "Máximo de linhas num resultado"
     max_result_mb: "Máximo de memória de um resultado"
+    rows_per_query: "Linhas que uma consulta carrega por vez"
+    pause_seconds: "Tempo que uma consulta parcial fica aberta"
     history_days: "Guardar o histórico por"
     history_entries: "Máximo de entradas no histórico"
     history_mb: "Máximo de texto no histórico"
@@ -785,6 +817,7 @@ limits:
     viewer_format_mb: "Maior texto formatado ou decodificado"
     viewer_lines: "Linhas de texto mostradas"
     viewer_image_megapixels: "Maior imagem desenhada"
+    transaction_reminder_minutes: "Avisar de transação aberta após (0 é nunca)"
   unit:
     rows: "linhas"
     characters: "caracteres"
@@ -799,6 +832,7 @@ limits:
     seconds: "segundos"
     lines: "linhas"
     megapixels: "megapixels"
+    minutes: "minutos"
 
 value:
   title: "Valor"

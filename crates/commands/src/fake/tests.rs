@@ -155,6 +155,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     };
     let requests: Vec<(u64, Command)> = vec![
         (
@@ -606,6 +607,7 @@ fn the_sqlite_connection_needs_no_password() {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         },
         password: PasswordUpdate::Keep,
         folder: None,
@@ -887,6 +889,7 @@ fn require_against_the_no_tls_host_fails_with_tls_unsupported() {
                 endpoint: Endpoint::Server(server(tls)),
                 environment: None,
                 confirm_writes: false,
+                transaction_mode: Default::default(),
             },
             password: PasswordSource::Typed(SecretString::from("pw")),
         })

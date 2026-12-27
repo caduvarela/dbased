@@ -4,6 +4,7 @@
 
 mod connector;
 pub(crate) mod copy;
+mod count;
 mod csv;
 mod dispatcher;
 mod error_info;
@@ -49,6 +50,8 @@ mod session_tests;
 mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transaction_tests;
 
 use std::path::PathBuf;
 use std::sync::Arc;
