@@ -4,7 +4,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dbased_commands::HistoryProblem;
 
@@ -14,6 +14,9 @@ use crate::files::{storage_problem, with_suffix};
 
 const BROKEN_PREFIX: &str = "history.broken-";
 const SIDE_FILES: [&str; 2] = ["-wal", "-shm"];
+/// How often, and how far apart, a rename refused by Windows is tried again.
+const RENAME_TRIES: u32 = 20;
+const RENAME_WAIT: Duration = Duration::from_millis(50);
 
 impl HistoryStore {
     /// True when `error` says the file is damaged and the work may be tried again.
@@ -39,8 +42,7 @@ impl HistoryStore {
         if schema::is_sound(&path).await {
             return true;
         }
-        // @NOTE: on Windows the rename fails while another copy has the file open.
-        match set_aside(&path) {
+        match set_aside(&path).await {
             Ok(broken) => {
                 eprintln!(
                     "the history was damaged and is kept as {}",
@@ -87,12 +89,12 @@ fn remove_matching(directory: &Path, prefix: &str) -> io::Result<()> {
 }
 
 /// Renames the file and what SQLite keeps beside it to `history.broken-<time>.db`.
-fn set_aside(path: &Path) -> io::Result<PathBuf> {
+pub(super) async fn set_aside(path: &Path) -> io::Result<PathBuf> {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     let broken = path.with_file_name(format!("{BROKEN_PREFIX}{seconds}.db"));
-    fs::rename(path, &broken)?;
+    rename_once_free(path, &broken).await?;
     for suffix in SIDE_FILES {
         let side = with_suffix(path, suffix);
         // @NOTE: a log left behind would be read into the new file.
@@ -101,4 +103,19 @@ fn set_aside(path: &Path) -> io::Result<PathBuf> {
         }
     }
     Ok(broken)
+}
+
+/// Windows refuses to rename an open file, and a connection that failed to open lets go of it
+/// only a moment later, on its own thread. Another copy of the app may keep it for longer.
+async fn rename_once_free(from: &Path, to: &Path) -> io::Result<()> {
+    let mut tries_left = if cfg!(windows) { RENAME_TRIES } else { 0 };
+    loop {
+        match fs::rename(from, to) {
+            Err(error) if tries_left > 0 && error.kind() != io::ErrorKind::NotFound => {
+                tries_left -= 1;
+                tokio::time::sleep(RENAME_WAIT).await;
+            }
+            renamed => return renamed,
+        }
+    }
 }

@@ -492,3 +492,28 @@ async fn timed_search_of_a_full_history() {
     deletions.sort();
     println!("one deletion: median {:?}", deletions[3]);
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_damaged_file_still_open_for_a_moment_is_set_aside() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("history.db");
+    fs::write(&path, "junk").unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    assert!(fs::rename(&path, directory.path().join("other.db")).is_err());
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(held);
+    });
+
+    let broken = super::damage::set_aside(&path).await.unwrap();
+
+    release.join().unwrap();
+    assert!(broken.exists() && !path.exists());
+}
