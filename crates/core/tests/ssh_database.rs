@@ -15,20 +15,21 @@ mod rig;
 mod ssh;
 #[path = "support/ssh_database.rs"]
 mod ssh_database;
+#[path = "support/ssh_flows.rs"]
+mod ssh_flows;
 
 use std::sync::Arc;
 
 use certificates::{DATABASES, Database, PASSWORD, Server, server};
 use dbased_commands::{
-    Command, ConnectionSettings, CountTarget, CsvOptions, Endpoint, ErrorInfo, ErrorKind, Event,
-    ExecutionStatus, ExportFormat, ExportStatus, IdentityProblem, MetadataNode, PasswordSource,
-    ResultStatus, TabId, TlsMode,
+    Command, ConnectionSettings, Endpoint, ErrorInfo, ErrorKind, Event, IdentityProblem,
+    PasswordSource, TlsMode,
 };
 use rig::Rig;
 use secrecy::SecretString;
 use ssh::server::{Rules, TestServer};
 use ssh::{Isolated, completed, save, shown_key};
-use ssh_database::{Admin, execute, open, open_tab, run, settings};
+use ssh_database::{Admin, open, settings};
 
 /// A name only the SSH server knows, which the `wrong-name` certificate is for.
 const INSIDE: &str = "db.internal";
@@ -102,124 +103,13 @@ async fn the_certificate_is_checked_against_the_host_as_the_ssh_server_sees_it()
     }
 }
 
-/// Statements for each server: many rows, a long sleep with the word that finds it.
-fn statements(kind: Database) -> (&'static str, &'static str, &'static str) {
-    match kind {
-        Database::Postgres => (
-            "SELECT * FROM generate_series(1, 200000)",
-            "SELECT pg_sleep(600)",
-            "pg_sleep",
-        ),
-        Database::MySql => (
-            "SELECT a.ORDINAL_POSITION FROM information_schema.columns a, \
-             information_schema.columns b LIMIT 200000",
-            "SELECT SLEEP(600)",
-            "SLEEP(600)",
-        ),
-    }
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn one_tunnel_serves_metadata_a_paused_result_an_export_a_count_and_a_cancel() {
-    const PAUSED: TabId = TabId(1);
-    const CANCELLED: TabId = TabId(2);
     for kind in DATABASES {
         let database = server(kind);
         let _shown = database.show("good").await;
-        if kind == Database::MySql {
-            let mut admin = Admin::open(&database).await;
-            // @NOTE: the system's own databases are not listed.
-            admin.run("CREATE DATABASE IF NOT EXISTS shop").await;
-        }
         let mut service = open(&database).await;
-        let id = service.id;
-        let rig = &mut service.rig;
-        let (many, sleep, marker) = statements(kind);
-
-        let children = rig
-            .ask(|request| Command::LoadChildren {
-                request,
-                connection: id,
-                node: MetadataNode::Connection,
-            })
-            .await;
-        assert!(
-            matches!(children.last(), Some(Event::ChildrenLoaded { items, .. }) if !items.is_empty()),
-            "{kind:?}: {children:?}"
-        );
-
-        open_tab(rig, PAUSED, id).await;
-        open_tab(rig, CANCELLED, id).await;
-        rig.send(Command::SetPortionRows {
-            tab: PAUSED,
-            rows: Some(100),
-        })
-        .await;
-        let paused = run(rig, PAUSED, many).await;
-        assert!(
-            paused.iter().any(
-                |event| matches!(event, Event::ResultFinished { outcome, .. }
-                if outcome.status == ResultStatus::Paused)
-            ),
-            "{kind:?}: {paused:?}"
-        );
-
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("rows.csv");
-        let exported = rig
-            .ask(|request| Command::Export {
-                request,
-                connection: id,
-                tab: None,
-                sql: many.into(),
-                path: path.clone(),
-                format: ExportFormat::Csv(CsvOptions::default()),
-                confirmed: true,
-            })
-            .await;
-        assert!(
-            matches!(exported.last(), Some(Event::ExportFinished { status, rows_written, .. })
-                if *status == ExportStatus::Completed && *rows_written == 200_000),
-            "{kind:?}: {:?}",
-            exported.last()
-        );
-
-        let counted = rig
-            .ask(|request| Command::CountRows {
-                request,
-                target: CountTarget::Statement {
-                    connection: id,
-                    tab: None,
-                    sql: many.into(),
-                },
-            })
-            .await;
-        assert!(
-            matches!(counted.last(), Some(Event::RowsCounted { .. })),
-            "{kind:?}: {counted:?}"
-        );
-
-        let request = rig.request_id();
-        rig.send(execute(request, CANCELLED, sleep)).await;
-        Admin::open(&database).await.wait_for_running(marker).await;
-        rig.send(Command::Cancel {
-            tab: CANCELLED,
-            request,
-        })
-        .await;
-        let cancelled = rig.until_terminal(request).await;
-        assert!(
-            matches!(
-                cancelled.last(),
-                Some(Event::ExecutionFinished {
-                    status: ExecutionStatus::Cancelled { .. },
-                    ..
-                })
-            ),
-            "{kind:?}: {cancelled:?}"
-        );
-        let disconnected = rig.ask(|request| Command::Disconnect { request, id }).await;
-        assert!(completed(&disconnected), "{kind:?}: {disconnected:?}");
+        ssh_flows::everything(&mut service.rig, service.id, &database).await;
         service.rig.close().await;
     }
 }
