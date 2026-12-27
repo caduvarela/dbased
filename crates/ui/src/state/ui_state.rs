@@ -7,6 +7,7 @@ mod export_intents;
 mod folder_intents;
 mod history_intents;
 mod name_intents;
+mod parameter_intents;
 mod portion_intents;
 mod restore_intents;
 mod reveal_intents;
@@ -26,6 +27,7 @@ mod name_tests;
 #[cfg(test)]
 mod ssh_tests;
 
+pub use parameter_intents::{Ask, ParameterPrompt, PromptRow, RunPlan};
 pub use restore_intents::TabClosing;
 pub use search_sources::SearchStatus;
 #[cfg(test)]
@@ -125,6 +127,10 @@ pub struct UiState {
     pub implicit_question: Option<ImplicitQuestion>,
     /// A save of other settings that waits for the user to end transactions.
     pub save_to_confirm: Option<Box<ConnectionForm>>,
+    /// A run asking the Core whether its parameters can have values, and its dialog.
+    parameter_probe: Option<(RequestId, Box<ParameterPrompt>)>,
+    /// The values dialog to open.
+    pub parameter_prompt: Option<ParameterPrompt>,
     /// Tabs whose session the UI asked to release.
     releasing: HashSet<TabId>,
     /// Running tabs the user chose to roll back by closing them.
@@ -291,6 +297,7 @@ impl UiState {
     }
 
     pub fn send_failed(&mut self, failure: SendFailure) {
+        self.parameter_probe = None;
         self.show_notice(match failure {
             SendFailure::Full => tr!("core.not_responding"),
             SendFailure::Closed => tr!("core.unavailable"),
@@ -394,6 +401,7 @@ impl UiState {
             target,
             confirmed: false,
             allowed_commit: None,
+            values: crate::state::RunValues::AS_WRITTEN,
         })
     }
 
@@ -404,7 +412,9 @@ impl UiState {
             target,
             confirmed,
             allowed_commit,
+            ref values,
         } = run;
+        let values = values.clone();
         let script = script.clone();
         let request = self.ids.request();
         let Some(model) = self.tabs.get_mut(tab) else {
@@ -414,6 +424,8 @@ impl UiState {
             return Vec::new();
         }
         self.releasing.remove(&tab);
+        let all = target == dbased_commands::ExecuteTarget::All;
+        model.parameters.strip = values.strip(all);
         self.flow.track_execute(request, run);
         self.markers.submitted(request, tab, script.clone());
         let stale = std::mem::take(&mut model.results);
@@ -427,8 +439,7 @@ impl UiState {
             allowed_commit.map(|statements| Command::AllowImplicitCommit { tab, statements }),
         );
         commands.push(Command::Execute {
-            // @TODO: ask for the values of `:name` parameters.
-            parameters: dbased_commands::Parameters::AsWritten,
+            parameters: values.to_parameters(),
             request,
             tab,
             script,
@@ -786,6 +797,9 @@ impl UiState {
             self.show_notice(tr!("settings.not_saved", error = reason));
             return;
         }
+        if self.parameter_probe_failed(request, &error) {
+            return;
+        }
         if self.folder_request_failed(request, &error) {
             return;
         }
@@ -935,11 +949,12 @@ fn result_origin(tab: &TabModel, flow: &ConnectionFlow, result: ResultId) -> Opt
         .statements
         .iter()
         .find(|statement| statement.index == result.statement)?;
-    let script = &flow.execution(result.request)?.script;
-    let sql = script.get(statement.start..statement.end)?;
+    let run = flow.execution(result.request)?;
+    let sql = run.script.get(statement.start..statement.end)?;
     Some(ResultOrigin {
         connection: tab.connection,
         tab: Some(tab.id),
         sql: sql.to_string(),
+        values: run.values.clone(),
     })
 }

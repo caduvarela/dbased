@@ -4,6 +4,7 @@ use dbased_commands::{
     TransactionEnd, TransactionMode,
 };
 
+use super::parameters::TabParameters;
 use super::{OpenTransaction, connections::state_label};
 
 /// Where a tab is in its run cycle. The request is the `Execute` being served.
@@ -183,6 +184,8 @@ pub struct TabModel {
     pub ending: Option<TransactionEnd>,
     /// The rows of a portion the user chose for this tab; `None` follows the setting.
     pub portion_rows: Option<u64>,
+    /// What is remembered of the values of `:name` parameters.
+    pub parameters: TabParameters,
 }
 
 impl TabModel {
@@ -203,6 +206,7 @@ impl TabModel {
             mode: None,
             ending: None,
             portion_rows: None,
+            parameters: TabParameters::default(),
         }
     }
 

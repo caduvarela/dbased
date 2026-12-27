@@ -10,6 +10,8 @@ actions!(
         OpenSearch,
         RunCurrent,
         RunAll,
+        RunWithOtherValues,
+        ToggleAskingParameters,
         CancelExecution,
         CommitTransaction,
         RollbackTransaction,

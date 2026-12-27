@@ -251,6 +251,7 @@ mod tests {
             connection: ConnectionId(1),
             tab: None,
             sql: "select 1".to_string(),
+            values: crate::state::RunValues::AS_WRITTEN,
         };
         let mut result = model(1);
         result.origin = Some(origin.clone());

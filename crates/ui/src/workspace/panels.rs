@@ -10,6 +10,7 @@ use crate::{
     editor_panel::{EditorPanel, EditorPanelEvent},
     results_panel::ResultPanel,
     routine_panel::RoutinePanel,
+    state::Ask,
 };
 
 impl Workspace {
@@ -289,6 +290,9 @@ impl Workspace {
                     workspace.session_text_edited(panel, window, cx);
                 }
                 EditorPanelEvent::Moved => workspace.observe_session(window, cx),
+                EditorPanelEvent::AskValues { name, mode } => {
+                    workspace.run_asking(*mode, Ask::Always(Some(name.clone())), window, cx);
+                }
             },
         )
         .detach();

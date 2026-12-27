@@ -274,6 +274,7 @@ fn export_to_nowhere(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) 
         connection: ConnectionId(1),
         tab: None,
         sql: "select 3".to_string(),
+        values: crate::state::RunValues::AS_WRITTEN,
     };
     let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));
     settle(cx);

@@ -916,6 +916,7 @@ impl Workspace {
                     connection: POSTGRES,
                     tab: self.state.read(cx).tabs.active().map(|tab| tab.id),
                     sql: (*sql).to_string(),
+                    values: crate::state::RunValues::AS_WRITTEN,
                 };
                 let (state, sink) = (self.state.clone(), self.sink.clone());
                 export_dialog::open(state, sink, origin, None, window, cx);

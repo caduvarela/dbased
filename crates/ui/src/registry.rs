@@ -17,9 +17,9 @@ use crate::actions::{
     NewConnection, NewConnectionHere, NewFolder, NewTab, NextTab, OpenCommandPalette, OpenHistory,
     OpenSearch, OpenSelectedTable, OpenSettings, PreviewChanges, PreviousTab, Quit,
     RUNNING_CONTEXT, RefreshMetadata, RenameFolder, ReopenClosedTab, RevertRow, RunAll, RunCurrent,
-    SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout,
-    SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
-    WORKSPACE_CONTEXT,
+    RunWithOtherValues, SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull,
+    ShowAbout, SuggestNames, ToggleAskingParameters, ToggleExplorer, ToggleTheme, UseDarkTheme,
+    UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
 };
 use crate::actions::{
     CommitTransaction, RollbackTransaction, UseTransactionManual, UseTransactionOff,
@@ -51,6 +51,8 @@ pub enum ActionId {
     ResetZoom,
     RunCurrent,
     RunAll,
+    RunWithOtherValues,
+    AskParameters,
     Cancel,
     Commit,
     Rollback,
@@ -408,6 +410,12 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.run_all",
         bound(secondary!("shift-enter"), EDITOR_AND_WORKSPACE),
     ),
+    spec::<RunWithOtherValues>(
+        ActionId::RunWithOtherValues,
+        "action.run_with_values",
+        bound(secondary!("alt-enter"), EDITOR_AND_WORKSPACE),
+    ),
+    spec::<ToggleAskingParameters>(ActionId::AskParameters, "action.ask_parameters", None),
     spec::<CancelExecution>(
         ActionId::Cancel,
         "action.cancel",

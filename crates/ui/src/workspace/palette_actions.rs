@@ -342,9 +342,10 @@ impl Workspace {
             | ActionId::CopyLineDown
             | ActionId::SuggestNames
             | ActionId::FormatSql => editing && active.is_some(),
-            ActionId::RunCurrent | ActionId::RunAll => {
+            ActionId::RunCurrent | ActionId::RunAll | ActionId::RunWithOtherValues => {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }
+            ActionId::AskParameters => editing && active.is_some(),
             ActionId::Cancel => editing && active.is_some_and(|tab| state.can_cancel(tab)),
             ActionId::Commit => editing && active.is_some_and(|tab| state.can_commit(tab)),
             ActionId::Rollback => editing && active.is_some_and(|tab| state.can_roll_back(tab)),

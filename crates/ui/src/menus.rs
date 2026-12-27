@@ -177,6 +177,8 @@ pub const MENUS: &[MenuSpec] = &[
         entries: &[
             Action(Id::RunCurrent),
             Action(Id::RunAll),
+            Action(Id::RunWithOtherValues),
+            Action(Id::AskParameters),
             Action(Id::Cancel),
             Separator,
             Action(Id::Commit),

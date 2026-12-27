@@ -31,6 +31,7 @@ mod local_server;
 mod menu;
 mod metadata;
 mod palette;
+mod parameters;
 mod portions;
 mod result_bar;
 mod search;

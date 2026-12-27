@@ -52,7 +52,7 @@ fn statement_text(text: &str, cx: &App) -> Div {
         .children(more)
 }
 
-fn title(state: &UiState, question: &WriteQuestion) -> SharedString {
+pub(crate) fn title(state: &UiState, question: &WriteQuestion) -> SharedString {
     let connection = state.connections.get(question.connection);
     let name = match connection.and_then(|known| known.settings.environment.as_ref()) {
         Some(environment) => environment::name(environment).to_string(),
@@ -77,7 +77,7 @@ fn statement(written: &WriteStatement, numbered: bool, cx: &App) -> Div {
         .child(statement_text(&written.text, cx))
 }
 
-fn body(state: &Entity<UiState>, question: &WriteQuestion, cx: &App) -> Div {
+pub(crate) fn body(state: &Entity<UiState>, question: &WriteQuestion, cx: &App) -> Div {
     let heading = state
         .read(cx)
         .connections
