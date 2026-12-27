@@ -1,4 +1,5 @@
-use dbased_commands::{DatabaseError, ErrorInfo, ErrorKind, IdentityProblem};
+use dbased_commands::{DatabaseError, ErrorInfo, ErrorKind, IdentityProblem, ParameterRefusal};
+use dbased_sql::ValueRefusal;
 
 use crate::{CertificateFailure, CoreError, DatabaseErrorInfo};
 
@@ -71,8 +72,12 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::ParametersMissing(names) => ErrorKind::ParametersMissing {
             names: names.clone(),
         },
-        CoreError::ParametersNotAllowed { statement, .. } => ErrorKind::ParametersNotAllowed {
+        CoreError::ParametersNotAllowed { statement, reason } => ErrorKind::ParametersNotAllowed {
             statement: *statement,
+            reason: match reason {
+                ValueRefusal::Statement => ParameterRefusal::Statement,
+                ValueRefusal::ReadsStatementBefore => ParameterRefusal::ReadsStatementBefore,
+            },
         },
         CoreError::ParameterInvalid(name) => ErrorKind::ParameterInvalid { name: name.clone() },
         CoreError::NoTransaction => ErrorKind::NoTransaction,

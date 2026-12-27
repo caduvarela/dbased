@@ -1,5 +1,14 @@
 use crate::IdentityProblem;
 
+/// Why a statement takes no values (docs/PROJECT.md 29.1 and 29.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ParameterRefusal {
+    /// A statement of a kind that never takes one.
+    Statement,
+    /// It asks about the statement before it, which sending the values would replace.
+    ReadsStatementBefore,
+}
+
 /// One variant per `CoreError` variant (docs/PROJECT.md 11.2); the mapping lives in `core`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
@@ -84,6 +93,7 @@ pub enum ErrorKind {
     /// Nothing ran.
     ParametersNotAllowed {
         statement: u32,
+        reason: ParameterRefusal,
     },
     /// The value of this name, or a `$1` or `?` beside names, cannot be sent. Nothing ran.
     ParameterInvalid {

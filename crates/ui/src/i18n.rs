@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use dbased_commands::{ErrorInfo, ErrorKind, HistoryProblem, StorageProblem};
+use dbased_commands::{ErrorInfo, ErrorKind, HistoryProblem, ParameterRefusal, StorageProblem};
 
 pub const ENGLISH: &str = "en";
 pub const PORTUGUESE: &str = "pt-BR";
@@ -140,8 +140,12 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::ParametersMissing { ref names } => {
             return tr!("error.parameters_missing", names = names.join(", "));
         }
-        ErrorKind::ParametersNotAllowed { .. } => {
-            return fixed(error, "error.parameters_not_allowed");
+        ErrorKind::ParametersNotAllowed { reason, .. } => {
+            let key = match reason {
+                ParameterRefusal::Statement => "error.parameters_not_allowed",
+                ParameterRefusal::ReadsStatementBefore => "error.parameters_unseen_statement",
+            };
+            return fixed(error, key);
         }
         ErrorKind::ParameterInvalid { ref name } => {
             return tr!("error.parameter_invalid", name = name);

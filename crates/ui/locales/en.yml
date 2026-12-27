@@ -671,6 +671,7 @@ error:
   no_transaction: "there is no open transaction"
   parameters_missing: "no value for the parameters: %{names}"
   parameters_not_allowed: "this statement takes no values; write them in the text, or run it as written"
+  parameters_unseen_statement: "ROW_COUNT(), FOUND_ROWS() and warning counts would not see the statement before; write the values in the text, or run it as written"
   parameter_invalid: "the parameter %{name} cannot be sent"
   transaction_aborted: "the transaction has failed; it can only be rolled back"
   transaction_lost: "the connection was lost before the commit: the changes are lost"

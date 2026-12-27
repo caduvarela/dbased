@@ -1,11 +1,13 @@
 //! The refusals of a run with values, as the Core will make them (docs/PROJECT.md Part 29).
 //! What passes runs like any other statement: the fake reads no values.
 
-use dbased_sql::{BindError, Dialect, bind, mixed_marker, parameters_in, value_refusal};
+use dbased_sql::{
+    BindError, Dialect, ValueRefusal, bind, mixed_marker, parameters_in, value_refusal,
+};
 use secrecy::ExposeSecret;
 
 use super::{FakeCore, failed};
-use crate::{ErrorKind, Event, Parameter, Parameters, RequestId};
+use crate::{ErrorKind, Event, Parameter, ParameterRefusal, Parameters, RequestId};
 
 pub(super) fn refusal<'a>(
     request: RequestId,
@@ -20,9 +22,13 @@ pub(super) fn refusal<'a>(
         if parameters_in(statement, dialect).is_empty() {
             continue;
         }
-        if value_refusal(statement, dialect).is_some() {
+        if let Some(reason) = value_refusal(statement, dialect) {
             let statement = u32::try_from(index).unwrap_or(u32::MAX);
-            let kind = ErrorKind::ParametersNotAllowed { statement };
+            let reason = match reason {
+                ValueRefusal::Statement => ParameterRefusal::Statement,
+                ValueRefusal::ReadsStatementBefore => ParameterRefusal::ReadsStatementBefore,
+            };
+            let kind = ErrorKind::ParametersNotAllowed { statement, reason };
             return Some(failed(request, kind, "this statement takes no values"));
         }
         if let Some(span) = mixed_marker(statement, dialect) {
