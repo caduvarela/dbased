@@ -15,13 +15,15 @@ use tokio::task::JoinHandle;
 use super::PASSWORD;
 
 #[derive(Clone)]
-pub(super) struct Rules {
+pub(crate) struct Rules {
     pub host_keys: Vec<PrivateKey>,
     pub methods: Vec<MethodKind>,
     pub authorized: Vec<PublicKey>,
     /// The questions of "keyboard-interactive", each with whether it echoes.
     pub questions: Vec<(&'static str, bool)>,
     pub forwarding: bool,
+    /// Names the server resolves as its own network would, each with what they stand for.
+    pub aliases: Vec<(&'static str, &'static str)>,
 }
 
 impl Default for Rules {
@@ -32,19 +34,20 @@ impl Default for Rules {
             authorized: Vec::new(),
             questions: vec![("Password: ", false)],
             forwarding: true,
+            aliases: Vec::new(),
         }
     }
 }
 
 /// Everything the client sent to log in or to open channels.
 #[derive(Debug, Default)]
-pub(super) struct Seen {
+pub(crate) struct Seen {
     /// One per secret or key sent.
     pub attempts: Vec<String>,
     pub channels: usize,
 }
 
-pub(super) struct TestServer {
+pub(crate) struct TestServer {
     pub port: u16,
     pub rules: Arc<Mutex<Rules>>,
     pub seen: Arc<Mutex<Seen>>,
@@ -53,7 +56,7 @@ pub(super) struct TestServer {
 }
 
 impl TestServer {
-    pub(super) async fn start(rules: Rules) -> Self {
+    pub(crate) async fn start(rules: Rules) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let rules = Arc::new(Mutex::new(rules));
@@ -78,11 +81,11 @@ impl TestServer {
         }
     }
 
-    pub(super) fn attempts(&self) -> Vec<String> {
+    pub(crate) fn attempts(&self) -> Vec<String> {
         self.seen.lock().unwrap().attempts.clone()
     }
 
-    pub(super) fn channels(&self) -> usize {
+    pub(crate) fn channels(&self) -> usize {
         self.seen.lock().unwrap().channels
     }
 }
@@ -202,7 +205,9 @@ impl Handler for Client {
                 .await;
             return Ok(());
         }
-        let target = TcpStream::connect((host.to_string(), port as u16)).await;
+        let alias = self.rules.aliases.iter().find(|(name, _)| *name == host);
+        let address = alias.map_or(host, |(_, address)| *address);
+        let target = TcpStream::connect((address.to_string(), port as u16)).await;
         let Ok(mut target) = target else {
             reply.reject(ChannelOpenFailure::ConnectFailed).await;
             return Ok(());
