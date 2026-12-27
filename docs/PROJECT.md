@@ -9007,6 +9007,21 @@ A paused result (26.1) in a transaction is drained before Commit.
 **Not affected:** saving a table tab's edits is one transaction of its own (Part 13); exports, counts and
 the explorer use other connections, so they do not see what is not saved, as 3.3 already warns.
 
+**The screens** *(2026-12, T2)*
+
+- The mode's menu is in the toolbar only when the mode is not Off, the tab differs or a transaction is
+  open. The Query menu and the search box always offer the three modes, so a tab of an Off connection can
+  turn one on. Commit and Roll back have no shortcut.
+- The minutes come from one timer per drawn tab, at its next whole minute; a hidden tab sets no other.
+- Leaving with transactions open is one dialog listing them, with Cancel, Roll back and Commit. It stays
+  while they end, where Cancel and `Esc` stop them; `Enter` never saves or undoes. Commit is left out
+  when one has failed or a statement is running: a running tab can only be rolled back, or waited for.
+- If one cannot be ended, nothing closes, and the others that did end stay ended.
+- Saving settings that connect elsewhere asks the same, in place of the earlier refusal.
+- Failed commits and lost changes are a dialog that only `Esc` or a click closes. A cancelled commit is a
+  line in the status bar.
+- On a connection that confirms writes, the question before writes also says what MySQL would save.
+
 **Steps.** T1 contract, fake, `sql` (which statements open one, which do not fit) and Core; T2 toolbar,
 menus, close dialog; T3 the choice per connection. T1 is not parallel with P1, C3 or V1; T2 not with S2
 or X3. *Tests:* per driver, each mode with a read, a write, a script that fails in the middle, a DDL, an
