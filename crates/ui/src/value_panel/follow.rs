@@ -60,20 +60,12 @@ impl ValuePanel {
         let Some(target) = self.changed_target(cx) else {
             return;
         };
-        // @NOTE: while moving, the header and the dimmed content already say what they will:
-        // drawing the panel again for every cell would cost each frame of the grid.
-        let said = self.note.take().is_some() | self.error.take().is_some() | self.is_slow;
-        let unchanged = !said
-            && self.follow.is_behind()
-            && target
-                .as_ref()
-                .is_some_and(|(_, header)| self.looks_like(header));
+        self.note = None;
+        self.error = None;
         self.load_all = false;
         self.is_slow = false;
         self.timers.clear();
-        if !unchanged {
-            cx.notify();
-        }
+        cx.notify();
         let Some((key, header)) = target else {
             self.follow.want(None);
             self.header = None;
@@ -94,15 +86,6 @@ impl ValuePanel {
                 cx.notify();
             }),
         ];
-    }
-
-    /// Whether drawing `header` shows what is on screen: the row is not written there.
-    fn looks_like(&self, header: &Header) -> bool {
-        self.header.as_ref().is_some_and(|shown| {
-            shown.column == header.column
-                && shown.type_name == header.type_name
-                && shown.is_edited == header.is_edited
-        })
     }
 
     pub(super) fn load(&mut self, key: CellKey, window: &mut Window, cx: &mut Context<Self>) {
