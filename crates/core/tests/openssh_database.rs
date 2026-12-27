@@ -33,7 +33,7 @@ const OUTSIDE: &str = "host.docker.internal";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn openssh_carries_everything_to_postgres_and_mysql() {
-    let image = GenericBuildableImage::new("dbased-test-openssh", "1")
+    let image = GenericBuildableImage::new("dbased-test-openssh-core", "1")
         .with_dockerfile_string(DOCKERFILE)
         .build_image()
         .await
