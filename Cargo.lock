@@ -1695,7 +1695,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "dbased-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dbased-commands",
  "dbased-core",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "dbased-commands"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "dbased-sql",
@@ -1715,7 +1715,7 @@ dependencies = [
 
 [[package]]
 name = "dbased-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-channel",
@@ -1744,11 +1744,11 @@ dependencies = [
 
 [[package]]
 name = "dbased-sql"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "dbased-ui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-channel",
  "dbased-commands",
