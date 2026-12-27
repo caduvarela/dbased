@@ -46,6 +46,10 @@ pub enum ErrorKind {
     SshUnsupported(SshRefusal),
     SshLost(NetworkCause),
     Timeout,
+    /// The server did not answer within the connect limit (Settings > Limits).
+    ConnectTimeout {
+        seconds: u64,
+    },
     Configuration,
     Database,
     Protocol,

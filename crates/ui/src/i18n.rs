@@ -134,6 +134,9 @@ pub fn error_message(error: &ErrorInfo) -> String {
         | ErrorKind::SshTargetUnreachable { .. }
         | ErrorKind::SshUnsupported(_)
         | ErrorKind::SshLost(_) => return error.message.clone(),
+        ErrorKind::ConnectTimeout { seconds } => {
+            return tr!("error.connect_timeout", seconds = seconds);
+        }
         ErrorKind::PasswordRequired => return fixed(error, "error.password_required"),
         ErrorKind::UnknownConnection => return fixed(error, "error.unknown_connection"),
         ErrorKind::UnknownTab => return fixed(error, "error.unknown_tab"),
@@ -264,5 +267,22 @@ mod tests {
         set_locale(ENGLISH);
 
         assert!(shown.contains("a conexão foi recusada"), "{shown}");
+    }
+
+    #[test]
+    fn a_connect_timeout_is_said_whole_in_portuguese() {
+        set_locale(PORTUGUESE);
+        let error = ErrorInfo {
+            kind: ErrorKind::ConnectTimeout { seconds: 15 },
+            message: "timed out: the server did not answer".to_string(),
+            database: None,
+            identity: None,
+        };
+
+        let shown = error_message(&error);
+        set_locale(ENGLISH);
+
+        assert!(shown.contains("15 s"), "{shown}");
+        assert!(!shown.contains("server"), "{shown}");
     }
 }

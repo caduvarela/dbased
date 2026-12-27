@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use dbased_commands::{
-    ConnectionId, DatabaseError, DatabaseKind, Event, ExecuteTarget, ExecutionStatus, HistoryRows,
-    Parameters, RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
-    StatementSpan, TabId, TransactionInfo, TransactionMode,
+    ConnectionId, DatabaseError, DatabaseKind, ErrorInfo, Event, ExecuteTarget, ExecutionStatus,
+    HistoryRows, Parameters, RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason,
+    SessionState, StatementSpan, TabId, TransactionInfo, TransactionMode,
 };
 use dbased_sql::{
     Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker,
@@ -793,6 +793,7 @@ impl TabActor {
             rows_affected: None,
             partial: true,
             error: Some(failure_detail(error)),
+            failure: failure_of(error),
             cancel_error: None,
             transaction_rolled_back: false,
         };
@@ -820,6 +821,12 @@ fn failure_detail(error: &CoreError) -> DatabaseError {
             position: None,
         },
     }
+}
+
+/// What the UI translates; the server's own errors are shown as sent.
+fn failure_of(error: &CoreError) -> Option<Box<ErrorInfo>> {
+    let from_server = matches!(error, CoreError::Database(_));
+    (!from_server).then(|| Box::new(error_info(error)))
 }
 
 fn aborted(statement: u32, error: &CoreError) -> ExecutionStatus {
@@ -855,6 +862,7 @@ fn result_outcome(outcome: &StatementOutcome) -> ResultOutcome {
         partial: outcome.partial,
         error: outcome.server_error.as_ref().map(database_error),
         cancel_error: outcome.cancel_error.clone(),
+        failure: None,
         transaction_rolled_back: outcome.transaction_rolled_back,
     }
 }

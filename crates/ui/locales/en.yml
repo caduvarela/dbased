@@ -734,6 +734,7 @@ error:
   ssh_unsupported_verified_mysql: "SSH: a MySQL server cannot be Verified through a tunnel on this system. Set Encryption to Encrypted."
   ssh_lost_because: "The SSH connection was lost: %{detail}"
   timeout: "timed out: %{detail}"
+  connect_timeout: "timed out: the server did not answer within %{seconds} s while connecting (Settings > Limits)"
   configuration: "invalid configuration: %{detail}"
   protocol: "protocol error: %{detail}"
   session_closed: "the session is closed %{detail}"

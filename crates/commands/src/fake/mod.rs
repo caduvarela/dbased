@@ -1057,6 +1057,7 @@ fn run_statements(
                         partial: false,
                         error: None,
                         cancel_error: None,
+                        failure: None,
                         transaction_rolled_back: run.transaction.is_aborted()
                             && is_commit(&statement.text, kind),
                     },
@@ -1083,6 +1084,7 @@ fn run_statements(
                             position: Some(position),
                         }),
                         cancel_error: None,
+                        failure: None,
                         transaction_rolled_back: false,
                     },
                 });
@@ -1143,6 +1145,7 @@ fn cancelled_events(running: Running) -> Vec<Event> {
                 partial: false,
                 error: None,
                 cancel_error: None,
+                failure: None,
                 transaction_rolled_back: false,
             },
         },

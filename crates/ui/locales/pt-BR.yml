@@ -734,6 +734,7 @@ error:
   ssh_unsupported_verified_mysql: "SSH: neste sistema não dá para verificar um servidor MySQL através do túnel. Mude a Criptografia para Criptografada."
   ssh_lost_because: "A conexão SSH foi perdida: %{detail}"
   timeout: "tempo esgotado: %{detail}"
+  connect_timeout: "tempo esgotado: o servidor não respondeu em %{seconds} s ao conectar (Configurações > Limites)"
   configuration: "configuração inválida: %{detail}"
   protocol: "erro de protocolo: %{detail}"
   session_closed: "a sessão está fechada %{detail}"
