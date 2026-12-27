@@ -165,6 +165,8 @@ pub(super) enum TabMessage {
     PauseExpired,
     /// Answers what the tab's session holds, once the running statement is over.
     ReadContext {
+        /// The asker's cancel, which cancels the drain of a paused statement too.
+        stop: CancellationToken,
         done: oneshot::Sender<Result<SessionContext, CoreError>>,
     },
     /// Closes the session and keeps the tab. The dispatcher cancels a running statement first.
@@ -187,6 +189,8 @@ pub(super) struct TabHandle {
     pub(super) mode: Option<TransactionMode>,
     /// Taken by the next run.
     pub(super) allowed_commit: Option<u32>,
+    /// The tab's own portion; `None` follows `rows_per_query`.
+    pub(super) portion_rows: Option<u64>,
 }
 
 /// The handle and the actor's run future; the dispatcher owns the task so it sees a panic.
@@ -231,6 +235,7 @@ pub(super) fn new_tab(
         generation,
         mode: None,
         allowed_commit: None,
+        portion_rows: None,
     };
     (handle, actor.run(mailbox))
 }
@@ -297,14 +302,23 @@ impl TabActor {
                 TabMessage::Released { result } => {
                     self.continuable.remove(&result);
                     if self.is_paused_on(result) {
-                        self.end_pause_listening(&mut mailbox, &mut backlog).await;
+                        let never = CancellationToken::new();
+                        self.end_pause_listening(never, &mut mailbox, &mut backlog)
+                            .await;
                     }
                 }
                 TabMessage::PauseExpired => {
-                    self.end_pause_listening(&mut mailbox, &mut backlog).await;
+                    let never = CancellationToken::new();
+                    self.end_pause_listening(never, &mut mailbox, &mut backlog)
+                        .await;
                 }
-                TabMessage::ReadContext { done } => {
-                    self.end_pause(CancellationToken::new()).await;
+                TabMessage::ReadContext { stop, done } => {
+                    // @NOTE: whoever gave up before this was reached ends no pause.
+                    if stop.is_cancelled() {
+                        continue;
+                    }
+                    self.end_pause_listening(stop, &mut mailbox, &mut backlog)
+                        .await;
                     done.send(self.read_context().await).ok();
                 }
                 TabMessage::ReleaseSession { done } => {

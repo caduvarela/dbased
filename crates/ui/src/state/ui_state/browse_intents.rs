@@ -104,16 +104,18 @@ impl UiState {
 
     pub(super) fn reopen(&mut self, id: BrowseId) -> Vec<Command> {
         let request = self.ids.request();
+        let mut commands = self.drop_table_count(id);
         let Some(browse) = self.browses.get_mut(id) else {
-            return Vec::new();
+            return commands;
         };
         browse.restart(request);
-        vec![Command::OpenBrowse {
+        commands.push(Command::OpenBrowse {
             request,
             browse: id,
             connection: browse.connection,
             table: browse.table.clone(),
-        }]
+        });
+        commands
     }
 
     /// Asks for the next portion, unless the buffer is complete, one is on its way, or the
@@ -135,11 +137,13 @@ impl UiState {
 
     /// The browse tab was closed; the Core frees its buffer.
     pub fn close_browse(&mut self, id: BrowseId) -> Vec<Command> {
+        let mut commands = self.drop_table_count(id);
         // @NOTE: the Core was never told about a routine tab.
         if self.browses.close_routine(id) || self.browses.close(id).is_none() {
-            return Vec::new();
+            return commands;
         }
-        vec![Command::CloseBrowse { browse: id }]
+        commands.push(Command::CloseBrowse { browse: id });
+        commands
     }
 
     pub(super) fn close_browses_of(&mut self, connection: ConnectionId) -> Vec<Command> {
@@ -202,6 +206,10 @@ impl UiState {
         let Some(browse) = self.browses.by_request_mut(request) else {
             return false;
         };
+        // @NOTE: an apply that did not answer well may still have changed the table.
+        if matches!(browse.request, Some(BrowseRequest::Applying(_))) {
+            browse.total = Default::default();
+        }
         if error.kind == ErrorKind::BrowseBusy {
             browse.found_busy();
             return true;

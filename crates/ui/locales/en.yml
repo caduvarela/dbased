@@ -266,8 +266,13 @@ result:
   more_rows:
     one: "%{count}+ row"
     other: "%{count}+ rows"
-  more_notice: "There are more rows: only the first ones were loaded."
   truncated_notice: "Truncated at the row or memory limit (Settings > Limits): only the first rows were loaded."
+  all_rows:
+    one: "%{count} row"
+    other: "all %{count} rows"
+  loaded_of:
+    one: "%{loaded} of %{count} row"
+    other: "%{loaded} of %{count} rows"
   cancelled_after:
     one: "Cancelled after %{count} row"
     other: "Cancelled after %{count} rows"
@@ -278,6 +283,30 @@ result:
   failed: "Failed"
   failed_at: "Failed: %{message} (SQLSTATE %{sqlstate}, position %{position})"
   failed_with: "Failed: %{message} (SQLSTATE %{sqlstate})"
+
+totals:
+  about: "about %{number}"
+  million:
+    one: "%{number} million"
+    other: "%{number} million"
+  billion:
+    one: "%{number} billion"
+    other: "%{number} billion"
+  total: "Total: %{number}"
+  count: "Count rows"
+  counting: "Counting..."
+  count_tooltip: "Count all rows. On a large table this can read all of it."
+  estimate_tooltip: "From the server's statistics, not a count. Click to count all rows."
+  cancel_count_tooltip: "Cancel the count"
+  counted_tooltip: "Counted at %{time}. Click to count again."
+  count_failed: "Could not count the rows: %{message}"
+  load_more: "Load %{count} more"
+  load_menu: "Choose how many rows to load"
+  read_on_tooltip: "Reads on from where it stopped. Reaching the end of the grid does it too."
+  run_again_tooltip: "Runs the statement again, then adds %{count} rows. Scrolling does not do this."
+  cancel_load: "Cancel"
+  cancel_load_tooltip: "Stop loading rows"
+  load_failed: "Could not load more rows: %{message}"
 
 copy_as:
   headers: "With headers"

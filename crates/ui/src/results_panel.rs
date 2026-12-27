@@ -14,7 +14,7 @@ use gpui_component::{
 use crate::{
     client::{self, CommandSink},
     export_dialog::{self, ExportDialog},
-    grid::{Grid, GridDelegate, GridEvent},
+    grid::{Grid, GridDelegate},
     grid_copy::{self, GridCopy, StripTexts, copy_as_entries},
     menus::{self, EntryState},
     popup::Popup,
@@ -24,6 +24,9 @@ use crate::{
 };
 
 mod result_bar;
+mod rows;
+
+use rows::listen_to;
 
 /// One result tab: a virtual grid, or a message for statements that return no rows
 /// (docs/PROJECT.md 9.2). Its status and buttons sit in the tab row (25.1).
@@ -32,6 +35,8 @@ pub struct ResultPanel {
     state: Entity<UiState>,
     sink: CommandSink,
     table: Option<Entity<Grid>>,
+    /// How many replacements of the rows the grid has taken in.
+    seen_replaced: u64,
     focus_handle: FocusHandle,
     smooth_scroll: SmoothScroll,
     /// Whether this is the displayed tab of its dock group.
@@ -51,20 +56,17 @@ impl ResultPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observe_state = cx.observe(&state, |panel, _, cx| panel.sync_from_state(cx));
-        let table = grid_for(result, &state, &sink, window, cx);
-        let observe_table = table.as_ref().map(|table| {
-            cx.subscribe_in(table, window, |panel, _, event: &GridEvent, window, cx| {
-                if let GridEvent::RightClickedCell(..) = *event {
-                    panel.open_context_menu(window, cx);
-                }
-            })
+        let observe_state = cx.observe_in(&state, window, |panel, _, window, cx| {
+            panel.sync_from_state(window, cx);
         });
+        let table = grid_for(result, &state, &sink, window, cx);
+        let observe_table = table.as_ref().map(|table| listen_to(table, window, cx));
         let mut panel = Self {
             result,
             state,
             sink,
             table,
+            seen_replaced: 0,
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
             shown: false,
@@ -74,7 +76,7 @@ impl ResultPanel {
             _observe_state: observe_state,
             _observe_table: observe_table,
         };
-        panel.sync_from_state(cx);
+        panel.sync_from_state(window, cx);
         panel
     }
 
@@ -229,26 +231,6 @@ impl ResultPanel {
             cx,
         );
         self.context_menu = Some(popup.at(window.mouse_position()));
-        cx.notify();
-    }
-
-    fn sync_from_state(&mut self, cx: &mut Context<Self>) {
-        let Some(total) = self
-            .state
-            .read(cx)
-            .result(self.result)
-            .map(ResultModel::row_count)
-        else {
-            return;
-        };
-        if let Some(table) = &self.table {
-            table.update(cx, |table, cx| {
-                if table.delegate(cx).total_rows() == total {
-                    return;
-                }
-                table.update_delegate(cx, |delegate, cx| delegate.set_total_rows(total, cx));
-            });
-        }
         cx.notify();
     }
 

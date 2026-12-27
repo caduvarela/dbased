@@ -32,6 +32,11 @@ pub(super) fn delivered(total: u64, wanted: u64, stays_open: bool) -> (ResultSta
     (ResultStatus::Completed, cap)
 }
 
+/// A statement that ends in `slow` reads on, and is counted, until something cancels it.
+pub(super) fn is_slow(statement: &str) -> bool {
+    statement.trim_end().ends_with(" slow")
+}
+
 pub(super) fn finished(result: ResultId, status: ResultStatus, rows: u64) -> Event {
     Event::ResultFinished {
         result,
@@ -59,11 +64,40 @@ impl FakeCore {
         self.end_pause(tab)
     }
 
-    pub(super) fn portion_of(&self, kind: DatabaseKind) -> Option<Portion> {
+    pub(super) fn set_portion_rows(&mut self, tab: TabId, rows: Option<u64>) -> Vec<Event> {
+        if let Some(state) = self.tabs.get_mut(&tab) {
+            state.portion_rows = rows;
+        }
+        Vec::new()
+    }
+
+    fn tab_portion(&self, tab: TabId) -> u64 {
+        let chosen = self.tabs.get(&tab).and_then(|state| state.portion_rows);
+        chosen.unwrap_or_else(|| self.limits.get(LimitKey::RowsPerQuery))
+    }
+
+    pub(super) fn portion_of(&self, tab: TabId, kind: DatabaseKind) -> Option<Portion> {
         self.portions.then(|| Portion {
-            rows: self.limits.get(LimitKey::RowsPerQuery),
+            rows: self.tab_portion(tab),
             keeps_open: kind != DatabaseKind::Sqlite,
         })
+    }
+
+    pub(super) fn cancel_load(&mut self, tab: TabId, request: RequestId) -> Option<Vec<Event>> {
+        let (running, result) = *self.stalled.get(&tab)?;
+        if running != request {
+            return None;
+        }
+        self.stalled.remove(&tab);
+        let state = self.results.get_mut(&result)?;
+        let done = Event::RequestCompleted { request };
+        // @NOTE: an open statement is cancelled; a new run leaves the old rows as they were.
+        if !std::mem::take(&mut state.paused) {
+            return Some(vec![done]);
+        }
+        state.total = state.rows;
+        let ended = finished(result, ResultStatus::Cancelled, state.rows);
+        Some(vec![ended, done])
     }
 
     pub(super) fn end_pause(&mut self, tab: TabId) -> Vec<Event> {
@@ -104,7 +138,11 @@ impl FakeCore {
         };
         let was_open = known.paused;
         let (total, loaded) = (known.total, known.rows);
-        let more = rows.unwrap_or_else(|| self.limits.get(LimitKey::RowsPerQuery));
+        let more = rows.unwrap_or_else(|| self.tab_portion(tab));
+        if known.slow {
+            self.stalled.insert(tab, (request, result));
+            return Vec::new();
+        }
         let keeps_open = kind != Some(DatabaseKind::Sqlite);
         let (status, count) = delivered(total, loaded.saturating_add(more), keeps_open);
 

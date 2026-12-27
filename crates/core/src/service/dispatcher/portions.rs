@@ -8,15 +8,23 @@ use crate::service::tab::{MoreJob, TabMessage};
 use crate::{CoreError, Portion, SessionLimits};
 
 /// The portion of a run; the tab decides which statement may stay open.
-pub(super) fn portion(limits: &Limits) -> Portion {
+pub(super) fn portion(limits: &Limits, tab_rows: Option<u64>) -> Portion {
     Portion {
-        rows: limits.get(LimitKey::RowsPerQuery),
+        rows: tab_rows.unwrap_or_else(|| limits.get(LimitKey::RowsPerQuery)),
         keep_open: false,
         pause: limits.pause_time(),
     }
 }
 
 impl Dispatcher {
+    pub(super) fn set_portion_rows(&mut self, tab: TabId, rows: Option<u64>) {
+        let Some(handle) = self.tabs.get_mut(&tab) else {
+            return;
+        };
+        let within = |rows| Limits::default().with(LimitKey::RowsPerQuery, rows);
+        handle.portion_rows = rows.map(|rows| within(rows).get(LimitKey::RowsPerQuery));
+    }
+
     pub(super) async fn load_more(
         &mut self,
         request: RequestId,
@@ -54,7 +62,7 @@ impl Dispatcher {
             mode,
             request,
             result,
-            rows: rows.unwrap_or_else(|| self.limits.get(LimitKey::RowsPerQuery)),
+            rows: rows.unwrap_or_else(|| portion(&self.limits, handle.portion_rows).rows),
             token,
             limits: SessionLimits::from(&self.limits),
             pause: self.limits.pause_time(),

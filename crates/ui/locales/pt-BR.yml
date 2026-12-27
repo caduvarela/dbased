@@ -266,8 +266,13 @@ result:
   more_rows:
     one: "%{count}+ linha"
     other: "%{count}+ linhas"
-  more_notice: "Há mais linhas: só as primeiras foram carregadas."
   truncated_notice: "Cortado no limite de linhas ou de memória (Configurações > Limites): só as primeiras linhas foram carregadas."
+  all_rows:
+    one: "%{count} linha"
+    other: "todas as %{count} linhas"
+  loaded_of:
+    one: "%{loaded} de %{count} linha"
+    other: "%{loaded} de %{count} linhas"
   cancelled_after:
     one: "Cancelado após %{count} linha"
     other: "Cancelado após %{count} linhas"
@@ -278,6 +283,30 @@ result:
   failed: "Falhou"
   failed_at: "Falhou: %{message} (SQLSTATE %{sqlstate}, posição %{position})"
   failed_with: "Falhou: %{message} (SQLSTATE %{sqlstate})"
+
+totals:
+  about: "cerca de %{number}"
+  million:
+    one: "%{number} milhão"
+    other: "%{number} milhões"
+  billion:
+    one: "%{number} bilhão"
+    other: "%{number} bilhões"
+  total: "Total: %{number}"
+  count: "Contar linhas"
+  counting: "Contando..."
+  count_tooltip: "Contar todas as linhas. Numa tabela grande, isso pode ler a tabela inteira."
+  estimate_tooltip: "Vem das estatísticas do servidor, não é uma contagem. Clique para contar todas as linhas."
+  cancel_count_tooltip: "Cancelar a contagem"
+  counted_tooltip: "Contado às %{time}. Clique para contar de novo."
+  count_failed: "Não foi possível contar as linhas: %{message}"
+  load_more: "Carregar mais %{count}"
+  load_menu: "Escolher quantas linhas carregar"
+  read_on_tooltip: "Continua de onde parou. Chegar ao fim da grade também carrega."
+  run_again_tooltip: "Executa o comando de novo e acrescenta %{count} linhas. A rolagem não faz isso."
+  cancel_load: "Cancelar"
+  cancel_load_tooltip: "Parar de carregar linhas"
+  load_failed: "Não foi possível carregar mais linhas: %{message}"
 
 copy_as:
   headers: "Com cabeçalhos"

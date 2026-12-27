@@ -27,6 +27,7 @@ mod session;
 mod staging;
 pub mod suggest;
 mod tabs;
+mod total;
 mod tracked;
 mod transaction;
 mod ui_state;
@@ -64,6 +65,7 @@ pub use search::{
 pub use session::{ClosedTab, SaveFailure, SessionTracker, TextToSend};
 pub use staging::{RowRef, original_row};
 pub use tabs::{Activity, TabStatus};
+pub use total::{Total, counted_tooltip, estimate_text};
 pub use transaction::{Departure, ImplicitQuestion, Leaving, OpenTransaction, TransactionNotice};
 pub use ui_state::{
     Direction, ExplorerItem, FolderSaveStatus, SearchStatus, SendFailure, UiState, WriteQuestion,

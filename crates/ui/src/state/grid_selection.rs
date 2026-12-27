@@ -103,6 +103,16 @@ impl GridSelection {
         }
     }
 
+    /// Whether it names a row that a grid of `rows` rows does not have.
+    pub fn reaches_past(&self, rows: u64) -> bool {
+        let past = |row: usize| row as u64 >= rows;
+        match self {
+            Self::Cells { anchor, active } => past(anchor.0) || past(active.0),
+            Self::Rows { ranges, .. } => ranges.iter().any(|range| past(range.end - 1)),
+            Self::None | Self::Columns { .. } | Self::All { .. } => false,
+        }
+    }
+
     /// The columns of the rectangle a copy takes, sorted.
     pub fn column_ranges(&self, extent: Extent) -> Vec<Range<usize>> {
         match self {

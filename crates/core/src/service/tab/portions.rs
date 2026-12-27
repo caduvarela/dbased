@@ -101,10 +101,11 @@ impl TabActor {
         self.report_search_path().await;
     }
 
-    /// Ends a pause nothing is waiting for, so that whatever arrives meanwhile can still cancel
-    /// the drain.
+    /// Ends a pause while watching for what may cancel the drain: `stop`, which belongs to
+    /// whoever waits for it now, and whatever arrives meanwhile.
     pub(super) async fn end_pause_listening(
         &mut self,
+        stop: CancellationToken,
         mailbox: &mut mpsc::UnboundedReceiver<TabMessage>,
         backlog: &mut VecDeque<TabMessage>,
     ) {
@@ -116,6 +117,9 @@ impl TabActor {
             let next = waiting.clone().unwrap_or_default();
             tokio::select! {
                 () = &mut ending => return,
+                () = stop.cancelled(), if !hand.is_cancelled() => {
+                    hand.cancel();
+                }
                 () = next.cancelled(), if waiting.is_some() && !hand.is_cancelled() => {
                     hand.cancel();
                 }
@@ -123,6 +127,7 @@ impl TabActor {
                     match &message {
                         TabMessage::Execute { job, .. } => waiting = Some(job.token.clone()),
                         TabMessage::LoadMore { job, .. } => waiting = Some(job.token.clone()),
+                        TabMessage::ReadContext { stop, .. } => waiting = Some(stop.clone()),
                         TabMessage::EndTransaction { job } => {
                             waiting = Some(job.token.clone());
                             if job.end == TransactionEnd::Rollback {
