@@ -4,6 +4,7 @@ use std::time::SystemTime;
 use thiserror::Error;
 
 use crate::driver::CloseReason;
+use crate::ssh::SshError;
 
 /// A database-reported error, with everything the editor needs to explain it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,9 +28,6 @@ impl DatabaseErrorInfo {
         }
     }
 }
-
-/// What is said of everything SSH until the Core opens tunnels.
-pub(crate) const SSH_NOT_YET: &str = "SSH tunnels are not available yet";
 
 /// Why a server's certificate was not accepted (docs/PROJECT.md 28.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +101,10 @@ pub enum CoreError {
     /// The server answered the TLS handshake request with "no TLS here" (docs/PROJECT.md 5.3).
     #[error("the server does not support TLS, so an encrypted connection could not be made")]
     TlsUnsupported,
-    /// A tunnel, or something of SSH, that cannot be done. Never answered by going direct.
+    /// A tunnel could not be opened or stopped working. Never answered by going direct.
+    #[error("SSH: {0}")]
+    Ssh(Box<SshError>),
+    /// Something of SSH that cannot be done with this driver.
     #[error("SSH: {0}")]
     SshUnsupported(&'static str),
     #[error("timed out: {0}")]
@@ -189,6 +190,12 @@ pub enum CoreError {
     SecretStore(String),
     #[error("internal error: {0}")]
     Internal(String),
+}
+
+impl From<SshError> for CoreError {
+    fn from(error: SshError) -> Self {
+        Self::Ssh(Box::new(error))
+    }
 }
 
 impl CoreError {

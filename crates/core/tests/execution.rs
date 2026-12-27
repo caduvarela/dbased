@@ -15,7 +15,8 @@ use dbased_commands::{
 };
 use dbased_core::drivers::postgres::{PostgresConfig, PostgresDriver};
 use dbased_core::{
-    CoreError, DefaultConnector, Driver, DriverConnector, DriverFactory, SessionLimits,
+    ConnectOptions, CoreError, DefaultConnector, Driver, DriverConnector, DriverFactory,
+    SessionLimits,
 };
 use secrecy::SecretString;
 use support::rig::Rig;
@@ -34,7 +35,7 @@ impl DriverConnector for CappedConnector {
         &self,
         settings: &ConnectionSettings,
         password: Option<SecretString>,
-        _timeout: std::time::Duration,
+        _options: ConnectOptions,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         let Endpoint::Server(server) = &settings.endpoint else {
             return Err(CoreError::Unsupported(

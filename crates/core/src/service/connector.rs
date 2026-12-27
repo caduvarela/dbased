@@ -1,15 +1,36 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::{ConnectionSettings, Endpoint, FileEndpoint, ServerEndpoint, ServerKind};
+use dbased_commands::{
+    ConnectionSettings, Endpoint, FileEndpoint, ServerEndpoint, ServerKind, SshLogin, SshTunnel,
+};
+use etcetera::home_dir;
 use secrecy::SecretString;
 
+use crate::drivers::carrier::{self, Carrier};
 use crate::drivers::mysql::{MysqlConfig, MysqlDriver};
 use crate::drivers::postgres::{PostgresConfig, PostgresDriver};
 use crate::drivers::sqlite::{SqliteConfig, SqliteDriver};
-use crate::error::SSH_NOT_YET;
+use crate::ssh::{Login, ServerRequest, SshEnvironment, Tunnel, TunnelRequest};
 use crate::{CoreError, Driver, DriverFactory};
+
+#[cfg(test)]
+mod tests;
+
+/// How to open a connection, apart from where it leads.
+#[derive(Debug, Clone)]
+pub struct ConnectOptions {
+    /// For the SSH server and for the database, each on its own.
+    pub timeout: Duration,
+    /// The password of the SSH user, or the passphrase of a key file.
+    pub ssh_secret: Option<SecretString>,
+    /// `None` sends no SSH keepalives.
+    pub keepalive: Option<Duration>,
+    /// DBased's own `known_hosts`.
+    pub known_hosts: PathBuf,
+}
 
 /// Builds a driver from stored settings. Injected so tests can script the database side.
 /// `password` is `None` for a file endpoint and when the user gave none.
@@ -19,7 +40,7 @@ pub trait DriverConnector: Send + Sync {
         &self,
         settings: &ConnectionSettings,
         password: Option<SecretString>,
-        timeout: Duration,
+        options: ConnectOptions,
     ) -> Result<Arc<dyn Driver>, CoreError>;
 }
 
@@ -32,13 +53,80 @@ impl DriverConnector for DefaultConnector {
         &self,
         settings: &ConnectionSettings,
         password: Option<SecretString>,
-        timeout: Duration,
+        options: ConnectOptions,
     ) -> Result<Arc<dyn Driver>, CoreError> {
-        let driver = match &settings.endpoint {
-            Endpoint::Server(server) => connect_server(server, password, timeout).await?,
-            Endpoint::File(file) => SqliteDriver::connect(sqlite_config(file)).await?,
-        };
-        Ok(Arc::from(driver))
+        let environment = system_environment(&options)?;
+        connect_in(environment, settings, password, options).await
+    }
+}
+
+fn system_environment(options: &ConnectOptions) -> Result<SshEnvironment, CoreError> {
+    let home = home_dir()
+        .map_err(|error| CoreError::Configuration(format!("no home directory: {error}")))?;
+    Ok(SshEnvironment::from_system(
+        home,
+        options.known_hosts.clone(),
+        options.timeout,
+        options.keepalive,
+    ))
+}
+
+/// What `DefaultConnector` does, with `ssh`'s surroundings given: tests use their own.
+pub async fn connect_in(
+    environment: SshEnvironment,
+    settings: &ConnectionSettings,
+    password: Option<SecretString>,
+    options: ConnectOptions,
+) -> Result<Arc<dyn Driver>, CoreError> {
+    let server = match &settings.endpoint {
+        Endpoint::Server(server) => server,
+        Endpoint::File(file) => {
+            return Ok(Arc::from(SqliteDriver::connect(sqlite_config(file)).await?));
+        }
+    };
+    let Some(ssh) = &server.ssh else {
+        return connect_server(server, password, options.timeout, None).await;
+    };
+    let request = tunnel_request(&environment, server, ssh, options.ssh_secret);
+    let tunnel: Arc<dyn Carrier> = Arc::new(Tunnel::open(&environment, request).await?);
+    let carried = Some(tunnel.clone());
+    let connected = connect_server(server, password, options.timeout, carried.clone()).await;
+    let connected = carrier::explain(&carried, connected);
+    if connected.is_err() {
+        tunnel.close().await;
+    }
+    connected
+}
+
+fn tunnel_request(
+    environment: &SshEnvironment,
+    server: &ServerEndpoint,
+    ssh: &SshTunnel,
+    secret: Option<SecretString>,
+) -> TunnelRequest {
+    let login = match &ssh.login {
+        SshLogin::MyKeys => Login::MyKeys,
+        SshLogin::KeyFile(path) => Login::KeyFile(in_home(path.clone(), &environment.home)),
+        SshLogin::Password => Login::Password,
+    };
+    TunnelRequest {
+        server: ServerRequest {
+            name: ssh.host.trim().to_owned(),
+            port: ssh.port,
+            user: ssh.user.clone().filter(|user| !user.is_empty()),
+        },
+        login,
+        secret,
+        target_host: server.host.clone(),
+        target_port: server.port,
+    }
+}
+
+/// A `~` at the start of a key file's path is the home directory, as a shell would have it.
+fn in_home(path: PathBuf, home: &std::path::Path) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(rest) => home.join(rest),
+        Err(_) => path,
     }
 }
 
@@ -46,26 +134,25 @@ async fn connect_server(
     server: &ServerEndpoint,
     password: Option<SecretString>,
     timeout: Duration,
-) -> Result<Box<dyn Driver>, CoreError> {
+    carrier: Option<Arc<dyn Carrier>>,
+) -> Result<Arc<dyn Driver>, CoreError> {
     // @NOTE: a server may accept an empty password (trust authentication).
-    // @NOTE: before anything is opened. Connecting directly would send the password to
-    // whatever answers at this host from here.
-    if server.ssh.is_some() {
-        return Err(CoreError::SshUnsupported(SSH_NOT_YET));
-    }
     let password = password.unwrap_or_else(|| SecretString::from(String::new()));
-    match server.kind {
+    let driver = match server.kind {
         ServerKind::Postgres => {
             let mut config = postgres_config(server, password);
             config.connect_timeout = timeout;
-            PostgresDriver::connect(config).await
+            config.carrier = carrier;
+            PostgresDriver::connect(config).await?
         }
         ServerKind::MySql => {
             let mut config = mysql_config(server, password);
             config.connect_timeout = timeout;
-            MysqlDriver::connect(config).await
+            config.carrier = carrier;
+            MysqlDriver::connect(config).await?
         }
-    }
+    };
+    Ok(Arc::from(driver))
 }
 
 fn sqlite_config(file: &FileEndpoint) -> SqliteConfig {
@@ -98,47 +185,4 @@ fn mysql_config(server: &ServerEndpoint, password: SecretString) -> MysqlConfig 
     config.tls = server.tls;
     config.ca_file = server.ca_file.clone();
     config
-}
-
-#[cfg(test)]
-mod tests {
-    use std::net::TcpListener;
-
-    use dbased_commands::{SshLogin, SshTunnel, TlsMode};
-
-    use super::*;
-
-    // @NOTE: until the Core opens tunnels, going direct is the one thing it must not do.
-    #[tokio::test]
-    async fn a_tunnelled_connection_reaches_nothing() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        for kind in [ServerKind::Postgres, ServerKind::MySql] {
-            let server = ServerEndpoint {
-                kind,
-                host: "127.0.0.1".into(),
-                port,
-                user: "ana".into(),
-                database: "shop".into(),
-                tls: TlsMode::Disable,
-                ca_file: None,
-                ssh: Some(SshTunnel {
-                    host: "bastion".into(),
-                    port: None,
-                    user: None,
-                    login: SshLogin::MyKeys,
-                }),
-            };
-            let settings = ConnectionSettings::new("a", Endpoint::Server(server));
-            let password = Some(SecretString::from("secret"));
-
-            let outcome = DefaultConnector
-                .connect(&settings, password, Duration::from_secs(5))
-                .await;
-
-            assert!(matches!(outcome, Err(CoreError::SshUnsupported(_))));
-            assert!(listener.accept().is_err(), "something connected");
-        }
-    }
 }

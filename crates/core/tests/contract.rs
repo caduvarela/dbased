@@ -21,9 +21,9 @@ use dbased_commands::{
     TableName, TlsMode, Value, bridge,
 };
 use dbased_core::{
-    CancelHandle, Canceller, Column, CoreError, DatabaseErrorInfo, Driver, DriverConnector,
-    Routine, RowSink, RowSinkMessage, Schema, Session, SessionHealth, SessionId, StatementOutcome,
-    StatementStatus, TableRef, UserSql, ViewRef,
+    CancelHandle, Canceller, Column, ConnectOptions, CoreError, DatabaseErrorInfo, Driver,
+    DriverConnector, Routine, RowSink, RowSinkMessage, Schema, Session, SessionHealth, SessionId,
+    StatementOutcome, StatementStatus, TableRef, UserSql, ViewRef,
 };
 use secrecy::SecretString;
 use tokio_util::sync::CancellationToken;
@@ -113,7 +113,7 @@ impl DriverConnector for ScriptedConnector {
         &self,
         _settings: &ConnectionSettings,
         _password: Option<SecretString>,
-        _timeout: std::time::Duration,
+        _options: ConnectOptions,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         Ok(Arc::new(ScriptedDriver))
     }

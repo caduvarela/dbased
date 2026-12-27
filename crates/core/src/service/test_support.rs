@@ -12,13 +12,17 @@ use dbased_commands::{
     Details, Endpoint, ErrorKind, Event, ObjectNames, PasswordSource, PasswordUpdate, RequestId,
     ServerEndpoint, ServerKind, TlsMode, bridge,
 };
+use futures_util::future::BoxFuture;
 use secrecy::{ExposeSecret, SecretString};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::scripted_session::{ScriptedSession, SessionLog};
 use super::{
-    ConnectionStore, Core, CoreDependencies, DriverConnector, InMemorySecretStore, SecretStore,
+    ConnectOptions, ConnectionStore, Core, CoreDependencies, DriverConnector, InMemorySecretStore,
+    SecretStore,
 };
+use crate::ssh::SshError;
 use crate::{
     Column, CoreError, DatabaseErrorInfo, Driver, Routine, RoutineKind, Schema, Session, TableRef,
     ViewRef,
@@ -41,10 +45,23 @@ struct ScriptedDriver {
     closes: Arc<AtomicUsize>,
     sessions: Arc<SessionLog>,
     session_delay: Duration,
+    tunnel: Option<watch::Receiver<bool>>,
 }
 
 #[async_trait]
 impl Driver for ScriptedDriver {
+    fn lost(&self) -> Option<CoreError> {
+        let down = self.tunnel.as_ref().is_some_and(|tunnel| *tunnel.borrow());
+        down.then(|| SshError::Lost("the cable was pulled".into()).into())
+    }
+
+    fn loss(&self) -> Option<BoxFuture<'static, ()>> {
+        let mut tunnel = self.tunnel.clone()?;
+        Some(Box::pin(async move {
+            tunnel.wait_for(|down| *down).await.map(drop).ok();
+        }))
+    }
+
     async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
         self.sessions.opens.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(self.session_delay).await;
@@ -159,6 +176,9 @@ pub(super) struct ScriptedConnector {
     pub(super) details: Option<Details>,
     /// One entry per connect: how long it was given.
     pub(super) timeouts_given: Mutex<Vec<Duration>>,
+    pub(super) options_given: Mutex<Vec<ConnectOptions>>,
+    /// Set by a test to drop the "tunnel" of every driver given out.
+    pub(super) tunnel: Option<watch::Sender<bool>>,
     /// One entry per connect: whether a password came with it.
     pub(super) passwords_given: Mutex<Vec<bool>>,
 }
@@ -169,13 +189,14 @@ impl DriverConnector for ScriptedConnector {
         &self,
         _settings: &ConnectionSettings,
         password: Option<SecretString>,
-        timeout: Duration,
+        options: ConnectOptions,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         self.passwords_given
             .lock()
             .unwrap()
             .push(password.is_some());
-        self.timeouts_given.lock().unwrap().push(timeout);
+        self.timeouts_given.lock().unwrap().push(options.timeout);
+        self.options_given.lock().unwrap().push(options);
         self.connects.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(self.connect_delay).await;
         assert!(!self.panic_on_connect, "scripted panic on connect");
@@ -191,6 +212,7 @@ impl DriverConnector for ScriptedConnector {
             closes: self.closes.clone(),
             sessions: self.sessions.clone(),
             session_delay: self.session_delay,
+            tunnel: self.tunnel.as_ref().map(watch::Sender::subscribe),
         }))
     }
 }

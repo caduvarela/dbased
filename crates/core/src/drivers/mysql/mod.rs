@@ -28,6 +28,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dbased_commands::{DetailObject, DetailSection, Details, ObjectNames};
+use futures_util::future::BoxFuture;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
 use sqlx::{Connection, MySqlConnection};
 use tokio_util::sync::CancellationToken;
@@ -35,6 +36,7 @@ use tokio_util::sync::CancellationToken;
 use self::canceller::MysqlCanceller;
 use self::errors::map_sqlx_error;
 use self::session::MysqlSession;
+use super::carrier::{self, Carrier};
 use super::certificate;
 use super::session_support::{SessionSettings, close_connection, within};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
@@ -52,6 +54,7 @@ pub struct MysqlDriver {
     canceller: Arc<MysqlCanceller>,
     connect_timeout: Duration,
     settings: SessionSettings,
+    carrier: Option<Arc<dyn Carrier>>,
 }
 
 #[async_trait]
@@ -66,6 +69,7 @@ impl DriverFactory for MysqlDriver {
 impl MysqlDriver {
     async fn connect_now(config: MysqlConfig) -> Result<Box<dyn Driver>, CoreError> {
         let authorities = certificate::authorities(config.tls, config.ca_file.as_deref()).await?;
+        config.check_carrier()?;
         let options = config.connect_options(authorities);
         // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
         let probe = MySqlConnection::connect_with(&options)
@@ -87,6 +91,7 @@ impl MysqlDriver {
             pool,
             canceller,
             connect_timeout: config.connect_timeout,
+            carrier: config.carrier,
             settings: SessionSettings {
                 limits: config.limits,
                 drain_timeout: config.drain_timeout,
@@ -147,15 +152,14 @@ impl MysqlDriver {
 #[async_trait]
 impl Driver for MysqlDriver {
     async fn open_session(&self) -> Result<Box<dyn Session>, CoreError> {
-        within(self.connect_timeout, self.open_with(self.settings.clone())).await
+        let opening = within(self.connect_timeout, self.open_with(self.settings.clone()));
+        carrier::explain(&self.carrier, opening.await)
     }
 
     async fn open_export_session(&self) -> Result<Box<dyn Session>, CoreError> {
-        within(
-            self.connect_timeout,
-            self.open_with(self.settings.unlimited()),
-        )
-        .await
+        let settings = self.settings.unlimited();
+        let opening = within(self.connect_timeout, self.open_with(settings));
+        carrier::explain(&self.carrier, opening.await)
     }
 
     async fn list_schemas(&self) -> Result<Vec<Schema>, CoreError> {
@@ -243,8 +247,17 @@ impl Driver for MysqlDriver {
         self.settings.limits
     }
 
+    fn lost(&self) -> Option<CoreError> {
+        carrier::lost(&self.carrier)
+    }
+
+    fn loss(&self) -> Option<BoxFuture<'static, ()>> {
+        self.carrier.as_ref().map(|carrier| carrier.loss())
+    }
+
     async fn close(&self) {
         self.pool.close().await;
+        carrier::close(&self.carrier).await;
     }
 }
 

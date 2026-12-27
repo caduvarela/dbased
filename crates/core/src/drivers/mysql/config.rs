@@ -1,12 +1,15 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use dbased_commands::TlsMode;
 use secrecy::SecretString;
 use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
 
-use crate::SessionLimits;
+use crate::drivers::carrier::Carrier;
 use crate::drivers::session_support::CONNECT_TIMEOUT;
+use crate::ssh::Endpoint;
+use crate::{CoreError, SessionLimits};
 
 #[derive(Debug, Clone)]
 pub struct MysqlConfig {
@@ -18,6 +21,9 @@ pub struct MysqlConfig {
     pub tls: TlsMode,
     /// Authorities trusted besides the system's, with `VerifyFull`.
     pub ca_file: Option<PathBuf>,
+    /// The tunnel the connections go through; `host` stays the name the certificate is
+    /// checked against.
+    pub carrier: Option<Arc<dyn Carrier>>,
     /// How long a connection or a session may take to open.
     pub connect_timeout: Duration,
     pub limits: SessionLimits,
@@ -45,6 +51,7 @@ impl MysqlConfig {
             database: database.into(),
             tls: TlsMode::Require,
             ca_file: None,
+            carrier: None,
             connect_timeout: CONNECT_TIMEOUT,
             limits: SessionLimits::default(),
             drain_timeout: Duration::from_secs(10),
@@ -52,6 +59,24 @@ impl MysqlConfig {
             cancel_acquire_timeout: Duration::from_secs(2),
             pool_max_connections: 5,
         }
+    }
+
+    /// Refuses `VerifyFull` through a loopback port for any other host: sqlx connects MySQL to
+    /// the name it checks, so the name of the certificate could not be the server's.
+    pub(super) fn check_carrier(&self) -> Result<(), CoreError> {
+        let Some(carrier) = &self.carrier else {
+            return Ok(());
+        };
+        let Endpoint::Loopback(address) = carrier.endpoint() else {
+            return Ok(());
+        };
+        if self.tls != TlsMode::VerifyFull || self.host == address.ip().to_string() {
+            return Ok(());
+        }
+        Err(CoreError::SshUnsupported(
+            "a MySQL server cannot be Verified through a tunnel on this system; \
+             set Encryption to Encrypted",
+        ))
     }
 
     /// Typed builder only: the password never sits in a formatted URL (2.2).
@@ -72,6 +97,14 @@ impl MysqlConfig {
         if let Some(authorities) = authorities {
             options = options.ssl_ca_from_pem(authorities);
         }
+        options = match self.carrier.as_ref().map(|carrier| carrier.endpoint()) {
+            None => options,
+            Some(Endpoint::Unix { socket, .. }) => options.socket(socket),
+            // @NOTE: `check_carrier` has made sure that no name is checked against this.
+            Some(Endpoint::Loopback(address)) => {
+                options.host(&address.ip().to_string()).port(address.port())
+            }
+        };
         // @NOTE: the database is optional in a connection; naming an empty one is not "none".
         if self.database.is_empty() {
             return options;

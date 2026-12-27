@@ -2,12 +2,12 @@
 
 use dbased_commands::{
     ConnectionId, ConnectionSettings, Endpoint, Environment, Event, FileEndpoint, FolderId,
-    PasswordUpdate, RequestId, SavedConnection, SshLogin,
+    PasswordUpdate, RequestId, SavedConnection, SshLogin, SshTunnel,
 };
 
+use super::opening::ssh_login;
 use super::{ConnectionEntry, Dispatcher, blocking};
 use crate::CoreError;
-use crate::error::SSH_NOT_YET;
 use crate::service::SecretStore;
 use crate::service::error_info::error_info;
 use crate::service::history_task::HistoryJob;
@@ -39,10 +39,6 @@ impl Dispatcher {
         folder: Option<FolderId>,
     ) -> Result<ConnectionId, CoreError> {
         validate_settings(&settings)?;
-        // @NOTE: refused rather than dropped, so nobody believes it is in the keychain.
-        if matches!(ssh_secret, PasswordUpdate::Save(_)) {
-            return Err(CoreError::SshUnsupported(SSH_NOT_YET));
-        }
         let existing = match id {
             Some(id) => Some(
                 self.connections
@@ -66,11 +62,18 @@ impl Dispatcher {
             PasswordUpdate::Save(_) => true,
             PasswordUpdate::Forget => false,
         };
-        let ssh_secret_saved = existing.is_some_and(|entry| {
-            entry.ssh_secret_saved
-                && ssh_login(&entry.settings) == ssh_login(&settings)
-                && !matches!(ssh_secret, PasswordUpdate::Forget)
-        });
+        let ssh_previously_saved = existing.is_some_and(|entry| entry.ssh_secret_saved);
+        let same_login =
+            existing.is_some_and(|entry| ssh_login(&entry.settings) == ssh_login(&settings));
+        let ssh_secret =
+            effective_ssh_update(&settings, ssh_secret, ssh_previously_saved, same_login)?;
+        let ssh_secret_saved = match &ssh_secret {
+            PasswordUpdate::Keep => ssh_previously_saved,
+            PasswordUpdate::Save(_) => true,
+            PasswordUpdate::Forget => false,
+        };
+        let secrets_changed = !matches!(password, PasswordUpdate::Keep)
+            || !matches!(ssh_secret, PasswordUpdate::Keep);
         let change = ConnectionChange {
             id,
             settings: settings.clone(),
@@ -79,7 +82,11 @@ impl Dispatcher {
             folder,
             highest_known_id: self.connections.keys().next_back().map_or(0, |id| id.0),
         };
-        let (id, snapshot) = self.write_connection(change, password).await?;
+        let updates = SecretUpdates {
+            password,
+            ssh: ssh_secret,
+        };
+        let (id, snapshot) = self.write_connection(change, updates).await?;
 
         let renamed = self
             .connections
@@ -99,13 +106,18 @@ impl Dispatcher {
             .is_some_and(|entry| !entry.settings.same_connection(&settings));
         match self.connections.get_mut(&id) {
             Some(entry) => {
+                // @NOTE: what was kept for a reconnect may no longer be what the user wants.
+                if reopen || secrets_changed {
+                    entry.kept = None;
+                }
                 entry.settings = settings;
                 entry.password_saved = password_saved;
                 entry.ssh_secret_saved = ssh_secret_saved;
             }
             None => {
-                self.connections
-                    .insert(id, ConnectionEntry::new(settings, password_saved));
+                let mut entry = ConnectionEntry::new(settings, password_saved);
+                entry.ssh_secret_saved = ssh_secret_saved;
+                self.connections.insert(id, entry);
             }
         }
         self.adopt(&snapshot);
@@ -132,17 +144,18 @@ impl Dispatcher {
     async fn write_connection(
         &self,
         change: ConnectionChange,
-        password: PasswordUpdate,
+        updates: SecretUpdates,
     ) -> Result<(ConnectionId, Snapshot), CoreError> {
         let is_new = change.id.is_none();
-        let saves_secret = matches!(password, PasswordUpdate::Save(_));
+        let saves_secret = matches!(updates.password, PasswordUpdate::Save(_))
+            || matches!(updates.ssh, PasswordUpdate::Save(_));
         let store = self.store.clone();
         let secrets = self.secrets.clone();
         let (saved, allocated) = blocking(move || {
             let mut allocated = None;
             let saved = store.save_connection(&change, |id| {
                 allocated = Some(id);
-                apply_password_update(secrets.as_ref(), id, &password)
+                apply_secret_updates(secrets.as_ref(), id, &updates)
             });
             Ok((saved, allocated))
         })
@@ -152,14 +165,25 @@ impl Dispatcher {
             && saves_secret
             && let Some(id) = allocated
         {
-            self.delete_secret(id).await.ok();
+            self.delete_secrets(id, true, true).await.ok();
         }
         saved
     }
 
-    pub(super) async fn delete_secret(&self, id: ConnectionId) -> Result<(), CoreError> {
+    async fn delete_secrets(
+        &self,
+        id: ConnectionId,
+        password: bool,
+        ssh: bool,
+    ) -> Result<(), CoreError> {
         let secrets = self.secrets.clone();
-        blocking(move || secrets.delete(id)).await
+        blocking(move || {
+            // @NOTE: a failure on one must not leave the other behind.
+            let password = if password { secrets.delete(id) } else { Ok(()) };
+            let ssh = if ssh { secrets.delete_ssh(id) } else { Ok(()) };
+            password.and(ssh)
+        })
+        .await
     }
 
     pub(super) async fn delete_connection(&mut self, request: RequestId, id: ConnectionId) {
@@ -177,6 +201,7 @@ impl Dispatcher {
             }
         }
         let has_secret_slot = entry.settings.needs_password();
+        let has_ssh_secret = entry.ssh_secret_saved;
         let ConnectionEntry {
             driver,
             waiting_executes: waiting,
@@ -203,11 +228,9 @@ impl Dispatcher {
         closing_tabs.extend(self.close_tabs_of(id));
         closing_tabs.extend(self.apply_waiters_of(id));
         self.close_browses_of(id).await;
-        let secret_result = if has_secret_slot {
-            self.delete_secret(id).await
-        } else {
-            Ok(())
-        };
+        let secret_result = self
+            .delete_secrets(id, has_secret_slot, has_ssh_secret)
+            .await;
         self.emit_connections_changed().await;
 
         let close_reply = secret_result.is_ok().then_some(request);
@@ -222,24 +245,49 @@ impl Dispatcher {
     }
 }
 
-fn apply_password_update(
+struct SecretUpdates {
+    password: PasswordUpdate,
+    ssh: PasswordUpdate,
+}
+
+fn apply_secret_updates(
     secrets: &dyn SecretStore,
     id: ConnectionId,
-    update: &PasswordUpdate,
+    updates: &SecretUpdates,
 ) -> Result<(), CoreError> {
-    match update {
+    match &updates.password {
+        PasswordUpdate::Keep => {}
+        PasswordUpdate::Save(password) => secrets.set(id, password)?,
+        PasswordUpdate::Forget => secrets.delete(id)?,
+    }
+    match &updates.ssh {
         PasswordUpdate::Keep => Ok(()),
-        PasswordUpdate::Save(password) => secrets.set(id, password),
-        PasswordUpdate::Forget => secrets.delete(id),
+        PasswordUpdate::Save(secret) => secrets.set_ssh(id, secret),
+        PasswordUpdate::Forget => secrets.delete_ssh(id),
     }
 }
 
-// @NOTE: a secret belongs to one login; without a tunnel there is none.
-fn ssh_login(settings: &ConnectionSettings) -> Option<&SshLogin> {
-    match &settings.endpoint {
-        Endpoint::Server(server) => server.ssh.as_ref().map(|ssh| &ssh.login),
-        Endpoint::File(_) => None,
-    }
+/// A saved SSH secret belongs to one login: another one, or no tunnel, forgets it. Only what
+/// was saved is deleted, so a locked keychain does not stop saving other connections.
+fn effective_ssh_update(
+    settings: &ConnectionSettings,
+    requested: PasswordUpdate,
+    previously_saved: bool,
+    same_login: bool,
+) -> Result<PasswordUpdate, CoreError> {
+    let tunnelled = ssh_login(settings).is_some();
+    let update = match requested {
+        PasswordUpdate::Save(_) if !tunnelled => {
+            return Err(CoreError::Configuration(
+                "a connection without SSH has no SSH secret to save".into(),
+            ));
+        }
+        PasswordUpdate::Save(secret) => PasswordUpdate::Save(secret),
+        PasswordUpdate::Keep if tunnelled && same_login => PasswordUpdate::Keep,
+        _ if previously_saved => PasswordUpdate::Forget,
+        _ => PasswordUpdate::Keep,
+    };
+    Ok(update)
 }
 
 fn validate_settings(settings: &ConnectionSettings) -> Result<(), CoreError> {
@@ -252,8 +300,23 @@ fn validate_settings(settings: &ConnectionSettings) -> Result<(), CoreError> {
         Endpoint::Server(server) if server.host.trim().is_empty() => Err(CoreError::Configuration(
             "the connection needs a host".into(),
         )),
-        Endpoint::Server(_) => Ok(()),
+        Endpoint::Server(server) => server.ssh.as_ref().map_or(Ok(()), validate_tunnel),
         Endpoint::File(file) => check_file(file),
+    }
+}
+
+// @NOTE: the file could not be loaded again with any of these (28.8).
+fn validate_tunnel(tunnel: &SshTunnel) -> Result<(), CoreError> {
+    let missing = |what: &str| Err(CoreError::Configuration(format!("SSH needs {what}")));
+    if tunnel.host.trim().is_empty() {
+        return missing("a server");
+    }
+    if tunnel.port == Some(0) {
+        return missing("a port from 1 to 65535");
+    }
+    match &tunnel.login {
+        SshLogin::KeyFile(file) if file.as_os_str().is_empty() => missing("a key file"),
+        _ => Ok(()),
     }
 }
 

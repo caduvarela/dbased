@@ -88,6 +88,11 @@ impl ConnectionStore {
         &self.path
     }
 
+    /// DBased's own `known_hosts`, beside the config file and in OpenSSH's format.
+    pub fn known_hosts_path(&self) -> PathBuf {
+        self.path.with_file_name("known_hosts")
+    }
+
     /// A missing file is empty; an unreadable, malformed or zero-length one is an error.
     pub fn load(&self) -> Result<Snapshot, CoreError> {
         Ok(decode(&self.read()?)?.into_snapshot())
