@@ -92,7 +92,7 @@ pub fn open(
     dialog
 }
 
-fn default_directory() -> PathBuf {
+pub(crate) fn default_directory() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
 

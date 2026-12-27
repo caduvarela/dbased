@@ -1,8 +1,8 @@
 use dbased_commands::{CopyFormat, LimitKey, ResultId, ResultStatus, Value};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, WeakEntity, Window, div,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Subscription, WeakEntity, Window, div,
 };
 use gpui_component::{
     ActiveTheme as _,
@@ -11,6 +11,7 @@ use gpui_component::{
     v_flex,
 };
 
+use crate::value_panel::{Host, Source, ValuePanel, ViewerSlot};
 use crate::{
     client::{self, CommandSink},
     export_dialog::{self, ExportDialog},
@@ -44,6 +45,7 @@ pub struct ResultPanel {
     export_dialog: WeakEntity<ExportDialog>,
     copy: GridCopy,
     context_menu: Option<Popup>,
+    viewer: ViewerSlot,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
 }
@@ -73,6 +75,7 @@ impl ResultPanel {
             export_dialog: WeakEntity::new_invalid(),
             copy: GridCopy::default(),
             context_menu: None,
+            viewer: ViewerSlot::default(),
             _observe_state: observe_state,
             _observe_table: observe_table,
         };
@@ -147,11 +150,18 @@ impl ResultPanel {
     }
 
     /// Stores a window the Core sent in answer to a `FetchRows`.
-    pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>, cx: &mut Context<Self>) {
+    pub fn apply_window(
+        &mut self,
+        start: u64,
+        rows: Vec<Vec<Value>>,
+        whole: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(table) = &self.table else {
             return;
         };
-        let copied = self.copy.take(start, &rows, cx);
+        // @NOTE: a copy asks for the whole row; the grid's windows come cut.
+        let copied = whole && self.copy.take(start, &rows, cx);
         // @NOTE: a one-row fetch of a window's first row would shrink that window in the cache.
         if copied && table.read(cx).delegate(cx).total_rows() > 1 {
             return;
@@ -208,6 +218,8 @@ impl ResultPanel {
         let others = [
             EntryState::new(ActionId::AutosizeColumns, true),
             EntryState::new(ActionId::ExportResult, self.can_export(cx)),
+            EntryState::new(ActionId::ShowValue, true),
+            EntryState::new(ActionId::SaveValueAs, true),
         ];
         let grid = table.read(cx);
         let formats = copy_as_entries(&grid.selection(cx), grid.delegate(cx).extent(cx));
@@ -283,8 +295,11 @@ impl BasePanel for ResultPanel {
         false
     }
 
-    fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = active;
+        if !active {
+            self.viewer.drop_panel(window, cx);
+        }
     }
 
     fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -318,7 +333,7 @@ impl Panel for ResultPanel {
 }
 
 impl Render for ResultPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(model) = self.state.read(cx).result(self.result).cloned() else {
             return v_flex().size_full().into_any_element();
         };
@@ -337,6 +352,7 @@ impl Render for ResultPanel {
             }
             None => message_body(&model, cx).into_any_element(),
         };
+        let body = self.beside_value(body, window, cx);
         let notices = self.render_notices(&model, cx);
         let mut root = v_flex().size_full().bg(cx.theme().background);
         // @NOTE: a grid tracks its own focus; without one the panel has to.
@@ -348,6 +364,58 @@ impl Render for ResultPanel {
             .child(body)
             .children(context_menu)
             .into_any_element()
+    }
+}
+
+impl ResultPanel {
+    fn beside_value(
+        &mut self,
+        body: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(grid) = &self.table else {
+            self.viewer.drop_panel(window, cx);
+            return body;
+        };
+        let host = Host {
+            source: Source::Result(self.result),
+            grid,
+            state: &self.state,
+            sink: &self.sink,
+        };
+        self.viewer.wrap(host, body, window, cx)
+    }
+
+    pub(super) fn toggle_value(&mut self, cx: &mut Context<Self>) {
+        self.state
+            .update(cx, |state, cx| state.toggle_value_viewer(cx));
+    }
+
+    pub fn value_panel(&self) -> Option<&Entity<ValuePanel>> {
+        self.viewer.panel()
+    }
+
+    pub fn placed_value(&self) -> Option<(Entity<ValuePanel>, Bounds<Pixels>)> {
+        self.viewer.placed()
+    }
+
+    pub fn focus_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel
+                .clone()
+                .update(cx, |panel, cx| panel.focus(window, cx)),
+            None => self.viewer.focus_when_shown(),
+        }
+        cx.notify();
+    }
+
+    pub fn save_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel.update(cx, |panel, cx| panel.save_when_ready(window, cx)),
+            None => self.viewer.save_when_shown(),
+        }
+        cx.notify();
     }
 }
 

@@ -249,6 +249,7 @@ impl GridCopy {
                     result,
                     start: index,
                     count: 1,
+                    whole: true,
                 };
                 client::dispatch(sink, state, vec![fetch], cx);
             }

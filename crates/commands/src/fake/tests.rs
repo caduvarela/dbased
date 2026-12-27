@@ -252,6 +252,7 @@ fn fetch(core: &mut FakeCore, start: u64, count: u32) -> (u64, Vec<Vec<Value>>) 
         },
         start,
         count,
+        whole: true,
     });
     match events.into_iter().next() {
         Some(Event::RowsWindow { start, rows, .. }) => (start, rows),

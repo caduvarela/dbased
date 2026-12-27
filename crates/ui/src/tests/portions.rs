@@ -1,5 +1,7 @@
 //! Loading a result in portions (docs/PROJECT.md 26.1).
 
+use std::time::Duration;
+
 use dbased_commands::{Command, fake::FakeCore};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 
@@ -68,6 +70,8 @@ fn the_button_loads_the_next_portion(cx: &mut TestAppContext) {
     assert_eq!(loads(&sent), [Some(1_000), Some(1_000)]);
 }
 
+// @NOTE: Ctrl+Down does not go to the last row in the library's grid.
+#[cfg(not(feature = "table-grid"))]
 #[gpui::test]
 fn reaching_the_end_of_the_grid_loads_one_portion(cx: &mut TestAppContext) {
     let (workspace, sent, cx) = launch_portioned(cx);
@@ -106,6 +110,34 @@ fn after_a_pause_ended_only_the_button_loads_and_it_runs_again(cx: &mut TestAppC
     assert_eq!(after, selected);
     let text = grid.read_with(cx, |grid, cx| grid.delegate(cx).cell_text(999, 0, cx));
     assert!(!text.is_empty());
+}
+
+#[gpui::test]
+fn the_value_viewer_asks_again_when_every_row_was_replaced(cx: &mut TestAppContext) {
+    let fetched = |sent: &Sent| {
+        let all = commands(sent);
+        let values = all.iter();
+        values
+            .filter(|command| matches!(command, Command::FetchValue { .. }))
+            .count()
+    };
+    let (workspace, sent, cx) = launch_portioned(cx);
+    run_script(&workspace, "select 2500", cx);
+    run_again_by_counting(cx);
+    go_to_the_end(cx);
+    click("show-value", cx);
+    wait_for_the_value(cx);
+    assert_eq!(fetched(&sent), 1);
+
+    click("load-more", cx);
+    wait_for_the_value(cx);
+
+    assert_eq!(fetched(&sent), 2);
+}
+
+fn wait_for_the_value(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx);
 }
 
 #[gpui::test]

@@ -302,6 +302,7 @@ impl Harness {
             connector: connector.clone(),
             session_store: None,
             history_directory,
+            opened_directory: None,
             limits: Default::default(),
         });
         let core = tokio::spawn(core.run(link));

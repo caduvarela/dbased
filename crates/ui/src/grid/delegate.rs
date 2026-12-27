@@ -389,6 +389,7 @@ impl GridDelegate {
                 result: self.result,
                 start: request.start,
                 count: request.count,
+                whole: false,
             })
             .collect();
         client::dispatch(&self.sink, &self.state, commands, cx);

@@ -164,6 +164,7 @@ impl BrowsePanel {
             result: *result,
             start: row,
             count: 1,
+            whole: true,
         };
         self.pending_fetch = Some(PendingEdit {
             row,

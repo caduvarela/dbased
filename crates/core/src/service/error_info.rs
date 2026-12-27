@@ -41,6 +41,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::NotImplemented(_) => ErrorKind::NotImplemented,
         CoreError::Unsupported(_) => ErrorKind::Unsupported,
         CoreError::PasswordRequired => ErrorKind::PasswordRequired,
+        CoreError::NeedsNewerVersion => ErrorKind::NeedsNewerVersion,
         CoreError::UnknownConnection => ErrorKind::UnknownConnection,
         CoreError::UnknownTab => ErrorKind::UnknownTab,
         CoreError::TabBusy => ErrorKind::TabBusy,

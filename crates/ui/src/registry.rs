@@ -33,6 +33,7 @@ use crate::actions::{
     CopyDdl, CopyDefinition, OpenDdlInQuery, ShowStructure, ViewColumns, ViewData, ViewDdl,
     ViewIndexes, ViewKeys, ViewTriggers,
 };
+use crate::actions::{FocusValueViewer, SaveValueAs, ToggleValueViewer};
 use crate::actions::{ResetZoom, ZoomIn, ZoomOut};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +116,9 @@ pub enum ActionId {
     DarkTheme,
     SystemTheme,
     ToggleExplorer,
+    ShowValue,
+    GoToValue,
+    SaveValueAs,
     ShowStructure,
     ViewData,
     ViewColumns,
@@ -602,6 +606,17 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.focus_results",
         bound(secondary!("2"), ANYWHERE_IN_WORKSPACE),
     ),
+    spec::<ToggleValueViewer>(
+        ActionId::ShowValue,
+        "action.show_value",
+        bound("f7", ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<FocusValueViewer>(
+        ActionId::GoToValue,
+        "action.go_to_value",
+        bound("shift-f7", ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<SaveValueAs>(ActionId::SaveValueAs, "action.save_value_as", None),
     spec::<ToggleExplorer>(
         ActionId::ToggleExplorer,
         "action.toggle_explorer",

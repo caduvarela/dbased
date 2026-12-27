@@ -1,8 +1,8 @@
 use dbased_commands::{BrowseId, ConnectionId, Environment, LimitKey, ResultId, Value};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
-    SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -13,6 +13,7 @@ use gpui_component::{
     v_flex,
 };
 
+use crate::value_panel::{Host, Source, ValuePanel, ViewerSlot};
 use crate::{
     actions::BROWSE_GRID_CONTEXT,
     client::{self, CommandSink},
@@ -61,6 +62,7 @@ pub struct BrowsePanel {
     preview_open: bool,
     /// The right-click menu of the grid, while it is up.
     context_menu: Option<Popup>,
+    viewer: ViewerSlot,
     focus_handle: FocusHandle,
     smooth_scroll: SmoothScroll,
     /// The structure views; Data is the grid above.
@@ -95,6 +97,7 @@ impl BrowsePanel {
             seen_reloads: 0,
             preview_open: false,
             context_menu: None,
+            viewer: ViewerSlot::default(),
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
             details,
@@ -182,6 +185,10 @@ impl BrowsePanel {
         in_grid
             || self.details.read(cx).is_focused(window, cx)
             || self.focus_handle.contains_focused(window, cx)
+            || self
+                .viewer
+                .panel()
+                .is_some_and(|panel| panel.read(cx).contains_focus(window, cx))
     }
 
     #[cfg(test)]
@@ -206,11 +213,13 @@ impl BrowsePanel {
         &mut self,
         start: u64,
         rows: Vec<Vec<Value>>,
+        whole: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let copied = self.copy.take(start, &rows, cx);
-        let fetched = self.take_fetched_row(start, &rows, window, cx) || copied;
+        // @NOTE: a copy and an edit ask for the whole row; the grid's windows come cut.
+        let copied = whole && self.copy.take(start, &rows, cx);
+        let fetched = copied || (whole && self.take_fetched_row(start, &rows, window, cx));
         // @NOTE: a one-row fetch of the first window would shrink that window in the cache.
         let total_rows = self
             .state
@@ -521,6 +530,7 @@ impl BasePanel for BrowsePanel {
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !active {
+            self.viewer.drop_panel(window, cx);
             return;
         }
         let browse = self.browse;
@@ -568,8 +578,56 @@ impl Panel for BrowsePanel {
     }
 }
 
+impl BrowsePanel {
+    fn beside_value(
+        &mut self,
+        body: AnyElement,
+        on_data: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((_, grid)) = self.table.as_ref().filter(|_| on_data) else {
+            self.viewer.drop_panel(window, cx);
+            return body;
+        };
+        let host = Host {
+            source: Source::Browse(self.browse),
+            grid,
+            state: &self.state,
+            sink: &self.sink,
+        };
+        self.viewer.wrap(host, body, window, cx)
+    }
+
+    pub fn value_panel(&self) -> Option<&Entity<ValuePanel>> {
+        self.viewer.panel()
+    }
+
+    pub fn placed_value(&self) -> Option<(Entity<ValuePanel>, Bounds<Pixels>)> {
+        self.viewer.placed()
+    }
+
+    pub fn focus_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel
+                .clone()
+                .update(cx, |panel, cx| panel.focus(window, cx)),
+            None => self.viewer.focus_when_shown(),
+        }
+        cx.notify();
+    }
+
+    pub fn save_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel.update(cx, |panel, cx| panel.save_when_ready(window, cx)),
+            None => self.viewer.save_when_shown(),
+        }
+        cx.notify();
+    }
+}
+
 impl Render for BrowsePanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toolbar = self.render_toolbar(cx);
         let on_data = self.view(cx) == DetailView::Data;
         let strip = if on_data {
@@ -624,6 +682,7 @@ impl Render for BrowsePanel {
                     .into_any_element()
             }
         };
+        let body = self.beside_value(body, on_data, window, cx);
         let mut root = v_flex().size_full().bg(cx.theme().background);
         // @NOTE: a grid tracks its own focus; without one the panel has to.
         if self.table.is_none() && on_data {

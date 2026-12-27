@@ -7,6 +7,7 @@ mod limits;
 mod metadata;
 mod portions;
 mod transaction;
+mod values;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -43,6 +44,7 @@ use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
 use crate::history::{HistoryStore, Retention};
+use crate::opened_files::OpenedFiles;
 use crate::session::SessionStore;
 use crate::{CoreError, Driver, SessionLimits};
 
@@ -60,6 +62,7 @@ struct ConnectionEntry {
     settings: ConnectionSettings,
     folder: Option<FolderId>,
     password_saved: bool,
+    has_tunnel: bool,
     state: ConnectionState,
     driver: Option<Arc<dyn Driver>>,
     // @NOTE: executes that arrived while the connection was down or connecting; each one holds
@@ -83,6 +86,7 @@ impl ConnectionEntry {
             settings,
             folder: None,
             password_saved,
+            has_tunnel: false,
             state: ConnectionState::Disconnected,
             driver: None,
             waiting_executes: Vec::new(),
@@ -184,6 +188,8 @@ pub(super) struct Dispatcher {
     tabs: HashMap<TabId, TabHandle>,
     exports: HashMap<RequestId, ExportEntry>,
     results: ResultStore,
+    /// The copies the system's applications were handed.
+    opened: Arc<OpenedFiles>,
     /// The copy that a newer one or `CancelCopy` stops.
     copying: Option<RunningCopy>,
     browses: HashMap<BrowseId, BrowseEntry>,
@@ -220,6 +226,7 @@ impl Dispatcher {
             tabs: HashMap::new(),
             exports: HashMap::new(),
             results: ResultStore::default(),
+            opened: Arc::new(OpenedFiles::new(dependencies.opened_directory)),
             copying: None,
             browses: HashMap::new(),
             opening: HashMap::new(),
@@ -235,6 +242,7 @@ impl Dispatcher {
         self.start_session_task();
         self.start_history_task();
         self.load_connections().await;
+        self.remove_leftover_copies();
         loop {
             tokio::select! {
                 command = commands.recv() => match command {
@@ -290,6 +298,20 @@ impl Dispatcher {
             let error = CoreError::Internal("the session task stopped".into());
             self.fail(request, &error).await;
         }
+    }
+
+    // @NOTE: not waited for; a slow cache directory must not delay the first command.
+    fn remove_leftover_copies(&mut self) {
+        let opened = self.opened.clone();
+        let task = async move {
+            let removed = blocking(move || {
+                opened.remove_leftovers(std::time::SystemTime::now());
+                Ok(())
+            });
+            removed.await.ok();
+            Completion::Done
+        };
+        self.spawn_task(TaskRole::Service, task);
     }
 
     async fn load_connections(&mut self) {
@@ -424,7 +446,23 @@ impl Dispatcher {
                 result,
                 start,
                 count,
-            } => self.fetch_rows(result, start, count).await,
+                whole,
+            } => self.fetch_rows(result, start, count, whole).await,
+            Command::FetchValue {
+                request,
+                result,
+                row,
+                column,
+                limit,
+            } => {
+                self.fetch_value(request, result, (row, column), limit)
+                    .await;
+            }
+            Command::SaveValue {
+                request,
+                source,
+                target,
+            } => self.save_value(request, source, target).await,
             Command::LoadMore {
                 request,
                 tab,
@@ -851,13 +889,15 @@ impl Dispatcher {
         }
     }
 
-    async fn fetch_rows(&self, result: ResultId, start: u64, count: u32) {
-        match self.results.window(result, start, count) {
+    async fn fetch_rows(&self, result: ResultId, start: u64, count: u32, whole: bool) {
+        let cut = (!whole).then(|| self.limits.cell_bytes());
+        match self.results.window(result, start, count, cut) {
             Ok(Some(rows)) => {
                 self.emit(Event::RowsWindow {
                     result,
                     start,
                     rows,
+                    whole,
                 })
                 .await;
             }
@@ -879,8 +919,12 @@ impl Dispatcher {
         let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let saved = id.and_then(|id| self.saved_password_of(id));
+        let has_tunnel = id
+            .and_then(|id| self.connections.get(&id))
+            .is_some_and(|entry| entry.has_tunnel);
         let task = async move {
             let outcome = async {
+                refuse_tunnel(has_tunnel, &settings)?;
                 let opening = open_driver(
                     secrets, connector, &events, saved, &settings, password, timeout,
                 );
@@ -934,6 +978,7 @@ impl Dispatcher {
         let attempt = entry.attempt.clone();
         let settings = entry.settings.clone();
         let saved = entry.password_saved.then_some(id);
+        let has_tunnel = entry.has_tunnel;
         self.emit(Event::ConnectionStateChanged {
             id,
             state: ConnectionState::Connecting,
@@ -945,9 +990,13 @@ impl Dispatcher {
         let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let task = async move {
-            let opening = open_driver(
-                secrets, connector, &events, saved, &settings, password, timeout,
-            );
+            let opening = async {
+                refuse_tunnel(has_tunnel, &settings)?;
+                open_driver(
+                    secrets, connector, &events, saved, &settings, password, timeout,
+                )
+                .await
+            };
             let result = tokio::select! {
                 () = attempt.cancelled() => Err(abandoned_attempt()),
                 result = opening => result,
@@ -1334,6 +1383,7 @@ impl Dispatcher {
         while let Some(joined) = self.tasks.join_next_with_id().await {
             self.complete(joined).await;
         }
+        self.opened.remove_made();
         let drivers: Vec<Arc<dyn Driver>> = self
             .connections
             .values_mut()
@@ -1369,6 +1419,15 @@ fn abandoned_attempt() -> CoreError {
 }
 
 /// Validates the endpoint, fetches the password it needs, if any, and connects.
+/// Connecting without the tunnel would send the password straight to a server the user only
+/// meant to reach through it.
+fn refuse_tunnel(has_tunnel: bool, settings: &ConnectionSettings) -> Result<(), CoreError> {
+    match settings.endpoint {
+        Endpoint::Server(_) if has_tunnel => Err(CoreError::NeedsNewerVersion),
+        Endpoint::Server(_) | Endpoint::File(_) => Ok(()),
+    }
+}
+
 async fn open_driver(
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,

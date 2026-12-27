@@ -20,7 +20,8 @@ impl PaintedGrid {
     ) -> (Self, Subscription) {
         let view = cx.new(|cx| GridView::new(delegate, cx));
         let events = cx.subscribe(&view, |_, _, event: &GridEvent, cx| cx.emit(*event));
-        (Self { view }, events)
+        let changes = cx.observe(&view, |_, _, cx| cx.notify());
+        (Self { view }, Subscription::join(events, changes))
     }
 
     pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {

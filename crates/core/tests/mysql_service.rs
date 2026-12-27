@@ -125,6 +125,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
         result,
         start: 0,
         count: 10,
+        whole: true,
     })
     .await;
     assert_eq!(
@@ -133,6 +134,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
             result,
             start: 0,
             rows: vec![vec![Value::Text("second".into())]],
+            whole: true,
         }
     );
 

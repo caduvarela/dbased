@@ -41,7 +41,7 @@ use dbased_commands::{
 use dbased_sql::Dialect;
 
 use super::{
-    CopyModel,
+    CopyModel, ViewerState,
     browse::BrowsesModel,
     connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
     connection_form::ConnectionForm,
@@ -112,6 +112,8 @@ pub struct UiState {
     pub indentation: crate::settings::IndentPreference,
     /// The numbers in force (docs/PROJECT.md Part 24).
     pub limits: Limits,
+    /// The value viewer, one for every grid.
+    pub viewer: ViewerState,
     /// A departure waiting for its transactions to end (Part 27).
     pub leaving: Option<Leaving>,
     pub transaction_notices: Vec<TransactionNotice>,
@@ -521,6 +523,9 @@ impl UiState {
                 if let Some(commands) = self.history_failed(request, &error) {
                     return commands;
                 }
+                if self.viewer.failed(request, &error) {
+                    return Vec::new();
+                }
                 self.request_failed(request, error);
             }
             // @NOTE: a close the UI asked for was already applied when it was sent.
@@ -571,6 +576,13 @@ impl UiState {
             } => return self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
+            // @NOTE: answered by the value panel, which the workspace hands them to.
+            Event::ValueLoaded { .. } => {}
+            Event::ValueSaved {
+                request,
+                path,
+                bytes,
+            } => self.viewer.saved(request, path, bytes),
             // @NOTE: the view layer writes the clipboard.
             Event::RowsCopied { .. } => {}
             // @NOTE: the view layer builds the index off the UI thread and installs it.

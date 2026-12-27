@@ -1,13 +1,15 @@
 //! The toolbar of a browse tab: the views, and the actions of the one on screen.
 
 use gpui::{
-    Context, Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div,
+    Action as _, Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
+    Styled as _, div,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_kit_assets::IconName;
 
 use super::BrowsePanel;
 use crate::{
+    actions::ToggleValueViewer,
     registry::{self, ActionId},
     state::DetailView,
     toolbar,
@@ -54,13 +56,15 @@ impl BrowsePanel {
         let summary = model.staging.counts();
         let summary = (model.can_edit() && summary.total() > 0).then(|| summary.summary());
         let mut actions = self.data_actions(cx);
+        let value = self.value_action();
         let autosize = self.autosize_action(cx);
         let summary_width = summary.as_deref().map_or(0.0, toolbar_actions::text_width);
-        // @NOTE: the divider after the words, and the button at the far right.
-        let taken = words_width + 9.0 + 32.0 + summary_width;
+        // @NOTE: the divider after the words, and the two buttons at the far right.
+        let taken = words_width + 9.0 + 64.0 + summary_width;
         let room = toolbar_actions::room(self.toolbar_width, taken, &actions);
         if room == Room::Menu {
-            actions.push(autosize.divided());
+            actions.push(value.divided());
+            actions.push(autosize);
             return with_menu(bar, words, actions);
         }
         let summary = summary.filter(|_| room == Room::Labels);
@@ -75,7 +79,17 @@ impl BrowsePanel {
                     .text_color(cx.theme().warning)
                     .child(SharedString::from(summary))
             }))
-            .child(toolbar_actions::buttons(&[autosize], room, cx))
+            .child(toolbar_actions::buttons(&[value, autosize], room, cx))
+    }
+
+    fn value_action(&self) -> ToolbarAction {
+        ToolbarAction::new(
+            "browse-show-value",
+            IconName::PanelRight,
+            registry::tooltip(ActionId::ShowValue),
+            |window, cx| window.dispatch_action(ToggleValueViewer.boxed_clone(), cx),
+        )
+        .enabled(self.has_grid())
     }
 
     fn autosize_action(&self, cx: &mut Context<Self>) -> ToolbarAction {

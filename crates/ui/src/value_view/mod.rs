@@ -5,6 +5,8 @@ pub mod base64;
 pub mod detect;
 pub mod hex;
 pub mod json;
+pub mod picture;
+pub mod present;
 pub mod rows;
 pub mod unpack;
 pub mod xml;

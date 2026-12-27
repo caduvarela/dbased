@@ -2813,6 +2813,9 @@ regressions cheaply. Serves Testing and Maintainability.
 4. **Automated tests never depend on a shared, long-lived database.** They use
    `testcontainers` exclusively: one container per test binary, one database
    per test.
+   *(2026-12, Postgres 18)* `DBASED_TEST_POSTGRES_IMAGE` overrides the Postgres image, so
+   that `.env` stays at 17 and the default run is not doubled. One more CI job runs the
+   Postgres suites on 18.
 5. **Podman is supported** through testcontainers (`DOCKER_HOST`); the project
    does not require Docker specifically.
 6. **Manual development environment.** A `compose.yaml` at the repository root
@@ -4183,6 +4186,10 @@ Rules:
 - **Config file.** A `[[connections]]` record gains `kind = "sqlite"`,
   `path` and `read_only`; the server fields become optional in the record
   and required by kind when loading. Existing files load unchanged.
+- **A tunnel from a newer version** *(2026-12)*. A record with an `ssh` table was saved by a version
+  that has SSH tunnels. This one does not, so connecting would send the password straight to the
+  server. It loads and can be edited, but connecting and testing fail with `NeedsNewerVersion`
+  before the keychain is read, and the table stays in the file.
 
 Connection dialog (`ui`): the driver selector gains SQLite. For SQLite it
 shows a path field with **Browse…** (`App::prompt_for_paths`), a
@@ -7199,8 +7206,30 @@ catalog" (Postgres), "From SHOW CREATE TABLE" (MySQL), "As stored in the file" (
 
 **Newer servers.** A new major version can add a property to an object the builder already
 handles, which `pg_depend` does not show. `NEWEST_PROVEN_MAJOR` is the highest version on
-which 19.9 passes, **17 today**. Above it every DDL has the gap "PostgreSQL 18 is newer
-than the versions this was checked on" (OPEN-27). Raising it is a test run, not an opinion.
+which 19.9 passes, **18 today** *(2026-12, Postgres 18)*. Above it every DDL has the gap
+"PostgreSQL 19 is newer than the versions this was checked on" (OPEN-27). Raising it is a
+test run, not an opinion, after reading that version's release notes.
+
+**What Postgres 18 changed** *(2026-12, Postgres 18)*. No new privileges, and nothing new
+for indexes, triggers or routines.
+
+| Change | DDL | Lists, grid, copies |
+|---|---|---|
+| `NOT NULL` is a constraint in `pg_constraint` | on the column, named only when the name is not `table_column_not_null`; `NO INHERIT`; a child's own on an inherited column in `CREATE`; `NOT VALID` by `ALTER TABLE` after it; comments | Columns says "not validated"; the grid treats such a column as nullable, so it identifies no row |
+| Virtual generated columns, now the default | `VIRTUAL` or `STORED` always written | Columns says which; read-only in the grid; left out of copied `INSERT`s |
+| `NOT ENFORCED` checks and foreign keys | printed by the server | Keys says "not enforced" only, though the catalog also says not validated |
+| `WITHOUT OVERLAPS`, `PERIOD` | printed by the server | Keys says "temporal"; "Referenced by" does not |
+
+Two new gaps, both about what a table only inherits:
+
+- a constraint whose name or validation `CREATE TABLE ... INHERITS` would not give again: a
+  `NOT NULL` named after a parent other than the first that has one, or left `NOT VALID`.
+  This also covers an inherited `CHECK` left `NOT VALID`, on every version;
+- a virtual column with another expression than its parent's, in a table with checks: the
+  server refuses `SET EXPRESSION` there.
+
+The catalog is read the same way on every version: what 18 added is either absent before it
+(`contype = 'n'`) or read through `to_jsonb` of the row.
 
 Line breaks in a name are replaced by spaces inside the comment: otherwise a hostile name
 would end the comment and become SQL.
@@ -8606,6 +8635,34 @@ SessionLayout { …, viewer: SavedPanel }     // absent in the file: closed
   `EditValue::Text` (13.4), so preview, conflicts and apply do not change; the laid out text is never
   what is staged. Bytes wait for "load from file" (OPEN-16). Until then `F2` edits in the grid.
 
+**Where the panel is drawn** *(2026-12, built)*. A cached view inside another cached view is
+drawn again whenever the outer one is, and the dock caches each tab, so a panel inside the tab was
+built on every step of a scroll. The tab now keeps only the room, with its divider, and notes its
+bounds; the workspace draws the panel over that room, after the dock, from the bounds of the same
+frame. Dialogs and popups are deferred and stay above it. Following from this:
+
+- A tab reused from the cache keeps the bounds it last noted, so what stops the drawing is the
+  panel being dropped (tab hidden, another view) or the results dock being closed.
+- In the focus, key dispatch and accessibility trees the panel is a child of the workspace, not of
+  its tab, and `Tab` reaches its buttons after the dock's own stops.
+- While the cell moves the panel is drawn once, to dim the old value, and then once per value
+  shown. The first frame after its text first appears draws it once more.
+- The scroll case of `scripts/perf.sh` uses a table taller than the window.
+
+**Other differences from the design** *(2026-12, built)*.
+
+- `Event::RowsWindow` also says `whole`.
+- The 60 ms and 200 ms waits are constants, not settings (Part 24).
+- Load All is a setting of 8 to 256 MB, 64 MB by default, and the Core cuts at that value.
+- The side of an image (16,384 px), the memory to decode it (256 MB) and the nesting depth are
+  fixed ceilings.
+- Save Value As with the panel closed opens the panel first.
+- XML is colored with the HTML grammar (`tree-sitter-html` 0.23.2, MIT).
+- The result bar keeps room for three buttons.
+- Putting 5,000 lines or one 40 KB line on screen takes about 30 to 45 ms of the UI thread, over
+  the 8 ms of 23.9 and under the 50 ms of 23.4 (software rendering, loaded machine).
+- Not yet run: Windows, the manual list of 23.10, a screen reader.
+
 ### 23.10 Implementation plan
 
 | Step | Needs | Parallel with |
@@ -9536,10 +9593,9 @@ fallback paths (a wrapped or custom editor element) remain available.
     fail on a server without the same roles. *Recommendation:* always include them, as
     the last block under a comment line, easy to leave out when copying; hiding them would
     be a silent gap (19.5).
-  - **OPEN-27, Postgres versions to prove.** Only 17 is proven; on 18 every DDL would show
-    the "newer than checked" warning (19.5). *Recommendation:* add 18 to the test images
-    before 0.2 ships, and 14 to 16 as Part 7 already plans, so that the warning appears
-    only on versions that do not exist yet.
+  - **OPEN-27, Postgres versions to prove.** *Partly closed (2026-12, Postgres 18):* 17 and
+    18 pass every Postgres suite, and CI runs both (7.1). 14 to 16 are still to be added to
+    the test images, as Part 7 plans.
   - **OPEN-28, where a table opens.** Double-click could return to the view used last.
     *Recommendation:* always Data, with `Alt+Enter` for the structure (19.1): the same
     gesture then always does the same thing.

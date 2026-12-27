@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use super::samples;
 use crate::{
     BrowseColumn, BrowseReadOnly, ColumnMeta, ColumnReadOnly, DatabaseKind, EditValue, RowIdentity,
     TableName, Value,
@@ -21,6 +22,8 @@ pub(super) enum FakeTable {
     /// Not listed by the explorer: its `BrowseMore` stays in flight until the browse or the
     /// connection is closed, like the `sleep` statement.
     Sleep,
+    /// Not listed either: one value per case of the value viewer (23.8).
+    Samples,
 }
 
 pub(super) struct Shape {
@@ -40,12 +43,25 @@ impl FakeTable {
             ("sales", "invoices") => Some(Self::Invoices),
             ("public", "active_users") => Some(Self::ActiveUsers),
             ("public", "sleep") => Some(Self::Sleep),
+            ("public", "samples") => Some(Self::Samples),
             _ => None,
         }
     }
 
     pub fn shape(self) -> Shape {
         match self {
+            Self::Samples => Shape {
+                columns: vec![
+                    column("id", "bigint", false),
+                    column("label", "text", false),
+                    column("value", "text", true),
+                    column("payload", "jsonb", true),
+                    column("markup", "xml", true),
+                    column("data", "bytea", true),
+                ],
+                identity: RowIdentity::PrimaryKey { columns: vec![0] },
+                read_only: None,
+            },
             Self::Users | Self::Sleep => Shape {
                 columns: vec![
                     with_default(column("id", "bigint", false)),
@@ -99,6 +115,7 @@ impl FakeTable {
             Self::Orders => 450,
             Self::Invoices => 30,
             Self::ActiveUsers => 100,
+            Self::Samples => samples::ROWS,
         }
     }
 
@@ -128,6 +145,7 @@ impl FakeTable {
                 vec![id, paid_at]
             }
             Self::ActiveUsers => vec![id, email],
+            Self::Samples => samples::row(index),
         }
     }
 }

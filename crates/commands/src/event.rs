@@ -1,9 +1,11 @@
+use std::path::PathBuf;
+
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
     ConnectionSummary, CopyOutcome, CountOutcome, Details, ErrorInfo, ExecutionStatus, ExportNote,
     ExportStatus, FolderSummary, HistoryPage, LoadedRows, MetadataItem, MetadataNode, ObjectNames,
     RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId, TableColumns,
-    TransactionInfo, Value,
+    TransactionInfo, Value, ValuePart,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -85,6 +87,19 @@ pub enum Event {
         result: ResultId,
         start: u64,
         rows: Vec<Vec<Value>>,
+        /// As `FetchRows` asked.
+        whole: bool,
+    },
+    /// Terminal event of a `FetchValue` that did not fail.
+    ValueLoaded {
+        request: RequestId,
+        part: ValuePart,
+    },
+    /// Terminal event of a `SaveValue` that did not fail.
+    ValueSaved {
+        request: RequestId,
+        path: PathBuf,
+        bytes: u64,
     },
     /// Terminal event of a `CopyRows` that did not fail.
     RowsCopied {

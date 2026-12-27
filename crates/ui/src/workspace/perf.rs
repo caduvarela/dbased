@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod grid_cases;
+mod value_cases;
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 const SETTLE: Duration = Duration::from_millis(1500);
@@ -314,7 +315,8 @@ async fn measure_grid(
     connect_and_select(workspace, "select 100000 40", cx).await?;
     grid_cases::small_and_tall(workspace, cx).await?;
     grid_cases::wide(workspace, cx).await?;
-    grid_cases::table_tab(workspace, cx).await
+    grid_cases::table_tab(workspace, cx).await?;
+    value_cases::measure(workspace, cx).await
 }
 
 async fn measure_frames(
@@ -377,6 +379,7 @@ async fn measure_frames(
 
     measure_explorer(workspace, cx).await?;
     grid_cases::table_tab(workspace, cx).await?;
+    value_cases::measure(workspace, cx).await?;
     report_memory("at the end");
     Some(())
 }

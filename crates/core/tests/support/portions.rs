@@ -138,6 +138,7 @@ impl Tab {
                 result,
                 start,
                 count,
+                whole: true,
             })
             .await;
         let events = self

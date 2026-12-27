@@ -190,7 +190,7 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
     use dbased_commands::{SessionNotice, StorageProblem};
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,
-        KeychainSecretStore, SecretStore, history, session,
+        KeychainSecretStore, SecretStore, history, opened_files, session,
     };
 
     let _runtime_guard = runtime.enter();
@@ -248,6 +248,9 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
         connector: Arc::new(DefaultConnector),
         session_store,
         history_directory,
+        opened_directory: opened_files::default_directory()
+            .inspect_err(|error| eprintln!("values cannot be opened elsewhere: {error}"))
+            .ok(),
         limits,
     });
     Started {

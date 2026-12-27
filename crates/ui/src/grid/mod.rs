@@ -34,7 +34,8 @@ use crate::{smooth_scroll::Scrolled, state::GridSelection};
 
 pub use delegate::GridDelegate;
 
-/// What a grid tells its panel. Both carry the grid row and the column.
+/// What a grid tells its panel. It also notifies its observers when what it shows or has
+/// selected changes. Both carry the grid row and the column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GridEvent {
     DoubleClickedCell(usize, usize),

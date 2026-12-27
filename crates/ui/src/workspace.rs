@@ -56,6 +56,8 @@ mod preferences;
 mod search_targets;
 mod session;
 mod tab_cycle;
+mod value_layer;
+mod value_viewer;
 pub use menu_bar::install_native_menus;
 #[cfg(all(feature = "perf", target_os = "linux"))]
 mod perf;
@@ -75,6 +77,8 @@ mod scenario_portions;
 pub(crate) mod scenario_sessions;
 #[cfg(feature = "scenarios")]
 mod scenario_transactions;
+#[cfg(feature = "scenarios")]
+mod scenario_value;
 mod title_bar;
 mod transactions;
 mod zoom;
@@ -124,8 +128,8 @@ pub struct Workspace {
     pending_zoom_save: Option<Task<()>>,
     session: session::Session,
     subscriptions: Vec<Subscription>,
-    /// Frames drawn, for the benchmark: the root view renders on every one.
-    #[cfg(feature = "perf")]
+    /// Frames drawn, for the benchmark and tests: the workspace renders on every one.
+    #[cfg(any(test, feature = "perf"))]
     draws: u64,
 }
 
@@ -222,7 +226,7 @@ impl Workspace {
             limits_awaiting_count: Vec::new(),
             pending_zoom_save: None,
             session,
-            #[cfg(feature = "perf")]
+            #[cfg(any(test, feature = "perf"))]
             draws: 0,
             subscriptions: vec![
                 observe_state,
@@ -286,6 +290,9 @@ impl Workspace {
             if self.session_answered(&event, window, cx) {
                 continue;
             }
+            if self.value_answered(&event, window, cx) {
+                continue;
+            }
             if let Event::HistoryOverLimits { request, entries } = event {
                 self.history_over_limits(request, entries, window, cx);
                 continue;
@@ -294,9 +301,10 @@ impl Workspace {
                 result,
                 start,
                 rows,
+                whole,
             } = event
             {
-                self.route_rows(result, start, rows, window, cx);
+                self.route_rows(result, start, rows, whole, window, cx);
                 continue;
             }
             if let Event::RowsCopied { request, outcome } = event {
@@ -321,6 +329,7 @@ impl Workspace {
             });
             commands.extend(produced);
         }
+        self.open_saved_values(cx);
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
         cx.notify();
@@ -373,15 +382,18 @@ impl Workspace {
         result: ResultId,
         start: u64,
         rows: Vec<Vec<Value>>,
+        whole: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(panel) = self.result_panel(result, cx) {
-            panel.update(cx, |panel, cx| panel.apply_window(start, rows, cx));
+            panel.update(cx, |panel, cx| panel.apply_window(start, rows, whole, cx));
             return;
         }
         if let Some(panel) = self.browse_panel_of_result(result, cx) {
-            panel.update(cx, |panel, cx| panel.apply_window(start, rows, window, cx));
+            panel.update(cx, |panel, cx| {
+                panel.apply_window(start, rows, whole, window, cx)
+            });
         }
     }
 
@@ -781,6 +793,11 @@ impl Workspace {
         self.dock.read(cx).is_dock_open(DockPlacement::Bottom)
     }
 
+    #[cfg(test)]
+    pub fn draws(&self) -> u64 {
+        self.draws
+    }
+
     pub fn placeholder_shown(&self) -> bool {
         self.placeholder_shown
     }
@@ -847,7 +864,7 @@ impl Focusable for Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(feature = "perf")]
+        #[cfg(any(test, feature = "perf"))]
         {
             self.draws += 1;
         }
@@ -895,11 +912,12 @@ impl Render for Workspace {
         let root = Self::register_zoom_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);
         let root = Self::register_detail_actions(root, cx);
-        Self::register_palette_actions(root, cx)
+        self.register_value_actions(Self::register_palette_actions(root, cx), cx)
             .child(self.bars.top())
             .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)
             .child(self.bars.status())
+            .child(value_layer::ValueLayer::new(cx.entity()))
             .children(modal::backdrop(window, cx))
     }
 }

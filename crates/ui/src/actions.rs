@@ -1,3 +1,4 @@
+use crate::value_panel::VALUE_PANEL_CONTEXT;
 use gpui::{App, KeyBinding, actions};
 
 use crate::registry::{ACTIONS, SUGGEST_NAMES_ALTERNATE};
@@ -56,6 +57,10 @@ actions!(
         NextSuggestion,
         CloseSuggestions,
         FocusResults,
+        ToggleValueViewer,
+        FocusValueViewer,
+        LeaveValueViewer,
+        SaveValueAs,
         EditCell,
         SetCellNull,
         SetCellDefault,
@@ -188,6 +193,7 @@ fn bind_history_keys(cx: &mut App) {
 /// After the registry's bindings: the popup's keys match as deep as the editor's own and as
 /// `Running > Input`, and the last one bound wins.
 fn bind_suggestion_keys(cx: &mut App) {
+    bind_value_viewer_keys(cx);
     let rows = Some("Suggesting > Input");
     cx.bind_keys([
         KeyBinding::new("tab", AcceptSuggestion, rows),
@@ -201,5 +207,13 @@ fn bind_suggestion_keys(cx: &mut App) {
             SuggestNames,
             Some("Workspace > Input"),
         ),
+    ]);
+}
+
+/// Deeper than `Running`, so that Escape leaves the panel before it cancels a query.
+fn bind_value_viewer_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("escape", LeaveValueViewer, Some(VALUE_PANEL_CONTEXT)),
+        KeyBinding::new("escape", LeaveValueViewer, Some("ValuePanel > Input")),
     ]);
 }

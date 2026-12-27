@@ -409,6 +409,8 @@ impl Workspace {
                 let can_send = id == ActionId::DiscardChanges || self.browse_can_edit(cx);
                 staged && can_send && !state.browse(browse).is_some_and(|model| model.is_busy())
             }
+            ActionId::ShowValue => true,
+            ActionId::GoToValue | ActionId::SaveValueAs => self.has_value_grid(cx),
             ActionId::CopyAs
             | ActionId::CopyWithHeaders
             | ActionId::CopyAsCsv
@@ -469,7 +471,7 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    fn shown_result(&self, cx: &App) -> Option<Entity<ResultPanel>> {
+    pub(super) fn shown_result(&self, cx: &App) -> Option<Entity<ResultPanel>> {
         self.results
             .iter()
             .find(|panel| panel.read(cx).is_shown())

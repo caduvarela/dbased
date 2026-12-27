@@ -61,6 +61,12 @@ pub enum CoreError {
     Unsupported(&'static str),
     #[error("a password is required")]
     PasswordRequired,
+    /// The saved connection has a part only a newer version understands.
+    #[error(
+        "this connection uses an SSH tunnel saved by a newer version of DBased; update DBased \
+         to use it"
+    )]
+    NeedsNewerVersion,
     #[error("unknown connection")]
     UnknownConnection,
     #[error("unknown tab")]

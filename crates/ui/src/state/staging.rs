@@ -13,6 +13,16 @@ pub enum RowRef {
     New(usize),
 }
 
+impl RowRef {
+    /// The buffer index; `None` for a new row.
+    pub fn loaded_index(self) -> Option<u64> {
+        match self {
+            Self::Loaded(index) => Some(index),
+            Self::New(_) => None,
+        }
+    }
+}
+
 /// How many rows of each kind are staged.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StagedCounts {

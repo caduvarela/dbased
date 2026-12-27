@@ -26,6 +26,8 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::ExecutionFinished { request: other, .. }
         | Event::ExportFinished { request: other, .. }
         | Event::SourceTableLoaded { request: other, .. }
+        | Event::ValueLoaded { request: other, .. }
+        | Event::ValueSaved { request: other, .. }
         | Event::BrowseOpened { request: other, .. }
         | Event::BrowseRows { request: other, .. }
         | Event::ChangesPreview { request: other, .. }
@@ -149,6 +151,8 @@ pub fn event_shape(event: &Event) -> String {
         Event::ResultFinished { outcome, .. } => format!("ResultFinished({:?})", outcome.status),
         Event::ExecutionFinished { status, .. } => format!("ExecutionFinished({status:?})"),
         Event::RowsWindow { .. } => "RowsWindow".to_string(),
+        Event::ValueLoaded { .. } => "ValueLoaded".to_string(),
+        Event::ValueSaved { .. } => "ValueSaved".to_string(),
         Event::RowsCopied { outcome, .. } => format!("RowsCopied({})", copy_shape(outcome)),
         Event::ExportProgress { .. } => "ExportProgress".to_string(),
         Event::SourceTableLoaded { .. } => "SourceTableLoaded".to_string(),

@@ -18,6 +18,7 @@ mod limits;
 mod object_names;
 mod portions;
 mod rows;
+mod samples;
 mod script;
 mod search_path;
 mod session;
@@ -25,6 +26,7 @@ mod setting;
 mod transaction;
 #[cfg(test)]
 mod transaction_tests;
+mod values;
 
 #[cfg(test)]
 mod browse_tests;
@@ -50,6 +52,8 @@ mod portions_tests;
 mod session_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod values_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -61,13 +65,15 @@ use crate::{
     DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
     ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, PasswordSource,
     PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
-    StatementSpan, TabId, TlsMode, TransactionMode, Value,
+    StatementSpan, TabId, TlsMode, TransactionMode, Value, shortened,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
 pub use count::COUNTED_AT;
 use count::PendingCount;
 pub use rows::MAX_ROWS;
+pub use samples::{LARGE_BYTES, LARGE_ROW};
+pub use values::WAITING_ROW;
 
 /// A server at this host has no TLS: `require` against it fails with `TlsUnsupported`.
 pub const NO_TLS_HOST: &str = "no-tls.test";
@@ -138,6 +144,7 @@ pub struct FakeCore {
     pending_copy: Option<copy::PendingCopy>,
     copy_limit_bytes: u64,
     limits: Limits,
+    values: values::ValueState,
     portions: bool,
     /// The `LoadMore` of each tab that stays pending.
     stalled: HashMap<TabId, (RequestId, ResultId)>,
@@ -175,6 +182,7 @@ impl FakeCore {
             pending_copy: None,
             copy_limit_bytes: Limits::default().copy_bytes(),
             limits: Limits::default(),
+            values: values::ValueState::default(),
             portions: false,
             stalled: HashMap::new(),
             commits_fail: false,
@@ -260,7 +268,20 @@ impl FakeCore {
                 result,
                 start,
                 count,
-            } => self.fetch_rows(result, start, count),
+                whole,
+            } => self.fetch_rows(result, start, count, whole),
+            Command::FetchValue {
+                request,
+                result,
+                row,
+                column,
+                limit,
+            } => self.fetch_value(request, result, (row, column), limit),
+            Command::SaveValue {
+                request,
+                source,
+                target,
+            } => self.save_value(request, source, target),
             Command::ReleaseResult { result } => self.release_result(result),
             Command::LoadMore {
                 request,
@@ -844,13 +865,25 @@ impl FakeCore {
         changed
     }
 
-    fn fetch_rows(&self, result: ResultId, start: u64, count: u32) -> Vec<Event> {
-        if let Some(rows) = self.browsing.window(result, start, count) {
-            return vec![Event::RowsWindow {
+    fn fetch_rows(&self, result: ResultId, start: u64, count: u32, whole: bool) -> Vec<Event> {
+        let window = |rows: Vec<Vec<Value>>| {
+            let cut = self.limits.cell_bytes();
+            let rows = match whole {
+                true => rows,
+                false => rows
+                    .iter()
+                    .map(|row| row.iter().map(|value| shortened(value, cut)).collect())
+                    .collect(),
+            };
+            vec![Event::RowsWindow {
                 result,
                 start,
                 rows,
-            }];
+                whole,
+            }]
+        };
+        if let Some(rows) = self.browsing.window(result, start, count) {
+            return window(rows);
         }
         let Some(state) = self.results.get(&result) else {
             return vec![Event::Error {
@@ -859,14 +892,11 @@ impl FakeCore {
         };
         let first = start.min(state.rows);
         let end = start.saturating_add(u64::from(count)).min(state.rows);
-        let rows: Vec<Vec<Value>> = (first..end)
-            .map(|index| select_row(index, state.columns))
-            .collect();
-        vec![Event::RowsWindow {
-            result,
-            start,
-            rows,
-        }]
+        window(
+            (first..end)
+                .map(|index| select_row(index, state.columns))
+                .collect(),
+        )
     }
 
     fn load_children(

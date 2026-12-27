@@ -3,15 +3,41 @@
 use dbased_sql::{Dialect, split_statements};
 use sqlx::{AssertSqlSafe, PgConnection};
 
+use super::details_corpus_18::server_major;
+
 /// Runs a script one statement at a time, split as the editor splits it.
 pub async fn run_script(connection: &mut PgConnection, script: &str) {
-    for statement in split_statements(script, Dialect::Postgres) {
-        let text = statement.text(script);
+    let script = written_for(connection, script).await;
+    for statement in split_statements(&script, Dialect::Postgres) {
+        let text = statement.text(&script);
         sqlx::raw_sql(AssertSqlSafe(text.to_owned()))
             .execute(&mut *connection)
             .await
             .unwrap_or_else(|error| panic!("{error}\nin statement:\n{text}"));
     }
+}
+
+/// What the corpus says that an older server does not take: since which version, the words,
+/// and what that server takes instead.
+const NEWER_WORDS: [(i32, &str, &str); 3] = [
+    (15, " NULLS NOT DISTINCT", ""),
+    (15, "SET NULL (region)", "SET NULL"),
+    (
+        16,
+        "twice integer GENERATED ALWAYS AS (base * 3) STORED",
+        "",
+    ),
+];
+
+async fn written_for(connection: &mut PgConnection, script: &str) -> String {
+    let mut script = script.to_owned();
+    let major = server_major(connection).await;
+    for (since, newer, older) in NEWER_WORDS {
+        if major < since {
+            script = script.replace(newer, older);
+        }
+    }
+    script
 }
 
 /// Roles belong to the cluster, so creating them again is not an error.
@@ -91,7 +117,7 @@ pub struct Object {
     pub gaps: &'static [&'static str],
 }
 
-const fn object(schema: &'static str, name: &'static str, setup: &'static str) -> Object {
+pub const fn object(schema: &'static str, name: &'static str, setup: &'static str) -> Object {
     Object {
         schema,
         name,
@@ -100,7 +126,7 @@ const fn object(schema: &'static str, name: &'static str, setup: &'static str) -
     }
 }
 
-const fn with_gaps(
+pub const fn with_gaps(
     schema: &'static str,
     name: &'static str,
     gaps: &'static [&'static str],
@@ -134,9 +160,22 @@ fn tables() -> Vec<Object> {
         object("sales", "parent", PARENT),
         object("sales", "second_parent", SECOND_PARENT),
         object("sales", "child", CHILD),
+        object("sales", "computed", COMPUTED),
+        object("sales", "computed_again", COMPUTED_AGAIN),
         object("sales", "silent_grants", REVOKED_ALL),
     ]
 }
+
+const COMPUTED: &str = r#"
+CREATE TABLE sales.computed (base integer, twice integer GENERATED ALWAYS AS (base * 2) STORED);
+"#;
+
+// @NOTE: a child that declares a generated column again, which has no default to drop.
+const COMPUTED_AGAIN: &str = r#"
+CREATE TABLE sales.computed_again (
+    twice integer GENERATED ALWAYS AS (base * 3) STORED
+) INHERITS (sales.computed);
+"#;
 
 const ORDER: &str = r#"
 CREATE TABLE public."Order" (

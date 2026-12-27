@@ -1,6 +1,7 @@
 //! Deterministic UI states for screenshots (dev/README.md). Compiled only with the
 //! `scenarios` feature; every step goes through the same paths a user would take.
 
+use super::scenario_value::{self, ValueShot, samples_table};
 use std::time::Duration;
 
 use dbased_commands::{ConnectionId, DatabaseKind, LimitKey, TableName};
@@ -139,6 +140,7 @@ pub enum Scenario {
     SessionTurnOff,
     SessionProduction,
     Details(DetailShot),
+    Value(ValueShot),
     History,
     HistoryFailed,
     HistoryScript,
@@ -262,6 +264,12 @@ impl Scenario {
         "history-no-match",
         "history-damaged",
         "history-off",
+        "value-json",
+        "value-xml",
+        "value-hex",
+        "value-image",
+        "value-cut",
+        "value-narrow",
         "transaction-open",
         "transaction-old",
         "transaction-aborted",
@@ -366,7 +374,10 @@ impl Scenario {
             _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
                 (Some(shot), _) => Self::Dialog(shot),
                 (None, Some(shot)) => Self::Export(shot),
-                (None, None) => Self::Details(scenario_details::parse(name)?),
+                (None, None) => match scenario_value::parse(name) {
+                    Some(shot) => Self::Value(shot),
+                    None => Self::Details(scenario_details::parse(name)?),
+                },
             },
         };
         Some(scenario)
@@ -465,6 +476,7 @@ impl Scenario {
         match self {
             Self::Portions(shot) => shot.steps(),
             Self::SessionProduction => Vec::new(),
+            Self::Value(shot) => shot.steps(),
             Self::Details(shot) => vec![Connect, ExpandPublic, OpenDetails(shot)],
             Self::Empty => vec![],
             Self::History | Self::HistoryEmpty | Self::HistoryDamaged => history(vec![]),
@@ -738,6 +750,8 @@ pub(super) enum Step {
     Connect,
     ExpandPublic,
     OpenUsers,
+    OpenSamples,
+    ShowValue(ValueShot),
     OpenDetails(DetailShot),
     PickEnvironment(EnvironmentChoice),
     Environment(EnvironmentPick),
@@ -834,6 +848,8 @@ impl Workspace {
             Step::Connect => self.connect(POSTGRES, cx),
             Step::ExpandPublic => self.expand_first_row(window, cx),
             Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
+            Step::OpenSamples => self.open_table(POSTGRES, samples_table(), window, cx),
+            Step::ShowValue(shot) => self.show_sample_value(*shot, window, cx),
             Step::OpenDetails(shot) => {
                 if let Some(width) = shot.tab_width() {
                     let width = width + self.session.explorer_width;

@@ -108,6 +108,7 @@ fn rows(core: &mut FakeCore, request: RequestId, start: u64, count: u32) -> Vec<
         },
         start,
         count,
+        whole: true,
     });
     match events.into_iter().next() {
         Some(Event::RowsWindow { rows, .. }) => rows,

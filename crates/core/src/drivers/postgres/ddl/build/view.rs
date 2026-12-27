@@ -14,7 +14,7 @@ pub(in super::super) fn view(view: &View) -> Vec<String> {
     let name = &view.name;
     let mut statements = vec![create(view, kind)];
     if view.materialized {
-        statements.extend(column_settings(name, &view.columns));
+        statements.extend(column_settings(name, &view.columns, false));
     } else {
         statements.extend(column_defaults(view));
     }

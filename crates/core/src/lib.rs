@@ -6,6 +6,7 @@ pub mod drivers;
 mod error;
 mod files;
 pub mod history;
+pub mod opened_files;
 mod portion;
 mod service;
 pub mod session;

@@ -31,6 +31,11 @@ pub enum LimitKey {
     SuggestionRows,
     IndexedObjects,
     ConnectSeconds,
+    ViewerLoadMb,
+    ViewerLoadAllMb,
+    ViewerFormatMb,
+    ViewerLines,
+    ViewerImageMegapixels,
     TransactionReminderMinutes,
 }
 
@@ -41,6 +46,7 @@ pub enum LimitGroup {
     History,
     EditorAndSearch,
     Connections,
+    ValueViewer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +62,8 @@ pub enum LimitUnit {
     Suggestions,
     Names,
     Seconds,
+    Lines,
+    Megapixels,
     Minutes,
 }
 
@@ -106,6 +114,11 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (SuggestionRows, "suggestion_rows", EditorAndSearch, Rows, 8, 4, 20),
     (IndexedObjects, "indexed_objects", EditorAndSearch, Names, 100_000, 1_000, 1_000_000),
     (ConnectSeconds, "connect_seconds", Connections, Seconds, 15, 1, 300),
+    (ViewerLoadMb, "viewer_load_mb", ValueViewer, Megabytes, 8, 1, 64),
+    (ViewerLoadAllMb, "viewer_load_all_mb", ValueViewer, Megabytes, 64, 8, 256),
+    (ViewerFormatMb, "viewer_format_mb", ValueViewer, Megabytes, 8, 1, 64),
+    (ViewerLines, "viewer_lines", ValueViewer, Lines, 5_000, 500, 50_000),
+    (ViewerImageMegapixels, "viewer_image_megapixels", ValueViewer, Megapixels, 50, 1, 100),
     (TransactionReminderMinutes, "transaction_reminder_minutes", Connections, Minutes, 10, 0, 1_440),
 ];
 
@@ -242,6 +255,26 @@ impl Limits {
 
     pub fn history_entry_bytes(&self) -> usize {
         self.count(LimitKey::HistoryEntryKb) * KILOBYTE as usize
+    }
+
+    /// What the value viewer loads of a cell by itself.
+    pub fn viewer_load_bytes(&self) -> u64 {
+        self.get(LimitKey::ViewerLoadMb) * MEGABYTE
+    }
+
+    /// The most a cell is loaded to be shown; past it there is only Save.
+    pub fn viewer_load_all_bytes(&self) -> u64 {
+        self.get(LimitKey::ViewerLoadAllMb) * MEGABYTE
+    }
+
+    /// The most a value may grow to when it is formatted, unpacked or decoded.
+    pub fn viewer_format_bytes(&self) -> usize {
+        self.count(LimitKey::ViewerFormatMb) * MEGABYTE as usize
+    }
+
+    /// Where a grid's texts are cut: always more than the characters a cell draws.
+    pub fn cell_bytes(&self) -> usize {
+        self.count(LimitKey::CellCharacters) * 4 + 4
     }
 
     pub fn connect_timeout(&self) -> Duration {

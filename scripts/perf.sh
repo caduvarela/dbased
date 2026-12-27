@@ -71,7 +71,8 @@ run_app() {
 load() { cut -d' ' -f1-3 /proc/loadavg; }
 
 memory_rows() {
-  grep '^perf memory' "$1" | while IFS=$'\t' read -r _ moment resident anonymous; do
+  # @NOTE: the grid cases alone measure no memory, which is not a failure.
+  { grep '^perf memory' "$1" || true; } | while IFS=$'\t' read -r _ moment resident anonymous; do
     printf '  %-34s %5s MB resident, %5s MB of it private (heap, stacks)\n' \
       "$moment" "$resident" "$anonymous"
   done

@@ -251,6 +251,7 @@ async fn expanding_a_disconnected_connection_connects_and_lists_its_schemas() {
             result,
             start: 0,
             count: 10,
+            whole: true,
         })
         .await;
     let fetched = service

@@ -76,6 +76,8 @@ pub struct CoreDependencies {
     pub session_store: Option<SessionStore>,
     /// `None` records nothing and fails every search.
     pub history_directory: Option<PathBuf>,
+    /// Where the copies opened by other applications go; `None` refuses to open.
+    pub opened_directory: Option<PathBuf>,
     /// The numbers in force at the start; `SetLimits` changes them (Part 24).
     pub limits: Limits,
 }

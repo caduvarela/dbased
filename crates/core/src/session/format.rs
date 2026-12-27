@@ -37,6 +37,8 @@ struct SessionFile {
     #[serde(default)]
     results: Option<PanelRecord>,
     #[serde(default)]
+    viewer: Option<PanelRecord>,
+    #[serde(default)]
     closed_folders: Vec<u64>,
     #[serde(default)]
     expanded: Vec<NodeRecord>,
@@ -142,6 +144,7 @@ impl From<&SessionLayout> for SessionFile {
             },
             explorer: panel(layout.explorer),
             results: panel(layout.results),
+            viewer: panel(layout.viewer),
             closed_folders: layout.closed_folders.iter().map(|id| id.0).collect(),
             expanded: layout.expanded.iter().map(NodeRecord::from).collect(),
         }
@@ -166,6 +169,10 @@ impl From<SessionFile> for SessionLayout {
             },
             explorer: panel(file.explorer),
             results: panel(file.results),
+            viewer: file.viewer.map_or(SavedPanel::CLOSED, |record| SavedPanel {
+                size: record.size,
+                open: record.open,
+            }),
             closed_folders: file.closed_folders.into_iter().map(FolderId).collect(),
             expanded: file.expanded.into_iter().map(SavedNode::from).collect(),
         }
