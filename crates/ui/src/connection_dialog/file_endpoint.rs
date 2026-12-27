@@ -4,15 +4,19 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    PathPromptOptions, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, PathPromptOptions, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, button::Button, checkbox::Checkbox, h_flex,
-    input::Input, v_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _,
+    button::Button,
+    checkbox::Checkbox,
+    h_flex,
+    input::{Input, InputState},
+    v_flex,
 };
 
-use super::{ConnectionDialog, LABEL_WIDTH};
+use super::{ConnectionDialog, DialogTab, LABEL_WIDTH};
 use crate::{
     client,
     state::{CreateFileStatus, FormErrors},
@@ -24,11 +28,23 @@ impl ConnectionDialog {
     /// Asks the platform for an existing database file. The path stays editable if it has no
     /// prompt.
     pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = crate::i18n::text("form.open_prompt");
+        self.pick_file(prompt, Self::use_path, window, cx);
+    }
+
+    /// The platform's prompt for one existing file, handed to `on_path`.
+    pub(super) fn pick_file(
+        &mut self,
+        prompt: &'static str,
+        on_path: fn(&mut Self, PathBuf, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(crate::i18n::text("form.open_prompt").into()),
+            prompt: Some(prompt.into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(answer) = selection.await else {
@@ -37,7 +53,7 @@ impl ConnectionDialog {
             this.update_in(cx, |dialog, window, cx| match answer {
                 Ok(Some(paths)) => {
                     if let Some(path) = paths.into_iter().next() {
-                        dialog.use_path(path, window, cx);
+                        on_path(dialog, path, window, cx);
                     }
                 }
                 Ok(None) => {}
@@ -85,13 +101,35 @@ impl ConnectionDialog {
     }
 
     pub(super) fn use_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.path.clone();
+        self.fill_path(&input, path, window, cx);
+    }
+
+    pub(super) fn use_ca_file(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.ca_file.clone();
+        self.fill_path(&input, path, window, cx);
+        // @NOTE: it may have been picked from under the test result, on the other tab.
+        self.tab = DialogTab::Connection;
+    }
+
+    fn fill_path(
+        &mut self,
+        input: &Entity<InputState>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(text) = path.to_str().map(str::to_owned) else {
             self.prompt_error = Some(tr!("form.chosen_not_utf8"));
             cx.notify();
             return;
         };
-        self.path
-            .update(cx, |input, cx| input.set_value(text, window, cx));
+        input.update(cx, |input, cx| input.set_value(text, window, cx));
         self.edited(cx);
         cx.notify();
     }

@@ -9332,6 +9332,12 @@ Log in with ( My keys ) ( Key file ) ( Password )
 - On the Connection tab only the "Certificate file" row is new, and only with Verified.
 - The explorer's tooltip says "through bastion.example.com".
 
+*(2026-12, K6)* The row is labelled "Certificate" ("Certificado"), so it fits the label column, and
+keeps its place while hidden, so changing the mode moves no button. A Verified connection to a server
+that says it has no TLS is offered nothing: an impostor can say that. The status bar has no button to
+choose the file; its message says to edit the connection. A weaker mode is accepted only from the mode
+it was offered for (`state::Retry`). Certificate dates are shown as days in UTC.
+
 ### 28.8 Contract, storage, numbers
 
 ```rust

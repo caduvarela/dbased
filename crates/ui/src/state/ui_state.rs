@@ -34,9 +34,9 @@ use std::collections::{HashMap, HashSet};
 use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
-    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, Limits, MetadataItem, MetadataNode,
-    RequestId, ResultId, ResultOutcome, ResultStatus, SavedNode, SessionState, StatementSpan,
-    TabId,
+    DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecutionStatus, Limits, MetadataItem,
+    MetadataNode, RequestId, ResultId, ResultOutcome, ResultStatus, SavedNode, SessionState,
+    StatementSpan, TabId, TlsMode,
 };
 use dbased_sql::Dialect;
 
@@ -53,6 +53,7 @@ use super::{
     ids::IdAllocator,
     name_indexes::NameIndexes,
     results::ResultModel,
+    retry::{Retry, is_refusal, retry_for},
     search::RecentObject,
     tabs::{Activity, LastRun, NO_CONNECTION, TabModel, TabStatus, TabsModel},
     tracked::Tracked,
@@ -94,9 +95,9 @@ pub struct UiState {
     recents: Vec<RecentObject>,
     /// The latest problem worth telling the user about.
     pub notice: Option<String>,
-    /// The connection whose TLS failure the notice reports: the notice offers to retry it
-    /// unencrypted (docs/PROJECT.md 5.3).
-    pub notice_offer: Option<ConnectionId>,
+    /// The connection whose server the notice could not accept, and the weaker way it
+    /// offers for it (docs/PROJECT.md 28.1).
+    pub notice_offer: Option<(ConnectionId, Retry)>,
     /// True once the Core's event channel closed.
     pub core_stopped: bool,
     ids: IdAllocator,
@@ -254,9 +255,33 @@ impl UiState {
         self.notice_offer = None;
     }
 
-    pub(super) fn offer_unencrypted(&mut self, connection: ConnectionId, message: String) {
+    pub(super) fn report_refusal(&mut self, connection: ConnectionId, error: &ErrorInfo) {
+        let Some((host, tls)) = self.server_of(connection) else {
+            self.show_notice(crate::i18n::error_message(error));
+            return;
+        };
+        let mut message = crate::certificate_texts::refusal(error, &host, tls);
+        // @NOTE: the dialog has a button for this; the status bar only has room for words.
+        if error.kind == ErrorKind::TlsUnknownAuthority && tls == TlsMode::VerifyFull {
+            message = format!("{message} {}", tr!("tls.edit_to_choose"));
+        }
         self.notice = Some(message);
-        self.notice_offer = Some(connection);
+        self.notice_offer = retry_for(error.kind, tls).map(|retry| (connection, retry));
+    }
+
+    fn server_of(&self, connection: ConnectionId) -> Option<(String, TlsMode)> {
+        match &self.connections.get(connection)?.settings.endpoint {
+            Endpoint::Server(server) => Some((server.host.clone(), server.tls)),
+            Endpoint::File(_) => None,
+        }
+    }
+
+    /// The notice's offer, while its connection still has the mode it was made for.
+    pub fn notice_retry(&self) -> Option<(ConnectionId, Retry)> {
+        self.notice_offer.filter(|(connection, retry)| {
+            self.server_of(*connection)
+                .is_some_and(|(_, tls)| tls == retry.offered_in())
+        })
     }
 
     pub fn send_failed(&mut self, failure: SendFailure) {
@@ -800,10 +825,7 @@ impl UiState {
         }
         match self.flow.failed(request, &error) {
             Some(Outcome::Notice(message)) => self.show_notice(message),
-            Some(Outcome::UnencryptedOffer {
-                connection,
-                message,
-            }) => self.offer_unencrypted(connection, message),
+            Some(Outcome::Refused { connection, error }) => self.report_refusal(connection, &error),
             Some(_) => {}
             None => self.execution_request_failed(request, error),
         }
@@ -834,8 +856,8 @@ impl UiState {
             model.activity = Activity::Idle;
             let connection = model.connection;
             model.last_run = Some(LastRun::from_error(&error));
-            if error.kind == ErrorKind::TlsUnsupported {
-                self.offer_unencrypted(connection, crate::i18n::error_message(&error));
+            if is_refusal(error.kind) {
+                self.report_refusal(connection, &error);
             }
             return;
         }

@@ -1,11 +1,11 @@
 //! The Connection tab: the name, the driver and where the database is.
 
-use dbased_commands::{DatabaseKind, TlsMode};
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
-use gpui_component::{ActiveTheme as _, checkbox::Checkbox, h_flex, input::Input, v_flex};
+use dbased_commands::DatabaseKind;
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, px};
+use gpui_component::{checkbox::Checkbox, h_flex, input::Input, v_flex};
 
 use super::{ConnectionDialog, LABEL_WIDTH};
-use crate::state::{FormErrors, kind_label, may_be_unencrypted, tls_explanation, tls_label};
+use crate::state::{FormErrors, kind_label};
 
 impl ConnectionDialog {
     pub(super) fn render_connection_panel(
@@ -43,21 +43,6 @@ impl ConnectionDialog {
     }
 
     fn render_server_fields(&self, errors: &FormErrors, cx: &mut Context<Self>) -> AnyElement {
-        let tls_modes = [TlsMode::Require, TlsMode::Prefer, TlsMode::Disable]
-            .map(|mode| (mode, tls_label(mode)));
-        let tls = self.choice(
-            "tls",
-            &tls_modes,
-            self.form.tls,
-            |dialog, mode, _, cx| dialog.set_tls(mode, cx),
-            cx,
-        );
-        let explanation = tls_explanation(self.form.tls);
-        let explanation_color = if may_be_unencrypted(self.form.tls) {
-            cx.theme().warning
-        } else {
-            cx.theme().muted_foreground
-        };
         let save_password = Checkbox::new("save-password")
             .label(crate::i18n::text("common.save_password"))
             .checked(self.form.save_password)
@@ -97,14 +82,7 @@ impl ConnectionDialog {
                 cx,
             ))
             .child(h_flex().pl(px(LABEL_WIDTH + 8.0)).child(save_password))
-            .child(self.field("TLS", tls, None, cx))
-            .child(
-                div()
-                    .pl(px(LABEL_WIDTH + 8.0))
-                    .text_xs()
-                    .text_color(explanation_color)
-                    .child(explanation),
-            )
+            .child(self.render_encryption(errors, cx))
             .into_any_element()
     }
 }
