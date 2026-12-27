@@ -1,5 +1,6 @@
 //! Database logic. Must never depend on any UI crate.
 
+mod bound_sql;
 pub mod browse;
 mod driver;
 pub mod drivers;

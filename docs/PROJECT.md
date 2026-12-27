@@ -9650,6 +9650,13 @@ ParameterInvalid { name: String }
 *(2026-12, Q5)* An entry's values count in its `size` too, so also in `history_mb`. A server message
 counts as quoting a secret when it holds the value or its first 16 characters, since servers cut them.
 
+*(2026-12, Q3, MySQL and SQLite)* After every run with values the `SET` variables are all set to NULL, not
+only the secret ones, and the statement is deallocated: two or three round trips more than 29.2 counts.
+MySQL keeps the names, empty, until the session ends. So a `ROW_COUNT()`, `FOUND_ROWS()` or
+`SHOW WARNINGS` run *after* a statement with values sees this cleanup. MySQL takes 65,534 values, the text
+being bound with them. A number with a fraction is bound as `DECIMAL` of its own size, not as a float.
+`ParametersNotAllowed` says why. The Postgres driver refuses a statement with values until OPEN-58.
+
 - Two types, so that a secret cannot reach a file by mistake. `CountTarget` stops being comparable.
 - **The Core refuses a marker without a value** (`ParametersMissing`) before it claims the tab, as 16.5 does
   for writes. So a new way to run that forgets to ask fails, instead of finding NULL on SQLite.

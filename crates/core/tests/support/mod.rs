@@ -16,6 +16,7 @@ pub mod details_server;
 pub mod mysql;
 pub mod mysql_details;
 pub mod names;
+pub mod parameters;
 pub mod portions;
 pub mod proxy;
 pub mod rig;

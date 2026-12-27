@@ -5,9 +5,12 @@ use async_trait::async_trait;
 use dbased_commands::ColumnMeta;
 use dbased_sql::{Dialect, first_keyword, is_clearly_read_only};
 use futures_util::StreamExt as _;
-use sqlx::sqlite::SqliteRow;
+use secrecy::ExposeSecret as _;
+use sqlx::query::Query;
+use sqlx::sqlite::{SqliteArguments, SqliteRow};
 use sqlx::{
-    Connection as _, Either, Executor as _, SqlSafeStr as _, SqliteConnection, Statement as _,
+    Connection as _, Either, Executor as _, SqlSafeStr as _, Sqlite, SqliteConnection,
+    Statement as _,
 };
 use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
@@ -20,6 +23,7 @@ use super::transaction::{
     TransactionState, can_change_state, probe_transaction_state, rolled_back_implicitly,
 };
 use super::values::{column_metadata, column_origins, convert_row, estimated_size};
+use crate::bound_sql::{BoundSql, BoundValue};
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, Portions, SessionSettings, finish_without_running,
     send_best_effort, send_or_cancel,
@@ -507,7 +511,10 @@ async fn stream_rows(
     cancel: &mut CancelState,
     report: &mut RunReport,
 ) {
-    let mut stream = sqlx::raw_sql(assert_user_sql(sql)).fetch_many(connection);
+    let mut stream = match sql.bound() {
+        None => sqlx::raw_sql(assert_user_sql(sql)).fetch_many(connection),
+        Some(bound) => connection.fetch_many(with_values(sql, bound)),
+    };
     let mut results_seen = 0u32;
     let mut bytes_buffered = 0usize;
     // @NOTE: an open read blocks writers of the file, so SQLite never keeps one open.
@@ -550,6 +557,23 @@ async fn stream_rows(
             }
         }
     }
+}
+
+/// The statement with its markers, and the values they take.
+fn with_values<'q>(sql: &UserSql, bound: &'q BoundSql) -> Query<'q, Sqlite, SqliteArguments> {
+    let mut query = sqlx::query(assert_user_sql(sql)).persistent(false);
+    for value in &bound.values {
+        query = match value {
+            BoundValue::Null => query.bind(None::<String>),
+            BoundValue::Text(text) => query.bind(text.expose_secret()),
+            BoundValue::Integer(number) => query.bind(*number),
+            BoundValue::Float(number) => query.bind(*number),
+            // @NOTE: only MySQL binds these two.
+            BoundValue::Unsigned(number) => query.bind(number.to_string()),
+            BoundValue::Decimal { text, .. } => query.bind(text.expose_secret()),
+        };
+    }
+    query
 }
 
 /// Sends one row, applying the two result caps (2.3).

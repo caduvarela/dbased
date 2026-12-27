@@ -11,6 +11,7 @@ use dbased_core::{
     CancelOutcome, CloseReason, CoreError, Driver, DriverFactory, Routine, RoutineKind, RowSink,
     Session, SessionHealth, SessionLimits, StatementStatus, TableRef, UserSql, error_info,
 };
+use dbased_sql::Dialect;
 use secrecy::SecretString;
 use sqlx::Connection as _;
 use support::{TestDatabase, run, run_with};
@@ -1059,4 +1060,18 @@ async fn the_isolation_level_can_be_set_right_after_begin() {
         assert_eq!(result.outcome.server_error, None, "{sql}");
     }
     session.close().await;
+}
+
+#[tokio::test]
+async fn a_statement_with_values_is_refused_and_not_sent_without_them() {
+    let database = TestDatabase::create().await;
+    let (_driver, mut session) = open(&database).await;
+    let value = support::parameters::null(":a");
+    let sql = UserSql::with_parameters("select :a", Dialect::Postgres, &[value]).expect("binds");
+    let (sink, _receiver) = RowSink::channel(8);
+
+    let refused = session.execute(sql, sink, CancellationToken::new()).await;
+
+    assert!(matches!(refused, Err(CoreError::NotImplemented(_))));
+    assert_eq!(run(&mut session, "SELECT 1").await.rows.len(), 1);
 }
