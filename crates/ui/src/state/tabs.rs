@@ -175,6 +175,8 @@ pub struct TabModel {
     /// Results of the current (or last) execution, in statement order.
     pub results: Vec<ResultId>,
     pub last_run: Option<LastRun>,
+    /// The rows of a portion the user chose for this tab; `None` follows the setting.
+    pub portion_rows: Option<u64>,
 }
 
 impl TabModel {
@@ -191,6 +193,7 @@ impl TabModel {
             statements: Vec::new(),
             results: Vec::new(),
             last_run: None,
+            portion_rows: None,
         }
     }
 

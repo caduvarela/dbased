@@ -7,6 +7,7 @@ mod export_intents;
 mod folder_intents;
 mod history_intents;
 mod name_intents;
+mod portion_intents;
 mod restore_intents;
 mod reveal_intents;
 mod search_sources;
@@ -289,16 +290,14 @@ impl UiState {
             return Vec::new();
         };
         self.remember_closing(&closed);
-        for result in closed.results {
-            self.results.remove(&result);
-        }
+        let mut commands = self.forget_results(closed.results);
         self.markers.forget(tab);
         self.forget_search_path(tab);
         // @NOTE: the Core was never told about an unbound tab.
-        if closed.unbound.is_some() {
-            return Vec::new();
+        if closed.unbound.is_none() {
+            commands.push(Command::CloseTab { tab });
         }
-        vec![Command::CloseTab { tab }]
+        commands
     }
 
     /// Moves a tab to another connection. The tab gets a new id because the Core binds a
@@ -317,10 +316,7 @@ impl UiState {
         let old = self.tabs.rebind(tab, fresh, connection)?;
         self.markers.forget(tab);
         self.forget_search_path(tab);
-        for result in old.results {
-            self.results.remove(&result);
-        }
-        let mut commands = Vec::new();
+        let mut commands = self.forget_results(old.results);
         if old.unbound.is_none() {
             commands.push(Command::CloseTab { tab });
         }
@@ -328,6 +324,12 @@ impl UiState {
             tab: fresh,
             connection,
         });
+        if old.portion_rows.is_some() {
+            commands.push(Command::SetPortionRows {
+                tab: fresh,
+                rows: old.portion_rows,
+            });
+        }
         Some((fresh, commands))
     }
 
@@ -363,11 +365,9 @@ impl UiState {
         model.statements.clear();
         model.last_run = None;
         model.activity = Activity::Starting(request);
-        let mut commands = Vec::new();
-        for result in stale {
-            self.results.remove(&result);
-            commands.push(Command::ReleaseResult { result });
-        }
+        let released = stale.clone().into_iter();
+        let mut commands = self.forget_results(stale);
+        commands.extend(released.map(|result| Command::ReleaseResult { result }));
         commands.push(Command::Execute {
             request,
             tab,
@@ -387,20 +387,32 @@ impl UiState {
             Activity::Idle | Activity::Cancelling(_) => return Vec::new(),
         };
         model.activity = Activity::Cancelling(request);
+        self.block_scroll_loading(request);
         vec![Command::Cancel { tab, request }]
+    }
+
+    /// Drops results that are going away, stopping what still counts their rows.
+    fn forget_results(&mut self, results: Vec<ResultId>) -> Vec<Command> {
+        results
+            .into_iter()
+            .filter_map(|result| self.results.remove(&result))
+            .filter_map(|mut model| portion_intents::cancelled_count(&mut model))
+            .collect()
     }
 
     /// The user closed a result panel.
     pub fn release_result(&mut self, result: ResultId) -> Vec<Command> {
-        if self.results.remove(&result).is_none() {
+        if !self.results.contains_key(&result) {
             return Vec::new();
         }
+        let mut commands = self.forget_results(vec![result]);
         for tab in self.tabs.iter_ids() {
             if let Some(model) = self.tabs.get_mut(tab) {
                 model.results.retain(|known| *known != result);
             }
         }
-        vec![Command::ReleaseResult { result }]
+        commands.push(Command::ReleaseResult { result });
+        commands
     }
 
     pub fn toggle_node(&mut self, key: &NodeKey) -> Vec<Command> {
@@ -446,6 +458,9 @@ impl UiState {
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
             Event::RequestCompleted { request } => {
+                if self.load_ended(request, None) {
+                    return Vec::new();
+                }
                 if let Some(commands) = self.history_completed(request) {
                     return commands;
                 }
@@ -525,7 +540,7 @@ impl UiState {
                 request,
                 browse,
                 outcome,
-            } => self.changes_applied(request, browse, outcome),
+            } => return self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
             // @NOTE: the view layer writes the clipboard.
@@ -559,8 +574,7 @@ impl UiState {
                 .exports
                 .finished(request, status, rows_written, bytes_written, notes),
             Event::SourceTableLoaded { request, table } => self.source_table_loaded(request, table),
-            // @TODO: totals are shown by step P3 (docs/PROJECT.md 26.3).
-            Event::RowsCounted { .. } => {}
+            Event::RowsCounted { request, outcome } => self.rows_counted(request, outcome),
             Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
         }
         Vec::new()
@@ -638,6 +652,10 @@ impl UiState {
             self.mark_error(result, error);
         }
         if let Some(model) = self.results.get_mut(&result) {
+            model.had_more |= matches!(
+                outcome.status,
+                ResultStatus::Paused | ResultStatus::MoreRows
+            );
             model.outcome = Some(outcome);
         }
     }
@@ -652,11 +670,11 @@ impl UiState {
         }
     }
 
-    // @TODO: the grid drops its cached windows here once the UI can load more (26.3, P3).
+    // @NOTE: the outcome stays until the one of the new run follows.
     fn rows_replaced(&mut self, result: ResultId, columns: Vec<ColumnMeta>) {
         if let Some(model) = self.results.get_mut(&result) {
             model.columns = columns;
-            model.outcome = None;
+            model.replaced += 1;
         }
     }
 
@@ -703,6 +721,10 @@ impl UiState {
             return;
         }
         if self.end_table_lookup(request) {
+            return;
+        }
+        let message = crate::i18n::error_message(&error);
+        if self.load_ended(request, Some(message.clone())) || self.count_failed(request, message) {
             return;
         }
         if self
@@ -816,6 +838,9 @@ impl UiState {
         let mut model = ResultModel::new(result, tab.id, columns);
         model.origin = result_origin(tab, &self.flow, result);
         tab.results.push(result);
+        let origin = model.origin.as_ref();
+        model.countable =
+            origin.is_some_and(|origin| self.result_countable(model.tab, &origin.sql));
         self.results.insert(result, model);
     }
 }

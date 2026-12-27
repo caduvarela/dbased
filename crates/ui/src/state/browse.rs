@@ -9,6 +9,7 @@ use dbased_commands::{
 use super::{
     details::{DetailView, DetailViews, RoutineModel},
     staging::{RowRef, StagedChanges},
+    total::Total,
 };
 
 /// The one request a browse may have in flight (docs/PROJECT.md 13.1).
@@ -71,6 +72,8 @@ pub struct BrowseModel {
     /// Set on a tab opened on its structure until Data is first shown.
     pub data_deferred: bool,
     pub details: DetailViews,
+    /// The exact count of the table, once asked for.
+    pub total: Total,
 }
 
 impl BrowseModel {
@@ -98,6 +101,7 @@ impl BrowseModel {
             not_loaded: None,
             data_deferred: false,
             details: DetailViews::default(),
+            total: Total::NotCounted,
         }
     }
 
@@ -462,6 +466,10 @@ impl BrowsesModel {
 
     pub fn get_mut(&mut self, id: BrowseId) -> Option<&mut BrowseModel> {
         self.browses.iter_mut().find(|browse| browse.id == id)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut BrowseModel> {
+        self.browses.iter_mut()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &BrowseModel> {

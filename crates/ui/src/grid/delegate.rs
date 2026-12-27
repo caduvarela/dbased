@@ -138,6 +138,12 @@ impl GridDelegate {
         self.state.read(cx).copy.status(self.result, selection)
     }
 
+    /// Whether these are still the grid's columns.
+    pub fn shows(&self, columns: &[ColumnMeta]) -> bool {
+        let names = columns.iter().map(|column| column.name.as_str());
+        names.eq(self.columns.iter().map(|column| column.name.as_ref()))
+    }
+
     pub fn result(&self) -> ResultId {
         self.result
     }
@@ -322,23 +328,26 @@ impl GridDelegate {
     }
 
     pub fn has_more(&self, cx: &App) -> bool {
-        let Some(browse) = self.browse else {
-            return false;
-        };
-        !self.editing && self.state.read(cx).browse_wants_more(browse)
+        let state = self.state.read(cx);
+        match self.browse {
+            Some(browse) => !self.editing && state.browse_wants_more(browse),
+            None => state.scroll_loads_more(self.result),
+        }
     }
 
     pub fn load_more(&mut self, cx: &mut App) {
-        let Some(browse) = self.browse else {
-            return;
-        };
-        // @NOTE: the grid calls this a frame after `has_more`, when an edit may have started.
-        if self.editing {
+        // @NOTE: the grid calls this a frame after `has_more`, when an edit may have started
+        // or the pause ended.
+        if !self.has_more(cx) {
             return;
         }
+        let (browse, result) = (self.browse, self.result);
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.load_more_browse(browse)
+            match browse {
+                Some(browse) => state.load_more_browse(browse),
+                None => state.load_more_result(result, None),
+            }
         });
         client::dispatch(&self.sink, &self.state, commands, cx);
     }
