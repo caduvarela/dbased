@@ -10,7 +10,7 @@ use crate::CoreError;
 /// Keychain service name; every DBased entry lives under it (docs/PROJECT.md 5.1).
 const SERVICE_NAME: &str = "dbased";
 
-/// Passwords in the OS keychain through a `keyring-core` credential store.
+/// Secrets in the OS keychain through a `keyring-core` credential store.
 ///
 /// The store is owned by this value and entries are built from it, so nothing relies on
 /// `keyring-core`'s process-wide default store. Every call blocks (an unlock prompt can wait
@@ -33,40 +33,69 @@ impl KeychainSecretStore {
         Self { store }
     }
 
-    fn entry(&self, id: ConnectionId) -> Result<Entry, CoreError> {
+    fn entry(&self, user: &str) -> Result<Entry, CoreError> {
         self.store
-            .build(SERVICE_NAME, &entry_user(id), None)
+            .build(SERVICE_NAME, user, None)
             .map_err(|error| map_error(&error))
     }
-}
 
-impl SecretStore for KeychainSecretStore {
-    fn get(&self, id: ConnectionId) -> Result<Option<SecretString>, CoreError> {
-        match self.entry(id)?.get_password() {
+    fn read(&self, user: &str) -> Result<Option<SecretString>, CoreError> {
+        match self.entry(user)?.get_password() {
             Ok(password) => Ok(Some(SecretString::from(password))),
             Err(KeyringError::NoEntry) => Ok(None),
             Err(error) => Err(map_error(&error)),
         }
     }
 
-    fn set(&self, id: ConnectionId, password: &SecretString) -> Result<(), CoreError> {
-        self.entry(id)?
-            .set_password(password.expose_secret())
+    fn write(&self, user: &str, secret: &SecretString) -> Result<(), CoreError> {
+        self.entry(user)?
+            .set_password(secret.expose_secret())
             .map_err(|error| map_error(&error))
     }
 
-    /// Deleting a password that is not there succeeds, like the in-memory store.
-    fn delete(&self, id: ConnectionId) -> Result<(), CoreError> {
-        match self.entry(id)?.delete_credential() {
+    /// Deleting a secret that is not there succeeds, like the in-memory store.
+    fn remove(&self, user: &str) -> Result<(), CoreError> {
+        match self.entry(user)?.delete_credential() {
             Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
             Err(error) => Err(map_error(&error)),
         }
     }
 }
 
+impl SecretStore for KeychainSecretStore {
+    fn get(&self, id: ConnectionId) -> Result<Option<SecretString>, CoreError> {
+        self.read(&entry_user(id))
+    }
+
+    fn set(&self, id: ConnectionId, password: &SecretString) -> Result<(), CoreError> {
+        self.write(&entry_user(id), password)
+    }
+
+    fn delete(&self, id: ConnectionId) -> Result<(), CoreError> {
+        self.remove(&entry_user(id))
+    }
+
+    fn get_ssh(&self, id: ConnectionId) -> Result<Option<SecretString>, CoreError> {
+        self.read(&ssh_entry_user(id))
+    }
+
+    fn set_ssh(&self, id: ConnectionId, secret: &SecretString) -> Result<(), CoreError> {
+        self.write(&ssh_entry_user(id), secret)
+    }
+
+    fn delete_ssh(&self, id: ConnectionId) -> Result<(), CoreError> {
+        self.remove(&ssh_entry_user(id))
+    }
+}
+
 /// The user part of the entry; the connection id is the stable key the config file references.
 fn entry_user(id: ConnectionId) -> String {
     format!("connection-{}", id.0)
+}
+
+/// One per connection: the password or the passphrase (docs/PROJECT.md 28.8).
+fn ssh_entry_user(id: ConnectionId) -> String {
+    format!("{}-ssh", entry_user(id))
 }
 
 #[cfg(target_os = "linux")]

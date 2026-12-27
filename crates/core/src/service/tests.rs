@@ -1136,6 +1136,18 @@ impl SecretStore for LockedSecretStore {
     fn delete(&self, _id: ConnectionId) -> Result<(), CoreError> {
         Ok(())
     }
+
+    fn get_ssh(&self, id: ConnectionId) -> Result<Option<SecretString>, CoreError> {
+        self.get(id)
+    }
+
+    fn set_ssh(&self, _id: ConnectionId, _secret: &SecretString) -> Result<(), CoreError> {
+        Ok(())
+    }
+
+    fn delete_ssh(&self, _id: ConnectionId) -> Result<(), CoreError> {
+        Ok(())
+    }
 }
 
 #[tokio::test]

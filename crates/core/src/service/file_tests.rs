@@ -205,6 +205,18 @@ impl SecretStore for CountingSecretStore {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
+
+    fn get_ssh(&self, id: ConnectionId) -> Result<Option<SecretString>, CoreError> {
+        self.get(id)
+    }
+
+    fn set_ssh(&self, id: ConnectionId, secret: &SecretString) -> Result<(), CoreError> {
+        self.set(id, secret)
+    }
+
+    fn delete_ssh(&self, id: ConnectionId) -> Result<(), CoreError> {
+        self.delete(id)
+    }
 }
 
 async fn counting_harness(config: &str) -> (Harness, Arc<CountingSecretStore>, tempfile::TempDir) {
