@@ -155,6 +155,8 @@ pub struct FakeCore {
     /// The `LoadMore` of each tab that stays pending.
     stalled: HashMap<TabId, (RequestId, ResultId)>,
     commits_fail: bool,
+    /// Refuse values on Postgres, as the Core does for now.
+    refuses_postgres_values: bool,
     identity: identity::IdentityState,
 }
 
@@ -193,6 +195,7 @@ impl FakeCore {
             portions: false,
             stalled: HashMap::new(),
             commits_fail: false,
+            refuses_postgres_values: false,
             identity: identity::IdentityState::default(),
         }
     }
@@ -784,7 +787,9 @@ impl FakeCore {
             return vec![refusal.into_event(request)];
         }
         let texts = statements.iter().map(|statement| statement.text.as_str());
-        if let Some(event) = parameters::refusal(request, &parameters, dialect_of(kind), texts) {
+        let refused = self.refuses_postgres_values;
+        let dialect = dialect_of(kind);
+        if let Some(event) = parameters::refusal(request, &parameters, dialect, refused, texts) {
             return vec![event];
         }
         let needs_connect = connection.state != ConnectionState::Connected;
