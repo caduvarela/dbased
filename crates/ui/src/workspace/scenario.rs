@@ -50,6 +50,7 @@ const SIXTH_ROW_NUMBER: (f32, f32) = (292.0, 364.0);
 use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
 use super::scenario_export::ExportShot;
+use super::scenario_parameters::{self, ParameterShot};
 use super::scenario_portions::{PortionShot, PortionStep};
 use super::scenario_ssh::{self, SshShot, SshStep};
 use super::scenario_tls::{self, TlsShot, TlsStep};
@@ -154,6 +155,7 @@ pub enum Scenario {
     Dialog(DialogShot),
     Tls(TlsShot),
     Ssh(SshShot),
+    Parameters(ParameterShot),
 }
 
 impl Scenario {
@@ -418,6 +420,7 @@ impl Scenario {
             _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
             _ if let Some(shot) = scenario_tls::parse(name) => Self::Tls(shot),
             _ if let Some(shot) = scenario_ssh::parse(name) => Self::Ssh(shot),
+            _ if let Some(shot) = scenario_parameters::parse(name) => Self::Parameters(shot),
             _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
                 (Some(shot), _) => Self::Dialog(shot),
                 (None, Some(shot)) => Self::Export(shot),
@@ -474,7 +477,17 @@ impl Scenario {
                 | Self::HistoryFilter
                 | Self::HistoryNoMatch
                 | Self::HistoryDamaged
-        )
+        ) || self.has_parameter_history()
+    }
+
+    /// Whether the history also has a run with parameter values.
+    pub fn has_parameter_history(self) -> bool {
+        matches!(self, Self::Parameters(shot) if shot.history())
+    }
+
+    /// Whether the Core takes no parameter values on Postgres.
+    pub fn refuses_parameter_values(self) -> bool {
+        matches!(self, Self::Parameters(shot) if shot.refused())
     }
 
     /// Whether the history says that its file was damaged.
@@ -499,6 +512,7 @@ impl Scenario {
                 | Self::FolderPicker
                 | Self::SessionProduction
         ) || matches!(self, Self::Dialog(shot) if shot.production())
+            || matches!(self, Self::Parameters(shot) if shot.production())
             || matches!(self, Self::Export(shot) if shot.production())
     }
 
@@ -539,6 +553,7 @@ impl Scenario {
             Self::Dialog(shot) => shot.steps(),
             Self::Tls(shot) => shot.steps(),
             Self::Ssh(shot) => shot.steps(),
+            Self::Parameters(shot) => shot.steps(),
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
             Self::Browse => vec![Connect, ExpandPublic, OpenUsers],
@@ -809,6 +824,8 @@ pub(super) enum Step {
     SubmitDialog,
     Tls(TlsStep),
     Ssh(SshStep),
+    /// The text of one field of the values dialog.
+    FillParameter(usize, &'static str),
     /// The export dialog for a statement no fake result comes from.
     OpenExport(&'static str),
     /// The format the next export dialog opens with.
@@ -936,6 +953,7 @@ impl Workspace {
             }
             Step::Tls(step) => self.apply_tls_step(*step, window, cx),
             Step::Ssh(step) => self.apply_ssh_step(*step, window, cx),
+            Step::FillParameter(index, text) => self.fill_parameter(*index, text, window, cx),
             Step::Sql(script) => {
                 if let Some(editor) = self.active_editor(cx) {
                     editor.update(cx, |editor, cx| {
