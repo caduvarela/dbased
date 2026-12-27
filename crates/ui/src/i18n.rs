@@ -111,7 +111,6 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::Internal => ("error.internal", "internal error: "),
         ErrorKind::TlsUnsupported => return fixed(error, "error.tls_unsupported"),
         ErrorKind::PasswordRequired => return fixed(error, "error.password_required"),
-        ErrorKind::NeedsNewerVersion => return fixed(error, "error.needs_newer_version"),
         ErrorKind::UnknownConnection => return fixed(error, "error.unknown_connection"),
         ErrorKind::UnknownTab => return fixed(error, "error.unknown_tab"),
         ErrorKind::UnknownResult => return fixed(error, "error.unknown_result"),

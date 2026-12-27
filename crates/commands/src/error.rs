@@ -15,8 +15,6 @@ pub enum ErrorKind {
     NotImplemented,
     Unsupported,
     PasswordRequired,
-    /// The saved connection has an SSH tunnel, written by a newer version. Nothing was opened.
-    NeedsNewerVersion,
     UnknownConnection,
     UnknownTab,
     TabBusy,

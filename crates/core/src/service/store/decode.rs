@@ -19,8 +19,6 @@ pub(super) const FOLDERS: &str = "folders";
 /// never be taken for that of a new connection.
 pub(super) const IDS: &str = "ids";
 pub(super) const LAST_CONNECTION: &str = "last_connection";
-/// Written by newer versions only.
-const SSH: &str = "ssh";
 pub(super) const TRANSACTION_MODE: &str = "transaction_mode";
 
 pub(super) const COLORS: [(&str, EnvironmentColor); 8] = [
@@ -206,7 +204,6 @@ fn add_connection(contents: &mut Contents, table: toml::Table) -> Result<(), Cor
             value.as_bool().unwrap_or(true)
         });
 
-    let has_tunnel = table.contains_key(SSH);
     let transaction_mode = table
         .get(TRANSACTION_MODE)
         .map_or(TransactionMode::Off, transaction_mode_of);
@@ -219,7 +216,6 @@ fn add_connection(contents: &mut Contents, table: toml::Table) -> Result<(), Cor
     connection.settings.confirm_writes = confirm_writes;
     connection.settings.transaction_mode = transaction_mode;
     connection.folder = folder.map(FolderId);
-    connection.has_tunnel = has_tunnel;
 
     contents.highest_connection_id = contents.highest_connection_id.max(connection.id.0);
     if let Some(folder) = folder {
@@ -303,7 +299,6 @@ impl ConnectionRecord {
             settings: ConnectionSettings::new(name, endpoint),
             password_saved,
             folder: None,
-            has_tunnel: false,
         })
     }
 

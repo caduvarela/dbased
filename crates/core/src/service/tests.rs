@@ -700,7 +700,6 @@ fn every_core_error_maps_to_its_error_kind() {
         (CoreError::Unsupported("x"), ErrorKind::Unsupported),
         (CoreError::PasswordRequired, ErrorKind::PasswordRequired),
         (CoreError::UnknownConnection, ErrorKind::UnknownConnection),
-        (CoreError::NeedsNewerVersion, ErrorKind::NeedsNewerVersion),
         (CoreError::UnknownTab, ErrorKind::UnknownTab),
         (CoreError::TabBusy, ErrorKind::TabBusy),
         (CoreError::EmptyScript, ErrorKind::EmptyScript),
