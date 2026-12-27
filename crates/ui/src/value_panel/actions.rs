@@ -1,6 +1,6 @@
 //! What the panel does with what it shows: copy, save and open (docs/PROJECT.md 23.5).
 
-use std::path::PathBuf;
+use std::path::Path;
 
 use dbased_commands::{
     Command, LimitKey, OpenAs, SaveSource, SaveTarget, Value, file_stem, stored_bytes,
@@ -194,7 +194,7 @@ impl ValuePanel {
         client::dispatch(&self.sink, &self.state, vec![command], cx);
     }
 
-    pub(super) fn show_in_folder(&self, path: &PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn show_in_folder(&self, path: &Path, cx: &mut Context<Self>) {
         cx.reveal_path(path);
     }
 }

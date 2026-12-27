@@ -1,7 +1,7 @@
 //! The screenshots of the value viewer (docs/PROJECT.md 23), on the fake's samples table.
 
 use dbased_commands::TableName;
-use gpui::{Context, Focusable as _, Window, px, size};
+use gpui::{Context, Window, px, size};
 
 use super::{Workspace, scenario::Step};
 
@@ -65,17 +65,8 @@ impl Workspace {
         if shot == ValueShot::Narrow {
             window.resize(size(px(760.0), px(860.0)));
         }
-        let Some(panel) = self.browse_on_data(cx) else {
-            return;
-        };
-        let Some(grid) = panel.read(cx).table().cloned() else {
-            return;
-        };
         let (row, column) = shot.cell();
-        grid.update(cx, |grid, cx| {
-            grid.focus_handle(cx).focus(window, cx);
-            grid.set_selected_cell(row, column, cx);
-        });
+        self.select_browse_cell(row, column, window, cx);
         self.state.update(cx, |state, cx| {
             state.viewer.open = true;
             cx.notify();

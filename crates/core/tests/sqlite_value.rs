@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! `FetchValue` and `SaveValue` over a real SQLite file (docs/PROJECT.md 23.8). No container is
 //! needed.

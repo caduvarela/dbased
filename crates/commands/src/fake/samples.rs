@@ -95,13 +95,28 @@ fn bytes(row: u64) -> Value {
     Value::Bytes(bytes)
 }
 
+/// Each about 2 KB, the size the frame times are measured with (docs/PROJECT.md 23.9).
+fn payload(row: u64) -> String {
+    let events = (0..24)
+        .map(|hour| {
+            format!(r#"{{"event":"visit","at":"2026-12-01T{hour:02}:14:02Z","page":{hour}}}"#)
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let start = PAYLOADS[row as usize % PAYLOADS.len()];
+    match start.strip_suffix('}') {
+        Some(open) => format!(r#"{open},"visits":[{events}]}}"#),
+        None => format!(r#"{}, {events}]"#, start.trim_end_matches(']')),
+    }
+}
+
 pub(super) fn row(index: u64) -> Vec<Value> {
     let row = index % ROWS;
     vec![
         Value::Int(index as i64 + 1),
         Value::Text(label(row).to_string()),
         text(row),
-        Value::Json(PAYLOADS[row as usize % PAYLOADS.len()].to_string()),
+        Value::Json(payload(row)),
         Value::Text(DOCUMENTS[row as usize % DOCUMENTS.len()].to_string()),
         bytes(row),
     ]

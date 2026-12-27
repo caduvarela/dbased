@@ -3,6 +3,9 @@
 use dbased_commands::Event;
 use gpui::{App, Context, Entity, InteractiveElement, Window};
 
+#[cfg(feature = "scenarios")]
+use gpui::Focusable as _;
+
 use super::Workspace;
 use crate::{
     actions::{FocusValueViewer, SaveValueAs, ToggleValueViewer},
@@ -80,6 +83,27 @@ impl Workspace {
         }
     }
 
+    /// Selects one cell of the table on screen, for the screenshots and the benchmark.
+    #[cfg(feature = "scenarios")]
+    pub(super) fn select_browse_cell(
+        &mut self,
+        row: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panel) = self.browse_on_data(cx) else {
+            return;
+        };
+        let Some(grid) = panel.read(cx).table().cloned() else {
+            return;
+        };
+        grid.update(cx, |grid, cx| {
+            grid.focus_handle(cx).focus(window, cx);
+            grid.set_selected_cell(row, column, cx);
+        });
+    }
+
     pub(super) fn has_value_grid(&self, cx: &App) -> bool {
         match self.grid_host(cx) {
             Some(GridHost::Result(panel)) => panel.read(cx).has_grid(),
@@ -110,12 +134,7 @@ impl Workspace {
         };
         self.value_panels(cx).into_iter().any(|panel| {
             panel.update(cx, |panel, cx| {
-                panel.answered(
-                    request,
-                    answer.map(Clone::clone).map_err(Clone::clone),
-                    window,
-                    cx,
-                )
+                panel.answered(request, answer.cloned().map_err(Clone::clone), window, cx)
             })
         })
     }
