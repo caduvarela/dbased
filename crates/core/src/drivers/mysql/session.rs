@@ -4,9 +4,9 @@ use async_trait::async_trait;
 use dbased_commands::ColumnMeta;
 use dbased_sql::{Dialect, is_clearly_read_only};
 use futures_util::StreamExt as _;
+use sqlx::Either;
 use sqlx::mysql::MySqlRow;
 use sqlx::{Column as _, Executor as _, MySqlConnection, Row as _, Statement as _};
-use sqlx::{Either, TypeInfo as _};
 use tokio::time::{sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
@@ -18,7 +18,7 @@ use super::source::column_origins;
 use super::sql::{looks_row_returning, may_return_several_results};
 use super::timeouts;
 use super::transaction::{TransactionState, TransactionTracker, probe_transaction_state};
-use super::values::{convert_row, estimated_size};
+use super::values::{convert_row, estimated_size, result_type_name};
 use super::write_timeout;
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, Portions, SessionSettings, close_connection,
@@ -667,7 +667,7 @@ fn column_metadata(row: &MySqlRow) -> Vec<ColumnMeta> {
         .iter()
         .map(|column| ColumnMeta {
             name: column.name().to_owned(),
-            type_name: column.type_info().name().to_owned(),
+            type_name: result_type_name(column.type_info()).to_owned(),
             nullable: None,
         })
         .collect()
@@ -693,7 +693,7 @@ async fn describe_columns(
             .iter()
             .map(|column| ColumnMeta {
                 name: column.name().to_owned(),
-                type_name: column.type_info().name().to_owned(),
+                type_name: result_type_name(column.type_info()).to_owned(),
                 nullable: None,
             })
             .collect(),
