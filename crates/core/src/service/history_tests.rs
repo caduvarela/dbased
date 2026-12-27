@@ -111,6 +111,7 @@ pub(super) async fn save(
         id,
         settings,
         password: PasswordUpdate::Keep,
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     };
     match harness.request(command, request).await.last() {
@@ -250,6 +251,7 @@ async fn a_run_cancelled_while_connecting_is_not_recorded() {
         request: RequestId(9),
         id: connection,
         password: PasswordSource::None,
+        ssh_secret: PasswordSource::Saved,
     };
     harness.send(connect).await;
     let request = RequestId(2);

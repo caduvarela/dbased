@@ -2,9 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseKind, Endpoint, ErrorInfo,
-    FolderId, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, RequestId, TlsMode,
+    FolderId, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, RequestId,
 };
 
+use super::connection_form::may_be_unencrypted;
 use super::{
     connections::{ConnectionsModel, kind_label, state_label},
     details::Routine,
@@ -349,6 +350,7 @@ impl ExplorerModel {
             request: ids.request(),
             id,
             password: PasswordSource::Saved,
+            ssh_secret: PasswordSource::Saved,
         }]
     }
 
@@ -916,7 +918,7 @@ fn routine_node(
 }
 
 fn is_unencrypted(endpoint: &Endpoint) -> bool {
-    matches!(endpoint, Endpoint::Server(server) if server.tls != TlsMode::Require)
+    matches!(endpoint, Endpoint::Server(server) if may_be_unencrypted(server.tls))
 }
 
 fn is_read_only(endpoint: &Endpoint) -> bool {

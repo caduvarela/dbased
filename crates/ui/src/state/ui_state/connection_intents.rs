@@ -32,6 +32,7 @@ impl UiState {
             id: form.editing(),
             settings,
             password: form.password_source(),
+            ssh_secret: PasswordSource::Saved,
         }])
     }
 
@@ -67,6 +68,7 @@ impl UiState {
             id: form.editing(),
             settings,
             password: form.password_update(),
+            ssh_secret: PasswordUpdate::Keep,
             folder: form.folder,
         }]
     }
@@ -120,6 +122,7 @@ impl UiState {
             request,
             id: connection,
             password: PasswordSource::Saved,
+            ssh_secret: PasswordSource::Saved,
         }]
     }
 
@@ -147,6 +150,7 @@ impl UiState {
             id: Some(connection),
             settings,
             password: PasswordUpdate::Keep,
+            ssh_secret: PasswordUpdate::Keep,
             folder: None,
         }]
     }
@@ -258,6 +262,7 @@ impl UiState {
             request,
             id: connection,
             password: PasswordSource::Typed(password.clone()),
+            ssh_secret: PasswordSource::Saved,
         }];
         if save {
             let request = self.ids.request();
@@ -267,6 +272,7 @@ impl UiState {
                 id: Some(connection),
                 settings,
                 password: PasswordUpdate::Save(password),
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             });
         }

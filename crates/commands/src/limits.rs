@@ -36,6 +36,7 @@ pub enum LimitKey {
     ViewerFormatMb,
     ViewerLines,
     ViewerImageMegapixels,
+    SshKeepaliveSeconds,
     TransactionReminderMinutes,
 }
 
@@ -119,6 +120,7 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (ViewerFormatMb, "viewer_format_mb", ValueViewer, Megabytes, 8, 1, 64),
     (ViewerLines, "viewer_lines", ValueViewer, Lines, 5_000, 500, 50_000),
     (ViewerImageMegapixels, "viewer_image_megapixels", ValueViewer, Megapixels, 50, 1, 100),
+    (SshKeepaliveSeconds, "ssh_keepalive_seconds", Connections, Seconds, 15, 0, 600),
     (TransactionReminderMinutes, "transaction_reminder_minutes", Connections, Minutes, 10, 0, 1_440),
 ];
 

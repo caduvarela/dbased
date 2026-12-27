@@ -19,12 +19,15 @@ fn connections_in(state: ConnectionState) -> ConnectionsModel {
                 user: "u".to_string(),
                 database: "d".to_string(),
                 tls: TlsMode::Prefer,
+                ca_file: None,
+                ssh: None,
             }),
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
         },
         password_saved: true,
+        ssh_secret_saved: false,
         state,
         folder: None,
     }]);
@@ -232,6 +235,7 @@ fn a_failed_load_shows_the_message_and_can_be_retried() {
         kind: ErrorKind::Connection,
         message: "refused".to_string(),
         database: None,
+        identity: None,
     };
     assert_eq!(
         explorer.apply_failure(request, &error),
@@ -415,6 +419,7 @@ fn a_node_that_disappeared_takes_its_expansion_with_it() {
         kind: ErrorKind::Internal,
         message: "no such table".to_string(),
         database: None,
+        identity: None,
     };
     assert_eq!(
         explorer.apply_failure(columns.0, &error),
@@ -450,6 +455,7 @@ fn a_failed_reload_keeps_the_children_and_is_retried_on_the_next_expand() {
         kind: ErrorKind::Connection,
         message: "gone".to_string(),
         database: None,
+        identity: None,
     };
 
     assert_eq!(
@@ -507,6 +513,7 @@ fn sqlite_connections() -> ConnectionsModel {
             transaction_mode: Default::default(),
         },
         password_saved: false,
+        ssh_secret_saved: false,
         state: ConnectionState::Connected,
         folder: None,
     }]);

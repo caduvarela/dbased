@@ -101,6 +101,7 @@ fn deleting_a_folder_keeps_its_connections_last_in_the_root_and_connected() {
         request: RequestId(1),
         id: ConnectionId(1),
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     });
 
     let events = core.handle(Command::DeleteFolder {

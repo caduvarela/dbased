@@ -9146,6 +9146,10 @@ what `openssl req -x509` makes by default, as many Postgres servers have, and th
 itself, which name no server. Pinning such a certificate, as SSH does with keys, needs a change in
 sqlx (OPEN-50). The dev Postgres of `compose.yaml` gets a certificate that can be verified.
 
+*(2026-12, K2)* The TLS library gives the names only with a wrong name, and one date with a
+certificate outside its dates; the other fields stay empty. MySQL 8.4 refuses to load a certificate
+outside its dates, so those two rows are proven on it against a stand-in server of the tests.
+
 ### 28.2 SSH: the library
 
 **Decision.** `russh`, pinned with `=`, inside `core` only, with the `ring` backend that sqlx already
@@ -9354,6 +9358,9 @@ secret_saved = true
   passphrase. Changing the login or turning SSH off forgets it; so does deleting the connection.
 - `[limits] ssh_keepalive_seconds = 15` (0 to 600; 0 is off). `connect_seconds` counts for SSH and for
   the database separately. The 5 tries are the server's limit, not a setting (Part 24).
+
+*(2026-12, K1)* `KnownKey` also says whether the old key can be forgotten. Until K5 the Core refuses
+every connection with SSH (`SshUnsupported`), before anything is opened, and will not save its secret.
 
 ### 28.9 Tests, steps
 

@@ -8,6 +8,7 @@ use toml_edit::{
 };
 
 use super::decode::{COLORS, TRANSACTION_MODE, environment_of, transaction_mode_of};
+use super::ssh;
 use crate::CoreError;
 
 /// Sets `key` in the table named `section`, creating the table when it is missing.
@@ -56,6 +57,10 @@ fn holds_the_same(old: &Value, new: &Value) -> bool {
 }
 
 fn put_optional(table: &mut Table, key: &str, value: Option<Value>) {
+    put_optional_in(table, key, value);
+}
+
+pub(super) fn put_optional_in(table: &mut dyn TableLike, key: &str, value: Option<Value>) {
     match value {
         Some(value) => put(table, key, value),
         None => {
@@ -176,9 +181,15 @@ pub(super) fn write_connection(
     table: &mut Table,
     settings: &ConnectionSettings,
     password_saved: bool,
+    ssh_secret_saved: bool,
 ) -> Result<(), CoreError> {
     put(table, "name", settings.name.as_str().into());
     write_endpoint(table, &settings.endpoint)?;
+    let tunnel = match &settings.endpoint {
+        Endpoint::Server(server) => server.ssh.as_ref(),
+        Endpoint::File(_) => None,
+    };
+    ssh::write(table, tunnel, ssh_secret_saved)?;
     put(table, "password_saved", password_saved.into());
     let environment = write_environment(table, settings.environment.as_ref());
     write_confirmation(table, settings.confirm_writes, environment);
@@ -211,13 +222,24 @@ fn write_endpoint(table: &mut Table, endpoint: &Endpoint) -> Result<(), CoreErro
                 TlsMode::Disable => "disable",
                 TlsMode::Prefer => "prefer",
                 TlsMode::Require => "require",
+                TlsMode::VerifyFull => "verify-full",
             };
+            let ca_file = server
+                .ca_file
+                .as_ref()
+                .map(|file| {
+                    file.to_str().ok_or_else(|| {
+                        CoreError::Storage("the certificate path is not valid UTF-8".to_owned())
+                    })
+                })
+                .transpose()?;
             put(table, "kind", kind.into());
             put(table, "host", server.host.as_str().into());
             put(table, "port", i64::from(server.port).into());
             put(table, "user", server.user.as_str().into());
             put(table, "database", server.database.as_str().into());
             put(table, "tls", tls.into());
+            put_optional(table, "ca_file", ca_file.map(Into::into));
             table.remove("path");
             table.remove("read_only");
         }
@@ -229,7 +251,7 @@ fn write_endpoint(table: &mut Table, endpoint: &Endpoint) -> Result<(), CoreErro
             put(table, "kind", "sqlite".into());
             put(table, "path", path.into());
             put(table, "read_only", file.read_only.into());
-            for key in ["host", "port", "user", "database", "tls"] {
+            for key in ["host", "port", "user", "database", "tls", "ca_file"] {
                 table.remove(key);
             }
         }

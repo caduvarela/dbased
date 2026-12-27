@@ -347,6 +347,7 @@ fn an_unprompted_core_error_becomes_a_notice() {
             kind: dbased_commands::ErrorKind::Storage,
             message: "config unreadable".to_string(),
             database: None,
+            identity: None,
         },
     });
     assert_eq!(state.notice.as_deref(), Some("config unreadable"));
@@ -371,6 +372,7 @@ mod connections {
             kind: ErrorKind::PasswordRequired,
             message: "a password is required".to_string(),
             database: None,
+            identity: None,
         }
     }
 
@@ -458,6 +460,7 @@ mod connections {
                 kind: ErrorKind::Connection,
                 message: "connection refused".to_string(),
                 database: None,
+                identity: None,
             },
         });
         assert_eq!(
@@ -919,6 +922,7 @@ mod metadata {
                 kind: ErrorKind::Connection,
                 message: "gone".to_string(),
                 database: None,
+                identity: None,
             },
         });
 
@@ -977,6 +981,7 @@ mod metadata {
             id: Some(connection),
             settings,
             password: PasswordUpdate::Forget,
+            ssh_secret: PasswordUpdate::Keep,
             folder: None,
         }]);
     }
@@ -1068,6 +1073,8 @@ mod unencrypted_fallback {
                 user: "u".into(),
                 database: "d".into(),
                 tls: TlsMode::Require,
+                ca_file: None,
+                ssh: None,
             }),
             environment: None,
             confirm_writes: false,
@@ -1078,6 +1085,7 @@ mod unencrypted_fallback {
             id: None,
             settings,
             password: PasswordUpdate::Save(SecretString::from("pw")),
+            ssh_secret: PasswordUpdate::Keep,
             folder: None,
         }]);
         (harness, ConnectionId(4))

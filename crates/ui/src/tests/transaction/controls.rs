@@ -147,6 +147,7 @@ async fn serve_holding(mut core: FakeCore, link: CoreLink, sent: Sent, held: Arc
                     kind: ErrorKind::CommitCancelled,
                     message: "the commit was cancelled; nothing was saved".into(),
                     database: None,
+                    identity: None,
                 };
                 vec![Event::RequestFailed { request, error }]
             }

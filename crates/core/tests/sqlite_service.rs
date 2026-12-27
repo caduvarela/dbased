@@ -60,6 +60,7 @@ impl Service {
                 request,
                 id: connection,
                 password: PasswordSource::Saved,
+                ssh_secret: PasswordSource::Saved,
             })
             .await;
         assert!(
@@ -216,6 +217,7 @@ async fn expanding_a_disconnected_connection_connects_and_lists_its_schemas() {
             request: connect,
             id: connection,
             password: PasswordSource::None,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
     let events = service
@@ -281,6 +283,7 @@ async fn connecting_to_a_missing_file_fails_and_creates_nothing() {
                 request,
                 id: connection,
                 password: PasswordSource::Saved,
+                ssh_secret: PasswordSource::Saved,
             },
             request,
         )

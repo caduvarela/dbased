@@ -43,6 +43,7 @@ use super::tab::{
 use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
+use crate::error::SSH_NOT_YET;
 use crate::history::{HistoryStore, Retention};
 use crate::opened_files::OpenedFiles;
 use crate::session::SessionStore;
@@ -62,6 +63,7 @@ struct ConnectionEntry {
     settings: ConnectionSettings,
     folder: Option<FolderId>,
     password_saved: bool,
+    ssh_secret_saved: bool,
     state: ConnectionState,
     driver: Option<Arc<dyn Driver>>,
     // @NOTE: executes that arrived while the connection was down or connecting; each one holds
@@ -85,6 +87,7 @@ impl ConnectionEntry {
             settings,
             folder: None,
             password_saved,
+            ssh_secret_saved: false,
             state: ConnectionState::Disconnected,
             driver: None,
             waiting_executes: Vec::new(),
@@ -323,10 +326,11 @@ impl Dispatcher {
         match loaded {
             Ok(snapshot) => {
                 for connection in &snapshot.connections {
-                    let entry = ConnectionEntry::new(
+                    let mut entry = ConnectionEntry::new(
                         connection.settings.clone(),
                         connection.password_saved,
                     );
+                    entry.ssh_secret_saved = connection.ssh_secret_saved;
                     self.connections.insert(connection.id, entry);
                 }
                 self.adopt(&snapshot);
@@ -348,9 +352,11 @@ impl Dispatcher {
                 id,
                 settings,
                 password,
+                ssh_secret,
                 folder,
             } => {
-                self.save_connection(request, id, settings, password, folder)
+                let secrets = (password, ssh_secret);
+                self.save_connection(request, id, settings, secrets, folder)
                     .await;
             }
             Command::DeleteConnection { request, id } => self.delete_connection(request, id).await,
@@ -359,12 +365,18 @@ impl Dispatcher {
                 id,
                 settings,
                 password,
+                ssh_secret: _,
             } => self.test_connection(request, id, settings, password),
             Command::Connect {
                 request,
                 id,
                 password,
+                ssh_secret: _,
             } => self.connect(request, id, password).await,
+            Command::TrustHostKey { request, .. } | Command::ForgetHostKey { request, .. } => {
+                self.fail(request, &CoreError::SshUnsupported(SSH_NOT_YET))
+                    .await;
+            }
             Command::Disconnect { request, id } => self.disconnect(request, id).await,
             Command::LoadChildren {
                 request,
@@ -619,6 +631,7 @@ impl Dispatcher {
                     id: *id,
                     settings: entry.settings.clone(),
                     password_saved: entry.password_saved,
+                    ssh_secret_saved: entry.ssh_secret_saved,
                     state: entry.state,
                     folder: entry.folder,
                 })

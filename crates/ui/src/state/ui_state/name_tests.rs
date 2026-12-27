@@ -35,6 +35,7 @@ fn failure(request: RequestId) -> Event {
             kind: ErrorKind::Database,
             message: "no".to_string(),
             database: None,
+            identity: None,
         },
     }
 }

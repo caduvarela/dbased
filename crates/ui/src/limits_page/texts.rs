@@ -29,6 +29,7 @@ pub fn name(key: LimitKey) -> &'static str {
         LimitKey::ViewerFormatMb => "limits.name.viewer_format_mb",
         LimitKey::ViewerLines => "limits.name.viewer_lines",
         LimitKey::ViewerImageMegapixels => "limits.name.viewer_image_megapixels",
+        LimitKey::SshKeepaliveSeconds => "limits.name.ssh_keepalive_seconds",
         LimitKey::TransactionReminderMinutes => "limits.name.transaction_reminder_minutes",
     })
 }

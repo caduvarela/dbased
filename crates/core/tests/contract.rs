@@ -340,6 +340,8 @@ impl Harness {
                 user: "u".into(),
                 database: "d".into(),
                 tls: TlsMode::Disable,
+                ca_file: None,
+                ssh: None,
             }),
             environment: None,
             confirm_writes: false,
@@ -576,6 +578,7 @@ async fn play(rig: &mut Harness, scenario: Scenario) -> Vec<String> {
                 request: connect,
                 id: rig.connection,
                 password: PasswordSource::Saved,
+                ssh_secret: PasswordSource::Saved,
             })
             .await;
             // @NOTE: sent without waiting for the connect, as the explorer does.
@@ -617,6 +620,7 @@ async fn play(rig: &mut Harness, scenario: Scenario) -> Vec<String> {
                 request,
                 id: connection,
                 password: PasswordSource::Saved,
+                ssh_secret: PasswordSource::Saved,
             })
             .await;
             rig.until_terminal(request).await;
@@ -793,6 +797,7 @@ async fn play_guard(
         request,
         id: connection,
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     })
     .await;
     if schema == "main" {
@@ -1022,6 +1027,8 @@ async fn the_postgres_core_matches_the_fake() {
             user: "postgres".into(),
             database: database.name.clone(),
             tls: TlsMode::Disable,
+            ca_file: None,
+            ssh: None,
         }),
         environment: None,
         confirm_writes: false,
@@ -1134,6 +1141,7 @@ mod browse {
             request,
             id: connection,
             password: PasswordSource::Saved,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
         rig.until_terminal(request).await;
@@ -1186,6 +1194,8 @@ mod browse {
                 user: "postgres".into(),
                 database: "elsewhere".into(),
                 tls: TlsMode::Disable,
+                ca_file: None,
+                ssh: None,
             }),
             environment: None,
             confirm_writes: false,
@@ -1196,6 +1206,7 @@ mod browse {
             id: Some(connection),
             settings: elsewhere,
             password: PasswordUpdate::Keep,
+            ssh_secret: PasswordUpdate::Keep,
             folder: None,
         })
         .await;
@@ -1227,6 +1238,8 @@ mod browse {
                 user: "postgres".into(),
                 database: database.name.clone(),
                 tls: TlsMode::Disable,
+                ca_file: None,
+                ssh: None,
             }),
             environment: None,
             confirm_writes: false,

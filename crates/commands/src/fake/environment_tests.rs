@@ -20,6 +20,7 @@ fn opened(connection: ConnectionId) -> FakeCore {
         request: RequestId(1),
         id: connection,
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     });
     core.handle(Command::OpenTab {
         tab: TAB,
@@ -127,6 +128,7 @@ fn save(core: &mut FakeCore, environment: Environment) -> Vec<Event> {
         id: Some(ConnectionId(3)),
         settings,
         password: PasswordUpdate::Keep,
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     })
 }

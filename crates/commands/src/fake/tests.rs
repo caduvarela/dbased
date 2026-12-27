@@ -152,6 +152,8 @@ fn every_request_ends_with_exactly_one_terminal_event() {
             user: "u".into(),
             database: "d".into(),
             tls: TlsMode::Disable,
+            ca_file: None,
+            ssh: None,
         }),
         environment: None,
         confirm_writes: false,
@@ -165,6 +167,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
                 id: None,
                 settings: settings.clone(),
                 password: PasswordUpdate::Save(SecretString::from("pw")),
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             },
         ),
@@ -175,6 +178,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
                 id: None,
                 settings,
                 password: PasswordSource::Typed(SecretString::from("pw")),
+                ssh_secret: PasswordSource::Saved,
             },
         ),
         (
@@ -183,6 +187,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
                 request: RequestId(3),
                 id: POSTGRES,
                 password: PasswordSource::Saved,
+                ssh_secret: PasswordSource::Saved,
             },
         ),
         (
@@ -486,6 +491,7 @@ fn connection_crud_and_metadata() {
         id: None,
         settings,
         password: PasswordUpdate::Forget,
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     });
     assert!(matches!(
@@ -500,6 +506,7 @@ fn connection_crud_and_metadata() {
         request: RequestId(2),
         id: ConnectionId(4),
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     });
     assert_eq!(
         shapes(&password_required),
@@ -577,6 +584,7 @@ fn the_sqlite_connection_needs_no_password() {
         id: Some(SQLITE),
         settings: sqlite.settings.clone(),
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     });
     assert_eq!(shapes(&tested), ["RequestCompleted"]);
 
@@ -584,6 +592,7 @@ fn the_sqlite_connection_needs_no_password() {
         request: RequestId(2),
         id: SQLITE,
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     });
     assert_eq!(shapes(&connected).last().unwrap(), "RequestCompleted");
 
@@ -592,6 +601,7 @@ fn the_sqlite_connection_needs_no_password() {
         id: Some(SQLITE),
         settings: sqlite.settings,
         password: PasswordUpdate::Save(SecretString::from("pw")),
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     });
     assert_eq!(shapes(&saved), ["RequestFailed(Configuration)"]);
@@ -610,6 +620,7 @@ fn the_sqlite_connection_needs_no_password() {
             transaction_mode: Default::default(),
         },
         password: PasswordUpdate::Keep,
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     });
     assert_eq!(shapes(&invalid), ["RequestFailed(Configuration)"]);
@@ -622,6 +633,7 @@ fn the_sqlite_catalog_has_the_main_schema_only() {
         request: RequestId(2),
         id: SQLITE,
         password: PasswordSource::None,
+        ssh_secret: PasswordSource::Saved,
     });
 
     let children = core.handle(Command::LoadChildren {
@@ -720,6 +732,7 @@ fn connect(core: &mut FakeCore) {
         request: RequestId(1),
         id: POSTGRES,
         password: PasswordSource::Typed(SecretString::from("secret".to_string())),
+        ssh_secret: PasswordSource::Saved,
     });
 }
 
@@ -879,6 +892,8 @@ fn require_against_the_no_tls_host_fails_with_tls_unsupported() {
         user: "u".into(),
         database: "d".into(),
         tls,
+        ca_file: None,
+        ssh: None,
     };
     let test = |core: &mut FakeCore, request: u64, tls| {
         core.handle(Command::TestConnection {
@@ -892,6 +907,7 @@ fn require_against_the_no_tls_host_fails_with_tls_unsupported() {
                 transaction_mode: Default::default(),
             },
             password: PasswordSource::Typed(SecretString::from("pw")),
+            ssh_secret: PasswordSource::Saved,
         })
     };
 

@@ -11,6 +11,7 @@ fn connected() -> (FakeCore, ConnectionId) {
         request: RequestId(1),
         id: connection,
         password: PasswordSource::None,
+        ssh_secret: PasswordSource::Saved,
     });
     (fake, connection)
 }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use crate::{
     BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CountTarget,
     DetailObject, DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery,
-    LimitKey, Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId,
+    HostKey, LimitKey, Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId,
     SaveSource, SaveTarget, SavedText, SessionLayout, SettingValue, SettingsTable, TabId,
     TableName, TransactionEnd, TransactionMode,
 };
@@ -16,6 +16,8 @@ pub enum Command {
         id: Option<ConnectionId>,
         settings: ConnectionSettings,
         password: PasswordUpdate,
+        /// The SSH password or passphrase.
+        ssh_secret: PasswordUpdate,
         /// Used only for a new connection.
         folder: Option<FolderId>,
     },
@@ -28,11 +30,24 @@ pub enum Command {
         id: Option<ConnectionId>,
         settings: ConnectionSettings,
         password: PasswordSource,
+        ssh_secret: PasswordSource,
     },
     Connect {
         request: RequestId,
         id: ConnectionId,
         password: PasswordSource,
+        ssh_secret: PasswordSource,
+    },
+    /// Saves the key the user was shown as that server's, in DBased's own `known_hosts`. The
+    /// terminal event is `RequestCompleted` or `RequestFailed`.
+    TrustHostKey {
+        request: RequestId,
+        key: HostKey,
+    },
+    /// Removes it, from DBased's own file only. The same terminal events.
+    ForgetHostKey {
+        request: RequestId,
+        key: HostKey,
     },
     Disconnect {
         request: RequestId,

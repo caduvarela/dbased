@@ -1000,6 +1000,7 @@ async fn repoint(rig: &mut Rig, id: ConnectionId, settings: ConnectionSettings) 
         id: Some(id),
         settings,
         password: PasswordUpdate::Keep,
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     })
     .await
@@ -1011,6 +1012,7 @@ async fn reconnect(rig: &mut Rig, id: ConnectionId) {
             request,
             id,
             password: PasswordSource::Saved,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
     assert!(matches!(

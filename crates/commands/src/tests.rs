@@ -12,6 +12,8 @@ fn settings() -> ConnectionSettings {
             user: "dbased".into(),
             database: "dbased".into(),
             tls: TlsMode::Prefer,
+            ca_file: None,
+            ssh: None,
         }),
         environment: None,
         confirm_writes: false,
@@ -28,6 +30,7 @@ fn debug_of_commands_hides_typed_passwords() {
             id: None,
             settings: settings(),
             password: PasswordUpdate::Save(SecretString::from(secret)),
+            ssh_secret: PasswordUpdate::Keep,
             folder: None,
         },
         Command::TestConnection {
@@ -35,11 +38,13 @@ fn debug_of_commands_hides_typed_passwords() {
             id: None,
             settings: settings(),
             password: PasswordSource::Typed(SecretString::from(secret)),
+            ssh_secret: PasswordSource::Saved,
         },
         Command::Connect {
             request: RequestId(3),
             id: ConnectionId(1),
             password: PasswordSource::Typed(SecretString::from(secret)),
+            ssh_secret: PasswordSource::Saved,
         },
     ];
     for command in commands {

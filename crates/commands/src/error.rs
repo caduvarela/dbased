@@ -1,3 +1,5 @@
+use crate::IdentityProblem;
+
 /// One variant per `CoreError` variant (docs/PROJECT.md 11.2); the mapping lives in `core`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
@@ -6,6 +8,27 @@ pub enum ErrorKind {
     Tls,
     /// The server has no TLS at all; the UI offers an explicit unencrypted retry (docs/PROJECT.md 5.3).
     TlsUnsupported,
+    /// The certificate kinds come with `IdentityProblem::Certificate` (docs/PROJECT.md 28.1).
+    TlsUnknownAuthority,
+    TlsWrongName,
+    /// Expired, or not valid yet.
+    TlsExpired,
+    /// A server signs its own certificate as an authority, which cannot be checked.
+    TlsSelfSigned,
+    SshUnreachable,
+    /// `TrustHostKey` answers; the key comes with `IdentityProblem::HostKey`.
+    SshHostKeyUnknown,
+    SshHostKeyChanged,
+    SshHostKeyRevoked,
+    /// Answered as `PasswordRequired` is, through `ssh_secret`.
+    SshSecretRequired,
+    SshLoginRefused,
+    SshForwardingRefused,
+    /// SSH works, but the database could not be reached from there.
+    SshTargetUnreachable,
+    /// Something of SSH that DBased does not do.
+    SshUnsupported,
+    SshLost,
     Timeout,
     Configuration,
     Database,
@@ -70,4 +93,6 @@ pub struct ErrorInfo {
     pub kind: ErrorKind,
     pub message: String,
     pub database: Option<DatabaseError>,
+    /// What the server showed, when it could not be accepted.
+    pub identity: Option<Box<IdentityProblem>>,
 }

@@ -26,6 +26,7 @@ fn connect(core: &mut FakeCore, id: ConnectionId) {
         request: RequestId(1),
         id,
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     });
 }
 
@@ -659,6 +660,7 @@ fn saving_another_database_marks_the_browse_stale() {
         id: Some(POSTGRES),
         settings,
         password: PasswordUpdate::Keep,
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     });
 

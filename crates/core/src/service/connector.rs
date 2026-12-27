@@ -8,6 +8,7 @@ use secrecy::SecretString;
 use crate::drivers::mysql::{MysqlConfig, MysqlDriver};
 use crate::drivers::postgres::{PostgresConfig, PostgresDriver};
 use crate::drivers::sqlite::{SqliteConfig, SqliteDriver};
+use crate::error::SSH_NOT_YET;
 use crate::{CoreError, Driver, DriverFactory};
 
 /// Builds a driver from stored settings. Injected so tests can script the database side.
@@ -47,6 +48,11 @@ async fn connect_server(
     timeout: Duration,
 ) -> Result<Box<dyn Driver>, CoreError> {
     // @NOTE: a server may accept an empty password (trust authentication).
+    // @NOTE: before anything is opened. Connecting directly would send the password to
+    // whatever answers at this host from here.
+    if server.ssh.is_some() {
+        return Err(CoreError::SshUnsupported(SSH_NOT_YET));
+    }
     let password = password.unwrap_or_else(|| SecretString::from(String::new()));
     match server.kind {
         ServerKind::Postgres => {
@@ -77,6 +83,7 @@ fn postgres_config(server: &ServerEndpoint, password: SecretString) -> PostgresC
         server.database.clone(),
     );
     config.tls = server.tls;
+    config.ca_file = server.ca_file.clone();
     config
 }
 
@@ -89,5 +96,49 @@ fn mysql_config(server: &ServerEndpoint, password: SecretString) -> MysqlConfig 
         server.database.clone(),
     );
     config.tls = server.tls;
+    config.ca_file = server.ca_file.clone();
     config
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use dbased_commands::{SshLogin, SshTunnel, TlsMode};
+
+    use super::*;
+
+    // @NOTE: until the Core opens tunnels, going direct is the one thing it must not do.
+    #[tokio::test]
+    async fn a_tunnelled_connection_reaches_nothing() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for kind in [ServerKind::Postgres, ServerKind::MySql] {
+            let server = ServerEndpoint {
+                kind,
+                host: "127.0.0.1".into(),
+                port,
+                user: "ana".into(),
+                database: "shop".into(),
+                tls: TlsMode::Disable,
+                ca_file: None,
+                ssh: Some(SshTunnel {
+                    host: "bastion".into(),
+                    port: None,
+                    user: None,
+                    login: SshLogin::MyKeys,
+                }),
+            };
+            let settings = ConnectionSettings::new("a", Endpoint::Server(server));
+            let password = Some(SecretString::from("secret"));
+
+            let outcome = DefaultConnector
+                .connect(&settings, password, Duration::from_secs(5))
+                .await;
+
+            assert!(matches!(outcome, Err(CoreError::SshUnsupported(_))));
+            assert!(listener.accept().is_err(), "something connected");
+        }
+    }
 }

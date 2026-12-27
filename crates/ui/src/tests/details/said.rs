@@ -117,6 +117,7 @@ fn a_locked_table_is_said_in_words_on_screen(cx: &mut TestAppContext) {
                 hint: None,
                 position: None,
             }),
+            identity: None,
         };
         let failed = Event::RequestFailed { request, error };
         workspace.apply_events(vec![failed], window, cx);

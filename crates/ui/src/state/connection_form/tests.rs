@@ -28,12 +28,15 @@ fn summary(password_saved: bool) -> ConnectionSummary {
                 user: "root".to_string(),
                 database: "shop".to_string(),
                 tls: TlsMode::Prefer,
+                ca_file: None,
+                ssh: None,
             }),
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
         },
         password_saved,
+        ssh_secret_saved: false,
         state: ConnectionState::Disconnected,
         folder: None,
     }
@@ -242,6 +245,29 @@ fn saving_an_edit_keeps_the_environment_and_the_confirmation() {
     let mut existing = summary(true);
     existing.settings.environment = Some(dbased_commands::Environment::Production);
     existing.settings.confirm_writes = true;
+
+    let settings = ConnectionForm::from_summary(&existing)
+        .settings()
+        .expect("valid");
+
+    assert_eq!(settings, existing.settings);
+}
+
+// @NOTE: dropping the tunnel here would connect directly.
+#[test]
+fn saving_an_edit_keeps_the_certificate_file_and_the_tunnel() {
+    let mut existing = summary(true);
+    let Endpoint::Server(server) = &mut existing.settings.endpoint else {
+        panic!("expected a server endpoint");
+    };
+    server.tls = TlsMode::VerifyFull;
+    server.ca_file = Some("/certs/authority.pem".into());
+    server.ssh = Some(dbased_commands::SshTunnel {
+        host: "bastion".to_string(),
+        port: Some(2222),
+        user: None,
+        login: dbased_commands::SshLogin::MyKeys,
+    });
 
     let settings = ConnectionForm::from_summary(&existing)
         .settings()

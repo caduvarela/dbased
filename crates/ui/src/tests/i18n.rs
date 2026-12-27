@@ -347,6 +347,7 @@ fn an_error_of_the_core_is_translated_and_a_server_message_is_not() {
         kind,
         message: message.to_string(),
         database: None,
+        identity: None,
     };
     crate::i18n::set_locale(PORTUGUESE);
 

@@ -76,6 +76,7 @@ fn change(id: Option<u64>, settings: ConnectionSettings) -> ConnectionChange {
         id: id.map(ConnectionId),
         settings,
         password_saved: false,
+        ssh_secret_saved: false,
         folder: None,
         highest_known_id: 0,
     }

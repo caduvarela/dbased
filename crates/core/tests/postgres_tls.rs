@@ -40,6 +40,8 @@ async fn start(database: &TestDatabase) -> Service {
             user: "postgres".into(),
             database: database.name.clone(),
             tls: database.tls_mode(),
+            ca_file: None,
+            ssh: None,
         }),
         environment: None,
         confirm_writes: false,
@@ -52,6 +54,7 @@ async fn start(database: &TestDatabase) -> Service {
             request,
             id: connection,
             password: PasswordSource::Saved,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
     assert!(

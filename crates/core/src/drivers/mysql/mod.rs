@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 use self::canceller::MysqlCanceller;
 use self::errors::map_sqlx_error;
 use self::session::MysqlSession;
+use super::certificate;
 use super::session_support::{SessionSettings, close_connection, within};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
@@ -64,7 +65,8 @@ impl DriverFactory for MysqlDriver {
 
 impl MysqlDriver {
     async fn connect_now(config: MysqlConfig) -> Result<Box<dyn Driver>, CoreError> {
-        let options = config.connect_options();
+        let authorities = certificate::authorities(config.tls, config.ca_file.as_deref()).await?;
+        let options = config.connect_options(authorities);
         // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
         let probe = MySqlConnection::connect_with(&options)
             .await

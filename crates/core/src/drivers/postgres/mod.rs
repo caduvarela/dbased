@@ -36,6 +36,7 @@ use tokio_util::sync::CancellationToken;
 use self::canceller::PostgresCanceller;
 use self::errors::map_sqlx_error;
 use self::session::PostgresSession;
+use super::certificate;
 use super::session_support::{SessionSettings, close_connection, within};
 use crate::NamedSource;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
@@ -86,7 +87,8 @@ impl DriverFactory for PostgresDriver {
 
 impl PostgresDriver {
     async fn connect_now(config: PostgresConfig) -> Result<Box<dyn Driver>, CoreError> {
-        let options = config.connect_options();
+        let authorities = certificate::authorities(config.tls, config.ca_file.as_deref()).await?;
+        let options = config.connect_options(authorities);
         // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
         let probe = PgConnection::connect_with(&options)
             .await

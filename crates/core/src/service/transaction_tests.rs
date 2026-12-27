@@ -84,6 +84,7 @@ async fn save(harness: &Harness, mode: TransactionMode) -> ConnectionId {
         id: None,
         settings,
         password: PasswordUpdate::Keep,
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     };
     match harness.request(command, request).await.last() {

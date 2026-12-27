@@ -86,6 +86,7 @@ async fn save_validates_and_rejects_unknown_ids() {
                 id: Some(ConnectionId(99)),
                 settings: settings("x"),
                 password: PasswordUpdate::Keep,
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             },
             RequestId(1),
@@ -102,6 +103,7 @@ async fn save_validates_and_rejects_unknown_ids() {
                 id: None,
                 settings: nameless,
                 password: PasswordUpdate::Keep,
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             },
             RequestId(2),
@@ -130,6 +132,7 @@ async fn saved_passwords_drive_the_password_required_path() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordUpdate::Save(SecretString::from("hunter2")),
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             },
             RequestId(3),
@@ -173,6 +176,7 @@ async fn saved_passwords_drive_the_password_required_path() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordUpdate::Forget,
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             },
             RequestId(7),
@@ -196,6 +200,7 @@ async fn connect_and_disconnect_report_state_and_close_the_driver() {
                 request: RequestId(2),
                 id,
                 password: PasswordSource::None,
+                ssh_secret: PasswordSource::Saved,
             },
             RequestId(2),
         )
@@ -269,6 +274,7 @@ async fn test_connection_uses_a_throwaway_driver_and_closes_it() {
                 id: None,
                 settings: settings("unsaved"),
                 password: PasswordSource::None,
+                ssh_secret: PasswordSource::Saved,
             },
             RequestId(1),
         )
@@ -289,6 +295,7 @@ async fn test_connection_uses_a_throwaway_driver_and_closes_it() {
                 id: None,
                 settings: settings("unsaved"),
                 password: PasswordSource::Saved,
+                ssh_secret: PasswordSource::Saved,
             },
             RequestId(2),
         )
@@ -500,11 +507,13 @@ async fn every_request_ends_with_exactly_one_terminal_event() {
             request: RequestId(2),
             id,
             password: PasswordSource::None,
+            ssh_secret: PasswordSource::Saved,
         },
         Command::Connect {
             request: RequestId(3),
             id: ConnectionId(77),
             password: PasswordSource::None,
+            ssh_secret: PasswordSource::Saved,
         },
         Command::LoadChildren {
             request: RequestId(4),
@@ -516,6 +525,7 @@ async fn every_request_ends_with_exactly_one_terminal_event() {
             id: Some(id),
             settings: settings("db"),
             password: PasswordSource::Saved,
+            ssh_secret: PasswordSource::Saved,
         },
         Command::Execute {
             request: RequestId(6),
@@ -581,6 +591,7 @@ async fn a_connect_still_running_at_shutdown_is_closed_not_leaked() {
             request: RequestId(2),
             id,
             password: PasswordSource::None,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
     let connector = harness.connector.clone();
@@ -619,6 +630,7 @@ async fn an_unreadable_config_is_reported_and_never_overwritten() {
             id: None,
             settings: settings("x"),
             password: PasswordUpdate::Keep,
+            ssh_secret: PasswordUpdate::Keep,
             folder: None,
         })
         .await
@@ -646,6 +658,7 @@ fn the_store_keeps_other_tables_and_leaves_no_temp_file() {
         id: None,
         settings: settings("kept"),
         password_saved: true,
+        ssh_secret_saved: false,
         folder: None,
         highest_known_id: 2,
     };
@@ -744,6 +757,7 @@ async fn a_connect_finishing_during_shutdown_still_ends_its_request() {
             request: RequestId(2),
             id,
             password: PasswordSource::None,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
     let remaining = harness.shut_down().await;
@@ -783,6 +797,7 @@ async fn a_second_connect_joins_the_running_attempt_and_shares_its_result() {
                 request: RequestId(request),
                 id,
                 password: PasswordSource::None,
+                ssh_secret: PasswordSource::Saved,
             })
             .await;
     }
@@ -810,6 +825,7 @@ async fn a_second_connect_joining_a_failing_attempt_gets_the_same_error() {
                 request: RequestId(request),
                 id,
                 password: PasswordSource::None,
+                ssh_secret: PasswordSource::Saved,
             })
             .await;
     }
@@ -833,6 +849,7 @@ async fn a_connect_task_that_panics_fails_the_connect_like_a_connect_error() {
                 request: RequestId(2),
                 id,
                 password: PasswordSource::None,
+                ssh_secret: PasswordSource::Saved,
             },
             RequestId(2),
         )
@@ -852,6 +869,7 @@ async fn a_connect_task_that_panics_fails_the_connect_like_a_connect_error() {
                 request: RequestId(3),
                 id,
                 password: PasswordSource::None,
+                ssh_secret: PasswordSource::Saved,
             },
             RequestId(3),
         )
@@ -894,6 +912,7 @@ async fn save_with_tls(harness: &Harness, request: u64, id: ConnectionId, tls: T
             id: Some(id),
             settings: changed,
             password: PasswordUpdate::Keep,
+            ssh_secret: PasswordUpdate::Keep,
             folder: None,
         })
         .await;
@@ -930,6 +949,7 @@ async fn a_tls_only_save_keeps_the_environment_and_closes_the_driver() {
             id,
             settings,
             password: PasswordUpdate::Keep,
+            ssh_secret: PasswordUpdate::Keep,
             folder: None,
         }
     };
@@ -967,6 +987,7 @@ async fn a_tls_change_while_connecting_refuses_the_attempt() {
             request: RequestId(2),
             id,
             password: PasswordSource::None,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
 
@@ -997,6 +1018,7 @@ async fn disconnect_abandons_a_pending_connect() {
             request: RequestId(2),
             id,
             password: PasswordSource::None,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
 
@@ -1086,6 +1108,7 @@ async fn a_leftover_keychain_entry_is_never_sent() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordSource::Saved,
+                ssh_secret: PasswordSource::Saved,
             },
             RequestId(3),
         )
@@ -1134,6 +1157,7 @@ async fn a_locked_keychain_asks_for_the_password_and_says_why() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordUpdate::Save(SecretString::from("secret")),
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             },
             RequestId(2),
@@ -1146,6 +1170,7 @@ async fn a_locked_keychain_asks_for_the_password_and_says_why() {
                 request: RequestId(3),
                 id,
                 password: PasswordSource::Saved,
+                ssh_secret: PasswordSource::Saved,
             },
             RequestId(3),
         )

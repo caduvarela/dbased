@@ -1,6 +1,7 @@
 use sqlx::error::DatabaseError;
 use sqlx::postgres::{PgDatabaseError, PgErrorPosition};
 
+use crate::drivers::certificate::certificate_failure;
 use crate::{CoreError, DatabaseErrorInfo};
 
 pub(super) const TRANSACTION_ABORTED: &str = "25P02";
@@ -38,7 +39,9 @@ pub(super) fn map_sqlx_error(error: sqlx::Error) -> CoreError {
             let info = database_error_info(database_error.as_ref());
             map_database_error(info)
         }
-        sqlx::Error::Io(error) => CoreError::Connection(error.to_string()),
+        sqlx::Error::Io(error) => {
+            certificate_failure(&error).unwrap_or_else(|| CoreError::Connection(error.to_string()))
+        }
         sqlx::Error::Tls(error) => CoreError::from_tls_failure(error.to_string()),
         sqlx::Error::PoolTimedOut => CoreError::Timeout("acquiring a pool connection"),
         sqlx::Error::PoolClosed => CoreError::Connection("the connection pool is closed".into()),
