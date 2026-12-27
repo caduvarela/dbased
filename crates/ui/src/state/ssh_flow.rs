@@ -90,7 +90,7 @@ pub fn asks(error: &ErrorInfo) -> bool {
         error.kind,
         ErrorKind::PasswordRequired
             | ErrorKind::SshSecretRequired(_)
-            | ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase)
+            | ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase(_))
     ) || host_key_problem(error).is_some()
 }
 
@@ -121,7 +121,7 @@ impl Questions {
             ErrorKind::SshSecretRequired(_) => Some(Secret::Ssh),
             // @NOTE: a saved passphrase has no other place to be corrected at connect time. A
             // test has the dialog's own field, and drops what it was given.
-            ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase)
+            ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase(_))
                 if matches!(target, Target::Connect { .. }) =>
             {
                 Some(Secret::Ssh)
@@ -129,7 +129,8 @@ impl Questions {
             _ => None,
         };
         let key_file = match &error.kind {
-            ErrorKind::SshSecretRequired(SshSecret::Passphrase(file)) => {
+            ErrorKind::SshSecretRequired(SshSecret::Passphrase(file))
+            | ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase(file)) => {
                 Some(file.display().to_string())
             }
             _ => None,

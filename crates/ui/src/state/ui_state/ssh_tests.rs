@@ -132,11 +132,13 @@ fn a_connect_that_fails_otherwise_asks_nothing() {
 #[test]
 fn a_wrong_passphrase_on_connect_is_asked_for_again() {
     let mut harness = Harness::new();
-    let wrong = ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase);
+    let problem = SshLoginProblem::WrongPassphrase("/keys/work".into());
+    let wrong = ErrorKind::SshLoginRefused(problem);
     let tab = refused(&mut harness, ssh_error(wrong, None));
     let prompt = harness.state.flow.questions.password_prompt.take();
     let prompt = prompt.expect("a prompt");
     assert!(prompt.wrong);
+    assert_eq!(prompt.key_file.as_deref(), Some("/keys/work"));
 
     let secret = SecretString::from("open sesame");
     let commands = harness.state.submit_secret(prompt, secret, false);

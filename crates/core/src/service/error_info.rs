@@ -69,7 +69,7 @@ fn ssh_error_kind(error: &SshError) -> ErrorKind {
         SshError::HostKeyChanged { .. } => ErrorKind::SshHostKeyChanged,
         SshError::HostKeyRevoked { .. } => ErrorKind::SshHostKeyRevoked,
         SshError::SecretRequired(secret) => ErrorKind::SshSecretRequired(ssh_secret(secret)),
-        SshError::LoginRefused(problem) => ErrorKind::SshLoginRefused(login_problem(*problem)),
+        SshError::LoginRefused(problem) => ErrorKind::SshLoginRefused(login_problem(problem)),
         SshError::ForwardingRefused => ErrorKind::SshForwardingRefused,
         SshError::TargetUnreachable { host, port } => ErrorKind::SshTargetUnreachable {
             target: format!("{host}:{port}"),
@@ -90,14 +90,14 @@ fn ssh_secret(secret: &SecretKind) -> SshSecret {
     }
 }
 
-fn login_problem(problem: LoginProblem) -> SshLoginProblem {
+fn login_problem(problem: &LoginProblem) -> SshLoginProblem {
     match problem {
         LoginProblem::NoKeys => SshLoginProblem::NoKeys,
         LoginProblem::NoKeysWithAgent => SshLoginProblem::NoKeysWithAgent,
         LoginProblem::KeysRejected => SshLoginProblem::KeysRejected,
         LoginProblem::PasswordRejected => SshLoginProblem::PasswordRejected,
         LoginProblem::MethodNotAllowed => SshLoginProblem::MethodNotAllowed,
-        LoginProblem::WrongPassphrase => SshLoginProblem::WrongPassphrase,
+        LoginProblem::WrongPassphrase(file) => SshLoginProblem::WrongPassphrase(file.clone()),
     }
 }
 

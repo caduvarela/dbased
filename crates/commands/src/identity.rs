@@ -87,7 +87,7 @@ pub enum SshSecret {
     Passphrase(PathBuf),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SshLoginProblem {
     /// No agent and no key file.
     NoKeys,
@@ -96,7 +96,8 @@ pub enum SshLoginProblem {
     KeysRejected,
     PasswordRejected,
     MethodNotAllowed,
-    WrongPassphrase,
+    /// The key file it did not open.
+    WrongPassphrase(PathBuf),
 }
 
 /// What the user's setup asks for that DBased does not do.

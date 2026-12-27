@@ -18,7 +18,7 @@ pub fn error_message(error: &ErrorInfo) -> Option<String> {
         ErrorKind::SshHostKeyRevoked => tr!("error.ssh_host_key_revoked"),
         ErrorKind::SshSecretRequired(_) => tr!("error.ssh_secret_required"),
         ErrorKind::SshLoginRefused(problem) => {
-            let problem = login_problem(*problem);
+            let problem = login_problem(problem);
             tr!("error.ssh_login_refused_because", problem = problem)
         }
         ErrorKind::SshForwardingRefused => tr!("error.ssh_forwarding_refused"),
@@ -47,14 +47,14 @@ pub fn network_cause(cause: &NetworkCause) -> String {
     }
 }
 
-fn login_problem(problem: SshLoginProblem) -> String {
+fn login_problem(problem: &SshLoginProblem) -> String {
     match problem {
         SshLoginProblem::NoKeys => tr!("ssh.problem.no_keys"),
         SshLoginProblem::NoKeysWithAgent => tr!("ssh.problem.no_keys_with_agent"),
         SshLoginProblem::KeysRejected => tr!("ssh.problem.keys_rejected"),
         SshLoginProblem::PasswordRejected => tr!("ssh.problem.password_rejected"),
         SshLoginProblem::MethodNotAllowed => tr!("ssh.problem.method_not_allowed"),
-        SshLoginProblem::WrongPassphrase => tr!("ssh.problem.wrong_passphrase"),
+        SshLoginProblem::WrongPassphrase(_) => tr!("ssh.problem.wrong_passphrase"),
     }
 }
 

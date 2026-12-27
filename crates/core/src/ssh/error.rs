@@ -65,7 +65,7 @@ pub enum SecretKind {
     Passphrase(PathBuf),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LoginProblem {
     #[error("no SSH agent and no key file was found")]
     NoKeys,
@@ -77,8 +77,9 @@ pub enum LoginProblem {
     PasswordRejected,
     #[error("the server does not accept this way of logging in")]
     MethodNotAllowed,
+    /// The key file it did not open.
     #[error("the passphrase does not open the key")]
-    WrongPassphrase,
+    WrongPassphrase(PathBuf),
 }
 
 /// Something the user's setup asks for that DBased cannot do. It is refused and never ignored:
