@@ -31,6 +31,7 @@ impl Workspace {
         element: E,
         cx: &mut Context<Self>,
     ) -> E {
+        let element = Self::register_transaction_actions(element, cx);
         Self::register_grid_actions(element, cx)
             .on_action(
                 cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
@@ -291,7 +292,7 @@ impl Workspace {
         self.choose_theme(next, window, cx);
     }
 
-    pub(super) fn is_available(&self, id: ActionId, cx: &App) -> bool {
+    pub(crate) fn is_available(&self, id: ActionId, cx: &App) -> bool {
         let state = self.state.read(cx);
         let active = state.tabs.active_id();
         let editing = state.browses.active().is_none();
@@ -345,6 +346,11 @@ impl Workspace {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }
             ActionId::Cancel => editing && active.is_some_and(|tab| state.can_cancel(tab)),
+            ActionId::Commit => editing && active.is_some_and(|tab| state.can_commit(tab)),
+            ActionId::Rollback => editing && active.is_some_and(|tab| state.can_roll_back(tab)),
+            ActionId::TransactionOff | ActionId::TransactionSmart | ActionId::TransactionManual => {
+                editing && active.is_some()
+            }
             ActionId::OpenTable => {
                 let table = self.explorer.read(cx).selected_table(cx);
                 table.is_some_and(|(connection, _)| {

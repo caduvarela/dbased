@@ -116,6 +116,14 @@ fn body(state: &Entity<UiState>, question: &WriteQuestion, cx: &App) -> Div {
                 .map(|written| statement(written, several, cx)),
         )
         .children(more)
+        .children(question.also_saves.map(|statements| {
+            let line = tr_count!("transaction.also_saves", statements);
+            div()
+                .debug_selector(|| "also-saves".to_string())
+                .text_sm()
+                .text_color(cx.theme().warning)
+                .child(SharedString::from(line))
+        }))
 }
 
 /// Asks about `question`; `on_run` runs only when the user picks the Run button.

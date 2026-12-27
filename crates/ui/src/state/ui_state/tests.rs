@@ -383,6 +383,7 @@ mod connections {
             script: "delete from users".to_string(),
             target: ExecuteTarget::All,
             confirmed: true,
+            allowed_commit: None,
         });
         let [Command::Execute { request, .. }] = commands.as_slice() else {
             panic!("{commands:?}");
@@ -1222,7 +1223,24 @@ fn an_open_transaction_blocks_pointing_the_connection_elsewhere() {
     let commands = harness.state.save_connection(&form);
 
     assert!(commands.is_ok_and(|commands| commands.is_empty()));
-    assert!(harness.state.notice.is_some());
+    assert!(harness.state.save_to_confirm.is_some(), "the user is asked");
+}
+
+#[test]
+fn a_loss_the_user_caused_with_nothing_waiting_is_not_announced() {
+    let mut harness = Harness::new();
+    let tab = harness.execute("select 1");
+    let lost = |statements| Event::ChangesLost { tab, statements };
+
+    let _ = harness.state.disconnect(ConnectionId(1));
+    harness.state.apply(lost(0));
+    assert!(harness.state.transaction_notices.is_empty());
+
+    // Only that release was the user's, and waiting statements are always told.
+    harness.state.apply(lost(0));
+    let _ = harness.state.disconnect(ConnectionId(1));
+    harness.state.apply(lost(2));
+    assert_eq!(harness.state.transaction_notices.len(), 2);
 }
 
 #[test]
@@ -1254,7 +1272,7 @@ fn an_open_transaction_blocks_changing_the_connections_tls_mode() {
     let commands = harness.state.save_connection(&form);
 
     assert!(commands.is_ok_and(|commands| commands.is_empty()));
-    assert!(harness.state.notice.is_some());
+    assert!(harness.state.save_to_confirm.is_some(), "the user is asked");
 }
 
 mod write_questions {
