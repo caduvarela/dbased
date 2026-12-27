@@ -3,9 +3,11 @@ use std::path::PathBuf;
 use dbased_commands::{
     ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, ENVIRONMENT_NAME_LIMIT,
     Endpoint, Environment, EnvironmentColor, FileEndpoint, FolderId, PasswordSource,
-    PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, SshTunnel, TlsMode, TransactionMode,
+    PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode, TransactionMode,
 };
 use secrecy::{ExposeSecret as _, SecretString};
+
+use super::ssh_form::{SshErrors, SshForm};
 
 const POSTGRES_PORT: u16 = 5432;
 const MYSQL_PORT: u16 = 3306;
@@ -73,9 +75,7 @@ pub struct ConnectionForm {
     pub ca_file: String,
     // @NOTE: as loaded, so that a path written by hand does not block saving anything else.
     loaded_ca_file: String,
-    // @TODO: the dialog does not show it yet; kept so saving does not erase it, which
-    // would connect a tunnelled connection directly.
-    ssh: Option<SshTunnel>,
+    pub ssh: SshForm,
     /// The SQLite database file, as typed.
     pub path: String,
     pub read_only: bool,
@@ -104,6 +104,7 @@ pub struct FormErrors {
     pub user: Option<&'static str>,
     pub path: Option<&'static str>,
     pub ca_file: Option<&'static str>,
+    pub ssh: Box<SshErrors>,
     pub environment: Option<&'static str>,
 }
 
@@ -135,7 +136,7 @@ impl ConnectionForm {
             tls: TlsMode::VerifyFull,
             ca_file: String::new(),
             loaded_ca_file: String::new(),
-            ssh: None,
+            ssh: SshForm::default(),
             path: String::new(),
             read_only: false,
             port_driver: DatabaseKind::Postgres,
@@ -169,7 +170,12 @@ impl ConnectionForm {
         };
         form.fill_environment(settings.environment.as_ref());
         match &settings.endpoint {
-            Endpoint::Server(server) => form.fill_server(server),
+            Endpoint::Server(server) => {
+                form.fill_server(server);
+                if let Some(tunnel) = &server.ssh {
+                    form.ssh = SshForm::from_tunnel(tunnel, summary.ssh_secret_saved);
+                }
+            }
             Endpoint::File(file) => form.fill_file(file),
         }
         form
@@ -188,7 +194,6 @@ impl ConnectionForm {
             .map(|file| file.to_string_lossy().into_owned())
             .unwrap_or_default();
         self.loaded_ca_file = self.ca_file.clone();
-        self.ssh = server.ssh.clone();
         self.port_driver = server.kind.into();
     }
 
@@ -306,6 +311,7 @@ impl ConnectionForm {
             user: required(&self.user, crate::i18n::text("form.user_required")),
             path: None,
             ca_file: self.ca_file_error(),
+            ssh: Box::new(self.ssh.errors()),
             environment: self.environment_error(),
         }
     }
@@ -386,7 +392,7 @@ impl ConnectionForm {
             database: self.database.trim().to_string(),
             tls: self.tls,
             ca_file: self.chosen_ca_file(),
-            ssh: self.ssh.clone(),
+            ssh: self.ssh.tunnel(),
         })
     }
 
@@ -407,6 +413,22 @@ impl ConnectionForm {
             return PasswordUpdate::Save(self.password.clone());
         }
         PasswordUpdate::Keep
+    }
+
+    /// What `SaveConnection` does with the SSH password or passphrase.
+    pub fn ssh_secret_update(&self) -> PasswordUpdate {
+        if self.server_kind().is_none() {
+            return PasswordUpdate::Keep;
+        }
+        self.ssh.secret_update()
+    }
+
+    /// What `TestConnection` logs in to the SSH server with.
+    pub fn ssh_secret_source(&self) -> PasswordSource {
+        if self.server_kind().is_none() {
+            return PasswordSource::None;
+        }
+        self.ssh.secret_source()
     }
 
     /// What `TestConnection` authenticates with.

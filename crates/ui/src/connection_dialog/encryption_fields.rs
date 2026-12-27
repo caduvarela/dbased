@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme as _, button::Button, h_flex, input::Input, v_flex};
 
-use super::{ConnectionDialog, LABEL_WIDTH};
+use super::{ConnectionDialog, LABEL_WIDTH, PromptRow};
 use crate::state::{FormErrors, may_be_unencrypted, tls_explanation, tls_label};
 
 impl ConnectionDialog {
@@ -94,7 +94,7 @@ impl ConnectionDialog {
             .child(div().flex_1().child(Input::new(&self.ca_file)))
             .child(browse)
             .into_any_element();
-        let prompt_error = self.prompt_error.clone().map(|message| {
+        let prompt_error = self.prompt_error_of(PromptRow::Certificate).map(|message| {
             div()
                 .pl(px(LABEL_WIDTH + 8.0))
                 .text_xs()
@@ -109,6 +109,12 @@ impl ConnectionDialog {
 
     pub fn choose_ca_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = crate::i18n::text("form.open_prompt");
-        self.pick_file(prompt, Self::use_ca_file, window, cx);
+        self.pick_file(
+            PromptRow::Certificate,
+            prompt,
+            Self::use_ca_file,
+            window,
+            cx,
+        );
     }
 }

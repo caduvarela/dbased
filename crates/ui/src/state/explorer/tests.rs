@@ -612,6 +612,7 @@ fn every_row_with_an_icon_describes_it() {
             key: None,
             label: label.to_string(),
             detail: detail.map(str::to_string),
+            through: None,
             kind,
             expanded: false,
             activity: NodeActivity::Idle,
@@ -643,4 +644,25 @@ fn every_row_with_an_icon_describes_it() {
         Some("Column · bigint · not null")
     );
     assert_eq!(describe(NodeKind::Placeholder, "(empty)", None), None);
+}
+
+#[test]
+fn a_connection_through_ssh_says_so_in_its_tooltip() {
+    let explorer = ExplorerModel::default();
+    let mut tunnelled = connections();
+    let mut summaries = tunnelled.items().to_vec();
+    if let Endpoint::Server(server) = &mut summaries[0].settings.endpoint {
+        server.ssh = Some(dbased_commands::SshTunnel {
+            host: "bastion.example.com".to_string(),
+            port: None,
+            user: None,
+            login: dbased_commands::SshLogin::MyKeys,
+        });
+    }
+    tunnelled.replace(summaries);
+
+    let hint = explorer.nodes(&tunnelled)[0].description();
+
+    let hint = hint.expect("a tooltip");
+    assert!(hint.ends_with("through bastion.example.com"), "{hint}");
 }

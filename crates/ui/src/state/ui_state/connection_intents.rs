@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, Endpoint, PasswordSource, PasswordUpdate, RequestId,
 };
-use secrecy::SecretString;
 
 use super::UiState;
 use crate::state::{
@@ -25,18 +24,19 @@ impl UiState {
         }
         let request = self.ids.request();
         self.flow.test = TestStatus::Testing;
-        let tested = match &settings.endpoint {
-            Endpoint::Server(server) => (server.host.clone(), server.tls),
-            Endpoint::File(_) => (String::new(), form.tls),
+        let server = match &settings.endpoint {
+            Endpoint::Server(server) => Some(Box::new(server.clone())),
+            Endpoint::File(_) => None,
         };
-        let (host, tls) = tested;
-        self.flow.track(request, Pending::Test { host, tls });
+        self.flow.login_refused = false;
+        let name = settings.name.clone();
+        self.flow.track(request, Pending::Test { name, server });
         Ok(vec![Command::TestConnection {
             request,
             id: form.editing(),
             settings,
             password: form.password_source(),
-            ssh_secret: PasswordSource::Saved,
+            ssh_secret: form.ssh_secret_source(),
         }])
     }
 
@@ -72,7 +72,7 @@ impl UiState {
             id: form.editing(),
             settings,
             password: form.password_update(),
-            ssh_secret: PasswordUpdate::Keep,
+            ssh_secret: form.ssh_secret_update(),
             folder: form.folder,
         }]
     }
@@ -144,7 +144,7 @@ impl UiState {
         let Endpoint::Server(server) = &mut settings.endpoint else {
             return Vec::new();
         };
-        if server.tls != retry.offered_in() {
+        if !retry.fits(server) {
             return Vec::new();
         }
         server.tls = retry.accepted_as();
@@ -243,53 +243,6 @@ impl UiState {
         commands
     }
 
-    /// Connects with the typed password for this session; `save` also stores it.
-    pub fn submit_password(&mut self, password: SecretString, save: bool) -> Vec<Command> {
-        let Some(prompt) = self.flow.password_prompt.take() else {
-            return Vec::new();
-        };
-        let connection = prompt.connection;
-        let Some(settings) = self
-            .connections
-            .get(connection)
-            .map(|summary| summary.settings.clone())
-        else {
-            return Vec::new();
-        };
-        let request = self.ids.request();
-        self.flow.track(
-            request,
-            Pending::Connect {
-                connection,
-                resume: prompt.resume,
-            },
-        );
-        let mut commands = vec![Command::Connect {
-            request,
-            id: connection,
-            password: PasswordSource::Typed(password.clone()),
-            ssh_secret: PasswordSource::Saved,
-        }];
-        if save {
-            let request = self.ids.request();
-            self.flow.track(request, Pending::SilentSave);
-            commands.push(Command::SaveConnection {
-                request,
-                id: Some(connection),
-                settings,
-                password: PasswordUpdate::Save(password),
-                ssh_secret: PasswordUpdate::Keep,
-                folder: None,
-            });
-        }
-        commands
-    }
-
-    pub fn cancel_password(&mut self) {
-        self.flow.password_prompt = None;
-        self.explorer.end_reveal();
-    }
-
     pub(super) fn connection_request_completed(&mut self, request: RequestId) -> Vec<Command> {
         match self.flow.completed(request) {
             Outcome::Replay(execute) => self.start_run(execute),
@@ -299,6 +252,11 @@ impl UiState {
                 commands
             }
             Outcome::LoadBrowse(browse) => self.load_restored_browse(browse),
+            Outcome::Reconnect {
+                connection,
+                resume,
+                typed,
+            } => self.reconnect(connection, resume, typed),
             Outcome::Notice(message) => {
                 self.show_notice(message);
                 Vec::new()

@@ -1,7 +1,7 @@
 //! What "Test connection" answered, and the weaker ways it may offer (docs/PROJECT.md 28.1).
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, Window, div,
 };
 use gpui_component::{ActiveTheme as _, Sizable as _, button::Button, h_flex, v_flex};
@@ -16,11 +16,16 @@ impl ConnectionDialog {
     /// Puts the accepted mode in the form (and so in this connection only) and tests again.
     // @NOTE: checked again, so an offer never lowers a mode it was not made for.
     fn allow_retry(&mut self, retry: Retry, window: &mut Window, cx: &mut Context<Self>) {
-        if self.form.tls != retry.offered_in() {
+        if !self.still_offers(retry, cx) {
             return;
         }
         self.set_tls(retry.accepted_as(), cx);
         self.test(window, cx);
+    }
+
+    fn still_offers(&self, retry: Retry, cx: &App) -> bool {
+        let form = self.collect(cx);
+        retry.fits_target(form.tls, &form.host, form.ssh.enabled)
     }
 
     pub fn confirm_retry(&self, retry: Retry, window: &mut Window, cx: &mut Context<Self>) {
@@ -68,7 +73,7 @@ impl ConnectionDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // @NOTE: a test that was in flight may answer for a mode the form no longer has.
-        let retry = retry.filter(|retry| retry.offered_in() == self.form.tls);
+        let retry = retry.filter(|retry| self.still_offers(*retry, cx));
         let choose_file = choose_file && retry.is_some();
         let choose = choose_file.then(|| {
             div()

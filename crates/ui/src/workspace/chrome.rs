@@ -17,7 +17,7 @@ use gpui_kit_assets::IconName;
 
 use super::Workspace;
 use crate::{
-    client, connection_dialog, discard_alert, environment,
+    client, connection_dialog, discard_alert, environment, host_key_dialog,
     icons::with_hint,
     password_dialog,
     registry::{self, ActionId},
@@ -120,15 +120,26 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// Opens the dialog the Core's events asked for. One password prompt at a time.
+    /// Opens the dialogs the Core's events asked for. Each takes its question, so one is
+    /// shown for it, and a later one goes on top.
     pub(super) fn sync_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let prompting = self.state.read(cx).flow.password_prompt.is_some();
-        if !prompting || self.password_dialog.upgrade().is_some() {
+        let questions = &self.state.read(cx).flow.questions;
+        let prompting = questions.password_prompt.is_some();
+        let host_key = questions.host_key.is_some();
+        if prompting {
+            let opened = password_dialog::open(self.state.clone(), self.sink.clone(), window, cx);
+            if let Some(dialog) = opened {
+                self.password_dialog = dialog.downgrade();
+            }
+        }
+        if !host_key {
             return;
         }
-        let opened = password_dialog::open(self.state.clone(), self.sink.clone(), window, cx);
-        if let Some(dialog) = opened {
-            self.password_dialog = dialog.downgrade();
+        let question = self
+            .state
+            .update(cx, |state, _| state.flow.questions.host_key.take());
+        if let Some(question) = question {
+            host_key_dialog::open(self.state.clone(), self.sink.clone(), question, window, cx);
         }
     }
 

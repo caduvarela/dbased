@@ -351,7 +351,7 @@ fn escape_dismisses_the_prompt_without_connecting(cx: &mut TestAppContext) {
     let (prompting, state) = workspace.read_with(cx, |workspace, cx| {
         let state = workspace.state().read(cx);
         (
-            state.flow.password_prompt.is_some(),
+            state.flow.questions.password_prompt.is_some(),
             state.connections.get(ConnectionId(2)).map(|c| c.state),
         )
     });
@@ -403,6 +403,17 @@ fn a_test_against_a_server_without_tls_offers_the_unencrypted_retry(cx: &mut Tes
 
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
+    assert_eq!(
+        tls_of_form(&dialog, cx),
+        TlsMode::Require,
+        "Cancel had the focus"
+    );
+
+    dialog.update_in(cx, |dialog, window, cx| {
+        dialog.confirm_retry(Retry::Unencrypted, window, cx);
+    });
+    cx.run_until_parked();
+    super::click("accept-question", cx);
     assert_eq!(tls_of_form(&dialog, cx), TlsMode::Disable);
     assert_eq!(test_status(&workspace, cx), TestStatus::Success);
     assert_eq!(
@@ -465,8 +476,7 @@ fn a_connect_failure_notice_offers_the_retry_and_confirming_connects(cx: &mut Te
     };
     assert_eq!(tls(&workspace, cx), TlsMode::Require, "still asking");
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    super::click("accept-question", cx);
     assert_eq!(tls(&workspace, cx), TlsMode::Disable);
     let connected = workspace.read_with(cx, |workspace, cx| {
         workspace

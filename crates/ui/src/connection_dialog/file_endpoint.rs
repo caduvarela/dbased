@@ -16,7 +16,7 @@ use gpui_component::{
     v_flex,
 };
 
-use super::{ConnectionDialog, DialogTab, LABEL_WIDTH};
+use super::{ConnectionDialog, DialogTab, LABEL_WIDTH, PromptRow};
 use crate::{
     client,
     state::{CreateFileStatus, FormErrors},
@@ -29,12 +29,14 @@ impl ConnectionDialog {
     /// prompt.
     pub fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prompt = crate::i18n::text("form.open_prompt");
-        self.pick_file(prompt, Self::use_path, window, cx);
+        self.pick_file(PromptRow::Database, prompt, Self::use_path, window, cx);
     }
 
-    /// The platform's prompt for one existing file, handed to `on_path`.
+    /// The platform's prompt for one existing file, handed to `on_path`. `row` is where a
+    /// failure is told.
     pub(super) fn pick_file(
         &mut self,
+        row: PromptRow,
         prompt: &'static str,
         on_path: fn(&mut Self, PathBuf, &mut Window, &mut Context<Self>),
         window: &mut Window,
@@ -57,7 +59,7 @@ impl ConnectionDialog {
                     }
                 }
                 Ok(None) => {}
-                Err(error) => dialog.prompt_failed(&error.to_string(), cx),
+                Err(error) => dialog.prompt_failed(row, &error.to_string(), cx),
             })
             .ok();
         })
@@ -83,7 +85,9 @@ impl ConnectionDialog {
             this.update_in(cx, |dialog, _, cx| match answer {
                 Ok(Some(path)) => dialog.request_file(path, cx),
                 Ok(None) => {}
-                Err(error) => dialog.prompt_failed(&error.to_string(), cx),
+                Err(error) => {
+                    dialog.prompt_failed(PromptRow::Database, &error.to_string(), cx);
+                }
             })
             .ok();
         })
@@ -102,7 +106,7 @@ impl ConnectionDialog {
 
     pub(super) fn use_path(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let input = self.path.clone();
-        self.fill_path(&input, path, window, cx);
+        self.fill_path(PromptRow::Database, &input, path, window, cx);
     }
 
     pub(super) fn use_ca_file(
@@ -112,20 +116,21 @@ impl ConnectionDialog {
         cx: &mut Context<Self>,
     ) {
         let input = self.ca_file.clone();
-        self.fill_path(&input, path, window, cx);
+        self.fill_path(PromptRow::Certificate, &input, path, window, cx);
         // @NOTE: it may have been picked from under the test result, on the other tab.
         self.tab = DialogTab::Connection;
     }
 
-    fn fill_path(
+    pub(super) fn fill_path(
         &mut self,
+        row: PromptRow,
         input: &Entity<InputState>,
         path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(text) = path.to_str().map(str::to_owned) else {
-            self.prompt_error = Some(tr!("form.chosen_not_utf8"));
+            self.prompt_error = Some((row, tr!("form.chosen_not_utf8")));
             cx.notify();
             return;
         };
@@ -134,9 +139,15 @@ impl ConnectionDialog {
         cx.notify();
     }
 
-    fn prompt_failed(&mut self, reason: &str, cx: &mut Context<Self>) {
-        self.prompt_error = Some(tr!("form.no_file_chooser", reason = reason));
+    fn prompt_failed(&mut self, row: PromptRow, reason: &str, cx: &mut Context<Self>) {
+        self.prompt_error = Some((row, tr!("form.no_file_chooser", reason = reason)));
         cx.notify();
+    }
+
+    /// Why the last file prompt of `row` gave nothing usable.
+    pub(super) fn prompt_error_of(&self, row: PromptRow) -> Option<String> {
+        let (failed, message) = self.prompt_error.as_ref()?;
+        (*failed == row).then(|| message.clone())
     }
 
     /// What is wrong with the path as it stands. An empty one is only reported after a
@@ -168,7 +179,7 @@ impl ConnectionDialog {
             CreateFileStatus::Failed(message) => Some(message.clone()),
             _ => None,
         };
-        let file_error = create_error.or_else(|| self.prompt_error.clone());
+        let file_error = create_error.or_else(|| self.prompt_error_of(PromptRow::Database));
         let danger = cx.theme().danger;
         let path = h_flex()
             .gap_1()

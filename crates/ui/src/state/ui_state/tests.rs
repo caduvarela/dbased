@@ -14,6 +14,16 @@ use crate::state::{
 
 /// Plays commands through the fake and feeds every event back into the state, the way the
 /// app does, until nothing is left to send.
+/// The connection a secret is asked for, and what carries on once it is open.
+fn asked_for(
+    prompt: &crate::state::PasswordPrompt,
+) -> (ConnectionId, Option<&crate::state::connection_flow::Resume>) {
+    match &prompt.target {
+        crate::state::AskTarget::Connect { connection, resume } => (*connection, resume.as_ref()),
+        crate::state::AskTarget::Test(_) => panic!("asked for a connect"),
+    }
+}
+
 pub(super) struct Harness {
     pub(super) state: UiState,
     core: FakeCore,
@@ -452,8 +462,8 @@ mod connections {
         harness.state.flow.track(
             request,
             crate::state::connection_flow::Pending::Test {
-                host: "db".to_string(),
-                tls: TlsMode::Require,
+                name: "db".to_string(),
+                server: None,
             },
         );
         harness.state.flow.test = TestStatus::Testing;
@@ -560,9 +570,15 @@ mod connections {
         forget_password(&mut harness, ConnectionId(2));
         let commands = harness.state.connect(ConnectionId(2));
         harness.run(commands);
-        let prompt = harness.state.flow.password_prompt.clone().unwrap();
-        assert_eq!(prompt.connection, ConnectionId(2));
-        assert!(prompt.resume.is_none());
+        let prompt = harness
+            .state
+            .flow
+            .questions
+            .password_prompt
+            .clone()
+            .unwrap();
+        assert_eq!(asked_for(&prompt).0, ConnectionId(2));
+        assert!(asked_for(&prompt).1.is_none());
 
         let commands = harness
             .state
@@ -576,7 +592,7 @@ mod connections {
         ));
         assert_eq!(commands.len(), 1);
         harness.run(commands);
-        assert!(harness.state.flow.password_prompt.is_none());
+        assert!(harness.state.flow.questions.password_prompt.is_none());
         let connected = harness
             .state
             .connections
@@ -621,7 +637,7 @@ mod connections {
         let commands = harness.state.connect(ConnectionId(2));
         harness.run(commands);
         harness.state.cancel_password();
-        assert!(harness.state.flow.password_prompt.is_none());
+        assert!(harness.state.flow.questions.password_prompt.is_none());
     }
 
     #[test]
@@ -642,8 +658,14 @@ mod connections {
         assert!(replies.is_empty());
         assert_eq!(harness.state.tab_status(tab), Some(TabStatus::NotConnected));
         assert!(harness.state.can_run(tab));
-        let prompt = harness.state.flow.password_prompt.clone().unwrap();
-        assert_eq!(prompt.connection, ConnectionId(1));
+        let prompt = harness
+            .state
+            .flow
+            .questions
+            .password_prompt
+            .clone()
+            .unwrap();
+        assert_eq!(asked_for(&prompt).0, ConnectionId(1));
 
         let commands = harness
             .state
@@ -1000,10 +1022,11 @@ mod metadata {
         let prompt = harness
             .state
             .flow
+            .questions
             .password_prompt
             .clone()
             .expect("a prompt");
-        assert_eq!(prompt.connection, mysql);
+        assert_eq!(asked_for(&prompt).0, mysql);
         assert!(harness.state.notice.is_none(), "the prompt, not a notice");
         assert!(
             !harness
@@ -1042,7 +1065,7 @@ mod metadata {
                 .explorer
                 .is_expanded(&NodeKey::Connection(mysql))
         );
-        assert!(harness.state.flow.password_prompt.is_none());
+        assert!(harness.state.flow.questions.password_prompt.is_none());
     }
 }
 

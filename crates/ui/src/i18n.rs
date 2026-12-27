@@ -91,6 +91,9 @@ pub fn error_message(error: &ErrorInfo) -> String {
     if let Some(message) = crate::certificate_texts::certificate(error, None) {
         return message;
     }
+    if let Some(message) = crate::ssh_texts::error_message(error) {
+        return message;
+    }
     let (key, prefix) = match error.kind {
         ErrorKind::Connection => ("error.connection", "could not connect: "),
         ErrorKind::Authentication => ("error.authentication", "authentication failed: "),
@@ -112,22 +115,23 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::HistoryStorage(problem) => return history_problem(problem),
         ErrorKind::SecretStore => ("error.secret_store", "secret store failure: "),
         ErrorKind::Internal => ("error.internal", "internal error: "),
-        ErrorKind::TlsUnsupported => return fixed(error, "error.tls_unsupported"),
+        ErrorKind::TlsUnsupported => return tr!("error.tls_unsupported"),
         // @NOTE: told above, from what the certificate says.
         ErrorKind::TlsUnknownAuthority
         | ErrorKind::TlsWrongName
         | ErrorKind::TlsExpired
         | ErrorKind::TlsSelfSigned => return error.message.clone(),
-        ErrorKind::SshUnreachable => return fixed(error, "error.ssh_unreachable"),
-        ErrorKind::SshHostKeyUnknown => return fixed(error, "error.ssh_host_key_unknown"),
-        ErrorKind::SshHostKeyChanged => return fixed(error, "error.ssh_host_key_changed"),
-        ErrorKind::SshHostKeyRevoked => return fixed(error, "error.ssh_host_key_revoked"),
-        ErrorKind::SshSecretRequired => return fixed(error, "error.ssh_secret_required"),
-        ErrorKind::SshLoginRefused => return fixed(error, "error.ssh_login_refused"),
-        ErrorKind::SshForwardingRefused => return fixed(error, "error.ssh_forwarding_refused"),
-        ErrorKind::SshTargetUnreachable => return fixed(error, "error.ssh_target_unreachable"),
-        ErrorKind::SshUnsupported => return fixed(error, "error.ssh_unsupported"),
-        ErrorKind::SshLost => return fixed(error, "error.ssh_lost"),
+        // @NOTE: told above, keeping what the Core named.
+        ErrorKind::SshUnreachable
+        | ErrorKind::SshHostKeyUnknown
+        | ErrorKind::SshHostKeyChanged
+        | ErrorKind::SshHostKeyRevoked
+        | ErrorKind::SshSecretRequired
+        | ErrorKind::SshLoginRefused
+        | ErrorKind::SshForwardingRefused
+        | ErrorKind::SshTargetUnreachable
+        | ErrorKind::SshUnsupported
+        | ErrorKind::SshLost => return error.message.clone(),
         ErrorKind::PasswordRequired => return fixed(error, "error.password_required"),
         ErrorKind::UnknownConnection => return fixed(error, "error.unknown_connection"),
         ErrorKind::UnknownTab => return fixed(error, "error.unknown_tab"),

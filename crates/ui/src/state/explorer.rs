@@ -136,6 +136,8 @@ pub struct ExplorerNode {
     pub key: Option<NodeKey>,
     pub label: String,
     pub detail: Option<String>,
+    /// The SSH server a connection goes through.
+    pub through: Option<String>,
     pub kind: NodeKind,
     pub expanded: bool,
     pub activity: NodeActivity,
@@ -178,7 +180,14 @@ impl ExplorerNode {
             }
             NodeKind::Placeholder => return None,
         };
-        Some(description)
+        match &self.through {
+            Some(server) => Some(tr!(
+                "node.through",
+                connection = description,
+                server = server
+            )),
+            None => Some(description),
+        }
     }
 }
 
@@ -695,6 +704,7 @@ impl ExplorerModel {
             kind: NodeKind::Folder { id },
             expanded: self.is_folder_open(id),
             activity: NodeActivity::Idle,
+            through: None,
             children,
         }
     }
@@ -724,6 +734,7 @@ impl ExplorerModel {
             },
         );
         node.detail = Some(endpoint_detail(&connection.settings.endpoint));
+        node.through = ssh_server(&connection.settings.endpoint);
         node
     }
 
@@ -736,6 +747,7 @@ impl ExplorerModel {
             key: Some(key),
             label,
             detail: None,
+            through: None,
             kind,
             expanded,
             activity,
@@ -857,6 +869,7 @@ impl ExplorerModel {
                 },
                 expanded: false,
                 activity: NodeActivity::Idle,
+                through: None,
                 children: Vec::new(),
             },
         }
@@ -869,6 +882,7 @@ fn placeholder_node(parent: &str, text: &str) -> ExplorerNode {
         key: None,
         label: text.to_string(),
         detail: None,
+        through: None,
         kind: NodeKind::Placeholder,
         expanded: false,
         activity: NodeActivity::Idle,
@@ -910,6 +924,7 @@ fn routine_node(
         key: None,
         label: signature,
         detail: return_type,
+        through: None,
         kind,
         expanded: false,
         activity: NodeActivity::Idle,
@@ -919,6 +934,13 @@ fn routine_node(
 
 fn is_unencrypted(endpoint: &Endpoint) -> bool {
     matches!(endpoint, Endpoint::Server(server) if may_be_unencrypted(server.tls))
+}
+
+fn ssh_server(endpoint: &Endpoint) -> Option<String> {
+    match endpoint {
+        Endpoint::Server(server) => server.ssh.as_ref().map(|ssh| ssh.host.clone()),
+        Endpoint::File(_) => None,
+    }
 }
 
 fn is_read_only(endpoint: &Endpoint) -> bool {

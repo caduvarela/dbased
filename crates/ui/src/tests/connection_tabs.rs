@@ -84,8 +84,10 @@ fn the_tabs_are_reached_with_tab_and_changed_with_arrows(cx: &mut TestAppContext
     assert!(focused(&dialog, Field::Name, cx));
 
     keys("shift-tab right", cx);
+    assert_eq!(tab_of(&dialog, cx), DialogTab::Ssh);
+    keys("right right", cx);
     assert_eq!(tab_of(&dialog, cx), DialogTab::Environment);
-    keys("left", cx);
+    keys("left left", cx);
     assert_eq!(tab_of(&dialog, cx), DialogTab::Connection);
     keys("tab", cx);
     assert!(focused(&dialog, Field::Name, cx));
@@ -96,9 +98,14 @@ fn ctrl_tab_changes_tabs_from_a_field(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let dialog = open_dialog(&workspace, None, cx);
     keys("ctrl-tab", cx);
+    assert_eq!(tab_of(&dialog, cx), DialogTab::Ssh);
+    keys("ctrl-tab", cx);
     assert_eq!(tab_of(&dialog, cx), DialogTab::Environment);
-    keys("ctrl-shift-tab", cx);
+    keys("ctrl-tab", cx);
     assert_eq!(tab_of(&dialog, cx), DialogTab::Connection);
+    keys("ctrl-shift-tab", cx);
+    assert_eq!(tab_of(&dialog, cx), DialogTab::Environment);
+    keys("ctrl-tab", cx);
     assert!(focused(&dialog, Field::Name, cx));
 }
 
