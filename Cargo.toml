@@ -37,6 +37,21 @@ tokio-util = { version = "0.7", default-features = false }
 toml = "1"
 toml_edit = "0.25"
 rust-i18n = "4.2"
+# @NOTE: compares hashed names of known_hosts; sqlx's TLS already brings it.
+ring = "0.17"
+# @NOTE: SSH, used only by `core::ssh` and pinned: before 1.0, with advisories to follow
+# (docs/PROJECT.md 28.2). No compression, no SHA-1 and no `aws-lc-rs`.
+russh = { version = "=0.67.1", default-features = false, features = [
+    "ring",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "key-ecdsa",
+    "key-rsa",
+    "key-encryption",
+] }
 rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
 sys-locale = "0.3"
 unicode-segmentation = "1.13"
