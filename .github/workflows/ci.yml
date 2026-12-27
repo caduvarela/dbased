@@ -114,6 +114,35 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  # @NOTE: `.env` names the oldest-proven default, 17; this runs the Postgres suites on the next one.
+  linux-postgres-18:
+    name: Linux integration tests (PostgreSQL 18)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      DBASED_TEST_POSTGRES_IMAGE: postgres:18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *linux-packages
+      - name: Install the pinned toolchain
+        id: toolchain
+        run: |
+          rustup toolchain install
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      # @NOTE: only restores, so that the job above stays the one that writes this cache.
+      - name: Restore the cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-integration-${{ steps.toolchain.outputs.version }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-integration-${{ steps.toolchain.outputs.version }}-
+      - run: >-
+          cargo test -p dbased-core --features integration --locked --no-fail-fast
+          --test 'postgres*' --test contract --test core_service --test execution --test export
+
   licenses:
     name: Third-party licenses
     runs-on: ubuntu-22.04
