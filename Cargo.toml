@@ -52,6 +52,8 @@ russh = { version = "=0.67.1", default-features = false, features = [
     "key-rsa",
     "key-encryption",
 ] }
+# @NOTE: Windows only: says which process owns the other end of the tunnel's port (28.5).
+netstat2 = "0.11"
 rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
 sys-locale = "0.3"
 unicode-segmentation = "1.13"

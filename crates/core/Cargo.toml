@@ -33,6 +33,7 @@ zbus-secret-service-keyring-store.workspace = true
 apple-native-keyring-store.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
+netstat2.workspace = true
 windows-native-keyring-store.workspace = true
 
 [dev-dependencies]
