@@ -129,6 +129,7 @@ fn a_file_written_before_sqlite_loads_and_saves_unchanged() {
         ),
         password_saved: true,
         folder: None,
+        has_tunnel: false,
     };
     assert_eq!(loaded, vec![expected.clone()]);
     save_to_file(&store, Some(expected.id), expected.settings, true);
@@ -452,5 +453,52 @@ async fn an_invalid_path_in_the_config_file_fails_at_connect() {
 
     assert_eq!(harness.connector.connects.load(Ordering::SeqCst), 0);
     assert_eq!(secrets.calls.load(Ordering::SeqCst), 0);
+    harness.shut_down().await;
+}
+
+/// As 0.3 writes it (docs/PROJECT.md 12.2).
+const TUNNELLED: &str = r#"[[connections]]
+id = 7
+name = "Behind a bastion"
+kind = "postgres"
+host = "10.0.0.5"
+port = 5432
+user = "app"
+database = "shop"
+tls = "prefer"
+password_saved = true
+
+[connections.ssh]
+host = "bastion"
+login = "keys"
+"#;
+
+#[tokio::test]
+async fn a_connection_with_a_tunnel_of_a_newer_version_never_connects_directly() {
+    let (harness, secrets, directory) = counting_harness(TUNNELLED).await;
+    let id = ConnectionId(7);
+    let refused = |event: &Event| {
+        let Event::RequestFailed { error, .. } = event else {
+            panic!("expected RequestFailed, got {event:?}");
+        };
+        assert_eq!(error.kind, ErrorKind::NeedsNewerVersion);
+    };
+
+    refused(&harness.connect(1, id, PasswordSource::Saved).await);
+    let edited = harness.initial[0].settings.clone();
+    refused(&test_connection(&harness, 2, Some(id), edited.clone()).await);
+
+    let mut renamed = edited;
+    renamed.name = "Renamed".to_owned();
+    save(&harness, 3, Some(id), renamed, PasswordUpdate::Keep).await;
+    refused(&harness.connect(4, id, PasswordSource::Saved).await);
+
+    assert_eq!(harness.connector.connects.load(Ordering::SeqCst), 0);
+    assert_eq!(secrets.calls.load(Ordering::SeqCst), 0);
+    let text = std::fs::read_to_string(directory.path().join("config.toml")).unwrap();
+    assert!(
+        text.contains("[connections.ssh]\nhost = \"bastion\""),
+        "{text}"
+    );
     harness.shut_down().await;
 }

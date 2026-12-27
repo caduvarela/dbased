@@ -20,6 +20,7 @@ impl Dispatcher {
         for known in &snapshot.connections {
             if let Some(entry) = self.connections.get_mut(&known.id) {
                 entry.folder = known.folder;
+                entry.has_tunnel = known.has_tunnel;
             }
         }
     }

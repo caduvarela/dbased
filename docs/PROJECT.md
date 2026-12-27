@@ -4184,6 +4184,10 @@ Rules:
 - **Config file.** A `[[connections]]` record gains `kind = "sqlite"`,
   `path` and `read_only`; the server fields become optional in the record
   and required by kind when loading. Existing files load unchanged.
+- **A tunnel from a newer version** *(2026-12)*. A record with an `ssh` table was saved by a version
+  that has SSH tunnels. This one does not, so connecting would send the password straight to the
+  server. It loads and can be edited, but connecting and testing fail with `NeedsNewerVersion`
+  before the keychain is read, and the table stays in the file.
 
 Connection dialog (`ui`): the driver selector gains SQLite. For SQLite it
 shows a path field with **Browse…** (`App::prompt_for_paths`), a

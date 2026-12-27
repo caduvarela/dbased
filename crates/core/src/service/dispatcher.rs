@@ -62,6 +62,7 @@ struct ConnectionEntry {
     settings: ConnectionSettings,
     folder: Option<FolderId>,
     password_saved: bool,
+    has_tunnel: bool,
     state: ConnectionState,
     driver: Option<Arc<dyn Driver>>,
     // @NOTE: executes that arrived while the connection was down or connecting; each one holds
@@ -85,6 +86,7 @@ impl ConnectionEntry {
             settings,
             folder: None,
             password_saved,
+            has_tunnel: false,
             state: ConnectionState::Disconnected,
             driver: None,
             waiting_executes: Vec::new(),
@@ -917,8 +919,12 @@ impl Dispatcher {
         let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let saved = id.and_then(|id| self.saved_password_of(id));
+        let has_tunnel = id
+            .and_then(|id| self.connections.get(&id))
+            .is_some_and(|entry| entry.has_tunnel);
         let task = async move {
             let outcome = async {
+                refuse_tunnel(has_tunnel, &settings)?;
                 let opening = open_driver(
                     secrets, connector, &events, saved, &settings, password, timeout,
                 );
@@ -972,6 +978,7 @@ impl Dispatcher {
         let attempt = entry.attempt.clone();
         let settings = entry.settings.clone();
         let saved = entry.password_saved.then_some(id);
+        let has_tunnel = entry.has_tunnel;
         self.emit(Event::ConnectionStateChanged {
             id,
             state: ConnectionState::Connecting,
@@ -983,9 +990,13 @@ impl Dispatcher {
         let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let task = async move {
-            let opening = open_driver(
-                secrets, connector, &events, saved, &settings, password, timeout,
-            );
+            let opening = async {
+                refuse_tunnel(has_tunnel, &settings)?;
+                open_driver(
+                    secrets, connector, &events, saved, &settings, password, timeout,
+                )
+                .await
+            };
             let result = tokio::select! {
                 () = attempt.cancelled() => Err(abandoned_attempt()),
                 result = opening => result,
@@ -1408,6 +1419,15 @@ fn abandoned_attempt() -> CoreError {
 }
 
 /// Validates the endpoint, fetches the password it needs, if any, and connects.
+/// Connecting without the tunnel would send the password straight to a server the user only
+/// meant to reach through it.
+fn refuse_tunnel(has_tunnel: bool, settings: &ConnectionSettings) -> Result<(), CoreError> {
+    match settings.endpoint {
+        Endpoint::Server(_) if has_tunnel => Err(CoreError::NeedsNewerVersion),
+        Endpoint::Server(_) | Endpoint::File(_) => Ok(()),
+    }
+}
+
 async fn open_driver(
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,

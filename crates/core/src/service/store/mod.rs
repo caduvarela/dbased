@@ -39,6 +39,8 @@ pub struct StoredConnection {
     pub password_saved: bool,
     /// `None` is the root.
     pub folder: Option<FolderId>,
+    /// A newer version saved an SSH tunnel with it, which this one cannot open.
+    pub has_tunnel: bool,
 }
 
 /// The folders and connections of the file, both in display order.

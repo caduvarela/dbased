@@ -642,6 +642,7 @@ error:
   unsupported: "operation not supported by this driver: %{detail}"
   password_required: "a password is required"
   unknown_connection: "unknown connection"
+  needs_newer_version: "this connection uses an SSH tunnel saved by a newer version of DBased; update DBased to use it"
   unknown_tab: "unknown tab"
   tab_busy: "the tab is already running a statement"
   empty_script: "there is no statement to run"
