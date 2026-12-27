@@ -71,6 +71,8 @@ mod scenario_export;
 // @NOTE: tests use only some of the sessions.
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
 pub(crate) mod scenario_sessions;
+#[cfg(feature = "scenarios")]
+mod scenario_transactions;
 mod title_bar;
 mod transactions;
 mod zoom;
