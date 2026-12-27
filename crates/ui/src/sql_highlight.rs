@@ -1,5 +1,6 @@
 //! Keeps command words colored where the SQL grammar loses its place, as it does in the
-//! statement after a `create table (...)` that ends without a semicolon.
+//! statement after a `create table (...)` that ends without a semicolon, and colors the
+//! `:name` parameters it does not know.
 
 use gpui_component::highlighter::LanguageRegistry;
 
@@ -19,6 +20,14 @@ const PLACES: [&str; 3] = [
     "((identifier) @keyword",
 ];
 
+// @NOTE: the grammar takes the colon for an error and leaves the name as what follows it,
+// except in the first column of a `select`, where the name is inside the list of columns.
+const PARAMETERS: &str = r#"
+((ERROR) @constant (#eq? @constant ":"))
+((ERROR) @_colon . (_) @constant (#eq? @_colon ":") (#match? @constant "^[A-Za-z_][A-Za-z0-9_]*$"))
+((ERROR) @_colon . (select_expression . (term . (field . (identifier) @constant))) (#eq? @_colon ":"))
+"#;
+
 /// Must be called once, before any editor opens.
 pub fn install() {
     let registry = LanguageRegistry::singleton();
@@ -29,7 +38,7 @@ pub fn install() {
         .iter()
         .map(|place| format!("{place} (#match? @keyword \"{COMMAND_WORDS}\"))\n"))
         .collect();
-    config.highlights = format!("{rules}{}", config.highlights).into();
+    config.highlights = format!("{PARAMETERS}{rules}{}", config.highlights).into();
     registry.register(LANGUAGE, &config);
 }
 
@@ -46,22 +55,23 @@ mod tests {
 
     static INSTALLED: Once = Once::new();
 
+    fn color(text: &str, offset: usize) -> Option<gpui::Hsla> {
+        INSTALLED.call_once(install);
+        let mut highlighter = SyntaxHighlighter::new(LANGUAGE);
+        highlighter.update(None, &Rope::from(text), None);
+        let theme = HighlightTheme::default_dark();
+        highlighter
+            .styles(&(0..text.len()), &*theme)
+            .into_iter()
+            .find(|(range, _)| range.contains(&offset))
+            .and_then(|(_, style)| style.color)
+    }
+
     /// Whether the word at `offset` has the color of the `select` that opens a script.
     fn is_command(script: &str, offset: usize) -> bool {
-        INSTALLED.call_once(install);
-        let color_at = |text: &str, offset: usize| {
-            let mut highlighter = SyntaxHighlighter::new(LANGUAGE);
-            highlighter.update(None, &Rope::from(text), None);
-            let theme = HighlightTheme::default_dark();
-            highlighter
-                .styles(&(0..text.len()), &*theme)
-                .into_iter()
-                .find(|(range, _)| range.contains(&offset))
-                .and_then(|(_, style)| style.color)
-        };
-        let command = color_at("select 1", 0);
+        let command = color("select 1", 0);
         assert!(command.is_some());
-        color_at(script, offset) == command
+        color(script, offset) == command
     }
 
     #[test]
@@ -89,6 +99,25 @@ mod tests {
             let script = format!("{query}\n\nupdate c set d = 1");
             assert!(is_command(&script, query.len() + 2), "{query}");
         }
+    }
+
+    #[test]
+    fn a_parameter_has_its_own_color_and_the_words_after_it_keep_theirs() {
+        let scripts = [
+            "select * from a where id = :id and x = 1",
+            "select :id, :other from t",
+            "select * from a where s in (:id) order by y",
+            "update a set b = :id where c = :other",
+            "insert into a values (:id, :other)",
+            "select x from a limit :id",
+        ];
+        for script in scripts {
+            let colon = script.find(':').unwrap();
+            assert_ne!(color(script, colon), None, "{script}");
+            assert_eq!(color(script, colon + 1), color(script, colon), "{script}");
+        }
+        assert!(is_command("select :id from t where a", 11));
+        assert_eq!(color("select x::int from t", 8), None);
     }
 
     #[test]
