@@ -49,6 +49,8 @@ fn tabs_bound_to(name: &str) -> RestoredSession {
         name: name.to_string(),
     };
     let editor = |id: u64, connection| SavedEditor {
+        parameters: Vec::new(),
+        asks_parameters: true,
         id: SavedTabId(id),
         connection,
         number: id,

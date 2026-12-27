@@ -68,6 +68,13 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::ImplicitCommit(statements) => ErrorKind::ImplicitCommit {
             statements: *statements,
         },
+        CoreError::ParametersMissing(names) => ErrorKind::ParametersMissing {
+            names: names.clone(),
+        },
+        CoreError::ParametersNotAllowed { statement, .. } => ErrorKind::ParametersNotAllowed {
+            statement: *statement,
+        },
+        CoreError::ParameterInvalid(name) => ErrorKind::ParameterInvalid { name: name.clone() },
         CoreError::NoTransaction => ErrorKind::NoTransaction,
         CoreError::TransactionAborted => ErrorKind::TransactionAborted,
         CoreError::TransactionLost => ErrorKind::TransactionLost,

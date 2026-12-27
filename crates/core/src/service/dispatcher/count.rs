@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Completion, Dispatcher, ExportEntry, TaskRole};
 use crate::service::count::{CountJob, StatementCount, countable_statement, run_count};
+use crate::service::parameters::check_parameters;
 use crate::service::tab::dialect_of;
 use crate::{CoreError, Driver};
 
@@ -56,6 +57,7 @@ impl Dispatcher {
                 connection,
                 tab,
                 sql,
+                parameters,
             } => {
                 let entry = self
                     .connections
@@ -63,6 +65,7 @@ impl Dispatcher {
                     .ok_or(CoreError::UnknownConnection)?;
                 let kind = entry.settings.kind();
                 let statement = countable_statement(&sql, dialect_of(kind))?;
+                check_parameters(&parameters, dialect_of(kind), [sql.as_str()])?;
                 let driver = entry.open_driver()?;
                 let token = CancellationToken::new();
                 let context = tab

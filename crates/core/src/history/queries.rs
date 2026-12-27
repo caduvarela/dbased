@@ -347,6 +347,7 @@ fn entry(row: &SqliteRow) -> Result<HistoryEntry, CoreError> {
         let elapsed: i64 = row.try_get("elapsed_ms")?;
         let sql: String = row.try_get("sql")?;
         let entry = HistoryEntry {
+            parameters: Vec::new(),
             id: HistoryId(row.try_get("id")?),
             sql: Arc::from(sql),
             // @NOTE: written below, from the text SQLite formats.

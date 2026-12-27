@@ -34,6 +34,7 @@ async fn with_rows(count: u64) -> Fixture {
     let fixture = Fixture::connected().await;
     let request = RequestId(1);
     let command = Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request,
         tab: TAB,
         script: format!("rows {count}"),

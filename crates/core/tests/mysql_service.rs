@@ -105,6 +105,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
     let executed = rig
         .request(
             Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request: RequestId(4),
                 tab: TAB,
                 script: "SELECT n FROM nums ORDER BY n; SELECT 'second'".into(),
@@ -146,6 +147,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
     let exported = rig
         .request(
             Command::Export {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request: RequestId(5),
                 connection,
                 tab: None,
@@ -172,6 +174,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
     let exported = rig
         .request(
             Command::Export {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request: RequestId(7),
                 connection,
                 tab: None,
@@ -199,6 +202,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
     let called = rig
         .request(
             Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request: RequestId(8),
                 tab: TAB,
                 script: "CALL list_numbers()".into(),

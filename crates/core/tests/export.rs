@@ -135,6 +135,7 @@ impl Service {
     async fn start_export(&mut self, sql: &str, path: &Path, options: CsvOptions) -> RequestId {
         let request = self.request_id();
         self.send(Command::Export {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             connection: self.connection,
             tab: None,

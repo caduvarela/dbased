@@ -99,6 +99,7 @@ impl Tab {
         let events = self
             .rig
             .ask(|request| Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request,
                 tab: TAB,
                 script,

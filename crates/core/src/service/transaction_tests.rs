@@ -50,6 +50,7 @@ impl Fixture {
     async fn run(&mut self, script: &str) -> Vec<Event> {
         let script = script.to_owned();
         self.ask(|request| Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab: TAB,
             script,

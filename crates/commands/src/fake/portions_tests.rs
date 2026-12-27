@@ -21,6 +21,7 @@ fn portioned() -> FakeCore {
 
 fn execute(core: &mut FakeCore, request: u64, script: &str) -> Vec<Event> {
     core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(request),
         tab: TAB,
         script: script.to_owned(),

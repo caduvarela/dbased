@@ -125,6 +125,7 @@ async fn counts_a_statement_as_its_tab_would_read_it() {
     rig.run(TAB, "BEGIN").await;
     let request = rig.request_id();
     let failing = Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request,
         tab: TAB,
         script: "SELECT 1 / 0".into(),

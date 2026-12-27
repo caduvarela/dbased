@@ -29,6 +29,8 @@ fn start(config: &Path, session_store: Option<SessionStore>) -> (UiLink, JoinHan
 
 fn save(request: u64, text: &str) -> Command {
     let editor = SavedEditor {
+        parameters: Vec::new(),
+        asks_parameters: true,
         id: SavedTabId(1),
         connection: None,
         number: 1,

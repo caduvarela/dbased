@@ -19,6 +19,7 @@ pub mod identity;
 mod identity_tests;
 mod limits;
 mod object_names;
+mod parameters;
 mod portions;
 mod rows;
 mod samples;
@@ -50,6 +51,8 @@ mod history_tests;
 #[cfg(test)]
 mod object_names_tests;
 #[cfg(test)]
+mod parameters_tests;
+#[cfg(test)]
 mod portions_tests;
 #[cfg(test)]
 mod session_tests;
@@ -66,9 +69,9 @@ use dbased_sql::{SchemaChangeTracker, first_keyword};
 use crate::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
     DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
-    ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, PasswordSource,
-    PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
-    SshLogin, StatementSpan, TabId, TransactionMode, Value, shortened,
+    ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, Parameters,
+    PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus,
+    SessionState, SshLogin, StatementSpan, TabId, TransactionMode, Value, shortened,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
@@ -267,7 +270,8 @@ impl FakeCore {
                 script,
                 target,
                 confirmed,
-            } => self.execute(request, tab, &script, target, confirmed),
+                parameters,
+            } => self.execute(request, tab, &script, target, (confirmed, parameters)),
             Command::SetPortionRows { tab, rows } => self.set_portion_rows(tab, rows),
             Command::SetTransactionMode { tab, mode } => self.set_transaction_mode(tab, mode),
             Command::AllowImplicitCommit { tab, statements } => {
@@ -335,8 +339,9 @@ impl FakeCore {
                 sql,
                 format,
                 confirmed,
+                parameters,
                 ..
-            } => self.export(request, connection, &sql, &format, confirmed),
+            } => self.export(request, connection, &sql, &format, (confirmed, &parameters)),
             Command::CancelExport { request } => self.cancel_export(request),
             Command::CountRows { request, target } => self.count_rows(request, target),
             Command::CancelCount { request } => self.cancel_count(request),
@@ -745,7 +750,7 @@ impl FakeCore {
         tab: TabId,
         script: &str,
         target: ExecuteTarget,
-        confirmed: bool,
+        (confirmed, parameters): (bool, Parameters),
     ) -> Vec<Event> {
         let Some(state) = self.tabs.get(&tab) else {
             return vec![failed(request, ErrorKind::UnknownTab, "unknown tab")];
@@ -778,6 +783,10 @@ impl FakeCore {
         if let Some(refusal) = guard::refusal(&connection.settings, confirmed, texts) {
             return vec![refusal.into_event(request)];
         }
+        let texts = statements.iter().map(|statement| statement.text.as_str());
+        if let Some(event) = parameters::refusal(request, &parameters, dialect_of(kind), texts) {
+            return vec![event];
+        }
         let needs_connect = connection.state != ConnectionState::Connected;
         let configured = connection.settings.transaction_mode;
         let texts = statements.iter().map(|statement| statement.text.as_str());
@@ -809,7 +818,7 @@ impl FakeCore {
             });
         }
         // @NOTE: taken before the script runs, as a `USE` in it moves the tab.
-        let mut draft = self.history_draft(tab, script, target, &statements);
+        let mut draft = self.history_draft(tab, script, (target, &parameters), &statements);
         let portion = self.portion_of(tab, kind);
         let transaction = (ledger, mode);
         let mut run = run_statements(request, tab, kind, &statements, transaction, portion);

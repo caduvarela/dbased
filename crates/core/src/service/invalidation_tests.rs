@@ -11,6 +11,7 @@ async fn run(fixture: &Fixture, request: u64, script: &str) -> Vec<Event> {
         .harness
         .request(
             Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request: RequestId(request),
                 tab: TAB,
                 script: script.to_owned(),

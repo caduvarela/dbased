@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use crate::{
     BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CountTarget,
     DetailObject, DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery,
-    HostKey, LimitKey, Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId,
-    SaveSource, SaveTarget, SavedText, SessionLayout, SettingValue, SettingsTable, TabId,
+    HostKey, LimitKey, Limits, MetadataNode, Parameters, PasswordSource, PasswordUpdate, RequestId,
+    ResultId, SaveSource, SaveTarget, SavedText, SessionLayout, SettingValue, SettingsTable, TabId,
     TableName, TransactionEnd, TransactionMode,
 };
 
@@ -67,6 +67,8 @@ pub enum Command {
         target: ExecuteTarget,
         /// The user agreed to the writes; a connection that asks refuses them otherwise (16.5).
         confirmed: bool,
+        /// The values of the script's `:name` parameters.
+        parameters: Parameters,
     },
     /// `request` is the `Execute` request to stop.
     Cancel {
@@ -182,6 +184,8 @@ pub enum Command {
         path: PathBuf,
         format: ExportFormat,
         confirmed: bool,
+        /// Those of the run that made the result being exported.
+        parameters: Parameters,
     },
     /// `request` is the `Export` request to stop; a no-op when it is not running.
     CancelExport {

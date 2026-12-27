@@ -118,6 +118,7 @@ impl Service {
     async fn start_execute(&mut self, script: &str, target: ExecuteTarget) -> RequestId {
         let request = self.request_id();
         self.send(Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab: TAB,
             script: script.to_owned(),

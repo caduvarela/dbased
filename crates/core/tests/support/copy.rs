@@ -59,6 +59,7 @@ impl CopyTab {
         let path = path.to_owned();
         self.rig
             .ask(|request| Command::Export {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request,
                 connection,
                 tab: Some(TAB),
@@ -80,6 +81,7 @@ impl CopyTab {
         let request = self.rig.request_id();
         self.rig
             .send(Command::Export {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request,
                 connection: self.connection,
                 tab: Some(TAB),
@@ -113,6 +115,7 @@ impl CopyTab {
     pub async fn execute(&mut self, script: &str) -> ResultId {
         let request = self.rig.request_id();
         let command = Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab: TAB,
             script: script.to_owned(),

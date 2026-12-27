@@ -486,6 +486,7 @@ async fn execute_on_an_unknown_tab_ends_the_request() {
     let events = harness
         .request(
             Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request: RequestId(1),
                 tab: TabId(1),
                 script: "select 1".into(),
@@ -528,6 +529,7 @@ async fn every_request_ends_with_exactly_one_terminal_event() {
             ssh_secret: PasswordSource::Saved,
         },
         Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request: RequestId(6),
             tab: TabId(1),
             script: "select 1".into(),
@@ -1062,6 +1064,7 @@ async fn cancelling_an_execute_abandons_the_session_it_is_opening() {
         .await;
     harness
         .send(Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request: RequestId(3),
             tab,
             script: "select 1".into(),

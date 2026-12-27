@@ -19,7 +19,7 @@ use dbased_commands::BrowseId;
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, Endpoint,
     ErrorInfo, Event, ExecuteTarget, ExportFormat, FileEndpoint, FolderId, FolderSummary,
-    HistoryProblem, Limits, PasswordSource, RequestId, ResultId, TabId,
+    HistoryProblem, Limits, Parameters, PasswordSource, RequestId, ResultId, TabId,
 };
 use dbased_sql::split_statements;
 use secrecy::SecretString;
@@ -35,6 +35,7 @@ use self::metadata::PendingChildren;
 use super::error_info::error_info;
 use super::export::{ExportJob, PendingContext, run_export};
 use super::history_task::{self, HistoryJob, HistoryMailbox, Recorder, RunContext, run_history};
+use super::parameters::check_parameters;
 use super::results::ResultStore;
 use super::session_task::{SessionJob, run_session};
 use super::tab::{
@@ -57,6 +58,7 @@ struct ExportOrder {
     path: PathBuf,
     format: ExportFormat,
     confirmed: bool,
+    parameters: Parameters,
 }
 
 struct ConnectionEntry {
@@ -409,8 +411,10 @@ impl Dispatcher {
                 script,
                 target,
                 confirmed,
+                parameters,
             } => {
-                self.execute(request, tab, script, target, confirmed).await;
+                self.execute(request, tab, script, target, confirmed, parameters)
+                    .await;
             }
             Command::SetPortionRows { tab, rows } => self.set_portion_rows(tab, rows),
             Command::SetTransactionMode { tab, mode } => {
@@ -431,6 +435,7 @@ impl Dispatcher {
                 path,
                 format,
                 confirmed,
+                parameters,
             } => {
                 let export = ExportOrder {
                     connection,
@@ -439,6 +444,7 @@ impl Dispatcher {
                     path,
                     format,
                     confirmed,
+                    parameters,
                 };
                 self.export(request, export).await;
             }
@@ -782,9 +788,10 @@ impl Dispatcher {
         script: String,
         target: ExecuteTarget,
         confirmed: bool,
+        parameters: Parameters,
     ) {
         if let Err(error) = self
-            .try_execute(request, tab, script, target, confirmed)
+            .try_execute(request, tab, script, target, confirmed, parameters)
             .await
         {
             self.fail(request, &error).await;
@@ -798,6 +805,7 @@ impl Dispatcher {
         script: String,
         target: ExecuteTarget,
         confirmed: bool,
+        parameters: Parameters,
     ) -> Result<(), CoreError> {
         let handle = self.tabs.get(&tab).ok_or(CoreError::UnknownTab)?;
         let connection = handle.connection;
@@ -813,7 +821,8 @@ impl Dispatcher {
         let statements = plan
             .iter()
             .map(|span| script.get(span.start..span.end).unwrap_or_default());
-        require_confirmation(&entry.settings, confirmed, statements)?;
+        require_confirmation(&entry.settings, confirmed, statements.clone())?;
+        check_parameters(&parameters, dialect, statements)?;
         let mode = handle.mode.unwrap_or(entry.settings.transaction_mode);
         let portion = portions::portion(&self.limits, handle.portion_rows);
         let context = RunContext::new(connection, &entry.settings, &script, target, &plan);
@@ -1075,6 +1084,7 @@ impl Dispatcher {
             path,
             format,
             confirmed,
+            parameters,
         } = export;
         if self.exports.contains_key(&request) {
             let error = CoreError::Internal("the export request id is already running".into());
@@ -1087,7 +1097,10 @@ impl Dispatcher {
         };
         let statements = split_statements(&sql, dialect_of(entry.settings.kind()));
         let texts = statements.iter().map(|statement| statement.text(&sql));
-        if let Err(error) = require_confirmation(&entry.settings, confirmed, texts) {
+        let dialect = dialect_of(entry.settings.kind());
+        let checked = require_confirmation(&entry.settings, confirmed, texts.clone())
+            .and_then(|()| check_parameters(&parameters, dialect, texts));
+        if let Err(error) = checked {
             self.fail(request, &error).await;
             return;
         }
@@ -1099,7 +1112,6 @@ impl Dispatcher {
             }
         };
         let kind = entry.settings.kind();
-        let dialect = dialect_of(kind);
         let token = CancellationToken::new();
         let asked = tab.map(|tab| self.ask_context(tab, connection, &token));
         let context = match asked.transpose() {

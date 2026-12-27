@@ -42,6 +42,7 @@ impl Tab {
         let events = self
             .rig
             .ask(|request| Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request,
                 tab: TAB,
                 script: script.to_owned(),
@@ -64,6 +65,7 @@ impl Tab {
         let events = self
             .rig
             .ask(|request| Command::Export {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request,
                 connection,
                 tab: Some(TAB),

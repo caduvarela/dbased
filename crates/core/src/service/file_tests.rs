@@ -314,6 +314,7 @@ async fn a_file_connection_never_touches_the_secret_store() {
         })
         .await;
     let execute = Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request: RequestId(7),
         tab,
         script: "rows 1".into(),

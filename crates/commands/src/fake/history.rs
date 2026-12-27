@@ -6,13 +6,15 @@ use std::time::Duration;
 
 use dbased_sql::{Dialect, may_hold_password};
 
+use super::parameters::saved_for;
 use super::script::{ScriptStatement, dialect_of};
 use super::{FakeCore, Running, failed};
 use crate::{
     ConnectionId, DatabaseKind, Endpoint, ErrorKind, Event, ExecuteTarget, ExecutionStatus,
     HistoryCursor, HistoryEntry, HistoryId, HistoryNotice, HistoryOutcome, HistoryPage,
-    HistoryProblem, HistoryQuery, HistoryRows, LimitKey, Limits, LocalTime, RequestId,
-    ResultStatus, SavedConnection, StorageProblem, TabId,
+    HistoryProblem, HistoryQuery, HistoryRows, LimitKey, Limits, LocalTime, ParameterKind,
+    Parameters, RequestId, ResultStatus, SavedConnection, SavedParameter, SavedParameterText,
+    SavedValue, StorageProblem, TabId,
 };
 
 /// 2026-12-26 09:00, taking the fake's local time for UTC.
@@ -34,6 +36,7 @@ pub(super) struct Draft {
     database: Option<String>,
     statements: u32,
     ran_at_ms: i64,
+    parameters: Vec<SavedParameter>,
 }
 
 struct Kept {
@@ -181,6 +184,31 @@ impl HistoryState {
 }
 
 impl FakeCore {
+    pub(super) fn keep_parameter_sample(&mut self) {
+        let text = |text: &str| SavedParameterText {
+            text: text.to_owned(),
+            kind: ParameterKind::Automatic,
+        };
+        let value = |name: &str, value| SavedParameter {
+            name: name.to_owned(),
+            value,
+        };
+        let sql = "select * from orders\nwhere customer_id = :customer_id and status in (:status)\n  and (:since is null or created_at > :since) and token = :api_token";
+        let ran_at_ms = START_MS - MINUTE_MS;
+        let mut entry = completed(sql, saved_connection(1, "Local Postgres"), ran_at_ms);
+        entry.rows = Some(HistoryRows::Returned(12));
+        entry.parameters = vec![
+            value(":customer_id", Some(SavedValue::One(text("42")))),
+            value(
+                ":status",
+                Some(SavedValue::Many(vec![text("late"), text("paid")])),
+            ),
+            value(":since", Some(SavedValue::Null)),
+            value(":api_token", None),
+        ];
+        self.history.keep(entry, ran_at_ms);
+    }
+
     /// How many entries the history limits of `limits` would delete.
     pub(super) fn history_over(&self, limits: &Limits) -> u64 {
         let over = self.history.entries.len() - self.history.fitting(limits);
@@ -290,7 +318,7 @@ impl FakeCore {
         &mut self,
         tab: TabId,
         script: &str,
-        target: ExecuteTarget,
+        (target, parameters): (ExecuteTarget, &Parameters),
         statements: &[ScriptStatement],
     ) -> Option<Draft> {
         let state = self.tabs.get(&tab)?;
@@ -316,7 +344,13 @@ impl FakeCore {
         };
         let ran_at_ms = self.history.now_ms;
         self.history.now_ms += MINUTE_MS;
+        let texts: Vec<&str> = statements
+            .iter()
+            .map(|statement| statement.text.as_str())
+            .collect();
+        let parameters = saved_for(parameters, dialect_of(kind), &texts);
         Some(Draft {
+            parameters,
             sql: sql.to_owned(),
             dialect: dialect_of(kind),
             connection: saved_connection(connection.id.0, &connection.settings.name),
@@ -346,7 +380,7 @@ impl FakeCore {
 
     fn record(&mut self, draft: Draft, outcome: HistoryOutcome, rows: Option<HistoryRows>) {
         let excluded = !self.history.keeping
-            || draft.sql.len() > self.limits.history_entry_bytes()
+            || entry_bytes(&draft) > self.limits.history_entry_bytes()
             || may_hold_password(&draft.sql, draft.dialect);
         if excluded {
             return;
@@ -356,10 +390,16 @@ impl FakeCore {
             statements: draft.statements,
             rows,
             outcome,
+            parameters: draft.parameters,
             ..completed(&draft.sql, draft.connection, draft.ran_at_ms)
         };
         self.history.keep(entry, draft.ran_at_ms);
     }
+}
+
+fn entry_bytes(draft: &Draft) -> usize {
+    let values: usize = draft.parameters.iter().map(SavedParameter::bytes).sum();
+    draft.sql.len() + values
 }
 
 /// The outcome of a finished execution and the rows of its last result.
@@ -432,6 +472,7 @@ fn completed(sql: &str, connection: SavedConnection, ran_at_ms: i64) -> HistoryE
         elapsed: RUN_TIME,
         rows: None,
         outcome: HistoryOutcome::Completed,
+        parameters: Vec::new(),
     }
 }
 

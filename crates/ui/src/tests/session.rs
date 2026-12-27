@@ -166,6 +166,8 @@ fn postgres() -> SavedConnection {
 
 fn editor_tab(id: u64, connection: Option<SavedConnection>) -> SavedEditor {
     SavedEditor {
+        parameters: Vec::new(),
+        asks_parameters: true,
         id: SavedTabId(id),
         connection,
         number: id,

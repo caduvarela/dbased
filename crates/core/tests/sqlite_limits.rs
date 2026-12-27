@@ -85,6 +85,7 @@ impl Service {
     async fn run(&mut self, script: &str) -> (RequestId, Vec<Event>) {
         let request = self.rig.request_id();
         let command = Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab: TAB,
             script: script.to_owned(),

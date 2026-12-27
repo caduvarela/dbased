@@ -8,7 +8,7 @@ use super::script::{Cue, dialect_of, parse_cue};
 use super::{FakeCore, failed, unknown_connection};
 use crate::{
     BrowseId, ConnectionId, ConnectionState, CountOutcome, CountTarget, DatabaseError, ErrorInfo,
-    ErrorKind, Event, LocalTime, RequestId, RowCount,
+    ErrorKind, Event, LocalTime, Parameters, RequestId, RowCount,
 };
 
 /// The moment every fake count was taken.
@@ -34,10 +34,11 @@ impl FakeCore {
                 connection,
                 tab,
                 sql,
+                parameters,
             } => {
                 // @NOTE: the Core ends a tab's pause to read what its session holds.
                 let mut events = tab.map_or_else(Vec::new, |tab| self.end_pause(tab));
-                events.extend(self.count_statement(request, connection, &sql));
+                events.extend(self.count_statement(request, connection, (&sql, &parameters)));
                 events
             }
         }
@@ -95,7 +96,7 @@ impl FakeCore {
         &mut self,
         request: RequestId,
         connection: ConnectionId,
-        sql: &str,
+        (sql, parameters): (&str, &Parameters),
     ) -> Vec<Event> {
         let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
             return vec![unknown_connection(request)];
@@ -104,6 +105,10 @@ impl FakeCore {
             return vec![super::browse::not_open(request)];
         }
         let dialect = dialect_of(known.settings.kind());
+        let statement = [sql].into_iter();
+        if let Some(event) = super::parameters::refusal(request, parameters, dialect, statement) {
+            return vec![event];
+        }
         match parse_cue(sql) {
             Cue::Sleep => {
                 let count = PendingCount {

@@ -94,13 +94,14 @@ fn details(
 
 fn failure(event: &Event) -> ErrorKind {
     match event {
-        Event::RequestFailed { error, .. } => error.kind,
+        Event::RequestFailed { error, .. } => error.kind.clone(),
         other => panic!("expected RequestFailed, got {other:?}"),
     }
 }
 
 fn run(core: &mut FakeCore, script: &str) {
     core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(3),
         tab: TAB,
         script: script.to_owned(),

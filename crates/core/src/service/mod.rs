@@ -11,6 +11,7 @@ mod error_info;
 mod export;
 mod history_task;
 mod keychain;
+mod parameters;
 mod results;
 mod secrets;
 mod session_task;
@@ -64,6 +65,7 @@ pub use self::connector::{DefaultConnector, DriverConnector};
 pub(crate) use self::error_info::database_error;
 pub use self::error_info::error_info;
 pub use self::keychain::KeychainSecretStore;
+pub(crate) use self::parameters::refusal_message;
 pub use self::secrets::{InMemorySecretStore, SecretStore};
 pub use self::store::{ConnectionChange, ConnectionStore, Snapshot, StoredConnection};
 

@@ -24,6 +24,7 @@ fn with_result(rows: u64, columns: usize) -> FakeCore {
         connection: POSTGRES,
     });
     core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(1),
         tab: TAB,
         script: format!("select {rows} {columns}"),

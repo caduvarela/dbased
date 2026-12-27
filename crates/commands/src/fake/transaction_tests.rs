@@ -22,6 +22,7 @@ fn tab(connection: u64, mode: TransactionMode) -> FakeCore {
 
 fn run(core: &mut FakeCore, script: &str) -> Vec<Event> {
     core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(1),
         tab: TAB,
         script: script.to_owned(),
@@ -50,7 +51,7 @@ fn said(events: &[Event]) -> Option<Option<(u32, bool)>> {
 
 fn refused(events: &[Event]) -> Option<ErrorKind> {
     events.iter().find_map(|event| match event {
-        Event::RequestFailed { error, .. } => Some(error.kind),
+        Event::RequestFailed { error, .. } => Some(error.kind.clone()),
         _ => None,
     })
 }

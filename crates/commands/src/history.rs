@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{SavedConnection, StorageProblem};
+use crate::{SavedConnection, SavedParameter, StorageProblem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HistoryId(pub i64);
@@ -73,6 +73,8 @@ pub struct HistoryEntry {
     /// Only for a run of one statement.
     pub rows: Option<HistoryRows>,
     pub outcome: HistoryOutcome,
+    /// The values of the last run; empty for a run as written.
+    pub parameters: Vec<SavedParameter>,
 }
 
 impl fmt::Debug for HistoryEntry {
@@ -89,6 +91,7 @@ impl fmt::Debug for HistoryEntry {
             .field("elapsed", &self.elapsed)
             .field("rows", &self.rows)
             .field("outcome", &self.outcome)
+            .field("parameters", &self.parameters)
             .finish()
     }
 }

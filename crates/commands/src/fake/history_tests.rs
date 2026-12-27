@@ -26,6 +26,7 @@ fn open_tab(core: &mut FakeCore, connection: u64) {
 
 fn execute(core: &mut FakeCore, script: &str, target: ExecuteTarget) -> Vec<Event> {
     core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: REQUEST,
         tab: TAB,
         script: script.to_owned(),

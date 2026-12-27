@@ -1,9 +1,11 @@
 use std::fmt;
 use std::time::SystemTime;
 
+use dbased_sql::ValueRefusal;
 use thiserror::Error;
 
 use crate::driver::CloseReason;
+use crate::service::refusal_message;
 
 /// A database-reported error, with everything the editor needs to explain it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +144,18 @@ pub enum CoreError {
     WriteNotConfirmed,
     #[error("the statement commits by itself, which would save the {0} waiting statements")]
     ImplicitCommit(u32),
+    /// Markers with no value, each name once.
+    #[error("no value for the parameters: {}", .0.join(", "))]
+    ParametersMissing(Vec<String>),
+    /// `statement` counts from 0.
+    #[error("{}", refusal_message(*.reason))]
+    ParametersNotAllowed {
+        statement: u32,
+        reason: ValueRefusal,
+    },
+    /// A value, or a `$1` beside names, that cannot be sent.
+    #[error("the parameter {0} cannot be sent")]
+    ParameterInvalid(String),
     #[error("there is no open transaction")]
     NoTransaction,
     #[error("the transaction has failed; it can only be rolled back")]

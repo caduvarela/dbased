@@ -103,6 +103,7 @@ fn tables_created_and_dropped_by_scripts_are_reflected() {
         connection: POSTGRES,
     });
     core.handle(Command::Execute {
+        parameters: crate::Parameters::AsWritten,
         request: RequestId(3),
         tab: TabId(1),
         script: "create table audit; drop table sales.invoices".into(),

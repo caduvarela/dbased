@@ -137,6 +137,15 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::ImplicitCommit { statements } => {
             return tr_count!("error.implicit_commit", statements);
         }
+        ErrorKind::ParametersMissing { ref names } => {
+            return tr!("error.parameters_missing", names = names.join(", "));
+        }
+        ErrorKind::ParametersNotAllowed { .. } => {
+            return fixed(error, "error.parameters_not_allowed");
+        }
+        ErrorKind::ParameterInvalid { ref name } => {
+            return tr!("error.parameter_invalid", name = name);
+        }
         ErrorKind::NoTransaction => return fixed(error, "error.no_transaction"),
         ErrorKind::TransactionAborted => return fixed(error, "error.transaction_aborted"),
         ErrorKind::TransactionLost => return fixed(error, "error.transaction_lost"),

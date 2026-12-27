@@ -396,6 +396,8 @@ impl UiState {
             allowed_commit.map(|statements| Command::AllowImplicitCommit { tab, statements }),
         );
         commands.push(Command::Execute {
+            // @TODO: ask for the values of `:name` parameters.
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab,
             script,

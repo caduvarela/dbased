@@ -9487,6 +9487,14 @@ there. The scanner of 2.7 finds them, one statement at a time, when it runs and 
   numbers.
 - **One name is one value** in the whole run, however many times and in however many statements.
 
+*(2026-12, Q2)* Where the rules differ from the table:
+
+- On SQLite a colon that touches still starts a variable, as SQLite reads it; asked for nothing, it
+  would be NULL unasked. `$1`, `:1` and `::int` are not names there and go as typed.
+- `?` beside names is refused on MySQL and SQLite too, as `$1` is.
+- A marker has its own number before `IS NULL` only when it is the whole left side: not in
+  `a = :x is null`.
+
 **A false positive never blocks.** The dialog has **"Run as written"**, which sends the text untouched. "Ask
 for parameters", in the Query menu and the palette, turns the feature off for a tab, and is saved with it.
 *Trade-off:* on SQLite a parameter without a value is NULL, silently, so "as written" is never a default.
@@ -9635,6 +9643,9 @@ HistoryEntry { .., parameters: Vec<SavedParameter> }
 ParametersMissing { names: Vec<String> }, ParametersNotAllowed { statement: u32 },
 ParameterInvalid { name: String }
 ```
+
+*(2026-12, Q2)* `SavedValue` is `Null`, `One` or `Many` of a text and its kind. `ErrorKind` is no longer
+`Copy`. `statement` counts from 0. A write that was not confirmed is refused before missing values are.
 
 - Two types, so that a secret cannot reach a file by mistake. `CountTarget` stops being comparable.
 - **The Core refuses a marker without a value** (`ParametersMissing`) before it claims the tab, as 16.5 does

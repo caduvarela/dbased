@@ -132,6 +132,7 @@ async fn children_requested_while_an_execute_connects_wait_for_it() {
         .await;
 
     let execute = Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request: RequestId(2),
         tab: TabId(1),
         script: "select 1".into(),

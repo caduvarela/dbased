@@ -1,7 +1,7 @@
 use crate::IdentityProblem;
 
 /// One variant per `CoreError` variant (docs/PROJECT.md 11.2); the mapping lives in `core`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
     Connection,
     Authentication,
@@ -76,6 +76,19 @@ pub enum ErrorKind {
     HistoryStorage(crate::HistoryProblem),
     SecretStore,
     Internal,
+    /// Markers with no value, each name once, in the order they appear. Nothing ran (29.6).
+    ParametersMissing {
+        names: Vec<String>,
+    },
+    /// The statement takes no values. `statement` counts from 0, as `StatementSpan::index`.
+    /// Nothing ran.
+    ParametersNotAllowed {
+        statement: u32,
+    },
+    /// The value of this name, or a `$1` or `?` beside names, cannot be sent. Nothing ran.
+    ParameterInvalid {
+        name: String,
+    },
 }
 
 /// Server-side error details; `position` is the 1-based character offset into the statement.

@@ -213,6 +213,8 @@ impl From<&SavedEditor> for EditorRecord {
 impl From<EditorRecord> for SavedEditor {
     fn from(record: EditorRecord) -> Self {
         Self {
+            parameters: Vec::new(),
+            asks_parameters: true,
             id: SavedTabId(record.id),
             connection: record.connection.map(SavedConnection::from),
             number: record.number,

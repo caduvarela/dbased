@@ -103,6 +103,8 @@ impl UiState {
     /// A new tab for SQL of the query history, with the cursor at `cursor`.
     pub fn history_tab(&mut self, connection: SavedConnection, cursor: usize) -> SavedEditor {
         SavedEditor {
+            parameters: Vec::new(),
+            asks_parameters: true,
             id: self.ids.saved_tab(),
             connection: Some(connection),
             // @NOTE: no number of its own, so it takes the next one.

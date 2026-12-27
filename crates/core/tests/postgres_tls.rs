@@ -83,6 +83,7 @@ impl Service {
         let events = self
             .rig
             .ask(|request| Command::Execute {
+                parameters: dbased_commands::Parameters::AsWritten,
                 request,
                 tab: TAB,
                 script: "BEGIN; LOCK TABLE items".into(),
@@ -192,6 +193,7 @@ async fn an_export_over_tls_finishes() {
     let events = timeout(
         PATIENCE,
         service.rig.ask(|request| Command::Export {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             connection,
             tab: None,

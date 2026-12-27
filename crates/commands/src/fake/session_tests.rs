@@ -13,6 +13,8 @@ fn layout(ids: &[u64]) -> SessionLayout {
         .iter()
         .map(|id| {
             SavedTab::Editor(SavedEditor {
+                parameters: Vec::new(),
+                asks_parameters: true,
                 id: SavedTabId(*id),
                 connection: None,
                 number: *id,

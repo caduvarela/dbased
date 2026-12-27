@@ -18,6 +18,7 @@ pub async fn execute(tab: &mut Tab, script: &str) -> Vec<Event> {
     let script = script.to_owned();
     tab.rig
         .ask(|request| Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab: TAB,
             script,
@@ -67,7 +68,7 @@ pub fn said(events: &[Event]) -> Option<Option<(u32, bool)>> {
 
 pub fn refused(events: &[Event]) -> Option<ErrorKind> {
     match events.last() {
-        Some(Event::RequestFailed { error, .. }) => Some(error.kind),
+        Some(Event::RequestFailed { error, .. }) => Some(error.kind.clone()),
         _ => None,
     }
 }
@@ -97,6 +98,7 @@ pub async fn cancel_while_running(tab: &mut Tab, script: &str) -> Vec<Event> {
     let request = tab.rig.request_id();
     tab.rig
         .send(Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
             request,
             tab: TAB,
             script: script.to_owned(),

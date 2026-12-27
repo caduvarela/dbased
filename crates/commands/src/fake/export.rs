@@ -4,10 +4,10 @@
 use dbased_sql::split_statements;
 
 use super::script::{Cue, dialect_of, parse_cue, resolve_statements};
-use super::{FakeCore, error_info, failed, guard, unknown_connection};
+use super::{FakeCore, error_info, failed, guard, parameters, unknown_connection};
 use crate::{
     ConnectionId, ConnectionState, DatabaseError, EXCEL_MAX_COLUMNS, ErrorInfo, ErrorKind, Event,
-    ExecuteTarget, ExportFormat, ExportStatus, RequestId, ResultId, table_name_parts,
+    ExecuteTarget, ExportFormat, ExportStatus, Parameters, RequestId, ResultId, table_name_parts,
 };
 
 // @NOTE: an invented row width, only so the byte counts the UI shows are not zero.
@@ -33,7 +33,7 @@ impl FakeCore {
         connection: ConnectionId,
         sql: &str,
         format: &ExportFormat,
-        confirmed: bool,
+        (confirmed, parameters): (bool, &Parameters),
     ) -> Vec<Event> {
         let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
             return vec![unknown_connection(request)];
@@ -43,6 +43,10 @@ impl FakeCore {
         let texts = statements.iter().map(|statement| statement.text(sql));
         if let Some(refusal) = guard::refusal(&known.settings, confirmed, texts) {
             return vec![refusal.into_event(request)];
+        }
+        let texts = statements.iter().map(|statement| statement.text(sql));
+        if let Some(event) = parameters::refusal(request, parameters, dialect, texts) {
+            return vec![event];
         }
         if known.state != ConnectionState::Connected {
             return vec![failed(

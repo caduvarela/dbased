@@ -18,6 +18,7 @@ mod identity;
 mod ids;
 mod limits;
 mod object_names;
+mod parameters;
 mod session;
 mod setting;
 mod transaction;
@@ -66,6 +67,10 @@ pub use limits::{
 };
 pub use object_names::{
     ColumnInfo, ObjectKind, ObjectName, ObjectNames, SchemaObjects, TableColumns,
+};
+pub use parameters::{
+    Parameter, ParameterKind, ParameterText, ParameterValue, Parameters, SavedParameter,
+    SavedParameterText, SavedValue,
 };
 pub use session::{
     CLOSED_TAB_LIMIT, RestoredSession, SavedConnection, SavedEditor, SavedNode, SavedPanel,

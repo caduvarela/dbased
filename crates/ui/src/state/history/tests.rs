@@ -11,6 +11,7 @@ use super::{text::row_line, *};
 
 fn entry(id: i64, sql: &str) -> HistoryEntry {
     HistoryEntry {
+        parameters: Vec::new(),
         id: HistoryId(id),
         sql: Arc::from(sql),
         ran_at: now(),

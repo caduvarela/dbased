@@ -1084,6 +1084,7 @@ async fn saving_another_database_on_an_open_connection_closes_it() {
     rig.send(Command::OpenTab { tab, connection }).await;
     let script = "UPDATE items SET qty = qty + 1 WHERE id = 1";
     let run = |request| Command::Execute {
+        parameters: dbased_commands::Parameters::AsWritten,
         request,
         tab,
         script: script.to_owned(),
