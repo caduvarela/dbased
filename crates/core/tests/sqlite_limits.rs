@@ -37,6 +37,7 @@ impl Service {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         let connection = rig.save(settings, PasswordUpdate::Keep).await;
         rig.ask(|request| Command::Connect {

@@ -17,7 +17,7 @@ use super::errors::{
 use super::source::column_origins;
 use super::sql::{looks_row_returning, may_return_several_results};
 use super::timeouts;
-use super::transaction::{TransactionTracker, probe_transaction_state};
+use super::transaction::{TransactionState, TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use super::write_timeout;
 use crate::drivers::session_support::{
@@ -26,9 +26,9 @@ use crate::drivers::session_support::{
 };
 use crate::user_sql::assert_user_sql;
 use crate::{
-    CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionContext, SessionHealth, SessionId, SessionLimits, StatementOutcome,
-    StatementStatus, UserSql,
+    CancelHandle, CancelReason, CloseReason, ControlReport, CoreError, DatabaseErrorInfo, RowSink,
+    RowSinkMessage, Session, SessionContext, SessionHealth, SessionId, SessionLimits,
+    StatementOutcome, StatementStatus, TransactionControl, UserSql,
 };
 
 pub(super) struct MysqlSession {
@@ -310,6 +310,45 @@ impl Session for MysqlSession {
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
+    }
+
+    async fn control(&mut self, control: TransactionControl) -> Result<ControlReport, CoreError> {
+        self.ensure_open().await?;
+        self.lifecycle = Lifecycle::Busy;
+        let Some(connection) = self.connection.as_mut() else {
+            self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let sent = sqlx::raw_sql(control.sql(Dialect::MySql))
+            .execute(connection)
+            .await;
+        let error = match sent {
+            Ok(_) => {
+                self.transaction.after_control(control);
+                None
+            }
+            Err(sqlx::Error::Database(error)) => {
+                let number = error_number(error.as_ref());
+                let info = database_error_info(error.as_ref());
+                if error_means_session_lost(&info.sqlstate, number) {
+                    self.release_connection(CloseReason::ConnectionError).await;
+                    return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+                }
+                self.transaction.resolve(TransactionState::Unknown);
+                self.refresh_transaction_state().await;
+                Some(info)
+            }
+            Err(_) => {
+                self.release_connection(CloseReason::ConnectionError).await;
+                return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+            }
+        };
+        self.finish_operation();
+        let session = match self.lifecycle {
+            Lifecycle::Closed(reason) => SessionHealth::Closed(reason),
+            _ => SessionHealth::Healthy.within_transaction(self.transaction.protects_user_work()),
+        };
+        Ok(ControlReport { session, error })
     }
 
     async fn session_context(&mut self) -> Result<SessionContext, CoreError> {

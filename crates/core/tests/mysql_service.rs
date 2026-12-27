@@ -36,6 +36,7 @@ async fn the_default_connector_serves_mysql_from_connect_to_disconnect() {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     };
 
     let saved = rig

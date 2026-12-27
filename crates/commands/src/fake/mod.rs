@@ -21,6 +21,9 @@ mod script;
 mod search_path;
 mod session;
 mod setting;
+mod transaction;
+#[cfg(test)]
+mod transaction_tests;
 
 #[cfg(test)]
 mod browse_tests;
@@ -55,7 +58,7 @@ use crate::{
     DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
     ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, PasswordSource,
     PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
-    StatementSpan, TabId, TlsMode, Value,
+    StatementSpan, TabId, TlsMode, TransactionMode, Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
@@ -78,9 +81,7 @@ struct Running {
 struct TabState {
     connection: ConnectionId,
     session_open: bool,
-    in_transaction: bool,
-    /// Postgres only: a failed statement left the transaction able to do nothing but end.
-    aborted: bool,
+    transaction: transaction::Ledger,
     running: Option<Running>,
     schema_changes: SchemaChangeTracker,
     // @NOTE: a script still running when it changed the schema; reported when it ends.
@@ -128,6 +129,7 @@ pub struct FakeCore {
     copy_limit_bytes: u64,
     limits: Limits,
     portions: bool,
+    commits_fail: bool,
 }
 
 impl Default for FakeCore {
@@ -161,6 +163,7 @@ impl FakeCore {
             copy_limit_bytes: Limits::default().copy_bytes(),
             limits: Limits::default(),
             portions: false,
+            commits_fail: false,
         }
     }
 
@@ -230,6 +233,13 @@ impl FakeCore {
                 target,
                 confirmed,
             } => self.execute(request, tab, &script, target, confirmed),
+            Command::SetTransactionMode { tab, mode } => self.set_transaction_mode(tab, mode),
+            Command::AllowImplicitCommit { tab, statements } => {
+                self.allow_implicit_commit(tab, statements)
+            }
+            Command::EndTransaction { request, tab, end } => {
+                self.end_transaction(request, tab, end)
+            }
             Command::Cancel { tab, request } => self.cancel(tab, request),
             Command::FetchRows {
                 result,
@@ -555,13 +565,15 @@ impl FakeCore {
                 continue;
             }
             state.session_open = false;
-            state.in_transaction = false;
-            state.aborted = false;
             state.search_path.session_ended();
+            // @NOTE: the Core's order: the loss, the state, then the transaction.
+            let mut lost = state.transaction.discard(*tab).into_iter();
+            released.extend(lost.next());
             released.push(Event::SessionStateChanged {
                 tab: *tab,
                 state: SessionState::NotOpen,
             });
+            released.extend(lost);
         }
         released
     }
@@ -584,8 +596,7 @@ impl FakeCore {
             TabState {
                 connection,
                 session_open: false,
-                in_transaction: false,
-                aborted: false,
+                transaction: transaction::Ledger::default(),
                 running: None,
                 schema_changes: SchemaChangeTracker::default(),
                 invalidates: false,
@@ -597,13 +608,14 @@ impl FakeCore {
     }
 
     fn close_tab(&mut self, tab: TabId) -> Vec<Event> {
-        let pause_ended = self.end_pause(tab);
-        let Some(state) = self.tabs.remove(&tab) else {
+        let mut pause_ended = self.end_pause(tab);
+        let Some(mut state) = self.tabs.remove(&tab) else {
             return vec![Event::Error {
                 error: error_info(ErrorKind::UnknownTab, "unknown tab"),
             }];
         };
         self.results.retain(|_, result| result.tab != tab);
+        pause_ended.extend(state.transaction.discard(tab));
         let connection = state.connection;
         let mut running = state.running;
         if let Some(running) = &mut running {
@@ -700,6 +712,20 @@ impl FakeCore {
             return vec![refusal.into_event(request)];
         }
         let needs_connect = connection.state != ConnectionState::Connected;
+        let configured = connection.settings.transaction_mode;
+        let texts = statements.iter().map(|statement| statement.text.as_str());
+        let dialect = dialect_of(kind);
+        let mut ledger = state.transaction;
+        let mode = ledger.mode.unwrap_or(configured);
+        let at_risk = ledger.unasked_commit(texts, dialect, mode);
+        if let Some(state) = self.tabs.get_mut(&tab) {
+            state.transaction = ledger;
+        }
+        if let Some(statements) = at_risk {
+            let message = "the statement commits by itself";
+            let error = ErrorKind::ImplicitCommit { statements };
+            return vec![failed(request, error, message)];
+        }
 
         let mut events = self.end_pause(tab);
         if needs_connect {
@@ -717,10 +743,8 @@ impl FakeCore {
         }
         // @NOTE: taken before the script runs, as a `USE` in it moves the tab.
         let mut draft = self.history_draft(tab, script, target, &statements);
-        let was_in_transaction = state_in_transaction(&self.tabs, tab);
-        let was_aborted = self.tabs.get(&tab).is_some_and(|state| state.aborted);
-        let transaction = (was_in_transaction, was_aborted);
         let portion = self.portion_of(kind);
+        let transaction = (ledger, mode);
         let mut run = run_statements(request, tab, kind, &statements, transaction, portion);
         let invalidated = self.observe_schema(connection_id, tab, kind, &statements, run.attempted);
         if invalidated && run.running.is_none() {
@@ -746,8 +770,7 @@ impl FakeCore {
             state.invalidates = invalidated && run.running.is_some();
             state.path_changed = path_changed && run.running.is_some();
             state.running = run.running;
-            state.in_transaction = run.in_transaction;
-            state.aborted = run.aborted;
+            state.transaction = run.transaction;
         }
         events
     }
@@ -848,32 +871,13 @@ impl FakeCore {
     }
 }
 
-fn state_in_transaction(tabs: &HashMap<TabId, TabState>, tab: TabId) -> bool {
-    tabs.get(&tab).is_some_and(|state| state.in_transaction)
-}
-
-/// Whether a transaction is open after `statement` succeeded.
-fn transaction_after(open: bool, statement: &str, kind: DatabaseKind) -> bool {
-    let keyword = first_keyword(statement, dialect_of(kind));
-    let to_savepoint = statement
-        .split_whitespace()
-        .any(|word| word.eq_ignore_ascii_case("to"));
-    match keyword.as_str() {
-        "begin" | "start" => true,
-        "commit" => false,
-        "rollback" if !to_savepoint => false,
-        _ => open,
-    }
-}
-
 fn is_commit(statement: &str, kind: DatabaseKind) -> bool {
     let keyword = first_keyword(statement, dialect_of(kind));
     matches!(keyword.as_str(), "commit" | "end")
 }
 
 struct Run {
-    in_transaction: bool,
-    aborted: bool,
+    transaction: transaction::Ledger,
     events: Vec<Event>,
     /// How many statements were started, the failing or sleeping one included.
     attempted: usize,
@@ -887,7 +891,7 @@ fn run_statements(
     tab: TabId,
     kind: DatabaseKind,
     statements: &[ScriptStatement],
-    (in_transaction, aborted): (bool, bool),
+    (transaction, mode): (transaction::Ledger, TransactionMode),
     portion: Option<portions::Portion>,
 ) -> Run {
     let spans = statements
@@ -908,9 +912,9 @@ fn run_statements(
         results: Vec::new(),
         running: None,
         attempted: 0,
-        in_transaction,
-        aborted,
+        transaction,
     };
+    let dialect = dialect_of(kind);
     for (index, statement) in statements.iter().enumerate() {
         run.attempted = index + 1;
         let index = index as u32;
@@ -918,6 +922,8 @@ fn run_statements(
             request,
             statement: index,
         };
+        let opened = run.transaction.before(&statement.text, dialect, mode, tab);
+        run.events.extend(opened);
         match parse_cue(&statement.text) {
             Cue::Select { rows } => {
                 let is_last = index as usize + 1 == statements.len();
@@ -942,6 +948,10 @@ fn run_statements(
                     rows_buffered: count,
                 });
                 run.events.push(portions::finished(result, status, count));
+                let waiting = run
+                    .transaction
+                    .succeeded(&statement.text, dialect, mode, tab);
+                run.events.extend(waiting);
             }
             Cue::Other => {
                 run.events.push(started_without_columns(result));
@@ -954,21 +964,14 @@ fn run_statements(
                         partial: false,
                         error: None,
                         cancel_error: None,
-                        transaction_rolled_back: run.aborted && is_commit(&statement.text, kind),
+                        transaction_rolled_back: run.transaction.is_aborted()
+                            && is_commit(&statement.text, kind),
                     },
                 });
-                let open = transaction_after(run.in_transaction, &statement.text, kind);
-                // @NOTE: succeeding at all means the statement recovered or ended the block.
-                let recovered = std::mem::take(&mut run.aborted);
-                if open != run.in_transaction || recovered {
-                    run.in_transaction = open;
-                    let state = if open {
-                        SessionState::InTransaction
-                    } else {
-                        SessionState::Open
-                    };
-                    run.events.push(Event::SessionStateChanged { tab, state });
-                }
+                let changed = run
+                    .transaction
+                    .succeeded(&statement.text, dialect, mode, tab);
+                run.events.extend(changed);
             }
             Cue::Fail { position } => {
                 run.events.push(started_without_columns(result));
@@ -990,11 +993,7 @@ fn run_statements(
                         transaction_rolled_back: false,
                     },
                 });
-                if run.in_transaction && kind == DatabaseKind::Postgres && !run.aborted {
-                    run.aborted = true;
-                    let state = SessionState::TransactionAborted;
-                    run.events.push(Event::SessionStateChanged { tab, state });
-                }
+                run.events.extend(run.transaction.failed(dialect, tab));
                 run.events.push(Event::ExecutionFinished {
                     request,
                     status: ExecutionStatus::StoppedOnError { statement: index },

@@ -1,11 +1,13 @@
 //! Changing single keys and tables with `toml_edit`, keeping the comments around them.
 
-use dbased_commands::{ConnectionSettings, Endpoint, Environment, ServerKind, TlsMode};
+use dbased_commands::{
+    ConnectionSettings, Endpoint, Environment, ServerKind, TlsMode, TransactionMode,
+};
 use toml_edit::{
     ArrayOfTables, DocumentMut, InlineTable, Item, RawString, Table, TableLike, Value,
 };
 
-use super::decode::{COLORS, environment_of};
+use super::decode::{COLORS, TRANSACTION_MODE, environment_of, transaction_mode_of};
 use crate::CoreError;
 
 /// Sets `key` in the table named `section`, creating the table when it is missing.
@@ -180,7 +182,22 @@ pub(super) fn write_connection(
     put(table, "password_saved", password_saved.into());
     let environment = write_environment(table, settings.environment.as_ref());
     write_confirmation(table, settings.confirm_writes, environment);
+    write_transaction_mode(table, settings.transaction_mode);
     Ok(())
+}
+
+// @NOTE: a value that already means the same keeps its spelling.
+fn write_transaction_mode(table: &mut Table, wanted: TransactionMode) {
+    let written = table.get(TRANSACTION_MODE).and_then(as_toml_value);
+    if written.as_ref().map(transaction_mode_of) == Some(wanted) {
+        return;
+    }
+    let name = match wanted {
+        TransactionMode::Off => None,
+        TransactionMode::Smart => Some("smart".into()),
+        TransactionMode::Manual => Some("manual".into()),
+    };
+    put_optional(table, TRANSACTION_MODE, name);
 }
 
 fn write_endpoint(table: &mut Table, endpoint: &Endpoint) -> Result<(), CoreError> {

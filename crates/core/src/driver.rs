@@ -9,7 +9,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::portion::PortionGate;
-use crate::{CoreError, DatabaseErrorInfo, Portion, Resume, UserSql};
+use crate::{
+    ControlReport, CoreError, DatabaseErrorInfo, Portion, Resume, TransactionControl, UserSql,
+};
 
 /// Backend identifier captured when a session opens (`pg_backend_pid()` /
 /// `CONNECTION_ID()`), used by cancellation (docs/PROJECT.md 2.1, 3.2).
@@ -427,6 +429,12 @@ pub trait Session: Send {
         sink: RowSink,
         token: CancellationToken,
     ) -> Result<StatementOutcome, CoreError>;
+
+    /// Opens or ends a transaction. `Err` means the session is closed, and after a `Commit`
+    /// that nobody can tell whether it happened (docs/PROJECT.md Part 27).
+    async fn control(&mut self, _control: TransactionControl) -> Result<ControlReport, CoreError> {
+        Err(CoreError::NotImplemented("transactions"))
+    }
 
     /// The schemas the session looks unqualified names up in, in order, asked without
     /// disturbing its transaction (docs/PROJECT.md 15.3). `None` when the driver cannot say;

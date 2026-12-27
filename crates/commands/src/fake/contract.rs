@@ -181,6 +181,14 @@ pub fn event_shape(event: &Event) -> String {
         },
         Event::BrowseStale { .. } => "BrowseStale".to_string(),
         Event::BrowseClosed { .. } => "BrowseClosed".to_string(),
+        Event::TransactionChanged { transaction, .. } => match transaction {
+            Some(open) => format!(
+                "TransactionChanged({}, aborted: {})",
+                open.statements, open.aborted
+            ),
+            None => "TransactionChanged(none)".to_string(),
+        },
+        Event::ChangesLost { statements, .. } => format!("ChangesLost({statements})"),
     }
 }
 

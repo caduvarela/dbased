@@ -27,6 +27,7 @@ fn settings(path: PathBuf) -> ConnectionSettings {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     }
 }
 

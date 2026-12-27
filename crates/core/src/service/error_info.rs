@@ -6,7 +6,7 @@ use crate::{CoreError, DatabaseErrorInfo};
 /// Messages come from `Display`, which never includes secrets or user SQL.
 pub fn error_info(error: &CoreError) -> ErrorInfo {
     let database = match error {
-        CoreError::Database(info) => Some(database_error(info)),
+        CoreError::Database(info) | CoreError::CommitRolledBack(info) => Some(database_error(info)),
         _ => None,
     };
     ErrorInfo {
@@ -46,6 +46,15 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::TabBusy => ErrorKind::TabBusy,
         CoreError::EmptyScript => ErrorKind::EmptyScript,
         CoreError::WriteNotConfirmed => ErrorKind::WriteNotConfirmed,
+        CoreError::ImplicitCommit(statements) => ErrorKind::ImplicitCommit {
+            statements: *statements,
+        },
+        CoreError::NoTransaction => ErrorKind::NoTransaction,
+        CoreError::TransactionAborted => ErrorKind::TransactionAborted,
+        CoreError::TransactionLost => ErrorKind::TransactionLost,
+        CoreError::CommitUnknown => ErrorKind::CommitUnknown,
+        CoreError::CommitRolledBack(_) => ErrorKind::CommitRolledBack,
+        CoreError::CommitCancelled => ErrorKind::CommitCancelled,
         CoreError::UnknownBrowse => ErrorKind::UnknownBrowse,
         CoreError::BrowseBusy => ErrorKind::BrowseBusy,
         CoreError::StaleBrowse => ErrorKind::StaleBrowse,

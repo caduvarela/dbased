@@ -1,10 +1,11 @@
 use std::time::Duration;
 
-use dbased_sql::{Dialect, first_keyword};
+use dbased_sql::{Dialect, TransactionEffect, first_keyword, transaction_effect};
 use sqlx::MySqlConnection;
 use tokio::time::timeout;
 
 use super::errors::{TRANSACTION_IN_PROGRESS, error_number};
+use crate::TransactionControl;
 
 /// Statements that never begin or end a transaction on their own. Anything else (BEGIN, COMMIT,
 /// CALL, XA, SAVEPOINT, ...) makes the state unknown until the next probe.
@@ -76,6 +77,14 @@ impl TransactionTracker {
         self.state == TransactionState::Unknown
     }
 
+    /// After DBased's own `control` succeeded.
+    pub(super) fn after_control(&mut self, control: TransactionControl) {
+        self.state = match control {
+            TransactionControl::Begin => TransactionState::InTransaction,
+            TransactionControl::Commit | TransactionControl::Rollback => TransactionState::Idle,
+        };
+    }
+
     pub(super) fn resolve(&mut self, state: TransactionState) {
         self.state = state;
     }
@@ -96,6 +105,11 @@ impl TransactionTracker {
             return TransactionState::Unknown;
         }
         if failed && current != TransactionState::Idle {
+            return TransactionState::Unknown;
+        }
+        // @NOTE: such as `SET PASSWORD`, which starts like a harmless setting.
+        let commits = transaction_effect(sql, Dialect::MySql) == TransactionEffect::CommitsFirst;
+        if commits && current != TransactionState::Idle {
             return TransactionState::Unknown;
         }
         let keyword = first_keyword(sql, Dialect::MySql);

@@ -26,6 +26,7 @@ pub(super) fn file_settings(path: impl Into<PathBuf>) -> ConnectionSettings {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     }
 }
 

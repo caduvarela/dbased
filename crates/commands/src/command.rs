@@ -4,7 +4,7 @@ use crate::{
     BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, DetailObject,
     DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery, LimitKey,
     Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText,
-    SessionLayout, SettingValue, SettingsTable, TabId, TableName,
+    SessionLayout, SettingValue, SettingsTable, TabId, TableName, TransactionEnd, TransactionMode,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -56,6 +56,26 @@ pub enum Command {
     Cancel {
         tab: TabId,
         request: RequestId,
+    },
+    /// What this tab does from the next run on; `None` follows its connection. Not saved, and
+    /// an open transaction stays open. No reply.
+    SetTransactionMode {
+        tab: TabId,
+        mode: Option<TransactionMode>,
+    },
+    /// Commits or rolls back the tab's transaction, whoever opened it. A paused result is
+    /// drained first; `Cancel` takes `request` and then nothing is committed. The terminal
+    /// event is `RequestCompleted` or `RequestFailed`, after `TransactionChanged`.
+    EndTransaction {
+        request: RequestId,
+        tab: TabId,
+        end: TransactionEnd,
+    },
+    /// The user agreed that the tab's next `Execute` may save `statements` waiting ones, the
+    /// number `ErrorKind::ImplicitCommit` gave. Only that run takes it. No reply.
+    AllowImplicitCommit {
+        tab: TabId,
+        statements: u32,
     },
     /// Reads more of a result that is `Paused` or `MoreRows`: `rows` of them, or
     /// `rows_per_query`. A statement still open is read on; otherwise it runs again and the

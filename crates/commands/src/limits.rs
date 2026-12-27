@@ -31,6 +31,7 @@ pub enum LimitKey {
     SuggestionRows,
     IndexedObjects,
     ConnectSeconds,
+    TransactionReminderMinutes,
 }
 
 /// Where the settings page lists a number.
@@ -55,6 +56,7 @@ pub enum LimitUnit {
     Suggestions,
     Names,
     Seconds,
+    Minutes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +106,7 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (SuggestionRows, "suggestion_rows", EditorAndSearch, Rows, 8, 4, 20),
     (IndexedObjects, "indexed_objects", EditorAndSearch, Names, 100_000, 1_000, 1_000_000),
     (ConnectSeconds, "connect_seconds", Connections, Seconds, 15, 1, 300),
+    (TransactionReminderMinutes, "transaction_reminder_minutes", Connections, Minutes, 10, 0, 1_440),
 ];
 
 impl LimitKey {

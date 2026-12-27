@@ -47,9 +47,11 @@ impl Dispatcher {
                 "the connection is not open".to_owned(),
             ));
         }
+        let mode = handle.mode.unwrap_or(entry.settings.transaction_mode);
         let token = CancellationToken::new();
         handle.running.begin(request, token.clone())?;
         let job = MoreJob {
+            mode,
             request,
             result,
             rows: rows.unwrap_or_else(|| self.limits.get(LimitKey::RowsPerQuery)),

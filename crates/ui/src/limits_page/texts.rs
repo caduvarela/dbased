@@ -24,6 +24,7 @@ pub fn name(key: LimitKey) -> &'static str {
         LimitKey::SuggestionRows => "limits.name.suggestion_rows",
         LimitKey::IndexedObjects => "limits.name.indexed_objects",
         LimitKey::ConnectSeconds => "limits.name.connect_seconds",
+        LimitKey::TransactionReminderMinutes => "limits.name.transaction_reminder_minutes",
     })
 }
 
@@ -49,5 +50,6 @@ pub fn unit(unit: LimitUnit) -> &'static str {
         LimitUnit::Suggestions => "limits.unit.suggestions",
         LimitUnit::Names => "limits.unit.names",
         LimitUnit::Seconds => "limits.unit.seconds",
+        LimitUnit::Minutes => "limits.unit.minutes",
     })
 }

@@ -30,9 +30,9 @@ use crate::drivers::session_support::{
 };
 use crate::user_sql::assert_user_sql;
 use crate::{
-    CancelHandle, CancelReason, CloseReason, CoreError, DatabaseErrorInfo, RowSink, RowSinkMessage,
-    Session, SessionContext, SessionHealth, SessionId, SessionLimits, StatementOutcome,
-    StatementStatus, UserSql,
+    CancelHandle, CancelReason, CloseReason, ControlReport, CoreError, DatabaseErrorInfo, RowSink,
+    RowSinkMessage, Session, SessionContext, SessionHealth, SessionId, SessionLimits,
+    StatementOutcome, StatementStatus, TransactionControl, UserSql,
 };
 
 const TYPE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -197,6 +197,14 @@ impl PostgresSession {
         Err(CoreError::SessionClosed(reason))
     }
 
+    /// A probe that failed leaves the session closed.
+    fn health_after_control(&self) -> SessionHealth {
+        match self.lifecycle {
+            Lifecycle::Closed(reason) => SessionHealth::Closed(reason),
+            _ => self.reported_health(SessionHealth::Healthy),
+        }
+    }
+
     async fn probe(&mut self) -> SessionHealth {
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
@@ -309,6 +317,41 @@ impl Session for PostgresSession {
         let outcome = report.into_outcome(health);
         send_best_effort(&sink, RowSinkMessage::Outcome(outcome.clone())).await;
         Ok(outcome)
+    }
+
+    async fn control(&mut self, control: TransactionControl) -> Result<ControlReport, CoreError> {
+        self.ensure_open().await?;
+        self.lifecycle = Lifecycle::Busy;
+        let Some(connection) = self.connection.as_mut() else {
+            self.lifecycle = Lifecycle::Closed(CloseReason::ConnectionError);
+            return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+        };
+        let sent = sqlx::raw_sql(control.sql(Dialect::Postgres))
+            .execute(connection)
+            .await;
+        let error = match sent {
+            Ok(_) => {
+                self.transaction = TransactionState::after_control(control);
+                None
+            }
+            Err(sqlx::Error::Database(error)) => {
+                let info = database_error_info(error.as_ref());
+                if sqlstate_means_session_lost(&info.sqlstate) {
+                    self.release_connection(CloseReason::ConnectionError).await;
+                    return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+                }
+                self.transaction = TransactionState::Unknown;
+                self.refresh_transaction_state().await;
+                Some(info)
+            }
+            Err(_) => {
+                self.release_connection(CloseReason::ConnectionError).await;
+                return Err(CoreError::SessionClosed(CloseReason::ConnectionError));
+            }
+        };
+        self.finish_operation();
+        let session = self.health_after_control();
+        Ok(ControlReport { session, error })
     }
 
     async fn search_path(&mut self) -> Result<Option<Vec<String>>, CoreError> {

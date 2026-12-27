@@ -120,6 +120,16 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::BrowseBusy => return fixed(error, "error.browse_busy"),
         ErrorKind::StaleBrowse => return fixed(error, "error.stale_browse"),
         ErrorKind::WriteNotConfirmed => return fixed(error, "error.write_not_confirmed"),
+        ErrorKind::ImplicitCommit { statements } => {
+            return tr_count!("error.implicit_commit", statements);
+        }
+        ErrorKind::NoTransaction => return fixed(error, "error.no_transaction"),
+        ErrorKind::TransactionAborted => return fixed(error, "error.transaction_aborted"),
+        ErrorKind::TransactionLost => return fixed(error, "error.transaction_lost"),
+        ErrorKind::CommitUnknown => return fixed(error, "error.commit_unknown"),
+        // @NOTE: the message ends with what the server said.
+        ErrorKind::CommitRolledBack => return error.message.clone(),
+        ErrorKind::CommitCancelled => return fixed(error, "error.commit_cancelled"),
         ErrorKind::Database => return error.message.clone(),
     };
     match error.message.strip_prefix(prefix) {

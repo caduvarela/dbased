@@ -309,6 +309,7 @@ async fn sqlite_closes_at_the_portion_and_runs_again() {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     };
     let mut tab = Tab::open(settings, None, 120).await;
     tab.run(

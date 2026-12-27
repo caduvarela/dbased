@@ -1070,6 +1070,7 @@ mod unencrypted_fallback {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         harness.run(vec![Command::SaveConnection {
             request: RequestId(9000),

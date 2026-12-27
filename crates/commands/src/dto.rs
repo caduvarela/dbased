@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use secrecy::SecretString;
 
-use crate::{ConnectionId, DatabaseError, Environment, ErrorInfo, FolderId};
+use crate::{ConnectionId, DatabaseError, Environment, ErrorInfo, FolderId, TransactionMode};
 
 /// Picks the SQL dialect and the labels of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,8 @@ pub struct ConnectionSettings {
     pub environment: Option<Environment>,
     /// Ask before running a statement that may write. Already resolved, never "default".
     pub confirm_writes: bool,
+    /// What a tab of this connection starts with (27).
+    pub transaction_mode: TransactionMode,
 }
 
 impl ConnectionSettings {
@@ -53,6 +55,7 @@ impl ConnectionSettings {
             endpoint,
             environment: None,
             confirm_writes: false,
+            transaction_mode: TransactionMode::Off,
         }
     }
 

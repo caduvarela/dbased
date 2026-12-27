@@ -2,8 +2,9 @@
 //! ending the pause and running again (docs/PROJECT.md 26.1).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
-use dbased_commands::{Event, ResultId, ResultOutcome, ResultStatus, SessionState};
+use dbased_commands::{Event, ResultId, ResultOutcome, ResultStatus, SessionState, TransactionEnd};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
@@ -122,6 +123,12 @@ impl TabActor {
                     match &message {
                         TabMessage::Execute { job, .. } => waiting = Some(job.token.clone()),
                         TabMessage::LoadMore { job, .. } => waiting = Some(job.token.clone()),
+                        TabMessage::EndTransaction { job } => {
+                            waiting = Some(job.token.clone());
+                            if job.end == TransactionEnd::Rollback {
+                                hand.cancel();
+                            }
+                        }
                         TabMessage::ReleaseSession { .. } | TabMessage::Close { .. } => {
                             hand.cancel();
                         }
@@ -262,9 +269,13 @@ impl TabActor {
             return Ok(());
         }
         self.ensure_session(driver).await?;
-        let Some(mut session) = self.session.take() else {
+        let Some(session) = self.session.take() else {
             return Err(CoreError::Internal("the tab has no session".to_owned()));
         };
+        let dialect = self.dialect;
+        let mut session = self
+            .open_transaction_for(session, &kind.statement, dialect, job.mode)
+            .await?;
         session.set_limits(job.limits.within(driver.session_limits()));
         let portion = Portion {
             rows: wanted,
@@ -279,9 +290,12 @@ impl TabActor {
             job.result,
             kind,
         );
+        let text = Arc::clone(&collector.kind.statement);
         let open = OpenStatement::new(session, sql, portion, job.token.clone(), collector);
         match open.drive().await {
             Driven::Paused(mut open) => {
+                self.count_statement(&text, dialect, job.mode, None);
+                self.report_transaction().await;
                 open.collector.commit().await?;
                 self.pause(open, job.pause).await;
             }
@@ -297,7 +311,9 @@ impl TabActor {
                         return Err(error);
                     }
                 };
+                self.count_statement(&text, dialect, job.mode, Some(&outcome));
                 self.keep_or_close(session, outcome.session).await;
+                self.report_transaction().await;
                 match outcome.status {
                     StatementStatus::Cancelled => {}
                     StatementStatus::Failed => return Err(statement_error(outcome)),

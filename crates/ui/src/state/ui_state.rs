@@ -538,6 +538,8 @@ impl UiState {
             Event::DetailsLoaded { request, details } => self.details_loaded(request, details),
             Event::HistoryLoaded { request, page } => return self.history_loaded(request, page),
             Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
+            // @TODO: the toolbar and the close dialog show these (27, T2).
+            Event::TransactionChanged { .. } | Event::ChangesLost { .. } => {}
             Event::ExportProgress {
                 request,
                 rows_written,

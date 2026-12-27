@@ -5,6 +5,7 @@ mod layout;
 mod limits;
 mod metadata;
 mod portions;
+mod transaction;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -377,6 +378,15 @@ impl Dispatcher {
                 confirmed,
             } => {
                 self.execute(request, tab, script, target, confirmed).await;
+            }
+            Command::SetTransactionMode { tab, mode } => {
+                self.set_transaction_mode(tab, mode).await;
+            }
+            Command::EndTransaction { request, tab, end } => {
+                self.end_transaction(request, tab, end).await;
+            }
+            Command::AllowImplicitCommit { tab, statements } => {
+                self.allow_implicit_commit(tab, statements).await;
             }
             Command::Cancel { tab, request } => self.cancel(tab, request).await,
             Command::Export {
@@ -751,10 +761,17 @@ impl Dispatcher {
             .iter()
             .map(|span| script.get(span.start..span.end).unwrap_or_default());
         require_confirmation(&entry.settings, confirmed, statements)?;
+        let mode = handle.mode.unwrap_or(entry.settings.transaction_mode);
         let context = RunContext::new(connection, &entry.settings, &script, target, &plan);
         let token = CancellationToken::new();
         handle.running.begin(request, token.clone())?;
+        let allowed_commit = self
+            .tabs
+            .get_mut(&tab)
+            .and_then(|handle| handle.allowed_commit.take());
         let pending = PendingExecute {
+            mode,
+            allowed_commit,
             limits: SessionLimits::from(&self.limits),
             portion: portions::portion(&self.limits),
             request,
