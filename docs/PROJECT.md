@@ -9718,6 +9718,19 @@ An error's position is mapped where the statement is executed, for runs, counts 
 In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dispatcher), and Q6 not with K7
 (locales, registry). SQLite and MySQL in Q3 do not wait for OPEN-58.
 
+*(2026-12, Q6 and Q7)* How the screens differ from, or settle, 29.3 to 29.5:
+
+- **The UI asks the Core before it asks the user.** A run that needs the dialog first sends an `Execute` with
+  no value at all, which the Core refuses before it claims or sends anything. `ParametersMissing` opens the
+  dialog; any other refusal, such as Postgres until OPEN-58, is said in the status bar, and the old results
+  stay. A run that needs no dialog is sent at once, and a refusal fails it like any other.
+- A click on a value of the strip is "Run with Other Values…" from the editor as it is then, run the same way
+  (all, or the current statement or selection), with the focus on that name.
+- On a connection that confirms writes, the fields hold the values, secrets as dots, so the statements are
+  not followed by a second list of them. "Run as written" there is a click, never `Enter`.
+- A secret is left out of the strip. In the history's details its name is followed by dots.
+- The values of a history entry take one of the eight lines of its SQL preview.
+
 ### 29.8 Acceptance and risks
 
 - *Rules:* a row per line of 29.1 and dialect; a script of 5,000 lines without parameters runs as fast as
