@@ -32,6 +32,7 @@ gpui_kit_assets::icon_assets!(
         Pencil,
         Plug,
         Save,
+        Sigma,
         SquareFunction,
         Sun,
         Table,

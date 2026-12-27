@@ -432,6 +432,8 @@ impl EditorPanel {
         let last_run = state
             .tabs
             .get(self.tab)
+            // @NOTE: loading more rows keeps the last run, which would read "Running... Done".
+            .filter(|tab| !tab.activity.is_busy())
             .and_then(|tab| tab.last_run.as_ref())
             .map(|run| run.label());
         let can_cancel = state.can_cancel(self.tab);

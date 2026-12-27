@@ -49,7 +49,9 @@ const SIXTH_ROW_NUMBER: (f32, f32) = (292.0, 364.0);
 
 use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
-use super::{scenario_export::ExportShot, scenario_transactions::TransactionShot};
+use super::scenario_export::ExportShot;
+use super::scenario_portions::{PortionShot, PortionStep};
+use super::scenario_transactions::TransactionShot;
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 // @NOTE: enough result tabs to overflow the tab row.
@@ -80,6 +82,7 @@ pub enum Scenario {
     ErrorUnderline,
     Export(ExportShot),
     Transaction(TransactionShot),
+    Portions(PortionShot),
     ConnectedIdle,
     ConnectionPicker,
     InTransaction,
@@ -276,6 +279,14 @@ impl Scenario {
         "transaction-close-several",
         "transaction-implicit",
         "transaction-narrow",
+        "portion-more",
+        "portion-loading",
+        "portion-runs-again",
+        "portion-all",
+        "portion-counting",
+        "table-estimate",
+        "table-counted",
+        "portion-narrow",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -359,6 +370,7 @@ impl Scenario {
             _ if name.starts_with("transaction-") => {
                 Self::Transaction(TransactionShot::parse(name)?)
             }
+            _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
             _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
                 (Some(shot), _) => Self::Dialog(shot),
                 (None, Some(shot)) => Self::Export(shot),
@@ -374,6 +386,11 @@ impl Scenario {
     /// Whether the scenario starts on a Core without saved connections.
     pub fn starts_empty(self) -> bool {
         self == Self::Empty
+    }
+
+    /// Whether the Core loads results in portions.
+    pub fn loads_in_portions(self) -> bool {
+        matches!(self, Self::Portions(_))
     }
 
     /// Restored before the first event, as a real start would be.
@@ -457,6 +474,7 @@ impl Scenario {
     fn steps(self) -> Vec<Step> {
         use Step::*;
         match self {
+            Self::Portions(shot) => shot.steps(),
             Self::SessionProduction => Vec::new(),
             Self::Value(shot) => shot.steps(),
             Self::Details(shot) => vec![Connect, ExpandPublic, OpenDetails(shot)],
@@ -772,6 +790,7 @@ pub(super) enum Step {
     AgeTransaction(u64),
     UseConnection(ConnectionId),
     Resize(f32),
+    Portion(PortionStep),
 }
 
 impl Workspace {
@@ -912,6 +931,7 @@ impl Workspace {
             Step::AgeTransaction(minutes) => self.age_transaction(*minutes, window, cx),
             Step::UseConnection(connection) => self.use_connection(*connection, cx),
             Step::Resize(width) => window.resize(size(px(*width), px(900.0))),
+            Step::Portion(step) => self.apply_portion_step(*step, window, cx),
             Step::Do(_)
             | Step::Click(_)
             | Step::RightClick(_)

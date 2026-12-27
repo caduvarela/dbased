@@ -3,6 +3,7 @@
 
 use dbased_sql::is_countable;
 
+use super::portions::is_slow;
 use super::script::{Cue, dialect_of, parse_cue};
 use super::{FakeCore, failed, unknown_connection};
 use crate::{
@@ -30,8 +31,15 @@ impl FakeCore {
         match target {
             CountTarget::Table { browse } => self.count_table(request, browse),
             CountTarget::Statement {
-                connection, sql, ..
-            } => self.count_statement(request, connection, &sql),
+                connection,
+                tab,
+                sql,
+            } => {
+                // @NOTE: the Core ends a tab's pause to read what its session holds.
+                let mut events = tab.map_or_else(Vec::new, |tab| self.end_pause(tab));
+                events.extend(self.count_statement(request, connection, &sql));
+                events
+            }
         }
     }
 
@@ -106,6 +114,14 @@ impl FakeCore {
                 Vec::new()
             }
             Cue::Fail { position } => vec![syntax_error(request, position)],
+            Cue::Select { .. } if is_slow(sql) => {
+                let count = PendingCount {
+                    connection,
+                    browse: None,
+                };
+                self.counts.insert(request, count);
+                Vec::new()
+            }
             _ if !is_countable(sql, dialect) => vec![failed(
                 request,
                 ErrorKind::Unsupported,

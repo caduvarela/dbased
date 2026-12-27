@@ -48,6 +48,7 @@ fn main() -> ExitCode {
         saving_fails: scenario.saving_fails(),
         history: scenario.has_history(),
         damaged_history: scenario.history_was_damaged(),
+        portions: scenario.loads_in_portions(),
     });
     #[cfg(not(feature = "fake-core"))]
     let fixture = Fixture::default();
@@ -115,6 +116,7 @@ struct Fixture {
     saving_fails: bool,
     history: bool,
     damaged_history: bool,
+    portions: bool,
 }
 
 #[cfg(feature = "fake-core")]
@@ -132,6 +134,9 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, fixture: Fixture) -> Start
     } else {
         FakeCore::new()
     };
+    if fixture.portions {
+        core = core.portioned();
+    }
     if fixture.production {
         core = core.marked_production();
     }

@@ -30,6 +30,7 @@ mod limits;
 mod menu;
 mod metadata;
 mod palette;
+mod portions;
 mod result_bar;
 mod search;
 // @NOTE: the library's table has neither ranges nor row numbers.
@@ -43,6 +44,7 @@ mod suggestions;
 mod tab_keys;
 mod theme_choice;
 mod title_bar;
+mod totals;
 mod transaction;
 mod value_drawing;
 mod value_viewer;

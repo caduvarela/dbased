@@ -98,6 +98,7 @@ struct TabState {
     // @NOTE: a script still running when it changed the schema; reported when it ends.
     invalidates: bool,
     search_path: TabSearchPath,
+    portion_rows: Option<u64>,
     // @NOTE: like `invalidates`, for a script still running.
     path_changed: bool,
 }
@@ -109,6 +110,8 @@ struct ResultState {
     total: u64,
     paused: bool,
     columns: usize,
+    /// Reading more of it, or counting it, stays pending until cancelled.
+    slow: bool,
 }
 
 pub struct FakeCore {
@@ -143,6 +146,8 @@ pub struct FakeCore {
     limits: Limits,
     values: values::ValueState,
     portions: bool,
+    /// The `LoadMore` of each tab that stays pending.
+    stalled: HashMap<TabId, (RequestId, ResultId)>,
     commits_fail: bool,
 }
 
@@ -179,6 +184,7 @@ impl FakeCore {
             limits: Limits::default(),
             values: values::ValueState::default(),
             portions: false,
+            stalled: HashMap::new(),
             commits_fail: false,
         }
     }
@@ -249,6 +255,7 @@ impl FakeCore {
                 target,
                 confirmed,
             } => self.execute(request, tab, &script, target, confirmed),
+            Command::SetPortionRows { tab, rows } => self.set_portion_rows(tab, rows),
             Command::SetTransactionMode { tab, mode } => self.set_transaction_mode(tab, mode),
             Command::AllowImplicitCommit { tab, statements } => {
                 self.allow_implicit_commit(tab, statements)
@@ -632,6 +639,7 @@ impl FakeCore {
                 schema_changes: SchemaChangeTracker::default(),
                 invalidates: false,
                 search_path: TabSearchPath::default(),
+                portion_rows: None,
                 path_changed: false,
             },
         );
@@ -663,6 +671,9 @@ impl FakeCore {
     }
 
     fn cancel(&mut self, tab: TabId, request: RequestId) -> Vec<Event> {
+        if let Some(events) = self.cancel_load(tab, request) {
+            return events;
+        }
         let Some(state) = self.tabs.get_mut(&tab) else {
             return Vec::new();
         };
@@ -774,7 +785,7 @@ impl FakeCore {
         }
         // @NOTE: taken before the script runs, as a `USE` in it moves the tab.
         let mut draft = self.history_draft(tab, script, target, &statements);
-        let portion = self.portion_of(kind);
+        let portion = self.portion_of(tab, kind);
         let transaction = (ledger, mode);
         let mut run = run_statements(request, tab, kind, &statements, transaction, portion);
         let invalidated = self.observe_schema(connection_id, tab, kind, &statements, run.attempted);
@@ -795,6 +806,8 @@ impl FakeCore {
         events.extend(run.events);
         for (result, mut state) in run.results {
             state.tab = tab;
+            let statement = statements.get(result.statement as usize);
+            state.slow = statement.is_some_and(|statement| portions::is_slow(&statement.text));
             self.results.insert(result, state);
         }
         if let Some(state) = self.tabs.get_mut(&tab) {
@@ -976,6 +989,7 @@ fn run_statements(
                     rows: count,
                     total: rows.min(MAX_ROWS),
                     paused: status == ResultStatus::Paused,
+                    slow: false,
                     columns: width,
                 };
                 run.results.push((result, state));

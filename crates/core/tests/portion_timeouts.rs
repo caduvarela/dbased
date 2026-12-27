@@ -9,7 +9,10 @@ mod support;
 
 use std::time::Duration;
 
-use dbased_commands::{Command, Event, ExecutionStatus, ResultStatus, SessionState};
+use dbased_commands::{
+    Command, CountTarget, CsvOptions, Event, ExecutionStatus, ExportFormat, ResultStatus,
+    SessionState,
+};
 use support::portions::{
     BIG, PORTION, TAB, Tab, finished, first_result, mysql_tab, numbers_from, pause_ended,
     postgres_tab, replaced, states,
@@ -210,5 +213,61 @@ async fn mysql_cancels_by_hand_a_drain_and_keeps_the_transaction() {
 
     assert_eq!(tab.value("SELECT count(*) FROM kept").await, 1);
     tab.run("COMMIT").await;
+    tab.rig.close().await;
+}
+
+/// A count and an export of a tab wait for the drain of its paused result; their cancel is
+/// the hand that cancels it.
+#[tokio::test]
+async fn postgres_cancels_the_drain_a_count_or_an_export_waits_for() {
+    let (database, mut tab) = postgres_tab(120).await;
+    let mut admin = database.connection().await;
+    sqlx::raw_sql("CREATE TABLE kept (n int)")
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    for export in [false, true] {
+        paused_in_a_transaction(&mut tab, "BEGIN", POSTGRES_SLOW).await;
+        let request = tab.rig.request_id();
+        let connection = tab.connection;
+        let sql = "SELECT 1".to_owned();
+        let (ask, stop) = if export {
+            let ask = Command::Export {
+                request,
+                connection,
+                tab: Some(TAB),
+                sql,
+                path: folder.path().join("out.csv"),
+                format: ExportFormat::Csv(CsvOptions::default()),
+                confirmed: true,
+            };
+            (ask, Command::CancelExport { request })
+        } else {
+            let target = CountTarget::Statement {
+                connection,
+                tab: Some(TAB),
+                sql,
+            };
+            let ask = Command::CountRows { request, target };
+            (ask, Command::CancelCount { request })
+        };
+
+        tab.rig.send(ask).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(tab.rig.link.events.is_empty(), "it waits for the drain");
+        tab.rig.send(stop).await;
+        // @NOTE: the drain would take minutes, so ending here shows that it was cancelled.
+        let events = tab
+            .rig
+            .until(|event| matches!(event, Event::SessionStateChanged { .. }))
+            .await;
+
+        assert!(
+            states(&events).contains(&SessionState::TransactionAborted),
+            "{events:?}"
+        );
+        tab.run("ROLLBACK").await;
+    }
     tab.rig.close().await;
 }

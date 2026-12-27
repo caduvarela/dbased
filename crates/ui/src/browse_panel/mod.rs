@@ -36,6 +36,7 @@ mod details_text;
 mod editing;
 mod preview;
 mod rows;
+mod total;
 mod views;
 
 pub use details::{DetailsEvent, DetailsPane};
@@ -377,6 +378,8 @@ impl BrowsePanel {
     }
 
     fn render_strip(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let total = self.render_total(cx);
+        let count_failure = self.count_failure(cx);
         let state = self.state.read(cx);
         let Some(model) = state.browse(self.browse) else {
             return div().into_any_element();
@@ -421,6 +424,8 @@ impl BrowsePanel {
                     .text_color(status_color)
                     .child(SharedString::from(status)),
             )
+            .children(total)
+            .children(count_failure)
             .children(selection)
             .children(copy_problem)
             .children(unknown_connection.map(|name| {

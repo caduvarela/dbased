@@ -37,6 +37,8 @@ pub struct WindowCache {
     /// Least recently used first.
     order: VecDeque<u64>,
     in_flight: HashSet<u64>,
+    /// Answers still to come for rows that were dropped, by window.
+    stale: HashMap<u64, u32>,
     visible: Range<u64>,
 }
 
@@ -70,7 +72,10 @@ impl WindowCache {
     pub fn reset(&mut self, total_rows: u64) -> Vec<FetchRequest> {
         self.windows.clear();
         self.order.clear();
-        self.in_flight.clear();
+        // @NOTE: the Core answers in order, so the first answers of these are the old rows.
+        for window in self.in_flight.drain() {
+            *self.stale.entry(window).or_default() += 1;
+        }
         self.total_rows = total_rows;
         if self.visible.is_empty() {
             return Vec::new();
@@ -93,6 +98,9 @@ impl WindowCache {
             return;
         }
         let window = start / WINDOW_ROWS;
+        if self.skips_stale(window) {
+            return;
+        }
         self.in_flight.remove(&window);
         let cells = rows
             .iter()
@@ -105,6 +113,17 @@ impl WindowCache {
         self.windows.insert(window, cells);
         self.touch(window);
         self.evict();
+    }
+
+    fn skips_stale(&mut self, window: u64) -> bool {
+        let Some(waiting) = self.stale.get_mut(&window) else {
+            return false;
+        };
+        *waiting -= 1;
+        if *waiting == 0 {
+            self.stale.remove(&window);
+        }
+        true
     }
 
     pub fn cell(&self, row: u64, column: usize) -> CellLookup<'_> {
@@ -360,6 +379,22 @@ mod tests {
         assert_eq!(cache.total_rows(), 250);
         let starts: Vec<u64> = requests.iter().map(|request| request.start).collect();
         assert_eq!(starts, vec![0, 200]);
+    }
+
+    #[test]
+    fn late_rows_of_before_a_reset_never_show() {
+        let mut cache = WindowCache::default();
+        cache.set_total_rows(200);
+        cache.visible_changed(0..30);
+        cache.reset(200);
+        cache.reset(200);
+
+        cache.apply_window(0, rows(1_000, 200), 512);
+        cache.apply_window(0, rows(2_000, 200), 512);
+        assert_eq!(cache.cell(0, 0), CellLookup::Loading);
+
+        cache.apply_window(0, rows(3_000, 200), 512);
+        assert_eq!(text_at(&cache, 0).as_deref(), Some("3000"));
     }
 
     #[test]

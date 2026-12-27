@@ -64,8 +64,9 @@ impl Dispatcher {
                 let kind = entry.settings.kind();
                 let statement = countable_statement(&sql, dialect_of(kind))?;
                 let driver = entry.open_driver()?;
+                let token = CancellationToken::new();
                 let context = tab
-                    .map(|tab| self.ask_context(tab, connection))
+                    .map(|tab| self.ask_context(tab, connection, &token))
                     .transpose()?;
                 let job = CountJob::Statement(StatementCount {
                     statement,
@@ -76,7 +77,7 @@ impl Dispatcher {
                     connection,
                     driver,
                     job,
-                    token: CancellationToken::new(),
+                    token,
                 })
             }
         }
