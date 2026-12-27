@@ -1322,10 +1322,10 @@ stack: dbdelve and dbflux (both active as of this date).
 **Decision.** GPUI and gpui-component are allowed **only** inside the `ui` crate.
 The `core` crate never imports `gpui`, `gpui-component`, or any of their types.
 
-Dependency sourcing: gpui-component is now published on crates.io and requires
-`gpui-pre` (a snapshot of Zed's `gpui`, published by the gpui-component
-maintainer, **not** by Zed). The official `gpui` crate on crates.io is a stale
-snapshot from October 2025 and must not be mixed in. Therefore:
+Dependency sourcing: everything comes from crates.io. Since gpui-component 1.0
+it builds on the official `gpui` crate, published by Zed (`gpui` 0.3.0 with
+`gpui_platform`); up to 0.9 it used `gpui-pre`, a snapshot published by the
+gpui-component maintainer *(2026-12, U1)*. Therefore:
 
 - every `gpui-*` crate is pinned with an exact `=x.y.z` requirement and
   recorded in the workspace manifest;
@@ -1339,7 +1339,8 @@ snapshot from October 2025 and must not be mixed in. Therefore:
   them), `gpui-base` is exact-pinned to the same version as gpui-component and
   upgraded in lockstep with it, and neither ever reaches `core`;
 - escape hatches, in order: vendor the pinned crates (`cargo vendor`);
-  switch to a git revision of Zed's `gpui` if gpui-component stays compatible;
+  switch to a git revision of Zed's `gpui` if gpui-component stays compatible
+  (it is built against one release);
   the community fork `gpui-ce`; and, as a last resort, a different frontend
   (Tauri or Qt) on the same Core.
 
@@ -9936,6 +9937,17 @@ Release build, headless, whole layout but no GPU, on a **loaded** machine, so on
 | M4 lines for each cursor, toggle comment | `line_commands.rs`, `registry.rs` | the next release of the library |
 
 M1 runs beside U1. M2 with M3 is what ships; M4 can wait. U1 touches what K6 and K7 (28.9) touch: after them.
+
+**Done in U1** *(2026-12, U1)*, gpui-component 1.1.0 on `gpui` 0.3.0:
+
+- Its dialogs give Enter to the focused button and focus their first control. Ours keep the earlier rule
+  through `modal`: Enter is the dialog's `on_ok`, a new dialog holds the focus itself, and a Cancel or Close
+  goes through `modal::backing_out` so that Enter on it backs out. Before, Enter on the Cancel of an alert
+  ran the deletion. A test per dialog presses Enter on each button (`tests/dialog_enter`).
+- Its tab bar is a tab stop of its own and gets a menu button when the tabs overflow. Its scrollbar asks for
+  frames to fade in. Keyboard now reaches the choices of the settings (`ButtonGroup`).
+- For M2: `InputBaseState::selections`, `set_selections`, `add_selection`, `begin_undo_group`,
+  `end_undo_group`, `set_folding`.
 
 **Gate of U1.** The grid's p95 (Part 21) and the start are no worse, every question still refuses a stray
 Enter, and Windows opens. If one cannot be met, the update waits and so does this Part.
