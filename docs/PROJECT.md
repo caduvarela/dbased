@@ -8977,6 +8977,24 @@ A paused result (26.1) in a transaction is drained before Commit.
 - After `CALL` and `EXECUTE` on MySQL the state is read again: they can commit unseen.
 - A typed `COMMIT`, or `SET autocommit = 1`, saves without a question: the user asked for it.
 
+**The contract and the Core** *(2026-12, T1)*
+
+- `ConnectionSettings.transaction_mode` is saved as `transaction_mode`; absent is Off, and a value
+  that is not understood is Manual, so nothing is saved unasked. `SetTransactionMode` is the tab's
+  override. `TransactionChanged` says since when, how many wait and whether it is aborted.
+- `EndTransaction` commits or rolls back. A refused commit that keeps the transaction is `Database`;
+  one the server undid (a Postgres deferred constraint) is `CommitRolledBack`. A connection gone
+  before the commit is `TransactionLost`; gone during it, `CommitUnknown`: nobody can tell.
+- `ChangesLost` is sent whenever a session ends with a transaction open. `CloseTab` and `Disconnect`
+  stay unconditional: the dialog sends `EndTransaction`, and closes only after it succeeded. A
+  settings change that reconnects and a deleted connection discard too, so the UI asks first.
+- The MySQL question is the typed refusal `ImplicitCommit { statements }`, given before anything of
+  the script runs; `AllowImplicitCommit` lets the next run through. `BEGIN` with changes waiting
+  asks too, as it saves them. Off with a typed `BEGIN` asks nothing.
+- DBased's `COMMIT` and `ROLLBACK` on MySQL say `AND NO CHAIN NO RELEASE`, whatever
+  `completion_type` is. They are not kept in the history.
+- Loading more by running the statement again opens a transaction in Manual, as any run.
+
 **Not affected:** saving a table tab's edits is one transaction of its own (Part 13); exports, counts and
 the explorer use other connections, so they do not see what is not saved, as 3.3 already warns.
 
