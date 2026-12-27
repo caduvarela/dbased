@@ -20,12 +20,17 @@ const PLACES: [&str; 3] = [
     "((identifier) @keyword",
 ];
 
-// @NOTE: the grammar takes the colon for an error and leaves the name as what follows it,
-// except in the first column of a `select`, where the name is inside the list of columns.
+// @NOTE: the grammar knows no `:name`. It takes the colon for an error and leaves the name as
+// the first word of whatever follows, as deep as that goes; after `and` or `or` it reads
+// `a > :name` as a path into `a`, with the operator as the error instead.
 const PARAMETERS: &str = r#"
 ((ERROR) @constant (#eq? @constant ":"))
 ((ERROR) @_colon . (_) @constant (#eq? @_colon ":") (#match? @constant "^[A-Za-z_][A-Za-z0-9_]*$"))
-((ERROR) @_colon . (select_expression . (term . (field . (identifier) @constant))) (#eq? @_colon ":"))
+((ERROR) @_colon . (_ . (identifier) @constant) (#eq? @_colon ":"))
+((ERROR) @_colon . (_ . (_ . (identifier) @constant)) (#eq? @_colon ":"))
+((ERROR) @_colon . (_ . (_ . (_ . (identifier) @constant))) (#eq? @_colon ":"))
+((ERROR) @_colon . (_ . (_ . (_ . (_ . (identifier) @constant)))) (#eq? @_colon ":"))
+(path_expression ":" @constant key: (identifier) @constant)
 "#;
 
 /// Must be called once, before any editor opens.
@@ -118,6 +123,41 @@ mod tests {
         }
         assert!(is_command("select :id from t where a", 11));
         assert_eq!(color("select x::int from t", 8), None);
+    }
+
+    #[test]
+    fn a_parameter_is_colored_after_every_operator_and_wherever_it_stands() {
+        let operators = [
+            "=", ">", "<", ">=", "<=", "<>", "!=", "+", "-", "*", "/", "%", "||", "->", "@>",
+            "like", "and",
+        ];
+        let mut scripts = Vec::new();
+        for operator in operators {
+            scripts.push(format!("select * from t where a {operator} :x"));
+            scripts.push(format!("select * from t where a {operator}:x"));
+            // @NOTE: after a connective the grammar reads the comparison another way.
+            scripts.push(format!(
+                "select * from t where b = 1 and a {operator} :since order by a"
+            ));
+        }
+        let others = [
+            "select * from t where a between :a and :b",
+            "select :x + 1",
+            "select a, :x || 'y' from t",
+            "select * from t where (:x is null or a = :x)",
+            "select * from t where a > :since and b < :until order by 1",
+            "select * from t where s in (:status) and created_at > :since\norder by id",
+            "select f(:x, 2)",
+        ];
+        scripts.extend(others.map(str::to_string));
+        let parameter = color("select * from a where id = :id", 27);
+        assert!(parameter.is_some());
+        for script in scripts {
+            for (colon, _) in script.match_indices(':') {
+                assert_eq!(color(&script, colon), parameter, "{script}");
+                assert_eq!(color(&script, colon + 1), parameter, "{script}");
+            }
+        }
     }
 
     #[test]
