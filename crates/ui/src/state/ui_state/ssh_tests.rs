@@ -1,0 +1,124 @@
+//! A run that needed a secret or a key accepted, then ran (docs/PROJECT.md 28.8). The fake
+//! never refuses an execute, so the refusal is played by hand.
+
+use dbased_commands::{
+    Command, ConnectionId, ErrorInfo, ErrorKind, Event, ExecuteTarget, HostKey, IdentityProblem,
+    PasswordSource, RequestId, TabId,
+};
+use secrecy::SecretString;
+
+use super::tests::Harness;
+
+const KEY_FINGERPRINT: &str = "SHA256:shown";
+
+fn refused(harness: &mut Harness, error: ErrorInfo) -> TabId {
+    let tab = harness.state.tabs.iter().next().map(|tab| tab.id);
+    let tab = tab.expect("a tab is open");
+    let commands = harness
+        .state
+        .execute(tab, "select 3".to_string(), ExecuteTarget::All);
+    let Some(Command::Execute { request, .. }) = commands.last().cloned() else {
+        panic!("an execute");
+    };
+    let replies = harness.state.apply(Event::RequestFailed { request, error });
+    assert!(replies.is_empty());
+    tab
+}
+
+fn ssh_error(kind: ErrorKind, identity: Option<IdentityProblem>) -> ErrorInfo {
+    ErrorInfo {
+        kind,
+        message: "refused".to_string(),
+        database: None,
+        identity: identity.map(Box::new),
+    }
+}
+
+fn unknown_key(may_trust: bool) -> ErrorInfo {
+    let presented = HostKey {
+        host: "bastion".to_string(),
+        port: 22,
+        openssh: "ssh-ed25519 AAAA".to_string(),
+        fingerprint: KEY_FINGERPRINT.to_string(),
+    };
+    let identity = IdentityProblem::HostKey {
+        presented,
+        known: None,
+        may_trust,
+    };
+    ssh_error(ErrorKind::SshHostKeyUnknown, Some(identity))
+}
+
+fn ran_after(harness: &mut Harness, tab: TabId, commands: Vec<Command>) {
+    harness.run(commands);
+    let tab = harness.state.tabs.get(tab).expect("the tab");
+    assert_eq!(tab.results.len(), 1, "the script ran after connecting");
+}
+
+#[test]
+fn a_run_carries_on_after_the_ssh_secret() {
+    let mut harness = Harness::new();
+    let tab = refused(&mut harness, ssh_error(ErrorKind::SshSecretRequired, None));
+    let prompt = harness.state.flow.questions.password_prompt.take();
+    let prompt = prompt.expect("a prompt");
+
+    let secret = SecretString::from("open sesame");
+    let commands = harness.state.submit_secret(prompt, secret, false);
+
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Connect {
+            id: ConnectionId(1),
+            password: PasswordSource::Saved,
+            ssh_secret: PasswordSource::Typed(_),
+            ..
+        }]
+    ));
+    ran_after(&mut harness, tab, commands);
+}
+
+#[test]
+fn a_run_carries_on_after_the_key_is_trusted() {
+    let mut harness = Harness::new();
+    let tab = refused(&mut harness, unknown_key(true));
+    let question = harness.state.flow.questions.host_key.take();
+    let question = question.expect("a question");
+
+    let commands = harness.state.trust_host_key(question);
+
+    let [Command::TrustHostKey { key, .. }] = commands.as_slice() else {
+        panic!("{commands:?}");
+    };
+    assert_eq!(key.fingerprint, KEY_FINGERPRINT, "the key that was shown");
+    ran_after(&mut harness, tab, commands);
+}
+
+#[test]
+fn a_key_that_may_not_be_trusted_never_is() {
+    let mut harness = Harness::new();
+    refused(&mut harness, unknown_key(false));
+    let question = harness.state.flow.questions.host_key.take();
+    let question = question.expect("a question");
+
+    assert!(harness.state.trust_host_key(question.clone()).is_empty());
+    assert!(harness.state.forget_host_key(question).is_empty());
+}
+
+#[test]
+fn a_connect_that_fails_otherwise_asks_nothing() {
+    let mut harness = Harness::new();
+    let commands = harness.state.connect(ConnectionId(1));
+    let Some(Command::Connect { request, .. }) = commands.first() else {
+        panic!("a connect");
+    };
+    let request: RequestId = *request;
+
+    harness.state.apply(Event::RequestFailed {
+        request,
+        error: ssh_error(ErrorKind::SshLoginRefused, None),
+    });
+
+    assert!(harness.state.flow.questions.password_prompt.is_none());
+    assert!(harness.state.flow.questions.host_key.is_none());
+    assert!(harness.state.notice.is_some());
+}

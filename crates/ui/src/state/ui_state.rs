@@ -12,6 +12,7 @@ mod restore_intents;
 mod reveal_intents;
 mod search_sources;
 mod setting_intents;
+mod ssh_intents;
 mod suggest_intents;
 mod transaction_intents;
 mod write_intents;
@@ -22,6 +23,8 @@ mod browse_edit_tests;
 mod browse_tests;
 #[cfg(test)]
 mod name_tests;
+#[cfg(test)]
+mod ssh_tests;
 
 pub use restore_intents::TabClosing;
 pub use search_sources::SearchStatus;
@@ -35,8 +38,8 @@ use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
     DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecutionStatus, Limits, MetadataItem,
-    MetadataNode, RequestId, ResultId, ResultOutcome, ResultStatus, SavedNode, SessionState,
-    StatementSpan, TabId, TlsMode,
+    MetadataNode, RequestId, ResultId, ResultOutcome, ResultStatus, SavedNode, ServerEndpoint,
+    SessionState, StatementSpan, TabId, TlsMode,
 };
 use dbased_sql::Dialect;
 
@@ -55,6 +58,7 @@ use super::{
     results::ResultModel,
     retry::{Retry, is_refusal, retry_for},
     search::RecentObject,
+    ssh_flow,
     tabs::{Activity, LastRun, NO_CONNECTION, TabModel, TabStatus, TabsModel},
     tracked::Tracked,
     transaction::{ImplicitQuestion, Leaving, TransactionNotice},
@@ -256,22 +260,24 @@ impl UiState {
     }
 
     pub(super) fn report_refusal(&mut self, connection: ConnectionId, error: &ErrorInfo) {
-        let Some((host, tls)) = self.server_of(connection) else {
+        let Some(server) = self.server_of(connection) else {
             self.show_notice(crate::i18n::error_message(error));
             return;
         };
-        let mut message = crate::certificate_texts::refusal(error, &host, tls);
+        let tls = server.tls;
+        let mut message = crate::certificate_texts::refusal(error, server);
+        let retry = retry_for(error.kind, server);
         // @NOTE: the dialog has a button for this; the status bar only has room for words.
         if error.kind == ErrorKind::TlsUnknownAuthority && tls == TlsMode::VerifyFull {
             message = format!("{message} {}", tr!("tls.edit_to_choose"));
         }
         self.notice = Some(message);
-        self.notice_offer = retry_for(error.kind, tls).map(|retry| (connection, retry));
+        self.notice_offer = retry.map(|retry| (connection, retry));
     }
 
-    fn server_of(&self, connection: ConnectionId) -> Option<(String, TlsMode)> {
+    fn server_of(&self, connection: ConnectionId) -> Option<&ServerEndpoint> {
         match &self.connections.get(connection)?.settings.endpoint {
-            Endpoint::Server(server) => Some((server.host.clone(), server.tls)),
+            Endpoint::Server(server) => Some(server),
             Endpoint::File(_) => None,
         }
     }
@@ -280,7 +286,7 @@ impl UiState {
     pub fn notice_retry(&self) -> Option<(ConnectionId, Retry)> {
         self.notice_offer.filter(|(connection, retry)| {
             self.server_of(*connection)
-                .is_some_and(|(_, tls)| tls == retry.offered_in())
+                .is_some_and(|server| retry.fits(server))
         })
     }
 
@@ -819,7 +825,7 @@ impl UiState {
         if let Some(connection) = self.flow.expanding(request) {
             self.explorer.forget_connection(connection);
             // @NOTE: a password prompt follows, and the reveal goes on after it.
-            if error.kind != ErrorKind::PasswordRequired {
+            if !ssh_flow::asks(&error) {
                 self.explorer.end_reveal();
             }
         }
@@ -844,13 +850,16 @@ impl UiState {
             return;
         }
         if let Some(model) = self.tabs.by_request_mut(request) {
-            if error.kind == ErrorKind::PasswordRequired
+            if ssh_flow::asks(&error)
                 && let Some(execute) = execute
             {
                 model.activity = Activity::Idle;
-                let connection = model.connection;
-                self.flow
-                    .ask_password(connection, Some(Resume::Execute(execute)));
+                let target = ssh_flow::Target::Connect {
+                    connection: model.connection,
+                    resume: Some(Resume::Execute(execute)),
+                };
+                let typed = Default::default();
+                self.flow.questions.ask(&error, target, typed);
                 return;
             }
             model.activity = Activity::Idle;

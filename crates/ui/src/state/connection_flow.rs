@@ -1,8 +1,12 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use super::{Retry, WorkAtRisk, is_refusal, retry_for};
+use super::{
+    Retry, WorkAtRisk, is_refusal, retry_for,
+    ssh_flow::{Questions, Retest, Target, Tested, Typed},
+};
 use dbased_commands::{
-    BrowseId, ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, TabId, TlsMode,
+    BrowseId, ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, ServerEndpoint,
+    SshLogin, TabId, TlsMode,
 };
 
 /// The dialog's "Test connection" result, straight from the request's terminal event.
@@ -69,14 +73,6 @@ pub enum Resume {
     LoadBrowse(BrowseId),
 }
 
-/// The password prompt (docs/PROJECT.md 5.1): shown when a Connect or an Execute fails
-/// with `PasswordRequired`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PasswordPrompt {
-    pub connection: ConnectionId,
-    pub resume: Option<Resume>,
-}
-
 /// What a delete confirmation tells the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeleteConfirmation {
@@ -103,9 +99,10 @@ impl DeleteConfirmation {
 /// What a request in flight was for, so its terminal event can be routed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pending {
+    /// `server` is `None` for a database file.
     Test {
-        host: String,
-        tls: TlsMode,
+        name: String,
+        server: Option<Box<ServerEndpoint>>,
     },
     Save,
     /// A save the user did not see: "remember this password" from the prompt.
@@ -119,6 +116,11 @@ pub enum Pending {
     },
     /// The save of a weaker mode the user accepted, followed by a connect.
     AllowRetry(ConnectionId),
+    /// A key being trusted or forgotten, after which the target is tried again.
+    HostKey {
+        target: Target,
+        typed: Typed,
+    },
 }
 
 /// What the state must do after a request ended.
@@ -130,6 +132,11 @@ pub enum Outcome {
     /// Load the children of the connection the user expanded.
     Expand(ConnectionId),
     LoadBrowse(BrowseId),
+    Reconnect {
+        connection: ConnectionId,
+        resume: Option<Resume>,
+        typed: Typed,
+    },
     Notice(String),
     /// A connect did not accept the server: the notice says why, and may offer a retry.
     Refused {
@@ -138,15 +145,15 @@ pub enum Outcome {
     },
 }
 
-fn test_failure(error: &ErrorInfo, host: &str, tls: TlsMode) -> TestStatus {
-    if !is_refusal(error.kind) {
+fn test_failure(error: &ErrorInfo, server: Option<&ServerEndpoint>) -> TestStatus {
+    let Some(server) = server.filter(|_| is_refusal(error.kind)) else {
         return TestStatus::Failed(crate::i18n::error_message(error));
-    }
+    };
     let unknown_authority = error.kind == ErrorKind::TlsUnknownAuthority;
     TestStatus::Refused {
-        message: crate::certificate_texts::refusal(error, host, tls),
-        retry: retry_for(error.kind, tls),
-        choose_file: unknown_authority && tls == TlsMode::VerifyFull,
+        message: crate::certificate_texts::refusal(error, server),
+        retry: retry_for(error.kind, server),
+        choose_file: unknown_authority && server.tls == TlsMode::VerifyFull,
     }
 }
 
@@ -157,7 +164,11 @@ pub struct ConnectionFlow {
     pub test: TestStatus,
     pub save: SaveStatus,
     pub create_file: CreateFileStatus,
-    pub password_prompt: Option<PasswordPrompt>,
+    pub questions: Questions,
+    /// Set when the last test's SSH login was refused, so the dialog drops the passphrase it
+    /// was given and the next test asks again.
+    pub login_refused: bool,
+    typed: HashMap<RequestId, Typed>,
     pending: HashMap<RequestId, Pending>,
     executes: HashMap<RequestId, PendingExecute>,
 }
@@ -168,6 +179,8 @@ impl ConnectionFlow {
         self.test = TestStatus::Idle;
         self.save = SaveStatus::Idle;
         self.create_file = CreateFileStatus::Idle;
+        self.login_refused = false;
+        self.questions.forget_test();
     }
 
     /// An edit makes the last test result stale; a test in flight is left alone.
@@ -212,6 +225,11 @@ impl ConnectionFlow {
         self.pending.insert(request, pending);
     }
 
+    /// Keeps what was typed for `request`, in case it has a question of its own.
+    pub fn track_typed(&mut self, request: RequestId, typed: Typed) {
+        self.typed.insert(request, typed);
+    }
+
     pub fn track_execute(&mut self, request: RequestId, execute: PendingExecute) {
         self.executes.insert(request, execute);
     }
@@ -243,7 +261,19 @@ impl ConnectionFlow {
     }
 
     pub fn completed(&mut self, request: RequestId) -> Outcome {
+        self.typed.remove(&request);
         match self.pending.remove(&request) {
+            Some(Pending::HostKey { target, typed }) => match target {
+                Target::Connect { connection, resume } => Outcome::Reconnect {
+                    connection,
+                    resume,
+                    typed,
+                },
+                Target::Test(_) => {
+                    self.questions.retest = Some(Retest::Again);
+                    Outcome::None
+                }
+            },
             Some(Pending::Test { .. }) => {
                 self.test = TestStatus::Success;
                 Outcome::None
@@ -273,9 +303,21 @@ impl ConnectionFlow {
     /// `None` when the request is not one of ours.
     pub fn failed(&mut self, request: RequestId, error: &ErrorInfo) -> Option<Outcome> {
         let pending = self.pending.remove(&request)?;
+        let typed = self.typed.remove(&request).unwrap_or_default();
         let outcome = match pending {
-            Pending::Test { host, tls } => {
-                self.test = test_failure(error, &host, tls);
+            Pending::Test { name, server } => {
+                self.test = test_failure(error, server.as_deref());
+                self.login_refused = error.kind == ErrorKind::SshLoginRefused;
+                // @NOTE: a database password the form lacks is only told, as before.
+                if error.kind != ErrorKind::PasswordRequired {
+                    let ssh = server.as_ref().and_then(|server| server.ssh.as_ref());
+                    let password_login = ssh.is_some_and(|ssh| ssh.login == SshLogin::Password);
+                    let tested = Tested {
+                        name,
+                        password_login,
+                    };
+                    self.questions.ask(error, Target::Test(tested), typed);
+                }
                 Outcome::None
             }
             Pending::Save => {
@@ -290,21 +332,24 @@ impl ConnectionFlow {
                 self.create_file = CreateFileStatus::Failed(crate::i18n::error_message(error));
                 Outcome::None
             }
-            Pending::Connect { connection, resume } => match error.kind {
-                ErrorKind::PasswordRequired => {
-                    self.ask_password(connection, resume);
+            Pending::Connect { connection, resume } => {
+                let target = Target::Connect { connection, resume };
+                if self.questions.ask(error, target, typed) {
                     Outcome::None
+                } else if is_refusal(error.kind) {
+                    Outcome::Refused {
+                        connection,
+                        error: Box::new(error.clone()),
+                    }
+                } else {
+                    Outcome::Notice(crate::i18n::error_message(error))
                 }
-                kind if is_refusal(kind) => Outcome::Refused {
-                    connection,
-                    error: Box::new(error.clone()),
-                },
-                _ => Outcome::Notice(crate::i18n::error_message(error)),
-            },
+            }
             Pending::SilentSave
             | Pending::Delete
             | Pending::Disconnect
-            | Pending::AllowRetry(_) => Outcome::Notice(crate::i18n::error_message(error)),
+            | Pending::AllowRetry(_)
+            | Pending::HostKey { .. } => Outcome::Notice(crate::i18n::error_message(error)),
         };
         Some(outcome)
     }
@@ -318,9 +363,5 @@ impl ConnectionFlow {
             }) => Some(*connection),
             _ => None,
         }
-    }
-
-    pub fn ask_password(&mut self, connection: ConnectionId, resume: Option<Resume>) {
-        self.password_prompt = Some(PasswordPrompt { connection, resume });
     }
 }

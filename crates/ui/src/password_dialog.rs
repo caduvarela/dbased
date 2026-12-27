@@ -1,5 +1,6 @@
 use std::cell::Cell;
 
+use dbased_commands::{Endpoint, SshLogin};
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, Window, div, px,
@@ -16,31 +17,86 @@ use secrecy::SecretString;
 
 use crate::{
     client::{self, CommandSink},
-    modal,
-    state::UiState,
+    modal, ssh_texts,
+    state::{AskTarget, PasswordPrompt, Secret, UiState},
 };
 
 const DIALOG_WIDTH: f32 = 400.0;
 
-/// Asks for a connection's password for this session (docs/PROJECT.md 5.1), with an
-/// optional "save it" choice.
+/// Asks for a connection's password for this session (docs/PROJECT.md 5.1), or for the SSH
+/// password or passphrase (28.3), with an optional "save it" choice.
 pub struct PasswordDialog {
     state: Entity<UiState>,
     sink: CommandSink,
-    connection_name: String,
+    prompt: PasswordPrompt,
+    texts: Texts,
     password: Entity<InputState>,
     save: bool,
 }
 
+/// What the dialog says, which follows what is asked for and by whom.
+#[derive(Clone)]
+struct Texts {
+    title: &'static str,
+    explanation: String,
+    key_file: Option<String>,
+    save: &'static str,
+    accept: &'static str,
+}
+
+fn texts(state: &UiState, prompt: &PasswordPrompt) -> Texts {
+    let (name, password_login, accept) = match &prompt.target {
+        AskTarget::Connect { connection, .. } => {
+            let settings = state.connections.get(*connection);
+            let login = settings.and_then(|summary| match &summary.settings.endpoint {
+                Endpoint::Server(server) => server.ssh.as_ref().map(|ssh| ssh.login.clone()),
+                Endpoint::File(_) => None,
+            });
+            let name = state.connections.name(*connection);
+            (name, login == Some(SshLogin::Password), "common.connect")
+        }
+        AskTarget::Test(tested) => {
+            let name = tested.name.clone();
+            (name, tested.password_login, "password.test")
+        }
+    };
+    let accept = crate::i18n::text(accept);
+    match prompt.secret {
+        Secret::Database => Texts {
+            title: crate::i18n::text("password.title"),
+            explanation: tr!("password.explanation", connection = name),
+            key_file: None,
+            save: crate::i18n::text("common.save_password"),
+            accept,
+        },
+        Secret::Ssh if password_login => Texts {
+            title: crate::i18n::text("password.ssh_title"),
+            explanation: tr!("password.ssh_explanation", connection = name),
+            key_file: None,
+            save: crate::i18n::text("common.save_password"),
+            accept,
+        },
+        Secret::Ssh => Texts {
+            title: crate::i18n::text("password.passphrase_title"),
+            explanation: tr!("password.passphrase_explanation", connection = name),
+            key_file: ssh_texts::passphrase_file(&prompt.detail).map(str::to_owned),
+            save: crate::i18n::text("password.save_passphrase"),
+            accept,
+        },
+    }
+}
+
+/// Opens the prompt for the question waiting in `state`, taking it.
 pub fn open(
     state: Entity<UiState>,
     sink: CommandSink,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Entity<PasswordDialog>> {
-    let connection = state.read(cx).flow.password_prompt.as_ref()?.connection;
-    let connection_name = state.read(cx).connections.name(connection);
-    let dialog = cx.new(|cx| PasswordDialog::new(state, sink, connection_name, window, cx));
+    let prompt = state.update(cx, |state, _| state.flow.questions.password_prompt.take())?;
+    let texts = texts(state.read(cx), &prompt);
+    let title = texts.title;
+    let dialog = cx.new(|cx| PasswordDialog::new(state, sink, prompt, texts, window, cx));
     let content = dialog.clone();
     let on_ok = dialog.clone();
     let on_cancel = dialog.clone();
@@ -52,7 +108,7 @@ pub fn open(
         let on_ok = on_ok.clone();
         let on_cancel = on_cancel.clone();
         shell
-            .title(crate::i18n::text("password.title"))
+            .title(title)
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
             .on_ok(move |_, _, cx| {
@@ -72,7 +128,8 @@ impl PasswordDialog {
     fn new(
         state: Entity<UiState>,
         sink: CommandSink,
-        connection_name: String,
+        prompt: PasswordPrompt,
+        texts: Texts,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -80,7 +137,8 @@ impl PasswordDialog {
         Self {
             state,
             sink,
-            connection_name,
+            prompt,
+            texts,
             password,
             save: false,
         }
@@ -100,16 +158,17 @@ impl PasswordDialog {
         // @NOTE: the input keeps its own copy of the text; this only limits ours.
         let password = SecretString::from(self.password.read(cx).value().to_string());
         let save = self.save;
+        let prompt = self.prompt.clone();
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.submit_password(password, save)
+            state.submit_secret(prompt, password, save)
         });
         client::dispatch(&self.sink, &self.state, commands, cx);
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
-            state.cancel_password();
+            state.cancel_question();
             cx.notify();
         });
     }
@@ -123,7 +182,7 @@ impl PasswordDialog {
 impl Render for PasswordDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let save = Checkbox::new("remember-password")
-            .label(crate::i18n::text("common.save_password"))
+            .label(self.texts.save)
             .checked(self.save)
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_save(*checked, cx);
@@ -134,10 +193,13 @@ impl Render for PasswordDialog {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(SharedString::from(tr!(
-                        "password.explanation",
-                        connection = self.connection_name
-                    ))),
+                    .child(SharedString::from(self.texts.explanation.clone()))
+                    .children(self.texts.key_file.clone().map(|file| {
+                        div()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs()
+                            .child(file)
+                    })),
             )
             .child(Input::new(&self.password).mask_toggle())
             .child(save)
@@ -157,7 +219,7 @@ impl Render for PasswordDialog {
                     )
                     .child(
                         Button::new("connect-password")
-                            .label(crate::i18n::text("common.connect"))
+                            .label(self.texts.accept)
                             .primary()
                             .small()
                             .on_click(cx.listener(|dialog, _, window, cx| {

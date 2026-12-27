@@ -26,7 +26,10 @@ use crate::modal;
 mod connection_fields;
 mod encryption_fields;
 mod environment_fields;
+#[cfg(any(test, feature = "scenarios"))]
+mod fields;
 mod file_endpoint;
+mod ssh_fields;
 mod tabs;
 mod test_result;
 mod transaction_fields;
@@ -38,6 +41,18 @@ use tabs::DialogTab;
 
 #[cfg(any(test, feature = "scenarios"))]
 pub use environment_fields::EnvironmentPick;
+#[cfg(any(test, feature = "scenarios"))]
+pub use fields::Field;
+
+use ssh_fields::SshInputs;
+
+/// The row a failed file prompt is told under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PromptRow {
+    Database,
+    Certificate,
+    KeyFile,
+}
 
 const DIALOG_WIDTH: f32 = 480.0;
 const LABEL_WIDTH: f32 = 84.0;
@@ -57,11 +72,14 @@ pub struct ConnectionDialog {
     path: Entity<InputState>,
     ca_file: Entity<InputState>,
     custom_name: Entity<InputState>,
+    ssh: SshInputs,
     /// Why a file prompt gave nothing usable.
-    prompt_error: Option<String>,
+    prompt_error: Option<(PromptRow, String)>,
     /// Shown after the first failed submit, so a fresh form is not covered in errors.
     errors: Option<FormErrors>,
     tab: DialogTab,
+    /// Saved, and so already closed: it must not close whatever is on top afterwards.
+    closed: bool,
     /// The tab strip is one tab stop; the arrows move between the tabs.
     tabs_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -145,6 +163,7 @@ impl ConnectionDialog {
                 .masked(true)
                 .placeholder(placeholder)
         });
+        let ssh = SshInputs::new(&form, window, cx);
         let mut subscriptions = vec![cx.observe_in(&state, window, |dialog, _, window, cx| {
             dialog.state_changed(window, cx);
         })];
@@ -158,7 +177,10 @@ impl ConnectionDialog {
             &path,
             &ca_file,
             &custom_name,
-        ] {
+        ]
+        .into_iter()
+        .chain(ssh.all())
+        {
             subscriptions.push(cx.subscribe_in(
                 input,
                 window,
@@ -182,9 +204,11 @@ impl ConnectionDialog {
             path,
             ca_file,
             custom_name,
+            ssh,
             prompt_error: None,
             errors: None,
             tab: DialogTab::default(),
+            closed: false,
             tabs_focus: cx.focus_handle().tab_stop(true),
             _subscriptions: subscriptions,
         }
@@ -204,8 +228,14 @@ impl ConnectionDialog {
     }
 
     fn state_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // @NOTE: the entity can outlive the dialog, by its exit motion at least.
+        if self.closed {
+            return;
+        }
+        self.take_answers(window, cx);
         let saved = matches!(self.state.read(cx).flow.save, SaveStatus::Saved(_));
         if saved {
+            self.closed = true;
             window.close_dialog(cx);
         }
         let created = self
@@ -230,6 +260,7 @@ impl ConnectionDialog {
         form.ca_file = self.ca_file.read(cx).value().to_string();
         // @NOTE: the input keeps its own copy of the text; this only limits ours.
         form.password = SecretString::from(self.password.read(cx).value().to_string());
+        self.ssh.collect(&mut form.ssh, cx);
         form
     }
 
@@ -318,21 +349,6 @@ impl ConnectionDialog {
         self.shown_path_error(&self.errors.clone().unwrap_or_default(), cx)
     }
 
-    #[cfg(any(test, feature = "scenarios"))]
-    pub fn input(&self, field: Field) -> &Entity<InputState> {
-        match field {
-            Field::Name => &self.name,
-            Field::Host => &self.host,
-            Field::Port => &self.port,
-            Field::Database => &self.database,
-            Field::User => &self.user,
-            Field::Password => &self.password,
-            Field::Path => &self.path,
-            Field::CaFile => &self.ca_file,
-            Field::CustomName => &self.custom_name,
-        }
-    }
-
     fn field(
         &self,
         label: &'static str,
@@ -399,22 +415,6 @@ impl ConnectionDialog {
         }
         row.into_any_element()
     }
-}
-
-#[cfg(any(test, feature = "scenarios"))]
-#[derive(Debug, Clone, Copy)]
-// @NOTE: the scenarios fill only some of them.
-#[cfg_attr(not(test), allow(dead_code))]
-pub enum Field {
-    Name,
-    Host,
-    Port,
-    Database,
-    User,
-    Password,
-    Path,
-    CaFile,
-    CustomName,
 }
 
 impl Render for ConnectionDialog {

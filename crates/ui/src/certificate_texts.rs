@@ -3,19 +3,24 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dbased_commands::{ErrorInfo, ErrorKind, IdentityProblem, TlsMode};
+use dbased_commands::{ErrorInfo, ErrorKind, IdentityProblem, ServerEndpoint, TlsMode};
+
+use crate::state::is_this_computer;
 
 /// A certificate may list hundreds of names, of any length.
 const SHOWN_NAMES: usize = 4;
 const NAME_CHARACTERS: usize = 80;
 const SECONDS_PER_DAY: u64 = 86_400;
 
-/// The message for a failed connect in `mode` to `host`.
-pub fn refusal(error: &ErrorInfo, host: &str, mode: TlsMode) -> String {
-    if error.kind == ErrorKind::TlsUnsupported && mode == TlsMode::VerifyFull {
+/// The message for a failed connect to `server`.
+pub fn refusal(error: &ErrorInfo, server: &ServerEndpoint) -> String {
+    if error.kind == ErrorKind::TlsUnsupported && server.tls == TlsMode::VerifyFull {
+        if is_this_computer(&server.host, server.ssh.is_some()) {
+            return tr!("error.tls_missing_here");
+        }
         return tr!("error.tls_missing_verified");
     }
-    certificate(error, Some(host)).unwrap_or_else(|| crate::i18n::error_message(error))
+    certificate(error, Some(&server.host)).unwrap_or_else(|| crate::i18n::error_message(error))
 }
 
 /// `None` when the error is not about a certificate.
