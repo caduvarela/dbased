@@ -326,8 +326,8 @@ impl Workspace {
                 }
                 let view = panel.read(cx).editor_view(cx);
                 tabs.push(SavedTab::Editor(SavedEditor {
-                    parameters: Vec::new(),
-                    asks_parameters: true,
+                    parameters: tab.parameters.saved(),
+                    asks_parameters: tab.parameters.asks,
                     id: tab.saved,
                     connection: state.saved_connection_of(tab),
                     number: tab.number,
