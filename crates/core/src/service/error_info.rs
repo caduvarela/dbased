@@ -1,6 +1,9 @@
-use dbased_commands::{DatabaseError, ErrorInfo, ErrorKind, HostKey, IdentityProblem, KnownKey};
+use dbased_commands::{
+    DatabaseError, ErrorInfo, ErrorKind, HostKey, IdentityProblem, KnownKey, SshLoginProblem,
+    SshRefusal, SshSecret,
+};
 
-use crate::ssh::SshError;
+use crate::ssh::{LoginProblem, SecretKind, SshError, Unsupported};
 use crate::{CertificateFailure, CoreError, DatabaseErrorInfo};
 
 /// The only mapping from `CoreError` to the contract's error shape (docs/PROJECT.md 3.4).
@@ -57,20 +60,52 @@ fn host_key_problem(error: &SshError) -> Option<IdentityProblem> {
 
 fn ssh_error_kind(error: &SshError) -> ErrorKind {
     match error {
-        SshError::Unreachable { .. } => ErrorKind::SshUnreachable,
+        SshError::Unreachable { host, port, cause } => ErrorKind::SshUnreachable {
+            server: format!("{host}:{port}"),
+            cause: cause.clone(),
+        },
         SshError::HostKeyUnknown { .. } => ErrorKind::SshHostKeyUnknown,
         SshError::HostKeyChanged { .. } => ErrorKind::SshHostKeyChanged,
         SshError::HostKeyRevoked { .. } => ErrorKind::SshHostKeyRevoked,
-        SshError::SecretRequired(_) => ErrorKind::SshSecretRequired,
-        SshError::LoginRefused(_) => ErrorKind::SshLoginRefused,
+        SshError::SecretRequired(secret) => ErrorKind::SshSecretRequired(ssh_secret(secret)),
+        SshError::LoginRefused(problem) => ErrorKind::SshLoginRefused(login_problem(*problem)),
         SshError::ForwardingRefused => ErrorKind::SshForwardingRefused,
-        SshError::TargetUnreachable { .. } => ErrorKind::SshTargetUnreachable,
-        SshError::Unsupported(_) => ErrorKind::SshUnsupported,
-        SshError::Lost(_) => ErrorKind::SshLost,
+        SshError::TargetUnreachable { host, port } => ErrorKind::SshTargetUnreachable {
+            target: format!("{host}:{port}"),
+        },
+        SshError::Unsupported(what) => ErrorKind::SshUnsupported(refusal(what)),
+        SshError::Lost(cause) => ErrorKind::SshLost(cause.clone()),
         SshError::Config(_) | SshError::KeyFile { .. } => ErrorKind::Configuration,
         SshError::KnownHostsFile { .. } => ErrorKind::Storage,
         SshError::Socket(_) => ErrorKind::Internal,
         SshError::Protocol(_) => ErrorKind::Protocol,
+    }
+}
+
+fn ssh_secret(secret: &SecretKind) -> SshSecret {
+    match secret {
+        SecretKind::Password => SshSecret::Password,
+        SecretKind::Passphrase(file) => SshSecret::Passphrase(file.clone()),
+    }
+}
+
+fn login_problem(problem: LoginProblem) -> SshLoginProblem {
+    match problem {
+        LoginProblem::NoKeys => SshLoginProblem::NoKeys,
+        LoginProblem::NoKeysWithAgent => SshLoginProblem::NoKeysWithAgent,
+        LoginProblem::KeysRejected => SshLoginProblem::KeysRejected,
+        LoginProblem::PasswordRejected => SshLoginProblem::PasswordRejected,
+        LoginProblem::MethodNotAllowed => SshLoginProblem::MethodNotAllowed,
+        LoginProblem::WrongPassphrase => SshLoginProblem::WrongPassphrase,
+    }
+}
+
+fn refusal(what: &Unsupported) -> SshRefusal {
+    match what {
+        Unsupported::Option(name) => SshRefusal::Option(name.clone()),
+        Unsupported::SecondFactor => SshRefusal::SecondFactor,
+        Unsupported::ServerName(name) => SshRefusal::ServerName(name.clone()),
+        Unsupported::ConfigPath(path) => SshRefusal::ConfigPath(path.clone()),
     }
 }
 
@@ -97,7 +132,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
             CertificateFailure::SelfSigned => ErrorKind::TlsSelfSigned,
         },
         CoreError::Ssh(error) => ssh_error_kind(error),
-        CoreError::SshUnsupported(_) => ErrorKind::SshUnsupported,
+        CoreError::SshUnsupported(_) => ErrorKind::SshUnsupported(SshRefusal::VerifiedMySql),
         CoreError::Timeout(_) | CoreError::ConnectTimeout(_) => ErrorKind::Timeout,
         CoreError::Configuration(_) => ErrorKind::Configuration,
         CoreError::Database(_) => ErrorKind::Database,

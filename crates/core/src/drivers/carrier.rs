@@ -76,7 +76,7 @@ pub(super) fn lost(carrier: &Option<Arc<dyn Carrier>>) -> Option<CoreError> {
     let carrier = carrier.as_ref().filter(|carrier| carrier.is_lost())?;
     let failure = carrier
         .failure()
-        .unwrap_or_else(|| SshError::Lost("the connection was closed".to_owned()));
+        .unwrap_or(SshError::Lost(dbased_commands::NetworkCause::Closed));
     Some(failure.into())
 }
 

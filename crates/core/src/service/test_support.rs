@@ -52,7 +52,7 @@ struct ScriptedDriver {
 impl Driver for ScriptedDriver {
     fn lost(&self) -> Option<CoreError> {
         let down = self.tunnel.as_ref().is_some_and(|tunnel| *tunnel.borrow());
-        down.then(|| SshError::Lost("the cable was pulled".into()).into())
+        down.then(|| SshError::Lost(dbased_commands::NetworkCause::Closed).into())
     }
 
     fn loss(&self) -> Option<BoxFuture<'static, ()>> {

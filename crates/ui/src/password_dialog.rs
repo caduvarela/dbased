@@ -17,7 +17,7 @@ use secrecy::SecretString;
 
 use crate::{
     client::{self, CommandSink},
-    modal, ssh_texts,
+    modal,
     state::{AskTarget, PasswordPrompt, Secret, UiState},
 };
 
@@ -78,8 +78,12 @@ fn texts(state: &UiState, prompt: &PasswordPrompt) -> Texts {
         },
         Secret::Ssh => Texts {
             title: crate::i18n::text("password.passphrase_title"),
-            explanation: tr!("password.passphrase_explanation", connection = name),
-            key_file: ssh_texts::passphrase_file(&prompt.detail).map(str::to_owned),
+            explanation: if prompt.wrong {
+                tr!("password.passphrase_wrong", connection = name)
+            } else {
+                tr!("password.passphrase_explanation", connection = name)
+            },
+            key_file: prompt.key_file.clone(),
             save: crate::i18n::text("password.save_passphrase"),
             accept,
         },

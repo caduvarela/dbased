@@ -72,7 +72,7 @@ async fn start(kind: Database, table: &str) -> Cut {
 }
 
 fn is_loss(event: &Event) -> bool {
-    matches!(event, Event::Error { error } if error.kind == ErrorKind::SshLost)
+    matches!(event, Event::Error { error } if matches!(error.kind, ErrorKind::SshLost(_)))
 }
 
 /// Reads until the loss was said and `done` was seen, in either order.

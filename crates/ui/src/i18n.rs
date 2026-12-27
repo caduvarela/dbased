@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use dbased_commands::{ErrorInfo, ErrorKind, HistoryProblem, StorageProblem};
+use dbased_commands::{ErrorInfo, ErrorKind, HistoryProblem, NetworkCause, StorageProblem};
 
 pub const ENGLISH: &str = "en";
 pub const PORTUGUESE: &str = "pt-BR";
@@ -122,16 +122,16 @@ pub fn error_message(error: &ErrorInfo) -> String {
         | ErrorKind::TlsExpired
         | ErrorKind::TlsSelfSigned => return error.message.clone(),
         // @NOTE: told above, keeping what the Core named.
-        ErrorKind::SshUnreachable
+        ErrorKind::SshUnreachable { .. }
         | ErrorKind::SshHostKeyUnknown
         | ErrorKind::SshHostKeyChanged
         | ErrorKind::SshHostKeyRevoked
-        | ErrorKind::SshSecretRequired
-        | ErrorKind::SshLoginRefused
+        | ErrorKind::SshSecretRequired(_)
+        | ErrorKind::SshLoginRefused(_)
         | ErrorKind::SshForwardingRefused
-        | ErrorKind::SshTargetUnreachable
-        | ErrorKind::SshUnsupported
-        | ErrorKind::SshLost => return error.message.clone(),
+        | ErrorKind::SshTargetUnreachable { .. }
+        | ErrorKind::SshUnsupported(_)
+        | ErrorKind::SshLost(_) => return error.message.clone(),
         ErrorKind::PasswordRequired => return fixed(error, "error.password_required"),
         ErrorKind::UnknownConnection => return fixed(error, "error.unknown_connection"),
         ErrorKind::UnknownTab => return fixed(error, "error.unknown_tab"),
@@ -166,9 +166,33 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::Database => return error.message.clone(),
     };
     match error.message.strip_prefix(prefix) {
+        Some(detail) if error.kind == ErrorKind::Connection => {
+            let detail = system_detail(detail);
+            tr!(key, detail = detail)
+        }
         Some(detail) => tr!(key, detail = detail),
         None => error.message.clone(),
     }
+}
+
+/// What a driver passes on from the system, with its common causes in the user's language.
+/// Anything else is shown as sent, as is the text of another system, which Windows has already
+/// translated.
+fn system_detail(detail: &str) -> String {
+    let lower = detail.to_ascii_lowercase();
+    let said = |phrases: &[&str]| phrases.iter().any(|phrase| lower.contains(phrase));
+    let cause = if said(&["connection refused"]) {
+        NetworkCause::Refused
+    } else if said(&["timed out"]) {
+        NetworkCause::TimedOut
+    } else if said(&["failed to lookup address"]) {
+        NetworkCause::NameNotFound
+    } else if said(&["network is unreachable", "no route to host"]) {
+        NetworkCause::Unreachable
+    } else {
+        return detail.to_string();
+    };
+    crate::ssh_texts::network_cause(&cause)
 }
 
 /// Why the query history cannot be read or written.
@@ -209,4 +233,27 @@ fn fixed(error: &ErrorInfo, key: &'static str) -> String {
         return error.message.clone();
     }
     text(key).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_common_system_cause_is_said_in_portuguese() {
+        set_locale(PORTUGUESE);
+        let error = ErrorInfo {
+            kind: ErrorKind::Connection,
+            message: "could not connect: error communicating with database: Connection refused \
+                      (os error 111)"
+                .to_string(),
+            database: None,
+            identity: None,
+        };
+
+        let shown = error_message(&error);
+        set_locale(ENGLISH);
+
+        assert!(shown.contains("a conexão foi recusada"), "{shown}");
+    }
 }

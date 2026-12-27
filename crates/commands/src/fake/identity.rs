@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime};
 use super::{FakeCore, NO_TLS_HOST, error_info, failed, unknown_connection};
 use crate::{
     ConnectionId, ConnectionSettings, Endpoint, ErrorInfo, ErrorKind, Event, HostKey,
-    IdentityProblem, KnownKey, PasswordSource, RequestId, ServerEndpoint, SshLogin, SshTunnel,
-    TlsMode,
+    IdentityProblem, KnownKey, NetworkCause, PasswordSource, RequestId, ServerEndpoint, SshLogin,
+    SshLoginProblem, SshRefusal, SshSecret, SshTunnel, TlsMode,
 };
 
 /// A database whose server has no TLS whatever its host is, for the hosts of this computer.
@@ -71,12 +71,15 @@ fn with_identity(kind: ErrorKind, message: &str, identity: IdentityProblem) -> E
 }
 
 fn secret_required(login: &SshLogin) -> ErrorInfo {
-    let message = if *login == SshLogin::Password {
-        "SSH: a secret is needed: the password of the SSH user"
+    let (secret, message) = if *login == SshLogin::Password {
+        let message = "SSH: a secret is needed: the password of the SSH user";
+        (SshSecret::Password, message)
     } else {
-        "SSH: a secret is needed: the passphrase of ~/.ssh/id_ed25519"
+        let file = PathBuf::from("~/.ssh/id_ed25519");
+        let message = "SSH: a secret is needed: the passphrase of ~/.ssh/id_ed25519";
+        (SshSecret::Passphrase(file), message)
     };
-    plain(ErrorKind::SshSecretRequired, message)
+    plain(ErrorKind::SshSecretRequired(secret), message)
 }
 
 fn certificate_failure(host: &str) -> Option<ErrorInfo> {
@@ -195,11 +198,14 @@ impl FakeCore {
         let needs_secret = ssh.login == SshLogin::Password || ssh.host == SSH_SECRET_HOST;
         match ssh.host.as_str() {
             SSH_UNSUPPORTED_HOST => Some(plain(
-                ErrorKind::SshUnsupported,
+                ErrorKind::SshUnsupported(SshRefusal::Option("ProxyJump".to_owned())),
                 "SSH: not supported: `ProxyJump` in the SSH configuration",
             )),
             SSH_UNREACHABLE_HOST => Some(plain(
-                ErrorKind::SshUnreachable,
+                ErrorKind::SshUnreachable {
+                    server: format!("{}:{}", place.0, place.1),
+                    cause: NetworkCause::TimedOut,
+                },
                 &format!(
                     "SSH: the SSH server {}:{} could not be reached: connection timed out",
                     place.0, place.1
@@ -237,7 +243,7 @@ impl FakeCore {
             )),
             _ if needs_secret && !has_secret => Some(secret_required(&ssh.login)),
             SSH_LOGIN_REFUSED_HOST => Some(plain(
-                ErrorKind::SshLoginRefused,
+                ErrorKind::SshLoginRefused(SshLoginProblem::KeysRejected),
                 "SSH: the SSH server did not accept the login: the keys were not accepted",
             )),
             SSH_FORWARDING_HOST => Some(plain(
@@ -245,7 +251,9 @@ impl FakeCore {
                 "SSH: the SSH server does not allow forwarding",
             )),
             SSH_TARGET_HOST => Some(plain(
-                ErrorKind::SshTargetUnreachable,
+                ErrorKind::SshTargetUnreachable {
+                    target: "db.internal:5432".to_owned(),
+                },
                 "SSH: the SSH server could not reach db.internal:5432",
             )),
             _ => None,
@@ -307,7 +315,8 @@ impl FakeCore {
         if !lost {
             return None;
         }
-        let error = plain(ErrorKind::SshLost, "the SSH connection was lost");
+        let kind = ErrorKind::SshLost(NetworkCause::TimedOut);
+        let error = plain(kind, "the SSH connection was lost");
         let mut events = self.close_connection(connection);
         events.push(Event::Error {
             error: error.clone(),

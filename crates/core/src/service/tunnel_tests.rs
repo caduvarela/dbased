@@ -284,7 +284,7 @@ async fn run(harness: &Harness, request: u64, script: &str) -> Vec<Event> {
 }
 
 fn losses(events: &[Event]) -> usize {
-    let lost = |event: &&Event| matches!(event, Event::Error { error } if error.kind == ErrorKind::SshLost);
+    let lost = |event: &&Event| matches!(event, Event::Error { error } if matches!(error.kind, ErrorKind::SshLost(_)));
     events.iter().filter(lost).count()
 }
 

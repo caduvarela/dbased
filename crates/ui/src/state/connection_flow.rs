@@ -307,7 +307,7 @@ impl ConnectionFlow {
         let outcome = match pending {
             Pending::Test { name, server } => {
                 self.test = test_failure(error, server.as_deref());
-                self.login_refused = error.kind == ErrorKind::SshLoginRefused;
+                self.login_refused = matches!(error.kind, ErrorKind::SshLoginRefused(_));
                 // @NOTE: a database password the form lacks is only told, as before.
                 if error.kind != ErrorKind::PasswordRequired {
                     let ssh = server.as_ref().and_then(|server| server.ssh.as_ref());

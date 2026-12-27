@@ -1,5 +1,7 @@
 //! Who a server is, and the SSH server it is reached through (docs/PROJECT.md Part 28).
 
+use std::fmt;
+use std::io;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -34,6 +36,79 @@ pub struct HostKey {
     pub openssh: String,
     /// `SHA256:...`, as `ssh` shows it.
     pub fingerprint: String,
+}
+
+/// Why the network gave up. The system's words are kept only for what has no name here, so
+/// that the UI can say the common causes in the user's language.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum NetworkCause {
+    TimedOut,
+    Refused,
+    NameNotFound,
+    /// No route to the host or its network.
+    Unreachable,
+    /// The other end closed or reset the connection.
+    Closed,
+    Other(String),
+}
+
+impl From<io::ErrorKind> for NetworkCause {
+    fn from(kind: io::ErrorKind) -> Self {
+        match kind {
+            io::ErrorKind::TimedOut => Self::TimedOut,
+            io::ErrorKind::ConnectionRefused => Self::Refused,
+            io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => Self::Unreachable,
+            io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof => Self::Closed,
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+impl fmt::Display for NetworkCause {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::TimedOut => "connection timed out",
+            Self::Refused => "connection refused",
+            Self::NameNotFound => "the name was not found",
+            Self::Unreachable => "the network is unreachable",
+            Self::Closed => "the connection was closed",
+            Self::Other(said) => said,
+        })
+    }
+}
+
+/// What the SSH server's login asks the user for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SshSecret {
+    Password,
+    Passphrase(PathBuf),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SshLoginProblem {
+    /// No agent and no key file.
+    NoKeys,
+    /// The agent holds no key and there is no key file.
+    NoKeysWithAgent,
+    KeysRejected,
+    PasswordRejected,
+    MethodNotAllowed,
+    WrongPassphrase,
+}
+
+/// What the user's setup asks for that DBased does not do.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SshRefusal {
+    /// An option of the SSH configuration, by its name.
+    Option(String),
+    SecondFactor,
+    ServerName(String),
+    ConfigPath(String),
+    /// Verified MySQL cannot be checked through the loopback port used on Windows.
+    VerifiedMySql,
 }
 
 /// The key already saved for a server, and where.

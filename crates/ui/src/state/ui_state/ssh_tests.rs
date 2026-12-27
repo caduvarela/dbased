@@ -3,7 +3,7 @@
 
 use dbased_commands::{
     Command, ConnectionId, ErrorInfo, ErrorKind, Event, ExecuteTarget, HostKey, IdentityProblem,
-    PasswordSource, RequestId, TabId,
+    PasswordSource, RequestId, SshLoginProblem, SshSecret, TabId,
 };
 use secrecy::SecretString;
 
@@ -58,7 +58,10 @@ fn ran_after(harness: &mut Harness, tab: TabId, commands: Vec<Command>) {
 #[test]
 fn a_run_carries_on_after_the_ssh_secret() {
     let mut harness = Harness::new();
-    let tab = refused(&mut harness, ssh_error(ErrorKind::SshSecretRequired, None));
+    let tab = refused(
+        &mut harness,
+        ssh_error(ErrorKind::SshSecretRequired(SshSecret::Password), None),
+    );
     let prompt = harness.state.flow.questions.password_prompt.take();
     let prompt = prompt.expect("a prompt");
 
@@ -115,10 +118,35 @@ fn a_connect_that_fails_otherwise_asks_nothing() {
 
     harness.state.apply(Event::RequestFailed {
         request,
-        error: ssh_error(ErrorKind::SshLoginRefused, None),
+        error: ssh_error(
+            ErrorKind::SshLoginRefused(SshLoginProblem::KeysRejected),
+            None,
+        ),
     });
 
     assert!(harness.state.flow.questions.password_prompt.is_none());
     assert!(harness.state.flow.questions.host_key.is_none());
     assert!(harness.state.notice.is_some());
+}
+
+#[test]
+fn a_wrong_passphrase_on_connect_is_asked_for_again() {
+    let mut harness = Harness::new();
+    let wrong = ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase);
+    let tab = refused(&mut harness, ssh_error(wrong, None));
+    let prompt = harness.state.flow.questions.password_prompt.take();
+    let prompt = prompt.expect("a prompt");
+    assert!(prompt.wrong);
+
+    let secret = SecretString::from("open sesame");
+    let commands = harness.state.submit_secret(prompt, secret, false);
+
+    assert!(matches!(
+        commands.as_slice(),
+        [Command::Connect {
+            ssh_secret: PasswordSource::Typed(_),
+            ..
+        }]
+    ));
+    ran_after(&mut harness, tab, commands);
 }

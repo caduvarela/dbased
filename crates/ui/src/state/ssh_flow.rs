@@ -1,7 +1,10 @@
 //! What connecting may have to ask before it can carry on (docs/PROJECT.md 28.4, 28.8): a
 //! secret, or whether an SSH server's key is to be trusted. Free of GPUI.
 
-use dbased_commands::{ConnectionId, ErrorInfo, ErrorKind, HostKey, IdentityProblem, KnownKey};
+use dbased_commands::{
+    ConnectionId, ErrorInfo, ErrorKind, HostKey, IdentityProblem, KnownKey, SshLoginProblem,
+    SshSecret,
+};
 use secrecy::{ExposeSecret as _, SecretString};
 
 use super::connection_flow::Resume;
@@ -57,8 +60,10 @@ pub struct PasswordPrompt {
     pub target: Target,
     pub secret: Secret,
     pub typed: Typed,
-    /// What the Core said, which names the key file of a passphrase.
-    pub detail: String,
+    /// The key file the passphrase is for, when the Core named it.
+    pub key_file: Option<String>,
+    /// The passphrase just used did not open the key.
+    pub wrong: bool,
 }
 
 /// An SSH server's key that was not accepted.
@@ -83,7 +88,9 @@ pub enum Retest {
 pub fn asks(error: &ErrorInfo) -> bool {
     matches!(
         error.kind,
-        ErrorKind::PasswordRequired | ErrorKind::SshSecretRequired
+        ErrorKind::PasswordRequired
+            | ErrorKind::SshSecretRequired(_)
+            | ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase)
     ) || host_key_problem(error).is_some()
 }
 
@@ -109,9 +116,22 @@ pub struct Questions {
 impl Questions {
     /// Asks what `error` needs; false when it needs nothing from the user.
     pub fn ask(&mut self, error: &ErrorInfo, target: Target, typed: Typed) -> bool {
-        let secret = match error.kind {
+        let secret = match &error.kind {
             ErrorKind::PasswordRequired => Some(Secret::Database),
-            ErrorKind::SshSecretRequired => Some(Secret::Ssh),
+            ErrorKind::SshSecretRequired(_) => Some(Secret::Ssh),
+            // @NOTE: a saved passphrase has no other place to be corrected at connect time. A
+            // test has the dialog's own field, and drops what it was given.
+            ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase)
+                if matches!(target, Target::Connect { .. }) =>
+            {
+                Some(Secret::Ssh)
+            }
+            _ => None,
+        };
+        let key_file = match &error.kind {
+            ErrorKind::SshSecretRequired(SshSecret::Passphrase(file)) => {
+                Some(file.display().to_string())
+            }
             _ => None,
         };
         if let Some(secret) = secret {
@@ -119,7 +139,8 @@ impl Questions {
                 target,
                 secret,
                 typed,
-                detail: error.message.clone(),
+                key_file,
+                wrong: matches!(error.kind, ErrorKind::SshLoginRefused(_)),
             });
             return true;
         }

@@ -59,7 +59,10 @@ pub use history::{
     HistoryCursor, HistoryEntry, HistoryId, HistoryNotice, HistoryOutcome, HistoryPage,
     HistoryProblem, HistoryQuery, HistoryRows, LocalTime,
 };
-pub use identity::{HostKey, IdentityProblem, KnownKey, SshLogin, SshTunnel};
+pub use identity::{
+    HostKey, IdentityProblem, KnownKey, NetworkCause, SshLogin, SshLoginProblem, SshRefusal,
+    SshSecret, SshTunnel,
+};
 pub use ids::{ConnectionId, FolderId, RequestId, ResultId, SavedTabId, TabId};
 pub use limits::{
     Correction, FileValue, LIMIT_SPECS, LIMITS_TABLE, LimitGroup, LimitKey, LimitSpec, LimitUnit,

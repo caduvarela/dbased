@@ -2,17 +2,19 @@
 
 use std::path::PathBuf;
 
+use dbased_commands::NetworkCause;
+
 use super::host_keys::{HostKey, KnownKey};
 
 /// Every failure of `core::ssh`. It is `Clone` because a tunnel keeps the reason of a drop for
 /// whoever uses it next, and it never holds a secret.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SshError {
-    #[error("the SSH server {host}:{port} could not be reached: {detail}")]
+    #[error("the SSH server {host}:{port} could not be reached: {cause}")]
     Unreachable {
         host: String,
         port: u16,
-        detail: String,
+        cause: NetworkCause,
     },
     #[error("the key of the SSH server is not known yet")]
     HostKeyUnknown {
@@ -41,7 +43,7 @@ pub enum SshError {
     #[error("not supported: {0}")]
     Unsupported(Unsupported),
     #[error("the SSH connection was lost: {0}")]
-    Lost(String),
+    Lost(NetworkCause),
     #[error("the SSH configuration could not be read: {0}")]
     Config(String),
     #[error("the key file {} cannot be used: {detail}", path.display())]
@@ -95,12 +97,19 @@ pub enum Unsupported {
 
 impl From<russh::Error> for SshError {
     fn from(error: russh::Error) -> Self {
-        SshError::Protocol(error.to_string())
+        match error {
+            russh::Error::KeepaliveTimeout
+            | russh::Error::InactivityTimeout
+            | russh::Error::ConnectionTimeout => SshError::Lost(NetworkCause::TimedOut),
+            russh::Error::Disconnect | russh::Error::HUP => SshError::Lost(NetworkCause::Closed),
+            russh::Error::IO(error) => SshError::Lost(error.kind().into()),
+            error => SshError::Protocol(error.to_string()),
+        }
     }
 }
 
 impl From<russh::SendError> for SshError {
     fn from(error: russh::SendError) -> Self {
-        SshError::Lost(error.to_string())
+        SshError::Lost(NetworkCause::Other(error.to_string()))
     }
 }

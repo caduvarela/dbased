@@ -1,4 +1,4 @@
-use crate::IdentityProblem;
+use crate::{IdentityProblem, NetworkCause, SshLoginProblem, SshRefusal, SshSecret};
 
 /// One variant per `CoreError` variant (docs/PROJECT.md 11.2); the mapping lives in `core`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -15,20 +15,27 @@ pub enum ErrorKind {
     TlsExpired,
     /// A server signs its own certificate as an authority, which cannot be checked.
     TlsSelfSigned,
-    SshUnreachable,
+    SshUnreachable {
+        /// `host:port`.
+        server: String,
+        cause: NetworkCause,
+    },
     /// `TrustHostKey` answers; the key comes with `IdentityProblem::HostKey`.
     SshHostKeyUnknown,
     SshHostKeyChanged,
     SshHostKeyRevoked,
     /// Answered as `PasswordRequired` is, through `ssh_secret`.
-    SshSecretRequired,
-    SshLoginRefused,
+    SshSecretRequired(SshSecret),
+    SshLoginRefused(SshLoginProblem),
     SshForwardingRefused,
     /// SSH works, but the database could not be reached from there.
-    SshTargetUnreachable,
+    SshTargetUnreachable {
+        /// `host:port`, as the SSH server was asked for it.
+        target: String,
+    },
     /// Something of SSH that DBased does not do.
-    SshUnsupported,
-    SshLost,
+    SshUnsupported(SshRefusal),
+    SshLost(NetworkCause),
     Timeout,
     Configuration,
     Database,
