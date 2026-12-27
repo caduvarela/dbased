@@ -31,6 +31,8 @@ pub(super) async fn measure(
     pause(cx, SETTLE).await;
     select(workspace, 0, PAYLOAD, cx)?;
     holding_down("value: Down over 2 KB JSON, closed", cx).await?;
+    scroll("value: table scroll, closed", GRID, (0.0, -26.0), 4, cx).await?;
+    select(workspace, 0, PAYLOAD, cx)?;
     set_open(workspace, true, cx)?;
     pause(cx, SETTLE).await;
     holding_down("value: Down over 2 KB JSON, open", cx).await?;

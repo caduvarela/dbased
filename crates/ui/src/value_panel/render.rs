@@ -74,6 +74,9 @@ impl Render for ValuePanel {
             .child(
                 div()
                     .debug_selector(|| "value-told".to_string())
+                    // @NOTE: empty while the next value is on its way, which must not move
+                    // what is under it.
+                    .min_h_5()
                     .px_2()
                     .pb_1()
                     .text_xs()

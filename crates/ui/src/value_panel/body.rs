@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ObjectFit, ParentElement as _,
-    SharedString, Styled as _, StyledImage as _, canvas, div, img, px, uniform_list,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, accesskit,
+    canvas, div, img, px, uniform_list,
 };
 use gpui_component::{ActiveTheme as _, h_flex, input::Editor, v_flex};
 
@@ -137,9 +138,13 @@ impl ValuePanel {
             cx.processor(move |_, range: Range<usize>, _, cx| {
                 let muted = cx.theme().muted_foreground;
                 range
-                    .filter_map(|index| hex::row(&bytes, index, per_row))
-                    .map(|row| {
+                    .filter_map(|index| Some((index, hex::row(&bytes, index, per_row)?)))
+                    .map(|(index, row)| {
+                        let read = format!("{} {} {}", row.offset, row.hex, row.ascii);
                         h_flex()
+                            .id(("value-hex-row", index))
+                            .role(accesskit::Role::Label)
+                            .aria_label(SharedString::from(read))
                             .gap_3()
                             .px_2()
                             .whitespace_nowrap()
