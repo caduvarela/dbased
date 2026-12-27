@@ -83,6 +83,7 @@ fn postgres_config(server: &ServerEndpoint, password: SecretString) -> PostgresC
         server.database.clone(),
     );
     config.tls = server.tls;
+    config.ca_file = server.ca_file.clone();
     config
 }
 
@@ -95,6 +96,7 @@ fn mysql_config(server: &ServerEndpoint, password: SecretString) -> MysqlConfig 
         server.database.clone(),
     );
     config.tls = server.tls;
+    config.ca_file = server.ca_file.clone();
     config
 }
 

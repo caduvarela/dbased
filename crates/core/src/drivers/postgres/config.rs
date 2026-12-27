@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use dbased_commands::TlsMode;
@@ -15,6 +16,8 @@ pub struct PostgresConfig {
     pub password: SecretString,
     pub database: String,
     pub tls: TlsMode,
+    /// Authorities trusted besides the system's, with `VerifyFull`.
+    pub ca_file: Option<PathBuf>,
     /// How long a connection or a session may take to open.
     pub connect_timeout: Duration,
     pub limits: SessionLimits,
@@ -41,6 +44,7 @@ impl PostgresConfig {
             password,
             database: database.into(),
             tls: TlsMode::Require,
+            ca_file: None,
             connect_timeout: CONNECT_TIMEOUT,
             limits: SessionLimits::default(),
             drain_timeout: Duration::from_secs(10),
@@ -51,17 +55,21 @@ impl PostgresConfig {
     }
 
     /// Typed builder only: the password never sits in a formatted URL (2.2).
-    pub(super) fn connect_options(&self) -> PgConnectOptions {
+    pub(super) fn connect_options(&self, authorities: Option<Vec<u8>>) -> PgConnectOptions {
         use secrecy::ExposeSecret;
 
-        PgConnectOptions::new_without_pgpass()
+        let options = PgConnectOptions::new_without_pgpass()
             .host(&self.host)
             .port(self.port)
             .username(&self.user)
             .password(self.password.expose_secret())
             .database(&self.database)
             .application_name("dbased")
-            .ssl_mode(ssl_mode(self.tls))
+            .ssl_mode(ssl_mode(self.tls));
+        match authorities {
+            Some(authorities) => options.ssl_root_cert_from_pem(authorities),
+            None => options,
+        }
     }
 }
 
@@ -82,7 +90,7 @@ mod tests {
     fn tls_defaults_to_require() {
         let config = PostgresConfig::new("h", 5432, "u", SecretString::from("p"), "d");
         assert!(matches!(
-            config.connect_options().get_ssl_mode(),
+            config.connect_options(None).get_ssl_mode(),
             PgSslMode::Require
         ));
     }

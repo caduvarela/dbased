@@ -18,7 +18,7 @@ pub use driver::{
     Schema, Session, SessionContext, SessionHealth, SessionId, SessionLimits, SourceColumn,
     SourceTable, StatementOutcome, StatementStatus, TableRef, ViewRef,
 };
-pub use error::{CoreError, DatabaseErrorInfo};
+pub use error::{CertificateFailure, CertificateProblem, CoreError, DatabaseErrorInfo};
 pub use portion::{Portion, Resume};
 pub use service::{
     ConnectionChange, ConnectionStore, Core, CoreDependencies, DefaultConnector, DriverConnector,

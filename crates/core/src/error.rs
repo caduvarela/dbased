@@ -1,3 +1,6 @@
+use std::fmt;
+use std::time::SystemTime;
+
 use thiserror::Error;
 
 use crate::driver::CloseReason;
@@ -28,6 +31,62 @@ impl DatabaseErrorInfo {
 /// What is said of everything SSH until the Core opens tunnels.
 pub(crate) const SSH_NOT_YET: &str = "SSH tunnels are not available yet";
 
+/// Why a server's certificate was not accepted (docs/PROJECT.md 28.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CertificateFailure {
+    UnknownAuthority,
+    WrongName,
+    /// Expired, or not valid yet.
+    OutsideDates,
+    /// An authority's certificate used as the server's own.
+    SelfSigned,
+}
+
+/// What is known of a certificate that failed: the TLS library does not give every part for
+/// every failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertificateProblem {
+    pub failure: CertificateFailure,
+    /// The hosts and addresses it is for, with a wrong name.
+    pub names: Vec<String>,
+    pub valid_from: Option<SystemTime>,
+    pub valid_until: Option<SystemTime>,
+}
+
+impl CertificateProblem {
+    pub(crate) fn new(failure: CertificateFailure) -> Self {
+        Self {
+            failure,
+            names: Vec::new(),
+            valid_from: None,
+            valid_until: None,
+        }
+    }
+}
+
+impl fmt::Display for CertificateProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("the server's certificate ")?;
+        match self.failure {
+            CertificateFailure::UnknownAuthority => {
+                formatter.write_str("is signed by an unknown authority")
+            }
+            CertificateFailure::WrongName if self.names.is_empty() => {
+                formatter.write_str("names no server")
+            }
+            CertificateFailure::WrongName => {
+                let names = self.names.join(", ");
+                write!(formatter, "is for {names}, not for this host")
+            }
+            CertificateFailure::OutsideDates => formatter
+                .write_str("has expired or is not valid yet (check this computer's clock too)"),
+            CertificateFailure::SelfSigned => {
+                formatter.write_str("is signed by itself as an authority, which cannot be checked")
+            }
+        }
+    }
+}
+
 const SERVER_WITHOUT_TLS: &str = "server does not support TLS";
 
 #[derive(Debug, Error)]
@@ -38,6 +97,9 @@ pub enum CoreError {
     Authentication(String),
     #[error("TLS failure: {0}")]
     Tls(String),
+    /// The certificate failed the check of `VerifyFull`; nothing was sent to the server.
+    #[error("{0}")]
+    Certificate(Box<CertificateProblem>),
     /// The server answered the TLS handshake request with "no TLS here" (docs/PROJECT.md 5.3).
     #[error("the server does not support TLS, so an encrypted connection could not be made")]
     TlsUnsupported,

@@ -24,6 +24,8 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 keyring-core = "1.0"
 # @NOTE: `streaming` writes a workbook as its rows come, without a temporary file of its own.
+# @NOTE: only to read the certificate errors sqlx passes on; it must stay the version sqlx uses.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
 rust_xlsxwriter = { version = "=0.107.0", default-features = false, features = ["streaming"] }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }

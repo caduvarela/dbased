@@ -1,6 +1,6 @@
-use dbased_commands::{DatabaseError, ErrorInfo, ErrorKind};
+use dbased_commands::{DatabaseError, ErrorInfo, ErrorKind, IdentityProblem};
 
-use crate::{CoreError, DatabaseErrorInfo};
+use crate::{CertificateFailure, CoreError, DatabaseErrorInfo};
 
 /// The only mapping from `CoreError` to the contract's error shape (docs/PROJECT.md 3.4).
 /// Messages come from `Display`, which never includes secrets or user SQL.
@@ -13,8 +13,19 @@ pub fn error_info(error: &CoreError) -> ErrorInfo {
         kind: error_kind(error),
         message: error.to_string(),
         database,
-        identity: None,
+        identity: identity(error),
     }
+}
+
+fn identity(error: &CoreError) -> Option<Box<IdentityProblem>> {
+    let CoreError::Certificate(problem) = error else {
+        return None;
+    };
+    Some(Box::new(IdentityProblem::Certificate {
+        names: problem.names.clone(),
+        valid_from: problem.valid_from,
+        valid_until: problem.valid_until,
+    }))
 }
 
 pub(crate) fn database_error(info: &DatabaseErrorInfo) -> DatabaseError {
@@ -33,6 +44,12 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::Authentication(_) => ErrorKind::Authentication,
         CoreError::Tls(_) => ErrorKind::Tls,
         CoreError::TlsUnsupported => ErrorKind::TlsUnsupported,
+        CoreError::Certificate(problem) => match problem.failure {
+            CertificateFailure::UnknownAuthority => ErrorKind::TlsUnknownAuthority,
+            CertificateFailure::WrongName => ErrorKind::TlsWrongName,
+            CertificateFailure::OutsideDates => ErrorKind::TlsExpired,
+            CertificateFailure::SelfSigned => ErrorKind::TlsSelfSigned,
+        },
         CoreError::SshUnsupported(_) => ErrorKind::SshUnsupported,
         CoreError::Timeout(_) | CoreError::ConnectTimeout(_) => ErrorKind::Timeout,
         CoreError::Configuration(_) => ErrorKind::Configuration,

@@ -1727,6 +1727,7 @@ dependencies = [
  "futures-util",
  "keyring-core",
  "rust_xlsxwriter",
+ "rustls",
  "secrecy",
  "serde",
  "serde_json",

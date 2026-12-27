@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use dbased_commands::TlsMode;
@@ -15,6 +16,8 @@ pub struct MysqlConfig {
     pub password: SecretString,
     pub database: String,
     pub tls: TlsMode,
+    /// Authorities trusted besides the system's, with `VerifyFull`.
+    pub ca_file: Option<PathBuf>,
     /// How long a connection or a session may take to open.
     pub connect_timeout: Duration,
     pub limits: SessionLimits,
@@ -41,6 +44,7 @@ impl MysqlConfig {
             password,
             database: database.into(),
             tls: TlsMode::Require,
+            ca_file: None,
             connect_timeout: CONNECT_TIMEOUT,
             limits: SessionLimits::default(),
             drain_timeout: Duration::from_secs(10),
@@ -51,12 +55,12 @@ impl MysqlConfig {
     }
 
     /// Typed builder only: the password never sits in a formatted URL (2.2).
-    pub(super) fn connect_options(&self) -> MySqlConnectOptions {
+    pub(super) fn connect_options(&self, authorities: Option<Vec<u8>>) -> MySqlConnectOptions {
         use secrecy::ExposeSecret;
 
         // @NOTE: sqlx rewrites `sql_mode` and `time_zone` on connect by default. A SQL client must
         // show what the server would do for the user, so both are left alone.
-        let options = MySqlConnectOptions::new()
+        let mut options = MySqlConnectOptions::new()
             .host(&self.host)
             .port(self.port)
             .username(&self.user)
@@ -65,6 +69,9 @@ impl MysqlConfig {
             .pipes_as_concat(false)
             .no_engine_substitution(false)
             .timezone(None);
+        if let Some(authorities) = authorities {
+            options = options.ssl_ca_from_pem(authorities);
+        }
         // @NOTE: the database is optional in a connection; naming an empty one is not "none".
         if self.database.is_empty() {
             return options;
@@ -90,7 +97,7 @@ mod tests {
     fn tls_defaults_to_require() {
         let config = MysqlConfig::new("h", 3306, "u", SecretString::from("p"), "d");
         assert!(matches!(
-            config.connect_options().get_ssl_mode(),
+            config.connect_options(None).get_ssl_mode(),
             MySqlSslMode::Required
         ));
     }

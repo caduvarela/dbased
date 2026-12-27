@@ -1,4 +1,5 @@
 mod binding;
+mod certificate;
 mod column_rows;
 pub mod mysql;
 mod object_names;
