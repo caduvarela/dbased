@@ -5,9 +5,8 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Background, BorderStyle, Bounds, ContentMask, Element,
-    ElementId, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, accesskit, fill, px, quad,
-    size,
+    ElementId, Entity, GlobalElementId, Hsla, InspectorElementId, LayoutId, MouseButton,
+    MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, accesskit, fill, px, quad, size,
 };
 
 use super::{
@@ -126,14 +125,6 @@ impl GridBody {
             .layout
             .visible_columns(f32::from(offset.x), f32::from(size.width));
         (rows, columns)
-    }
-}
-
-impl IntoElement for GridBody {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

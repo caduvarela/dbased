@@ -207,7 +207,7 @@ impl Render for PasswordDialog {
                 h_flex()
                     .justify_end()
                     .gap_2()
-                    .child(
+                    .child(modal::backing_out(
                         Button::new("cancel-password")
                             .label(crate::i18n::text("common.cancel"))
                             .outline()
@@ -216,7 +216,7 @@ impl Render for PasswordDialog {
                                 dialog.cancel(cx);
                                 window.close_dialog(cx);
                             })),
-                    )
+                    ))
                     .child(
                         Button::new("connect-password")
                             .label(self.texts.accept)

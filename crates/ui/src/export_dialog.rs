@@ -495,14 +495,14 @@ impl ExportDialog {
             .justify_end()
             .gap_2()
             .pt_2()
-            .child(
+            .child(modal::backing_out(
                 Button::new("close-export")
                     .label(crate::i18n::text("common.cancel"))
                     .outline()
                     .small()
                     .track_focus(&self.cancel_focus)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
+            ))
             .child(accept);
         let warning = cx.theme().warning;
         let danger = cx.theme().danger;

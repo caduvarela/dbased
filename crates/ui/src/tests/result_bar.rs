@@ -108,8 +108,12 @@ fn the_bar_keeps_its_place_however_many_result_tabs_there_are(cx: &mut TestAppCo
     run_script(&workspace, &script, cx);
     let window = cx.update(|window, _| window.viewport_size());
     let crowded = bounds("result-bar", cx);
-    assert_eq!(crowded, alone);
+    // @NOTE: tabs that do not fit get the library's menu button after the bar, which moves
+    // left by the width of that button and no further.
+    assert_eq!((crowded.size, crowded.top()), (alone.size, alone.top()));
     assert!(crowded.right() <= window.width);
+    run_script(&workspace, &"select 1;\n".repeat(60), cx);
+    assert_eq!(bounds("result-bar", cx), crowded);
     // @NOTE: tab 0 shares its selector with the editor's; the second is a result only.
     let all_tabs = bounds("dock-tab-29", cx).right() - bounds("dock-tab-1", cx).left();
     assert!(all_tabs > px(DOCK_WIDTH), "the tabs overflow: {all_tabs:?}");

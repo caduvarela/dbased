@@ -473,9 +473,11 @@ impl BrowsePanel {
             alert
                 .title(crate::i18n::text("browse.all_columns_title"))
                 .description(crate::i18n::text("browse.all_columns_explanation"))
-                .confirm()
-                .ok_text(crate::i18n::text("browse.all_columns_ok"))
-                .ok_variant(ButtonVariant::Danger)
+                .footer(modal::answer_footer(
+                    crate::i18n::text("common.cancel"),
+                    crate::i18n::text("browse.all_columns_ok"),
+                    ButtonVariant::Danger,
+                ))
                 .on_ok(move |_, _, cx| {
                     state.update(cx, |state, cx| {
                         state.enable_all_columns_key(browse);
@@ -484,6 +486,11 @@ impl BrowsePanel {
                     true
                 })
         });
+    }
+
+    #[cfg(test)]
+    pub fn is_wheel_moving(&self) -> bool {
+        self.smooth_scroll.is_moving()
     }
 
     /// Typing on a selected cell starts an edit with what was typed.

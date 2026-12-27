@@ -1,7 +1,7 @@
 use gpui::{App, Window};
 use gpui_component::button::ButtonVariant;
 
-use crate::{modal, state::staged_consequence};
+use crate::{i18n, modal, state::staged_consequence};
 
 /// Asks before throwing staged edits away.
 pub fn open(
@@ -44,9 +44,11 @@ pub fn confirm_then(
         alert
             .title(title)
             .description(description.clone())
-            .confirm()
-            .ok_text(ok_text)
-            .ok_variant(ButtonVariant::Danger)
+            .footer(modal::answer_footer(
+                i18n::text("common.cancel"),
+                ok_text,
+                ButtonVariant::Danger,
+            ))
             .on_ok(move |_, window, cx| {
                 on_confirm(window, cx);
                 true

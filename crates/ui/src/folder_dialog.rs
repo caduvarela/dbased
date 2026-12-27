@@ -190,7 +190,7 @@ impl Render for FolderNameDialog {
                 h_flex()
                     .justify_end()
                     .gap_2()
-                    .child(cancel)
+                    .child(modal::backing_out(cancel))
                     .child(toolbar::tagged("save-folder", save)),
             )
     }
