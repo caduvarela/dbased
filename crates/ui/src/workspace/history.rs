@@ -44,7 +44,7 @@ impl Workspace {
         let entry = &row.entry;
         let cursor = first_match(&entry.sql, words).unwrap_or(0);
         let editor = self.state.update(cx, |state, _| {
-            state.history_tab(entry.connection.clone(), cursor)
+            state.history_tab(entry.connection.clone(), cursor, entry.parameters.clone())
         });
         let panel = self.show_reopened(&editor, entry.sql.clone(), window, cx);
         if let Some(panel) = panel.filter(|_| cursor > 0) {

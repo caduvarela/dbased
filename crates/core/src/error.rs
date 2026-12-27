@@ -145,6 +145,11 @@ pub enum CoreError {
     WriteNotConfirmed,
     #[error("the statement commits by itself, which would save the {0} waiting statements")]
     ImplicitCommit(u32),
+    /// Values for a database DBased cannot send them to yet.
+    #[error(
+        "parameters are not available for PostgreSQL yet; write the values in the text, or run it as written"
+    )]
+    ParametersUnsupported,
     /// Markers with no value, each name once.
     #[error("no value for the parameters: {}", .0.join(", "))]
     ParametersMissing(Vec<String>),

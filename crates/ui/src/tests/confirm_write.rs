@@ -198,6 +198,7 @@ fn exporting_a_write_asks_once_and_starts_on_cancel(cx: &mut TestAppContext) {
         connection: ConnectionId(1),
         tab: None,
         sql: "delete from users returning *".to_string(),
+        values: crate::state::RunValues::AS_WRITTEN,
     };
     let open = |cx: &mut VisualTestContext| {
         let (state, sink, origin) = (state.clone(), sink.clone(), origin.clone());
@@ -244,6 +245,7 @@ fn exporting_a_write_from_an_open_transaction_says_both_and_sends_the_tab(cx: &m
         connection: ConnectionId(1),
         tab: Some(tab),
         sql: "delete from users returning *".to_string(),
+        values: crate::state::RunValues::AS_WRITTEN,
     };
 
     let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));
@@ -286,6 +288,7 @@ fn the_export_question_starts_with_the_whole_statement_open(cx: &mut TestAppCont
         connection: ConnectionId(1),
         tab: None,
         sql: format!("delete from users where id in ({})", "1,\n".repeat(200)),
+        values: crate::state::RunValues::AS_WRITTEN,
     };
     cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));
     settle(cx);

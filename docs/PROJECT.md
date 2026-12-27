@@ -9677,6 +9677,22 @@ ParameterInvalid { name: String }
 *(2026-12, Q5)* An entry's values count in its `size` too, so also in `history_mb`. A server message
 counts as quoting a secret when it holds the value or its first 16 characters, since servers cut them.
 
+*(2026-12, Q3, MySQL and SQLite)* After every run with values the `SET` variables are all set to NULL, not
+only the secret ones, and the statement is deallocated: two or three round trips more than 29.2 counts.
+MySQL keeps the names, empty, until the session ends. So a `ROW_COUNT()`, `FOUND_ROWS()` or
+`SHOW WARNINGS` run *after* a statement with values sees this cleanup. MySQL takes 65,534 values, the text
+being bound with them. A number with a fraction is bound as `DECIMAL` of its own size, not as a float.
+`ParametersNotAllowed` says why. The Postgres driver refuses a statement with values until OPEN-58.
+
+*(2026-12, Q4)* The difference above is kept. What DBased itself shows is right: the affected row count
+is the statement's, the same with values as without (tested), and DBased shows no server warnings. The
+`SET` of more than 1,000 values is split, one round trip each, because MySQL 8.4 overruns its thread stack
+near 21,000 assignments. Until OPEN-58 the Core refuses values on Postgres before anything is claimed
+(`ParametersUnsupported`); `sends_values` in `service/parameters.rs` and the guard in the Postgres
+session's `execute` are what Postgres joins by. The values of a run are kept with its results, for loading
+more by running again; export and exact count get them in the command, so the UI keeps them per result.
+An error's position is mapped where the statement is executed, for runs, counts and exports.
+
 - Two types, so that a secret cannot reach a file by mistake. `CountTarget` stops being comparable.
 - **The Core refuses a marker without a value** (`ParametersMissing`) before it claims the tab, as 16.5 does
   for writes. So a new way to run that forgets to ask fails, instead of finding NULL on SQLite.
@@ -9707,6 +9723,19 @@ counts as quoting a secret when it holds the value or its first 16 characters, s
 
 In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dispatcher), and Q6 not with K7
 (locales, registry). SQLite and MySQL in Q3 do not wait for OPEN-58.
+
+*(2026-12, Q6 and Q7)* How the screens differ from, or settle, 29.3 to 29.5:
+
+- **The UI asks the Core before it asks the user.** A run that needs the dialog first sends an `Execute` with
+  no value at all, which the Core refuses before it claims or sends anything. `ParametersMissing` opens the
+  dialog; any other refusal, such as Postgres until OPEN-58, is said in the status bar, and the old results
+  stay. A run that needs no dialog is sent at once, and a refusal fails it like any other.
+- A click on a value of the strip is "Run with Other Values…" from the editor as it is then, run the same way
+  (all, or the current statement or selection), with the focus on that name.
+- On a connection that confirms writes, the fields hold the values, secrets as dots, so the statements are
+  not followed by a second list of them. "Run as written" there is a click, never `Enter`.
+- A secret is left out of the strip. In the history's details its name is followed by dots.
+- The values of a history entry take one of the eight lines of its SQL preview.
 
 ### 29.8 Acceptance and risks
 

@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionId, CsvOptions, ErrorKind, Event, ExecuteTarget, ExportFormat, ExportStatus,
-    Parameters, PasswordSource, PasswordUpdate, RequestId, TabId,
+    Command, ConnectionId, CsvOptions, Endpoint, ErrorKind, Event, ExecuteTarget, ExportFormat,
+    ExportStatus, Parameters, PasswordSource, PasswordUpdate, RequestId, ServerKind, TabId,
 };
 use tempfile::TempDir;
 
@@ -507,7 +507,24 @@ async fn a_panicking_export_fails_once_and_leaves_no_partial_file() {
 async fn a_marker_without_a_value_sends_nothing() {
     let harness = Harness::new().await;
     let log = harness.connector.sessions.clone();
-    let connection = harness.save(1, None, "db").await;
+    // @NOTE: Postgres takes no values yet, so the refusal of a missing one is MySQL's.
+    let mut mysql = settings("db");
+    if let Endpoint::Server(server) = &mut mysql.endpoint {
+        server.kind = ServerKind::MySql;
+    }
+    let saving = Command::SaveConnection {
+        request: RequestId(1),
+        id: None,
+        settings: mysql,
+        password: PasswordUpdate::Keep,
+        ssh_secret: PasswordUpdate::Keep,
+        folder: None,
+    };
+    let saved = harness.request(saving, RequestId(1)).await;
+    let Some(Event::ConnectionSaved { id: connection, .. }) = saved.last() else {
+        panic!("not saved: {saved:?}");
+    };
+    let connection = *connection;
     harness.connect(2, connection, PasswordSource::None).await;
     let tab = TabId(1);
     harness.send(Command::OpenTab { tab, connection }).await;

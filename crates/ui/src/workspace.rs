@@ -24,7 +24,6 @@ use crate::{
     },
     browse_panel::BrowsePanel,
     client::{self, CommandSink},
-    confirm_write,
     connection_dialog::ConnectionDialog,
     discard_alert,
     editor_panel::{EditorPanel, RunMode},
@@ -33,12 +32,13 @@ use crate::{
     grid_copy,
     history_dialog::HistoryDialog,
     modal,
+    parameters_dialog::ParametersDialog,
     password_dialog::PasswordDialog,
     results_panel::{ResultPanel, ResultsPlaceholder},
     routine_panel::RoutinePanel,
     search_box::SearchBox,
     settings::Settings,
-    state::{Departure, DetailView, NameIndex, PendingExecute, UiState},
+    state::{Ask, Departure, DetailView, NameIndex, PendingExecute, UiState},
 };
 
 mod chrome;
@@ -52,6 +52,7 @@ mod limits;
 mod menu_bar;
 mod palette_actions;
 mod panels;
+mod parameters;
 mod preferences;
 mod search_targets;
 mod session;
@@ -69,6 +70,8 @@ mod scenario_details;
 mod scenario_dialogs;
 #[cfg(feature = "scenarios")]
 mod scenario_export;
+#[cfg(feature = "scenarios")]
+mod scenario_parameters;
 #[cfg(feature = "scenarios")]
 mod scenario_portions;
 #[cfg(any(test, feature = "scenarios"))]
@@ -117,6 +120,8 @@ pub struct Workspace {
     connection_dialog: WeakEntity<ConnectionDialog>,
     folder_dialog: WeakEntity<FolderNameDialog>,
     password_dialog: WeakEntity<PasswordDialog>,
+    #[cfg_attr(not(any(test, feature = "scenarios")), allow(dead_code))]
+    parameters_dialog: WeakEntity<ParametersDialog>,
     search_box: WeakEntity<SearchBox>,
     history_dialog: WeakEntity<HistoryDialog>,
     /// The quit confirmation is on screen.
@@ -172,6 +177,7 @@ impl Workspace {
             workspace.sync_panels(window, cx);
             workspace.observe_session(window, cx);
             workspace.sync_dialogs(window, cx);
+            workspace.sync_parameter_dialog(window, cx);
             workspace.sync_transactions(window, cx);
             workspace.load_names_of_active_editor(cx);
             workspace.finish_reveal(window, cx);
@@ -220,6 +226,7 @@ impl Workspace {
             connection_dialog: WeakEntity::new_invalid(),
             folder_dialog: WeakEntity::new_invalid(),
             password_dialog: WeakEntity::new_invalid(),
+            parameters_dialog: WeakEntity::new_invalid(),
             search_box: WeakEntity::new_invalid(),
             history_dialog: WeakEntity::new_invalid(),
             asking_to_quit: false,
@@ -493,50 +500,8 @@ impl Workspace {
         }
     }
 
-    /// Runs from the editor on screen, asking first where the connection confirms writes.
     pub fn run(&mut self, mode: RunMode, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.read(cx).browses.active().is_some() {
-            return;
-        }
-        let Some(editor) = self.active_editor(cx) else {
-            return;
-        };
-        let run = {
-            let editor = editor.read(cx);
-            let (script, target) = editor.run_request(mode, cx);
-            PendingExecute {
-                tab: editor.tab(),
-                script,
-                target,
-                confirmed: false,
-                allowed_commit: None,
-            }
-        };
-        let question = self
-            .state
-            .read(cx)
-            .write_question(run.tab, &run.script, run.target);
-        let Some(question) = question else {
-            self.start_run(run, cx);
-            return;
-        };
-        let also_saves = question.also_saves;
-        // @NOTE: asked before `start_run`, which already drops the old results.
-        let workspace = cx.entity();
-        confirm_write::open(
-            self.state.clone(),
-            question,
-            move |_, cx| {
-                let confirmed = PendingExecute {
-                    confirmed: true,
-                    allowed_commit: also_saves,
-                    ..run.clone()
-                };
-                workspace.update(cx, |workspace, cx| workspace.start_run(confirmed, cx));
-            },
-            window,
-            cx,
-        );
+        self.run_asking(mode, Ask::WhatIsMissing, window, cx);
     }
 
     fn start_run(&mut self, run: PendingExecute, cx: &mut Context<Self>) {
@@ -913,6 +878,7 @@ impl Render for Workspace {
                 workspace.cycle_tab(tab_cycle::Step::Previous, window, cx);
             }));
         let root = Self::register_menu_actions(root, cx);
+        let root = Self::register_parameter_actions(root, cx);
         let root = Self::register_zoom_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);
         let root = Self::register_detail_actions(root, cx);

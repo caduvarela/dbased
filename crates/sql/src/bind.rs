@@ -10,6 +10,8 @@ use crate::token::{Dialect, ParameterKind, Span, TokenKind};
 
 // @NOTE: the ceilings of the protocols, and SQLite's default.
 const SERVER_VALUE_LIMIT: usize = 65_535;
+// @NOTE: one fewer, as the text is bound by the same `SET` as the values.
+const MYSQL_VALUE_LIMIT: usize = SERVER_VALUE_LIMIT - 1;
 const SQLITE_VALUE_LIMIT: usize = 32_766;
 
 /// A statement as it is sent, and what to bind to it.
@@ -30,6 +32,8 @@ pub struct ValueSlot {
     pub item: usize,
     /// A Postgres marker before `IS NULL`, which the server cannot type: send it as text.
     pub null_test: bool,
+    /// The marker is the number of a `LIMIT` or `OFFSET`, which MySQL takes only as a number.
+    pub limit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,7 +185,8 @@ impl<'a> Binder<'a> {
 
     fn limit(&self) -> usize {
         match self.dialect {
-            Dialect::Postgres | Dialect::MySql => SERVER_VALUE_LIMIT,
+            Dialect::Postgres => SERVER_VALUE_LIMIT,
+            Dialect::MySql => MYSQL_VALUE_LIMIT,
             Dialect::Sqlite => SQLITE_VALUE_LIMIT,
         }
     }
@@ -196,11 +201,11 @@ impl<'a> Binder<'a> {
         };
         match self.dialect {
             Dialect::MySql => {
-                self.add_values(name, written, false);
+                self.add_values(name, written, false, place == MarkerPlace::Limit);
                 vec!["?"; written].join(", ")
             }
             Dialect::Postgres if place == MarkerPlace::NullTest => {
-                self.add_values(name, 1, true);
+                self.add_values(name, 1, true, false);
                 format!("${}", self.values.len())
             }
             Dialect::Postgres => numbered('$', self.shared_number(name, count), written),
@@ -213,16 +218,17 @@ impl<'a> Binder<'a> {
             return *number;
         }
         let number = self.values.len() + 1;
-        self.add_values(name, count, false);
+        self.add_values(name, count, false, false);
         self.numbers.insert(name, number);
         number
     }
 
-    fn add_values(&mut self, name: &str, count: usize, null_test: bool) {
+    fn add_values(&mut self, name: &str, count: usize, null_test: bool, limit: bool) {
         self.values.extend((0..count).map(|item| ValueSlot {
             name: name.to_owned(),
             item,
             null_test,
+            limit,
         }));
     }
 

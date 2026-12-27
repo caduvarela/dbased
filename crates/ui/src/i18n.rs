@@ -3,7 +3,9 @@
 
 use std::borrow::Cow;
 
-use dbased_commands::{ErrorInfo, ErrorKind, HistoryProblem, NetworkCause, StorageProblem};
+use dbased_commands::{
+    ErrorInfo, ErrorKind, HistoryProblem, NetworkCause, ParameterRefusal, StorageProblem,
+};
 
 pub const ENGLISH: &str = "en";
 pub const PORTUGUESE: &str = "pt-BR";
@@ -145,11 +147,18 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::ImplicitCommit { statements } => {
             return tr_count!("error.implicit_commit", statements);
         }
+        ErrorKind::ParametersUnsupported => {
+            return fixed(error, "error.parameters_unsupported");
+        }
         ErrorKind::ParametersMissing { ref names } => {
             return tr!("error.parameters_missing", names = names.join(", "));
         }
-        ErrorKind::ParametersNotAllowed { .. } => {
-            return fixed(error, "error.parameters_not_allowed");
+        ErrorKind::ParametersNotAllowed { reason, .. } => {
+            let key = match reason {
+                ParameterRefusal::Statement => "error.parameters_not_allowed",
+                ParameterRefusal::ReadsStatementBefore => "error.parameters_unseen_statement",
+            };
+            return fixed(error, key);
         }
         ErrorKind::ParameterInvalid { ref name } => {
             return tr!("error.parameter_invalid", name = name);

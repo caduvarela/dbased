@@ -53,6 +53,7 @@ pub(super) fn open_for(
         connection: ConnectionId(1),
         tab: None,
         sql: sql.to_string(),
+        values: crate::state::RunValues::AS_WRITTEN,
     };
     let (state, sink) = panel.read_with(cx, |panel, _| panel.export_context());
     let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));

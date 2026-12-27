@@ -4,8 +4,8 @@ use super::FakeCore;
 use super::contract::check_one_terminal;
 use crate::{
     Command, ConnectionId, CountTarget, ErrorKind, Event, ExecuteTarget, ExportFormat,
-    HistoryEntry, HistoryOutcome, HistoryQuery, Parameter, ParameterKind, ParameterText,
-    ParameterValue, Parameters, RequestId, SavedValue, TabId,
+    HistoryEntry, HistoryOutcome, HistoryQuery, Parameter, ParameterKind, ParameterRefusal,
+    ParameterText, ParameterValue, Parameters, RequestId, SavedValue, TabId,
 };
 
 const TAB: TabId = TabId(1);
@@ -111,7 +111,10 @@ fn statements_and_values_that_cannot_be_sent_are_refused() {
         (
             "select 1; set search_path = :a",
             vec![one(":a", "x")],
-            ErrorKind::ParametersNotAllowed { statement: 1 },
+            ErrorKind::ParametersNotAllowed {
+                statement: 1,
+                reason: ParameterRefusal::Statement,
+            },
         ),
         ("select $1, :a", vec![one(":a", "x")], invalid("$1")),
         (

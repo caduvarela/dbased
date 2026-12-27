@@ -26,6 +26,7 @@ mod leave_dialog;
 mod limits_page;
 mod menus;
 mod modal;
+mod parameters_dialog;
 mod password_dialog;
 mod popup;
 mod question_dialog;

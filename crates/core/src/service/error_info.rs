@@ -1,7 +1,8 @@
 use dbased_commands::{
-    DatabaseError, ErrorInfo, ErrorKind, HostKey, IdentityProblem, KnownKey, SshLoginProblem,
-    SshRefusal, SshSecret,
+    DatabaseError, ErrorInfo, ErrorKind, HostKey, IdentityProblem, KnownKey, ParameterRefusal,
+    SshLoginProblem, SshRefusal, SshSecret,
 };
+use dbased_sql::ValueRefusal;
 
 use crate::ssh::{LoginProblem, SecretKind, SshError, Unsupported};
 use crate::{CertificateFailure, CoreError, DatabaseErrorInfo};
@@ -150,11 +151,16 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::ImplicitCommit(statements) => ErrorKind::ImplicitCommit {
             statements: *statements,
         },
+        CoreError::ParametersUnsupported => ErrorKind::ParametersUnsupported,
         CoreError::ParametersMissing(names) => ErrorKind::ParametersMissing {
             names: names.clone(),
         },
-        CoreError::ParametersNotAllowed { statement, .. } => ErrorKind::ParametersNotAllowed {
+        CoreError::ParametersNotAllowed { statement, reason } => ErrorKind::ParametersNotAllowed {
             statement: *statement,
+            reason: match reason {
+                ValueRefusal::Statement => ParameterRefusal::Statement,
+                ValueRefusal::ReadsStatementBefore => ParameterRefusal::ReadsStatementBefore,
+            },
         },
         CoreError::ParameterInvalid(name) => ErrorKind::ParameterInvalid { name: name.clone() },
         CoreError::NoTransaction => ErrorKind::NoTransaction,

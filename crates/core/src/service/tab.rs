@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_channel::Sender;
 use dbased_commands::{
     ConnectionId, DatabaseError, DatabaseKind, Event, ExecuteTarget, ExecutionStatus, HistoryRows,
-    RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
+    Parameters, RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
     StatementSpan, TabId, TransactionInfo, TransactionMode,
 };
 use dbased_sql::{
@@ -105,6 +105,8 @@ pub(super) struct PendingExecute {
     pub(super) dialect: Dialect,
     pub(super) token: CancellationToken,
     pub(super) context: RunContext,
+    /// The values of the run, kept with each result for a later run of it.
+    pub(super) parameters: Arc<Parameters>,
     /// The result caps in force when the run was asked for.
     pub(super) limits: SessionLimits,
     /// The portion of each statement; the last one of the script may stay open (26.1).
@@ -597,6 +599,7 @@ impl TabActor {
             CoreError::Internal("a planned statement is outside the script".to_owned())
         })?;
         let dialect = job.dialect;
+        let sql = UserSql::for_run(text, dialect, &job.parameters)?;
         let may_pause =
             !more_follow && dialect != Dialect::Sqlite && is_clearly_read_only(text, dialect);
         if may_pause {
@@ -620,6 +623,7 @@ impl TabActor {
                 kind: kind_of(job.dialect),
                 dialect: self.edit_dialect,
                 statement: Arc::from(text),
+                parameters: Arc::clone(&job.parameters),
                 driver: self.driver.clone(),
             },
         );
@@ -629,7 +633,7 @@ impl TabActor {
             ..job.portion
         };
         let token = job.token.clone();
-        let open = OpenStatement::new(session, UserSql::new(text), portion, token, collector);
+        let open = OpenStatement::new(session, sql, portion, token, collector);
         let (mut collector, session, executed) = match open.drive().await {
             Driven::Paused(open) => {
                 self.observe(text, dialect, true);
@@ -889,6 +893,8 @@ pub(super) fn plan_statements(
 #[derive(Clone)]
 struct ResultKind {
     statement: Arc<str>,
+    /// The values the statement ran with.
+    parameters: Arc<Parameters>,
     driver: Option<Weak<dyn Driver>>,
     kind: DatabaseKind,
     dialect: Option<&'static dyn EditDialect>,

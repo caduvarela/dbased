@@ -7,6 +7,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{Collector, SINK_CAPACITY};
+use crate::user_sql::execute_typed;
 use crate::{
     CoreError, Portion, Resume, RowSink, RowSinkMessage, Session, StatementOutcome, UserSql,
 };
@@ -40,7 +41,7 @@ impl OpenStatement {
     ) -> Self {
         let (sink, receiver, resume) = RowSink::portioned(SINK_CAPACITY, portion);
         let statement = Box::pin(async move {
-            let executed = session.execute(sql, sink, token).await;
+            let executed = execute_typed(session.as_mut(), sql, sink, token).await;
             (session, executed)
         });
         Self {

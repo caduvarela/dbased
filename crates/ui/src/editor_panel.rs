@@ -35,6 +35,7 @@ mod format_command;
 mod indentation;
 mod line_commands;
 mod line_edges;
+mod parameter_strip;
 mod session_content;
 mod statement_selection;
 mod suggestions;
@@ -42,6 +43,7 @@ mod transaction_bar;
 mod word_motion;
 
 pub use line_commands::LineCommand;
+pub use parameter_strip::entry_text;
 pub use session_content::{EditorView, TabText};
 pub use statement_selection::Step;
 
@@ -114,6 +116,11 @@ pub enum EditorPanelEvent {
     Edited,
     /// The cursor, selection or scroll moved.
     Moved,
+    /// A value of the strip was clicked: ask again, starting at its name.
+    AskValues {
+        name: String,
+        mode: RunMode,
+    },
 }
 
 /// Which part of the script a run covers.
@@ -613,6 +620,7 @@ impl Render for EditorPanel {
                 cx,
             ))
             .child(self.render_toolbar(cx))
+            .children(self.render_strip(cx))
             .child(
                 self.capture_suggestion_keys(editor, cx)
                     .flex_1()

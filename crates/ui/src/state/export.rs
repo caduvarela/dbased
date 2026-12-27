@@ -9,6 +9,7 @@ use dbased_commands::{
 };
 
 use super::format::format_bytes;
+use super::parameters::RunValues;
 
 mod kind;
 
@@ -21,6 +22,8 @@ pub struct ResultOrigin {
     /// Whose schema and settings the statement runs with again.
     pub tab: Option<TabId>,
     pub sql: String,
+    /// The values the statement ran with.
+    pub values: RunValues,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

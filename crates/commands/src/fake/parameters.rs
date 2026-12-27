@@ -1,16 +1,19 @@
 //! The refusals of a run with values, as the Core will make them (docs/PROJECT.md Part 29).
 //! What passes runs like any other statement: the fake reads no values.
 
-use dbased_sql::{BindError, Dialect, bind, mixed_marker, parameters_in, value_refusal};
+use dbased_sql::{
+    BindError, Dialect, ValueRefusal, bind, mixed_marker, parameters_in, value_refusal,
+};
 use secrecy::ExposeSecret;
 
 use super::{FakeCore, failed};
-use crate::{ErrorKind, Event, Parameter, Parameters, RequestId};
+use crate::{ErrorKind, Event, Parameter, ParameterRefusal, Parameters, RequestId};
 
 pub(super) fn refusal<'a>(
     request: RequestId,
     parameters: &Parameters,
     dialect: Dialect,
+    refuses_postgres: bool,
     statements: impl Iterator<Item = &'a str> + Clone,
 ) -> Option<Event> {
     let Parameters::Values(values) = parameters else {
@@ -20,9 +23,18 @@ pub(super) fn refusal<'a>(
         if parameters_in(statement, dialect).is_empty() {
             continue;
         }
-        if value_refusal(statement, dialect).is_some() {
+        if refuses_postgres && dialect == Dialect::Postgres {
+            let message = "this database does not take parameter values yet";
+            let kind = ErrorKind::ParametersUnsupported;
+            return Some(failed(request, kind, message));
+        }
+        if let Some(reason) = value_refusal(statement, dialect) {
             let statement = u32::try_from(index).unwrap_or(u32::MAX);
-            let kind = ErrorKind::ParametersNotAllowed { statement };
+            let reason = match reason {
+                ValueRefusal::Statement => ParameterRefusal::Statement,
+                ValueRefusal::ReadsStatementBefore => ParameterRefusal::ReadsStatementBefore,
+            };
+            let kind = ErrorKind::ParametersNotAllowed { statement, reason };
             return Some(failed(request, kind, "this statement takes no values"));
         }
         if let Some(span) = mixed_marker(statement, dialect) {
@@ -115,6 +127,12 @@ pub(super) fn used_by(
 }
 
 impl FakeCore {
+    /// Values on Postgres are refused, as by the Core until it can send them.
+    pub fn refusing_postgres_values(mut self) -> Self {
+        self.refuses_postgres_values = true;
+        self
+    }
+
     /// The history of `with_history`, and on top of it a run with a value of each kind and a
     /// secret one.
     pub fn with_parameter_history() -> Self {

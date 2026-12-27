@@ -10,6 +10,8 @@ use sqlx::{Column as _, Executor as _, MySqlConnection, Row as _, Statement as _
 use tokio::time::{sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
+mod parameters;
+
 use super::context;
 use super::errors::{
     database_error_info, error_means_session_lost, error_number, is_interruption, map_sqlx_error,
@@ -516,9 +518,28 @@ async fn run_statement(
     let mut results_seen = 0u32;
     // @NOTE: only the first result is streamed either way.
     let several_results_expected = may_return_several_results(sql.as_str());
+    let bound = sql.bound();
+    if let Some(bound) = bound {
+        let cancellation = &context.cancellation;
+        parameters::prepare(
+            connection,
+            bound,
+            &token,
+            &mut cancel,
+            cancellation,
+            &mut report,
+        )
+        .await;
+    }
+    let runnable = bound.is_none() || may_execute(&cancel, &report);
 
-    {
-        let mut stream = sqlx::raw_sql(assert_user_sql(sql)).fetch_many(&mut *connection);
+    if runnable {
+        let mut stream = match bound {
+            None => sqlx::raw_sql(assert_user_sql(sql)).fetch_many(&mut *connection),
+            Some(bound) => {
+                sqlx::raw_sql(parameters::execute_text(bound)).fetch_many(&mut *connection)
+            }
+        };
         loop {
             let item = match cancel.drain_deadline {
                 Some(deadline) => tokio::select! {
@@ -659,7 +680,18 @@ async fn run_statement(
         let sent = send_best_effort(sink, RowSinkMessage::Columns(columns)).await;
         report.headers_known = sent && has_columns;
     }
+    if let Some(bound) = bound {
+        parameters::clear(context, connection, bound, &mut report).await;
+    }
     report
+}
+
+/// Whether nothing stopped the run while its values were being set and prepared.
+fn may_execute(cancel: &CancelState, report: &RunReport) -> bool {
+    cancel.reason.is_none()
+        && report.server_error.is_none()
+        && report.fatal.is_none()
+        && !report.drain_timed_out
 }
 
 fn column_metadata(row: &MySqlRow) -> Vec<ColumnMeta> {

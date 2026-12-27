@@ -1,5 +1,6 @@
 use std::{collections::HashMap, path::PathBuf};
 
+use super::parameters::RunValues;
 use super::{
     Retry, WorkAtRisk, is_refusal, retry_for,
     ssh_flow::{Questions, Retest, Target, Tested, Typed},
@@ -61,6 +62,8 @@ pub struct PendingExecute {
     pub confirmed: bool,
     /// The waiting statements the user agreed MySQL may save by itself (Part 27).
     pub allowed_commit: Option<u32>,
+    /// What the parameters in the text are sent as (Part 29).
+    pub values: RunValues,
 }
 
 /// What to carry on with once a connection that needed a password is open.

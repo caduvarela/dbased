@@ -51,7 +51,7 @@ pub use dto::{
     ServerEndpoint, ServerKind, SessionResetReason, SessionState, StatementSpan, TlsMode,
 };
 pub use environment::{ENVIRONMENT_NAME_LIMIT, Environment, EnvironmentColor};
-pub use error::{DatabaseError, ErrorInfo, ErrorKind};
+pub use error::{DatabaseError, ErrorInfo, ErrorKind, ParameterRefusal};
 pub use event::Event;
 pub use export::{EXCEL_MAX_COLUMNS, ExportFormat, ExportNote, table_name_parts};
 pub use folder::{FOLDER_NAME_LIMIT, FolderSummary, check_folder_name};
