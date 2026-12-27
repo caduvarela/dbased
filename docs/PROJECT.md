@@ -8631,6 +8631,8 @@ frame. Dialogs and popups are deferred and stay above it. Following from this:
 - Save Value As with the panel closed opens the panel first.
 - XML is colored with the HTML grammar (`tree-sitter-html` 0.23.2, MIT).
 - The result bar keeps room for three buttons.
+- Putting 5,000 lines or one 40 KB line on screen takes about 30 to 45 ms of the UI thread, over
+  the 8 ms of 23.9 and under the 50 ms of 23.4 (software rendering, loaded machine).
 - Not yet run: Windows, the manual list of 23.10, a screen reader.
 
 ### 23.10 Implementation plan
