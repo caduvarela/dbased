@@ -5,17 +5,20 @@ Updated 2026-12-27. Read `docs/PROJECT.md` first (Part A constitution, Part B de
 ## Where the code stands
 
 - `master` is at `ed47c31`, released as the preview `v0.1.0` (2026-12-26).
-- `feat/version-0.2` is the next version. It holds everything 0.2 plans (Parts 19 to 27), except PostgreSQL 18, which is on `feat/postgres-18`. `ci/version-0.2` is the same commit, pushed only to run the CI.
-- `feat/version-0.3` starts from it with the design of verified servers and SSH tunnels (Part 28). `feat/tls-verify` (K1, K2) and `feat/ssh-core` (K3, K4) are being built from it.
+- `feat/version-0.2` (`ec7e2bd`) is feature complete, version 0.2.0, green on Linux and Windows. The installers handed to the product owner (`dbased-wt/installers-0.2.0/`, from `2dee2c3`) lack two later fixes: MySQL text with a `_bin` collation shown as bytes, and the history main button.
+- `feat/version-0.3` holds 0.2 plus verified servers and SSH tunnels (Part 28, K1 to K7), query parameters on MySQL and SQLite (Part 29, Q1 to Q7), and the design and finder of several cursors (Part 30, M1). `3d37965` is green on Linux and Windows.
+- `feat/ssh-proof` (worktree `ssh-proof`): the proof with a real SSH server (K8, done) with its fixes, not merged yet. On top of it, in progress: messages still in English, a wrong saved password asked for again, the wait after a cancel as a setting, focus after splitting a tab, and the parameters proven in the real app (Q8).
+- `feat/gpui-component-1.1` (worktree `gpui-update`): the interface library update (U1), in progress, only to be merged if its gate passes (Part 30).
 - `sqlx-postgres` comes patched from the repository `sqlx-postgres-dbased`, pinned by `rev`: update it whenever sqlx is upgraded.
 
 ## Next steps
 
-1. Merge PostgreSQL 18 into 0.2 and run every suite on the result.
-2. Measure the grid on an idle machine (`scripts/perf.sh`): selection, loading more, value panel open or closed. The goal is under 6 ms per frame, p95. Record the figures in Part 21.
-3. Look at every screen in both languages (`scripts/ui-shots.sh`), and at the toolbar in a very narrow window, where it takes three rows.
-4. Before the release: version number, release notes, `HANDOFF.md` removed. One pull request for the whole version. Opening it, merging, tagging and publishing are the product owner's decisions.
-5. 0.3: the rest of Part 28 (K5 to K8), then query parameters, several cursors (Ctrl+D) and a visual explain.
+1. Finish `feat/ssh-proof`, review it, merge it into 0.3 and run every suite.
+2. Finish U1 and judge its gate. Enter must never run a dangerous button. If it passes: M2 and M3 (the several cursors commands). If not, they move to 0.4.
+3. Parameters on Postgres, once OPEN-58 is answered.
+4. Close 0.2: measure the grid on an idle machine (`scripts/perf.sh`; under 6 ms per frame, p95; record in Part 21), build new installers, write release notes, remove `HANDOFF.md`. One pull request for the whole version. Opening it, merging, tagging and publishing are the product owner's decisions.
+5. Release notes of 0.3: 0.1 ignores a saved tunnel, and 0.2 keeps no history once 0.3 has opened the file.
+6. Visual explain is proposed for 0.4.
 
 ## Product decisions worth remembering
 
@@ -27,11 +30,16 @@ Updated 2026-12-27. Read `docs/PROJECT.md` first (Part A constitution, Part B de
 ## Open questions (product owner)
 
 - OPEN-50 to OPEN-55 (Part 28), each with a recommendation that is being followed.
-- OPEN-56 to OPEN-60 (Part 29, query parameters: designed, not built). OPEN-58 needs a push to `sqlx-postgres-dbased`.
+- **Waiting for an answer:** history kept for 90 days by default instead of 365, already in 0.2; OPEN-58, about ten lines pushed to the public `sqlx-postgres-dbased`; whether to draft, for review, a report to the interface library's authors (OPEN-63: dead keys leave one cursor, folding makes typing slow).
+- OPEN-56, 57, 59 and 60 (Part 29) and OPEN-61, 62 and 64 (Part 30): their recommendations are being followed.
 - Asking the sqlx authors for an option to leave DateStyle and TimeZone alone, which would end the patched copy.
 
 ## Known issues
 
+- A cancel the server takes over 5 seconds to answer closes the session (being made a setting).
+- `two_instances_take_two_directories...` (core) and `cancelling_inside_a_transaction...` (Postgres) each failed once on a loaded machine and never alone. Cause not proven.
+- Verified MySQL through SSH on Windows works only when the database host is `127.0.0.1`.
+- `cargo audit` ignores RUSTSEC-2026-0724 (`.cargo/audit.toml`): no fix exists for zbus 5.
 - A Windows window with a real person in front of it was never checked by us; the CI covers build, tests, installer and a smoke test.
 - Exported `.xlsx` files were read back by a library, never opened in Excel.
 - macOS, Wayland, KWallet and CJK input methods are untested.
