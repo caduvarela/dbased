@@ -7,7 +7,10 @@ Updated 2026-12-27. Read `docs/PROJECT.md` first (Part A constitution, Part B de
 - `master` is at `ed47c31`, released as the preview `v0.1.0` (2026-12-26).
 - `feat/version-0.2` (`ec7e2bd`) is feature complete, version 0.2.0, green on Linux and Windows. The installers handed to the product owner (`dbased-wt/installers-0.2.0/`, from `2dee2c3`) lack two later fixes: MySQL text with a `_bin` collation shown as bytes, and the history main button.
 - `feat/version-0.3` holds 0.2 plus verified servers and SSH tunnels (Part 28, K1 to K7), query parameters on MySQL and SQLite (Part 29, Q1 to Q7), and the design and finder of several cursors (Part 30, M1). `3d37965` is green on Linux and Windows.
-- `feat/ssh-proof` (worktree `ssh-proof`): the proof with a real SSH server (K8, done) with its fixes, not merged yet. On top of it, in progress: messages still in English, a wrong saved password asked for again, the wait after a cancel as a setting, focus after splitting a tab, and the parameters proven in the real app (Q8).
+- `feat/ssh-proof` (worktree `ssh-proof`, `30b6172`): 0.3 plus the proof with a real SSH server (K8) and its fixes, not merged yet. The last commit is work in progress (status bar sentences start with a capital): it compiles, tests not run. Clippy, all suites and `cargo tree` still have to run on the whole.
+  - Not started: the wait after a cancel (setting in Limits > Connections for the wait inside a transaction, default 60 s, 5 s outside; carried in `SessionLimits`; a "give up" command and a delayed strip with its own button), and Q8 (parameters in the real app).
+  - To judge: a login error that is not about the password (28000) now asks for it once; cancelling that question leaves no error on the tab; some Core sentences are still English.
+  - Scripts used by the proofs are kept in `dbased-wt/saved-scratch/`.
 - `feat/gpui-component-1.1` (worktree `gpui-update`): the interface library update (U1). Code done, 2,047 tests pass. Missing from its gate: screens compared (`u1/shots-before` in the scratchpad may be gone), `scripts/perf.sh`, binary size, Windows, core integration tests. Do not merge before that (Part 30).
 - `sqlx-postgres` comes patched from the repository `sqlx-postgres-dbased`, pinned by `rev`: update it whenever sqlx is upgraded.
 
