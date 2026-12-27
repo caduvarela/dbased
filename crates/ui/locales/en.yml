@@ -1,6 +1,7 @@
 _version: 1
 
 menu:
+  copy_as: "Copy as"
   file: "File"
   edit: "Edit"
   view: "View"
@@ -45,6 +46,15 @@ action:
   copy: "Copy"
   paste: "Paste"
   select_all: "Select all"
+  select_rows: "Select rows"
+  select_columns: "Select columns"
+  copy_as: "Copy as…"
+  copy_with_headers: "Copy with headers"
+  copy_as_csv: "Copy as CSV"
+  copy_as_json: "Copy as JSON"
+  copy_as_markdown: "Copy as Markdown table"
+  copy_as_insert: "Copy as SQL INSERT"
+  copy_as_in_list: "Copy as SQL IN list"
   suggest_names: "Suggest names"
   format_sql: "Format SQL"
   export: "Export…"
@@ -75,6 +85,8 @@ action:
   add_row: "Add row"
   delete_row: "Delete row"
   revert_row: "Revert row"
+  delete_rows: "Delete %{count} rows"
+  revert_rows: "Revert %{count} rows"
   discard_changes: "Discard all changes"
   preview_changes: "Preview changes"
   apply_changes: "Apply changes"
@@ -264,6 +276,54 @@ result:
   failed: "Failed"
   failed_at: "Failed: %{message} (SQLSTATE %{sqlstate}, position %{position})"
   failed_with: "Failed: %{message} (SQLSTATE %{sqlstate})"
+
+copy_as:
+  headers: "With headers"
+  csv: "CSV"
+  json: "JSON"
+  markdown: "Markdown table"
+  insert: "SQL INSERT"
+  in_list: "SQL IN list"
+
+selection:
+  size: "%{rows} × %{columns} (%{cells})"
+  more: "%{rows} × %{columns}, more exist"
+  columns:
+    one: "%{count} column"
+    other: "%{count} columns"
+  cells:
+    one: "%{count} cell"
+    other: "%{count} cells"
+  loaded_rows:
+    one: "%{count} loaded row"
+    other: "%{count} loaded rows"
+
+copy:
+  copying: "Copying…"
+  done: "Copied %{rows} × %{columns} as %{format} (%{size})"
+  too_large_result: "Too large to copy (over %{limit}, set in Settings > Limits): use Export to CSV."
+  too_large_table: "Too large to copy (over %{limit}, set in Settings > Limits): select fewer rows."
+  nothing: "Nothing to copy."
+  nothing_because: "Nothing to copy: %{reason}."
+  failed: "Could not copy: %{message}"
+  no_single_table: "No single table: replace <table>"
+  generated_left_out:
+    one: "%{count} generated column left out"
+    other: "%{count} generated columns left out"
+  nulls_left_out:
+    one: "%{count} NULL left out"
+    other: "%{count} NULL left out"
+  repeats_left_out:
+    one: "%{count} repeated value left out"
+    other: "%{count} repeated values left out"
+  format:
+    text: "text"
+    headers: "text with headers"
+    csv: "CSV"
+    json: "JSON"
+    markdown: "Markdown"
+    insert: "SQL INSERT"
+    in_list: "SQL IN list"
 
 environment:
   field: "Environment"
@@ -477,6 +537,8 @@ confirm:
     other: "%{count} staged changes in %{tables} have not been applied and will be lost."
 
 browse:
+  select_single_cell: "Select a single cell."
+  too_many_rows: "At most %{count} rows can be deleted or reverted at once."
   all_columns: "Edit using all columns as key…"
   not_loaded: "Not loaded"
   load: "Load"

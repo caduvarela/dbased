@@ -1,6 +1,7 @@
 mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
+mod copy_intents;
 mod detail_intents;
 mod export_intents;
 mod folder_intents;
@@ -38,7 +39,7 @@ use dbased_commands::{
 use dbased_sql::Dialect;
 
 use super::{
-    ViewerState,
+    CopyModel, ViewerState,
     browse::BrowsesModel,
     connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
     connections::{ConnectionsModel, kind_label},
@@ -78,6 +79,8 @@ pub struct UiState {
     /// The format of the last export, which the dialog opens with.
     pub export_format: ExportKind,
     table_lookup: Option<export_intents::TableLookup>,
+    /// The latest copy of a grid selection.
+    pub copy: CopyModel,
     pub browses: BrowsesModel,
     pub names: NameIndexes,
     pub history: HistoryModel,
@@ -537,7 +540,7 @@ impl UiState {
                 path,
                 bytes,
             } => self.viewer.saved(request, path, bytes),
-            // @TODO: the view layer writes the clipboard (22.9, S2).
+            // @NOTE: the view layer writes the clipboard.
             Event::RowsCopied { .. } => {}
             // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
@@ -712,6 +715,12 @@ impl UiState {
             return;
         }
         if self.end_table_lookup(request) {
+            return;
+        }
+        if self
+            .copy
+            .failed(request, crate::i18n::error_message(&error))
+        {
             return;
         }
         if self.detail_request_failed(request, &error) {

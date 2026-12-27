@@ -5,6 +5,8 @@
 mod body;
 mod delegate;
 #[cfg(not(feature = "table-grid"))]
+mod gutter;
+#[cfg(not(feature = "table-grid"))]
 mod header;
 #[cfg(not(feature = "table-grid"))]
 mod input;
@@ -15,10 +17,13 @@ mod painted;
 #[cfg(not(feature = "table-grid"))]
 mod painter;
 #[cfg(not(feature = "table-grid"))]
+mod selecting;
+#[cfg(not(feature = "table-grid"))]
 mod view;
 
 use gpui::{
-    App, Context, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, Subscription, Window,
+    App, Context, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, Pixels, Point,
+    Subscription, Window,
 };
 
 #[cfg(feature = "table-grid")]
@@ -76,12 +81,9 @@ impl Grid {
         self.body.selection(cx)
     }
 
+    #[cfg(test)]
     pub fn selected_cell(&self, cx: &App) -> Option<(usize, usize)> {
         self.selection(cx).single_cell()
-    }
-
-    pub fn selected_row(&self, cx: &App) -> Option<usize> {
-        self.selection(cx).single_row()
     }
 
     /// Selects one cell and scrolls it into view.
@@ -91,6 +93,26 @@ impl Grid {
 
     pub fn clear_selection(&mut self, cx: &mut App) {
         self.body.clear_selection(cx);
+    }
+
+    /// The whole rows of the selection.
+    pub fn select_rows(&mut self, cx: &mut App) {
+        self.body.select_rows(cx);
+    }
+
+    /// The whole columns of the selection.
+    pub fn select_columns(&mut self, cx: &mut App) {
+        self.body.select_columns(cx);
+    }
+
+    /// Where a cell is on screen, for a menu opened at it.
+    pub fn cell_corner(
+        &self,
+        row_index: usize,
+        column_index: usize,
+        cx: &App,
+    ) -> Option<Point<Pixels>> {
+        self.body.cell_corner(row_index, column_index, cx)
     }
 
     pub fn scroll_to_row(&mut self, row_index: usize, cx: &mut App) {
@@ -131,7 +153,8 @@ impl Grid {
 
 #[cfg(test)]
 mod test_support {
-    use gpui::{App, Bounds, Pixels, Point, point};
+    use gpui::{App, Bounds, point};
+    use gpui::{Pixels, Point};
 
     use super::Grid;
 
@@ -158,6 +181,11 @@ mod test_support {
 
         pub fn scroll_to_col(&mut self, column_index: usize, cx: &mut App) {
             self.body.scroll_to_col(column_index, cx);
+        }
+
+        /// How wide the row numbers are.
+        pub fn gutter_width(&self, cx: &App) -> Pixels {
+            self.body.gutter_width(cx)
         }
 
         /// The painted cells as assistive technology is told of them.

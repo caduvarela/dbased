@@ -187,7 +187,7 @@ fn no_text_is_written_into_the_code() {
         "PopupMenuItem::new(",
     ];
     // Names that are the same in every language, and messages for the log.
-    const ALLOWED: [&str; 15] = [
+    const ALLOWED: [&str; 16] = [
         "DBased",
         "Ayu Light",
         "Ayu Dark",
@@ -205,6 +205,8 @@ fn no_text_is_written_into_the_code() {
         "UPDATE OF {}",
         // What MySQL puts in the detail of a lock timeout.
         "MySQL error 1205",
+        // A key context, not a text.
+        "DataTable && !Input",
     ];
     // The core's own prefixes, matched in order to translate them.
     let prefixes = |file: &str| file.ends_with("i18n.rs");

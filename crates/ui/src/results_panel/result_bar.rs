@@ -43,18 +43,26 @@ impl ResultPanel {
         let color = status_color(model, cx);
         let exportable = model.exportable_origin().is_some();
         let status = SharedString::from(model.status_line());
-        let bar = bar()
-            .debug_selector(|| "result-bar".to_string())
-            .child(
-                status_slot()
-                    .debug_selector({
-                        let status = status.clone();
-                        move || format!("result-status:{status}")
-                    })
-                    .text_color(color)
-                    .child(status),
-            )
-            .child(self.render_actions(exportable, cx));
+        let mut bar = bar().debug_selector(|| "result-bar".to_string()).child(
+            status_slot()
+                .debug_selector({
+                    let status = status.clone();
+                    move || format!("result-status:{status}")
+                })
+                .text_color(color)
+                .child(status),
+        );
+        if let Some(line) = self.strip_texts(cx).line {
+            let shown = SharedString::from(line.clone());
+            bar = bar.child(
+                div()
+                    .debug_selector(move || format!("result-selection:{line}"))
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(shown),
+            );
+        }
+        let bar = bar.child(self.render_actions(exportable, cx));
         Some(bar)
     }
 
@@ -107,7 +115,10 @@ impl ResultPanel {
                 band(notice, cx.theme().warning, cx)
                     .debug_selector(|| "rolled-back-notice".to_string())
             });
-        notice.into_iter().chain(rollback).collect()
+        let copy = self.strip_texts(cx).problem.map(|problem| {
+            band(problem, cx.theme().warning, cx).debug_selector(|| "copy-notice".to_string())
+        });
+        notice.into_iter().chain(rollback).chain(copy).collect()
     }
 }
 

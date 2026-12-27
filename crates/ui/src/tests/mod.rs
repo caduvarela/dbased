@@ -20,6 +20,7 @@ mod export_formats;
 mod folders;
 mod format;
 mod grid;
+mod grid_copy;
 mod hints;
 mod history;
 mod history_settings;
@@ -31,6 +32,9 @@ mod metadata;
 mod palette;
 mod result_bar;
 mod search;
+// @NOTE: the library's table has neither ranges nor row numbers.
+#[cfg(not(feature = "table-grid"))]
+mod selection;
 mod session;
 mod settings;
 mod smooth_scroll;

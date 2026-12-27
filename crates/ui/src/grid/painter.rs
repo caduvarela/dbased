@@ -14,9 +14,9 @@ use gpui_component::{ActiveTheme as _, Size, StyleSized as _, input::Textarea};
 use super::{
     body::Frame,
     delegate::{CellView, GridDelegate, RowChange},
-    view::{GridView, Outline, row_height},
+    view::{GridView, row_height},
 };
-use crate::state::GridLayout;
+use crate::state::{GridLayout, GridSelection};
 
 /// Where the rows and columns are in the window during one frame.
 pub(super) struct Geometry {
@@ -36,7 +36,7 @@ impl Geometry {
         height > px(0.) && height <= row_height() * self.rows as f32
     }
 
-    fn row_top(&self, row: usize) -> Pixels {
+    pub(super) fn row_top(&self, row: usize) -> Pixels {
         self.origin.y + px(self.layout.row_top(row))
     }
 
@@ -75,6 +75,16 @@ pub(super) struct Line {
 }
 
 impl Line {
+    /// A line that fits where it goes.
+    pub(super) fn new(shaped: ShapedLine, origin: gpui::Point<Pixels>, height: Pixels) -> Self {
+        Self {
+            shaped,
+            origin,
+            height,
+            clip: None,
+        }
+    }
+
     pub(super) fn paint(&self, window: &mut Window, cx: &mut App) {
         let mut paint = |window: &mut Window| {
             // @NOTE: a glyph that cannot be rasterized is left out, as text elements do.
@@ -120,15 +130,13 @@ impl<'a> Painter<'a> {
         cx: &App,
     ) {
         let real = row < self.geometry.rows;
-        let selected = real && self.view.selection.single_row() == Some(row);
         let change = self.delegate.row_change(self.delegate.row_ref(row, cx), cx);
         let bounds = self.geometry.row_bounds(row);
-        if let Some(color) = self.row_background(row, change, selected, cx) {
+        if let Some(color) = self.row_background(row, change, cx) {
             frame.backgrounds.push((bounds, color));
         }
-        let outlined = self.view.outline == Some(Outline::Row(row));
-        let bordered = !real || self.geometry.has_border(row, selected);
-        if bordered && !outlined {
+        let bordered = !real || self.geometry.has_border(row, self.is_row_selected(row));
+        if bordered {
             let line = Bounds::new(
                 point(bounds.left(), bounds.bottom() - px(1.)),
                 size(bounds.size.width, px(1.)),
@@ -138,37 +146,25 @@ impl<'a> Painter<'a> {
         if !real {
             return;
         }
-        if outlined {
-            let above = if row == 0 { px(0.) } else { px(1.) };
-            let around = Bounds::new(
-                point(bounds.left(), bounds.top() - above),
-                size(bounds.size.width, bounds.size.height + above),
-            );
-            frame.row_outline = Some((around, cx.theme().selection));
-        }
         for column in columns {
             let cell = self.geometry.cell_bounds(row, column, bordered);
             self.cell(row, column, cell, frame, window, cx);
         }
     }
 
+    fn is_row_selected(&self, row: usize) -> bool {
+        let selection = &self.view.selection;
+        matches!(selection, GridSelection::Rows { .. }) && selection.contains(row, 0)
+    }
+
     fn row_background(
         &self,
         row: usize,
         change: Option<RowChange>,
-        selected: bool,
         cx: &App,
     ) -> Option<Background> {
         let theme = cx.theme();
-        if selected {
-            return Some(if theme.list.active_highlight {
-                theme.tokens.table_active.into()
-            } else {
-                theme.tokens.accent.into()
-            });
-        }
-        let outlined = self.view.outline == Some(Outline::Row(row));
-        if row < self.geometry.rows && self.hovered == Some(row) && !outlined {
+        if row < self.geometry.rows && self.hovered == Some(row) {
             return Some(theme.tokens.table_hover.into());
         }
         match change {
@@ -190,25 +186,6 @@ impl<'a> Painter<'a> {
         cx: &App,
     ) {
         let theme = cx.theme();
-        if self.view.selection.single_column() == Some(column) {
-            frame
-                .backgrounds
-                .push((bounds, theme.tokens.table_active.into()));
-        }
-        let selected = self.view.selection.single_cell() == Some((row, column));
-        if selected {
-            frame.selected.push((
-                bounds,
-                theme.tokens.table_active.into(),
-                theme.table_active_border,
-            ));
-        } else if self.view.outline == Some(Outline::Cell(row, column)) {
-            frame.selected.push((
-                bounds,
-                transparent_black().into(),
-                theme.table_active_border.opacity(0.5),
-            ));
-        }
         if self.delegate.editor_at(row, column).is_some() {
             return;
         }
@@ -258,6 +235,39 @@ impl<'a> Painter<'a> {
         ));
     }
 
+    /// One fill per range in view and the outline of the active cell, over the row colors.
+    pub(super) fn selection(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        frame: &mut Frame,
+        cx: &App,
+    ) {
+        let theme = cx.theme();
+        let fill: Background = if theme.list.active_highlight {
+            theme.tokens.table_active.into()
+        } else {
+            theme.tokens.accent.into()
+        };
+        let rows = rows.start.min(self.geometry.rows)..rows.end.min(self.geometry.rows);
+        let selection = &self.view.selection;
+        let filled = filled_areas(selection, self.geometry, rows.clone(), columns.clone());
+        frame
+            .backgrounds
+            .extend(filled.into_iter().map(|area| (area, fill)));
+        let active = selection
+            .active()
+            .filter(|(row, column)| rows.contains(row) && columns.contains(column));
+        if let Some((row, column)) = active {
+            let bordered = self.geometry.has_border(row, self.is_row_selected(row));
+            frame.selected.push((
+                self.geometry.cell_bounds(row, column, bordered),
+                transparent_black().into(),
+                theme.table_active_border,
+            ));
+        }
+    }
+
     /// The field of the cell being edited, when that cell is in view.
     pub(super) fn editor(
         &self,
@@ -275,8 +285,7 @@ impl<'a> Painter<'a> {
             return None;
         }
         let input = self.delegate.editor_at(row, column)?;
-        let selected = self.view.selection.single_row() == Some(row);
-        let bordered = self.geometry.has_border(row, selected);
+        let bordered = self.geometry.has_border(row, self.is_row_selected(row));
         let cell = self.geometry.cell_bounds(row, column, bordered);
         let numeric = self.delegate.column(column).numeric;
         let element = div()
@@ -296,6 +305,62 @@ impl<'a> Painter<'a> {
             .into_any_element();
         Some((element, cell))
     }
+}
+
+/// What the selection covers of the rows and columns in view.
+fn filled_areas(
+    selection: &GridSelection,
+    geometry: &Geometry,
+    rows: Range<usize>,
+    columns: Range<usize>,
+) -> Vec<Bounds<Pixels>> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let across = |rows: Range<usize>| {
+        Bounds::from_corners(
+            point(geometry.viewport.left(), geometry.row_top(rows.start)),
+            point(geometry.viewport.right(), geometry.row_top(rows.end)),
+        )
+    };
+    let block = |rows: Range<usize>, columns: Range<usize>| {
+        let first = geometry.cell_bounds(rows.start, columns.start, false);
+        let last = geometry.cell_bounds(rows.end - 1, columns.end - 1, false);
+        Bounds::from_corners(first.origin, last.bottom_right())
+    };
+    match selection {
+        GridSelection::None => Vec::new(),
+        GridSelection::All { .. } => vec![across(rows)],
+        GridSelection::Cells { anchor, active } => {
+            let row_span = anchor.0.min(active.0)..anchor.0.max(active.0) + 1;
+            let column_span = anchor.1.min(active.1)..anchor.1.max(active.1) + 1;
+            let shown_rows = overlap(&row_span, &rows);
+            let shown_columns = overlap(&column_span, &columns);
+            let shown = !shown_rows.is_empty() && !shown_columns.is_empty();
+            shown
+                .then(|| block(shown_rows, shown_columns))
+                .into_iter()
+                .collect()
+        }
+        GridSelection::Rows { ranges, .. } => in_view(ranges, rows).map(across).collect(),
+        GridSelection::Columns { ranges, .. } => in_view(ranges, columns)
+            .map(|shown| block(rows.clone(), shown))
+            .collect(),
+    }
+}
+
+fn overlap(range: &Range<usize>, view: &Range<usize>) -> Range<usize> {
+    range.start.max(view.start)..range.end.min(view.end)
+}
+
+/// The parts of sorted ranges that are in view, found without walking the ones before.
+fn in_view(ranges: &[Range<usize>], view: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+    let first = ranges.partition_point(|range| range.end <= view.start);
+    ranges[first..]
+        .iter()
+        .take_while(move |range| range.start < view.end)
+        .map(move |range| overlap(range, &view))
+        .filter(|range| !range.is_empty())
 }
 
 /// One line of text placed in its cell as the library's table places it.

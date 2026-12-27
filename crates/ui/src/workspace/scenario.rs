@@ -43,6 +43,9 @@ const ROOT_ROW: (f32, f32) = (100.0, 238.0);
 const ABOVE_SECOND_CONNECTION: (f32, f32) = (140.0, 142.0);
 const BROWSE_CELL: (f32, f32) = (520.0, 204.0);
 const RESULT_CELL: (f32, f32) = (420.0, 700.0);
+const RESULT_CELL_BELOW: (f32, f32) = (640.0, 796.0);
+const THIRD_ROW_NUMBER: (f32, f32) = (292.0, 268.0);
+const SIXTH_ROW_NUMBER: (f32, f32) = (292.0, 364.0);
 
 use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
@@ -119,6 +122,11 @@ pub enum Scenario {
     SuggestMissing,
     ResultMany,
     ResultTruncated,
+    SelectionRange,
+    SelectionRows,
+    SelectionColumn,
+    SelectionCopyAs,
+    SelectionNumbers,
     SessionRestored,
     SessionUnknown,
     SessionNotLoaded,
@@ -217,6 +225,11 @@ impl Scenario {
         "suggest-missing",
         "result-many",
         "result-truncated",
+        "selection-range",
+        "selection-rows",
+        "selection-column",
+        "selection-copy-as",
+        "selection-numbers",
         "session-restored",
         "session-unknown",
         "session-not-loaded",
@@ -312,6 +325,11 @@ impl Scenario {
             "suggest-missing" => Self::SuggestMissing,
             "result-many" => Self::ResultMany,
             "result-truncated" => Self::ResultTruncated,
+            "selection-range" => Self::SelectionRange,
+            "selection-rows" => Self::SelectionRows,
+            "selection-column" => Self::SelectionColumn,
+            "selection-copy-as" => Self::SelectionCopyAs,
+            "selection-numbers" => Self::SelectionNumbers,
             "session-restored" => Self::SessionRestored,
             "session-unknown" => Self::SessionUnknown,
             "session-not-loaded" => Self::SessionNotLoaded,
@@ -625,6 +643,39 @@ impl Scenario {
             Self::SuggestMissing => typing("select * from tmp_x t where t."),
             Self::ResultMany => vec![Connect, ExpandPublic, Sql(THIRTY_SELECTS), RunAll],
             Self::ResultTruncated => vec![Connect, Sql("select 9000000"), RunAll],
+            Self::SelectionRange => vec![
+                Connect,
+                Sql("select 40 6"),
+                RunAll,
+                Drag(RESULT_CELL, RESULT_CELL_BELOW),
+            ],
+            Self::SelectionRows => vec![
+                Connect,
+                ExpandPublic,
+                OpenUsers,
+                Drag(THIRD_ROW_NUMBER, SIXTH_ROW_NUMBER),
+            ],
+            Self::SelectionColumn => vec![
+                Connect,
+                ExpandPublic,
+                OpenUsers,
+                Click(KEY_COLUMN_HEADER),
+                Key("ctrl-c"),
+            ],
+            Self::SelectionCopyAs => vec![
+                Connect,
+                Sql("select 40 6"),
+                RunAll,
+                Drag(RESULT_CELL, RESULT_CELL_BELOW),
+                Key("ctrl-shift-c"),
+            ],
+            Self::SelectionNumbers => vec![
+                Connect,
+                ExpandPublic,
+                OpenUsers,
+                Key("alt-insert"),
+                Drag(THIRD_ROW_NUMBER, SIXTH_ROW_NUMBER),
+            ],
         }
     }
 }

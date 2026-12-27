@@ -22,6 +22,10 @@ use crate::actions::{
     WORKSPACE_CONTEXT,
 };
 use crate::actions::{
+    CopyAsCsv, CopyAsInList, CopyAsInsert, CopyAsJson, CopyAsMarkdown, CopyWithHeaders, OpenCopyAs,
+    SelectColumns, SelectRows,
+};
+use crate::actions::{
     CopyDdl, CopyDefinition, OpenDdlInQuery, ShowStructure, ViewColumns, ViewData, ViewDdl,
     ViewIndexes, ViewKeys, ViewTriggers,
 };
@@ -56,6 +60,15 @@ pub enum ActionId {
     Copy,
     Paste,
     SelectAll,
+    SelectRows,
+    SelectColumns,
+    CopyAs,
+    CopyWithHeaders,
+    CopyAsCsv,
+    CopyAsJson,
+    CopyAsMarkdown,
+    CopyAsInsert,
+    CopyAsInList,
     SuggestNames,
     FormatSql,
     ExportResult,
@@ -253,6 +266,8 @@ const WORKSPACE: &[&str] = &[WORKSPACE_CONTEXT];
 const BOUND_BY_INPUTS: &[&str] = &[];
 // @NOTE: the cell editor's own binding is deeper and wins while a cell is being edited.
 const IN_GRID: &[&str] = &["DataTable"];
+// @NOTE: the field of a cell being edited keeps its own keys.
+const IN_GRID_NOT_EDITING: &[&str] = &["DataTable && !Input"];
 // @NOTE: the editor owns some keys in its "Input" context, so they are bound there too.
 const EDITOR_AND_WORKSPACE: &[&str] = &["Input", WORKSPACE_CONTEXT];
 // @NOTE: scoped to inputs inside the workspace, so dialog inputs keep their own keys.
@@ -443,8 +458,29 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec::<SelectAll>(
         ActionId::SelectAll,
         "action.select_all",
-        bound(secondary!("a"), BOUND_BY_INPUTS),
+        bound(secondary!("a"), IN_GRID_NOT_EDITING),
     ),
+    spec::<SelectRows>(
+        ActionId::SelectRows,
+        "action.select_rows",
+        bound("shift-space", IN_GRID_NOT_EDITING),
+    ),
+    spec::<SelectColumns>(
+        ActionId::SelectColumns,
+        "action.select_columns",
+        bound(secondary!("space"), IN_GRID_NOT_EDITING),
+    ),
+    spec::<OpenCopyAs>(
+        ActionId::CopyAs,
+        "action.copy_as",
+        bound(secondary!("shift-c"), IN_GRID_NOT_EDITING),
+    ),
+    spec::<CopyWithHeaders>(ActionId::CopyWithHeaders, "action.copy_with_headers", None),
+    spec::<CopyAsCsv>(ActionId::CopyAsCsv, "action.copy_as_csv", None),
+    spec::<CopyAsJson>(ActionId::CopyAsJson, "action.copy_as_json", None),
+    spec::<CopyAsMarkdown>(ActionId::CopyAsMarkdown, "action.copy_as_markdown", None),
+    spec::<CopyAsInsert>(ActionId::CopyAsInsert, "action.copy_as_insert", None),
+    spec::<CopyAsInList>(ActionId::CopyAsInList, "action.copy_as_in_list", None),
     spec::<SuggestNames>(
         ActionId::SuggestNames,
         "action.suggest_names",

@@ -4,40 +4,42 @@ use gpui::{Context, Focusable as _, Window};
 
 use super::BrowsePanel;
 use crate::{
+    grid_copy::copy_as_entries,
     menus::{self, EntryState},
     popup::Popup,
     registry::ActionId,
 };
 
 impl BrowsePanel {
-    /// Selects the cell under the pointer and offers what can be done to it.
-    pub(super) fn open_context_menu(
-        &mut self,
-        row: usize,
-        column: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Offers what can be done to the selection.
+    pub(super) fn open_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_editing() {
             return;
         }
         let Some((_, table)) = &self.table else {
             return;
         };
-        table.update(cx, |table, cx| table.set_selected_cell(row, column, cx));
         let focus = table.focus_handle(cx);
         let groups = self.context_entries(cx);
         let target = focus.clone();
-        let popup = Popup::open(
+        let grid = table.read(cx);
+        let formats = copy_as_entries(&grid.selection(cx), grid.delegate(cx).extent(cx));
+        let popup = Popup::open_with(
             focus,
-            move |menu| {
+            move |menu, window, cx| {
                 groups
                     .iter()
                     .enumerate()
                     .fold(menu, |menu, (index, group)| {
                         let menu = if index > 0 { menu.separator() } else { menu };
                         group.iter().fold(menu, |menu, state| {
-                            menus::entry(menu, state.clone(), &target)
+                            let menu = menus::entry(menu, state.clone(), &target);
+                            if state.id != ActionId::Copy {
+                                return menu;
+                            }
+                            let opener = EntryState::new(ActionId::CopyAs, true);
+                            let formats = formats.clone();
+                            menus::submenu(menu, opener, formats, &target, window, cx)
                         })
                     })
             },
@@ -66,18 +68,24 @@ impl BrowsePanel {
             return vec![view];
         };
         let can_edit = state.browse_can_edit(self.browse);
+        let one_cell = !self.has_several_cells(cx);
+        let titled = |id: ActionId| {
+            let mut state = entry(id, can_edit);
+            state.title = self.rows_title(id, cx);
+            state
+        };
         let pending = state.staged_change_count(self.browse) > 0;
         let idle = !model.is_busy();
         vec![
             vec![
                 entry(ActionId::EditCell, can_edit),
-                entry(ActionId::SetCellNull, can_edit),
-                entry(ActionId::SetCellDefault, can_edit),
+                entry(ActionId::SetCellNull, can_edit && one_cell),
+                entry(ActionId::SetCellDefault, can_edit && one_cell),
             ],
             vec![
                 entry(ActionId::AddRow, can_edit),
-                entry(ActionId::DeleteRow, can_edit),
-                entry(ActionId::RevertRow, can_edit),
+                titled(ActionId::DeleteRow),
+                titled(ActionId::RevertRow),
             ],
             vec![
                 entry(ActionId::PreviewChanges, can_edit && pending),

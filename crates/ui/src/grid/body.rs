@@ -5,11 +5,13 @@ use std::ops::Range;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Background, BorderStyle, Bounds, ContentMask, Element,
-    ElementId, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels,
-    Style, Window, accesskit, fill, px, quad, size, transparent_black,
+    ElementId, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Style, Window, accesskit, fill, px, quad,
+    size,
 };
 
 use super::{
+    gutter,
     painter::{Geometry, Line, Painter},
     view::{GridView, row_height},
 };
@@ -42,7 +44,9 @@ pub(super) struct Frame {
     /// Bounds, fill and border of the selected and the right-clicked cell.
     pub(super) selected: Vec<(Bounds<Pixels>, Background, Hsla)>,
     pub(super) row_borders: Vec<(Bounds<Pixels>, Hsla)>,
-    pub(super) row_outline: Option<(Bounds<Pixels>, Hsla)>,
+    /// The row numbers, over whatever scrolled under them.
+    pub(super) gutter: Vec<(Bounds<Pixels>, Background)>,
+    pub(super) gutter_lines: Vec<Line>,
     pub(super) cells: Vec<AccessibleCell>,
     /// The nodes of those cells, once they are in the tree.
     pub(super) nodes: Vec<(accesskit::NodeId, usize, usize)>,
@@ -65,7 +69,7 @@ pub(super) fn accessible_cells(view: &GridView, cx: &App) -> Vec<AccessibleCell>
             // @NOTE: row 0 is the header row.
             node.set_row_index(row + 1);
             node.set_column_index(column);
-            node.set_selected(view.selection.single_cell() == Some((row, column)));
+            node.set_selected(view.selection.contains(row, column));
             AccessibleCell { row, column, node }
         })
     })
@@ -76,7 +80,10 @@ pub(super) fn accessible_cells(view: &GridView, cx: &App) -> Vec<AccessibleCell>
 fn place(cells: &mut [AccessibleCell], geometry: &Geometry, scale: f32) {
     let device = |length: Pixels| f64::from(f32::from(length) * scale);
     for cell in cells {
-        let bounds = geometry.cell_bounds(cell.row, cell.column, false);
+        let bounds = match cell.column {
+            gutter::ROW_HEADER => gutter::row_header_bounds(geometry, cell.row),
+            column => geometry.cell_bounds(cell.row, column, false),
+        };
         cell.node.set_bounds(accesskit::Rect {
             x0: device(bounds.left()),
             y0: device(bounds.top()),
@@ -146,6 +153,10 @@ impl Element for GridBody {
         Some(accesskit::Role::RowGroup)
     }
 
+    fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        node.set_multiselectable();
+    }
+
     fn a11y_synthetic_children(
         &mut self,
         frame: &mut Self::PrepaintState,
@@ -190,6 +201,8 @@ impl Element for GridBody {
         self.view.update(cx, |view, cx| {
             view.shown_columns = columns.clone();
             view.rows_shown(shown, window, cx);
+            // @NOTE: rows that arrived under a drag held past the edge resume its scroll.
+            view.scroll_past_edges(window, cx);
         });
 
         let mut frame = Frame {
@@ -201,11 +214,16 @@ impl Element for GridBody {
         }
         let view = self.view.read(cx);
         let painter = Painter::new(view, &geometry, window);
-        for row in rows {
+        for row in rows.clone() {
             painter.row(row, columns.clone(), &mut frame, window, cx);
+        }
+        painter.selection(rows.clone(), columns.clone(), &mut frame, cx);
+        if geometry.layout.gutter() > 0. {
+            gutter::paint(view, &geometry, rows, &mut frame, window, cx);
         }
         if window.is_a11y_active() {
             frame.cells = accessible_cells(view, cx);
+            frame.cells.extend(gutter::accessible_rows(view, cx));
             place(&mut frame.cells, &geometry, window.scale_factor());
         }
         let editor = painter.editor(columns, cx);
@@ -236,6 +254,7 @@ impl Element for GridBody {
         for (id, row, column) in frame.nodes.drain(..) {
             select_on_request(&self.view, id, (row, column), window);
         }
+        follow_drag(&self.view, window);
         window.with_content_mask(Some(ContentMask { bounds: frame.mask }), |window| {
             for (bounds, color) in frame.backgrounds.iter().chain(&frame.marks) {
                 window.paint_quad(fill(*bounds, *color));
@@ -259,21 +278,33 @@ impl Element for GridBody {
             for (bounds, color) in &frame.row_borders {
                 window.paint_quad(fill(*bounds, *color));
             }
-            if let Some((bounds, color)) = frame.row_outline {
-                window.paint_quad(quad(
-                    bounds,
-                    px(0.),
-                    transparent_black(),
-                    px(1.),
-                    color,
-                    BorderStyle::default(),
-                ));
+            for (bounds, color) in &frame.gutter {
+                window.paint_quad(fill(*bounds, *color));
+            }
+            for line in &frame.gutter_lines {
+                line.paint(window, cx);
             }
         });
     }
 }
 
-/// Lets a screen reader click a painted cell.
+/// Follows the pointer of a drag wherever it goes in the window and beyond.
+fn follow_drag(view: &Entity<GridView>, window: &mut Window) {
+    let moved = view.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        if phase.bubble() && moved.read(cx).dragging.is_some() {
+            moved.update(cx, |view, cx| view.drag_to(event, window, cx));
+        }
+    });
+    let released = view.clone();
+    window.on_mouse_event(move |event: &MouseUpEvent, _, _, cx| {
+        if event.button == MouseButton::Left && released.read(cx).dragging.is_some() {
+            released.update(cx, |view, _| view.end_drag());
+        }
+    });
+}
+
+/// Lets a screen reader click a painted cell or row number.
 fn select_on_request(
     view: &Entity<GridView>,
     id: accesskit::NodeId,
@@ -282,6 +313,9 @@ fn select_on_request(
 ) {
     let view = view.clone();
     window.on_a11y_action(id, accesskit::Action::Click, move |_, _, cx| {
-        view.update(cx, |view, cx| view.select_cell(row, column, cx));
+        view.update(cx, |view, cx| match column {
+            gutter::ROW_HEADER => view.change_to_row(row, cx),
+            column => view.select_cell(row, column, cx),
+        });
     });
 }
