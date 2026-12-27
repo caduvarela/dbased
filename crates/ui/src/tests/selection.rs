@@ -1,7 +1,7 @@
 //! Selecting ranges with the pointer and the keys (docs/PROJECT.md 22.2, 22.9), by position and
 //! with the real keymap over `FakeCore`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dbased_commands::{Command, CopyFormat};
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
@@ -196,10 +196,12 @@ fn a_drag_below_the_rows_scrolls_and_extends_until_released(cx: &mut TestAppCont
     run_frames(3, cx);
     let later = grid.read_with(cx, |grid, cx| grid.scroll_position(cx));
     assert_eq!(later, stopped);
-    // @NOTE: the scrollbar fades for a while; after that nothing asks for frames.
-    cx.executor().advance_clock(Duration::from_secs(10));
-    run_frames(100, cx);
-    assert_eq!(run_frames(1, cx), 0);
+    // @NOTE: the scrollbar fades by the real clock; after that nothing asks for frames.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while run_frames(1, cx) > 0 {
+        assert!(Instant::now() < deadline, "the grid still asks for frames");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[gpui::test]
