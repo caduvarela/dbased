@@ -188,6 +188,9 @@ reasoning kept, rather than deleted.
   new connections check who the server is, saved ones do not change; one SSH tunnel per connection
   through `russh`, with a private socket and no silent host keys. Six product calls are listed as
   OPEN-50 to OPEN-55.
+- **2026-12 — Several cursors.** For version 0.3. New Part 30 **(new 2026-12)**: `Ctrl+D` and three
+  companions over the selections the library already holds, after updating it, because undo with several
+  cursors is slow in the pinned version. Four product calls are listed as OPEN-61 to OPEN-64.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -3119,10 +3122,10 @@ Default preset (Linux and Windows; macOS uses Cmd for Ctrl, as VS Code does):
 | Copy line(s) up / down | Shift+Alt+Up / Down | built |
 | Add cursor above / below | Ctrl+Alt+Up / Down | exists; rebind on Linux; smart by default (9.4.1) |
 | Add cursor at click | Alt+click, also Ctrl+Alt+click | Alt+click exists; Ctrl+Alt+click to verify |
-| Select next occurrence | Ctrl+D | build on `add_selection` |
-| Select all occurrences | Ctrl+Shift+L | build on `add_selection` |
-| Skip occurrence | to be chosen, one stroke (14.1) | build, needs upstream |
-| Undo last cursor | Ctrl+U | build, needs upstream |
+| Select next occurrence | Ctrl+D | build (Part 30) |
+| Select all occurrences | Ctrl+Shift+L | build (Part 30) |
+| Skip occurrence | Shift+Alt+D | build (Part 30) |
+| Undo last cursor | Ctrl+U | build (Part 30) |
 | Toggle line comment | Ctrl+/ | build |
 | Format document or selection | Shift+Alt+F | 9.6 (Later) |
 | Code actions (quick fix) | Ctrl+. | 6.1 |
@@ -9450,6 +9453,212 @@ Pageant has no test.
 
 ---
 
+## Part 30 — Several Cursors *(new 2026-12)*
+
+Asked for by the product owner: `Ctrl+D` selects the next occurrence as in VS Code, and typing edits all
+of them. Closes OPEN-6 and replaces the parts of 9.4 that said "needs upstream". Serves UX and
+Performance (it must not cost a frame to anyone who does not use it).
+
+### 30.1 The facts
+
+The pinned editor (gpui-base 0.9.1) **already holds several selections**, paints them all and edits them
+all. What it lacks is a way to ask for them. Proven through the real keymap on our own workspace:
+
+| Action, with several cursors | 0.9.1 |
+|---|---|
+| Typing, Backspace, Delete, Enter with indent, Tab, cut, copy | every cursor |
+| Arrows, Home, End, words, each with Shift | every cursor |
+| Undo, redo | text and cursors come back; typing coalesces as with one cursor |
+| Paste | one line per cursor when the counts match; a last line break or CRLF spoils it (fixed in 1.0) |
+| Brackets and quotes | the pair is not closed, so `(` gives `(` |
+| Escape | keeps the first one |
+| Alt+Click, column drag, cursor above and below | there already |
+| Composition, **dead keys on Linux** | **all but one are lost**, also upstream today |
+| Two selections that touch (`ab` twice in `abab`) | joined into one (fixed after 1.1.0) |
+| **Undo of nine letters** | **0.35 s at 10 cursors, 3.6 s at 100** (release, 1,000 lines, 30.6): one parse per letter and cursor (fixed in 1.0) |
+
+*Public API of 0.9.1:* `add_selection`, and getters for the first selection only. No list, no count.
+*Later:* `selections()` and `set_selections()` (0.13), one parse per undo (1.0), `begin_undo_group` (1.1.0).
+On `main`, for the release after 1.1.0: `SelectNextOccurrence`, `SelectAllOccurrences`, `ToggleComments`,
+and moving and copying lines for each cursor.
+
+*Our own code assumes one cursor in more places than 9.4 says:*
+
+| Ours | With several |
+|---|---|
+| `word_motion.rs` (`Ctrl+Backspace`, `Ctrl+Left` and family) | if the **first** cursor is at punctuation (`a.id`), only it acts and the others are lost; otherwise the library acts on all |
+| `line_edges.rs`, `indentation.rs`, `suggestions.rs` | rely on `may_have_cursors`, a guess from keys and clicks: wrong after `add_selection`, and when undo brings cursors back |
+| `line_commands.rs`, `statement_selection.rs`, `format_command.rs` | act on the first, drop the others |
+| `run_request` | runs the first selection: after `Ctrl+D`, the text `id` |
+| Saved session | keeps the first |
+
+Highlighting and the error underline do not depend on cursors.
+
+### 30.2 The options
+
+| Option | Cost | Verdict |
+|---|---|---|
+| **Stay on 0.9.1**, keep our own list beside `add_selection` | about 250 lines, half of them guessing when the list is stale | no: undo stays slow, and the guess is the bug we have now |
+| **Update the library**, then a small finder of ours over `selections()` and `set_selections()` | the update, plus about 200 lines | **yes** |
+| Update, and use upstream's two actions as they are | about 20 lines, and the next release | no: see below |
+| Contribute what is missing | small; the last such proposal was merged in two days | later, for dead keys (OPEN-63) |
+| Carry a patch | a 13,000-line file that changes weekly | no |
+
+**Why not upstream's actions.** They have no "skip" and no "undo the last cursor", and what they remember
+(whole words or not) is private: after we remove a cursor, the next `Ctrl+D` on `id` would also take the
+`id` in `grid`. Four commands need one memory. If upstream gains the other two, ours is deleted.
+
+**What the update costs, tried in a copy** (0.9.1 to 1.1.0; `gpui-pre` 0.3.12 to the official `gpui` 0.3.0,
+which 1.0 moved to, so 0.1 changes too). Three compile errors in `ui`: two `IntoElement` that are now
+automatic, and `open_window`, now asynchronous. Then **22 of 946 UI tests fail**, nearly all where a
+question is confirmed. One is about safety: Enter on the Run button of the production question now runs.
+Each has to be understood, not adjusted. The app crate, Windows and real frames were not tried.
+
+The update was due anyway (monthly, 0.1), and it is the real work and the real risk here.
+
+### 30.3 What the user gets
+
+| Action | Keys (Cmd on macOS) | |
+|---|---|---|
+| Select Next Occurrence | `Ctrl+D` | at a cursor: the word. Again: the next one, from the top after the end |
+| Skip Occurrence | `Shift+Alt+D` | lets go of the last one and takes the next |
+| Undo Last Cursor | `Ctrl+U` | back one step of the three others |
+| Select All Occurrences | `Ctrl+Shift+L` | |
+| Cursor above, below | `Ctrl+Alt+Up`, `Down` | as today |
+| Cursor at a click; columns | `Alt+Click`; `Alt+Shift+drag` | as today, and `Ctrl+Alt+drag` on Linux |
+
+- **Words and case.** Starting from a cursor, only whole words; from text the user selected, anywhere. Always
+  the same case, as in VS Code by default. SQL ignores case, but `ID` in a string is not `id`, and what gets
+  edited must be what is seen. A word is letters, digits and `_`: `a.id` gives `id`.
+- **Selections with different texts:** `Ctrl+D` does nothing. Several cursors: each selects its word first.
+- **Strings and comments count** as text, like everything else. No Magic.
+- **Escape** closes the suggestions, then leaves the first cursor, then cancels a run, one per press. Today
+  a run is cancelled first: a key context `SeveralCursors`, bound after `Running`, changes that.
+- **Undo Last Cursor** goes back only while nothing was typed, clicked or moved in between. It never
+  changes text.
+- **Copy and paste:** the library's. Copy joins with line breaks; paste gives a line to each when the
+  counts match, else everything to each.
+- **The status bar says "3 cursors"** while there is more than one. A cursor out of sight still edits.
+- All four are in the Edit menu and the palette, in both languages.
+
+**Keys.** `Ctrl+D`, `Ctrl+U`, `Ctrl+Shift+L` and `Shift+Alt+D` are free in our registry and in the library,
+on Windows and Linux. `Ctrl+Shift+D` stays the theme, `Alt+Up/Down` select statements, `Shift+Alt+Up/Down`
+copy lines. VS Code skips with `Ctrl+K Ctrl+D`, but `Ctrl+K` opens the search (14.1). MATE and others take
+Alt+Click; the keys above do not need it. They act only when the text has the keyboard, not its search field.
+
+**Limit** (Part 24): `cursors = 500`, 10 to 10,000. Select All above it **selects nothing** and says "3,120
+occurrences; the limit is 500. Replace (`Ctrl+H`) changes them all." Taking the first 500 would edit
+part of them, unseen. `Ctrl+D` stops there with the same line.
+
+### 30.4 What each command does with several cursors
+
+| Command | First step | Later |
+|---|---|---|
+| `Ctrl+Backspace`, `Ctrl+Delete`, words | **each cursor**, with our punctuation rule | |
+| Run Current | the statement at the first cursor; several selections are never run as text | |
+| Suggestions | stay closed; `Ctrl+Space` leaves one cursor (15.1) | accept in all |
+| `Shift+Tab` | the library's, each cursor | ours, each |
+| Up and Down at the ends | the library's, each cursor | |
+| Move and copy lines | the first, others dropped, as today | each: upstream's actions, next release |
+| Select statement, Format, Insert Name | as today: one cursor afterwards | |
+| Saved session | the first | |
+
+**Smart cursors (9.4.1) wait.** They change where "cursor below" lands, need their own rules and setting,
+and `Ctrl+D` already covers the common case, repeated names. Nothing here blocks them:
+`selections()` was what they lacked. Reconsider after real use (OPEN-64).
+
+### 30.5 State
+
+No change in `commands`, except the limit; nothing reaches the Core.
+
+```rust
+// ui/src/state/occurrences.rs: pure, no GPUI
+pub type Selected = (Range<usize>, bool);          // as the library: reversed or not, first one first
+
+#[derive(Default)]
+pub struct Occurrences {
+    whole_words: bool,
+    last: Option<Range<usize>>,                    // where the search goes on
+    steps: Vec<Step>,                              // for Undo Last Cursor
+    shown: Vec<Selected>,                          // what we left; anything else starts over
+}
+pub enum Outcome { Select(Vec<Selected>), Nothing, TooMany { found: usize, limit: usize } }
+
+impl Occurrences {
+    pub fn next(&mut self, text: &str, now: &[Selected], limit: usize) -> Outcome;
+    pub fn skip(&mut self, text: &str, now: &[Selected], limit: usize) -> Outcome;
+    pub fn all(&mut self, text: &str, now: &[Selected], limit: usize) -> Outcome;
+    pub fn undo_last(&mut self, now: &[Selected]) -> Outcome;
+    pub fn forget(&mut self);                      // on every edit
+}
+```
+
+- `now` different from `shown` means the user moved, clicked or edited: the memory starts again. No guess.
+- `editor_panel/cursors.rs` reads `selections()`, asks, calls `set_selections()`, scrolls to the new one and
+  turns folding off or on (30.6). `may_have_cursors` is deleted: "several" is `selections().len() > 1`.
+- `steps` holds one entry per press, at most as many as the limit; entries are changes, not whole lists.
+
+### 30.6 Performance
+
+One frame is 6 ms. With one cursor nothing new runs, except a length check per edit.
+Release build, headless, whole layout but no GPU, on a **loaded** machine, so only for comparing:
+
+| p50, script of 1,000 / 10,000 lines | 0.9.1 | 1.1.0 | 1.1.0, folding off |
+|---|---|---|---|
+| A letter, 1 cursor | 7.4 / 5.4 ms | 6.4 / 7.8 ms | 5.8 / 5.5 ms |
+| A letter, 10 cursors | 7.7 / 5.0 ms | 7.8 / **40 ms** | 6.4 / 5.7 ms |
+| A letter, 100 cursors | 9.8 / 8.1 ms | 22 / **395 ms** | 7.6 / 7.4 ms |
+| A letter, 1,000 cursors | 33 / 35 ms | 32 / **4,100 ms** | not run / 38 ms |
+| Undo of nine letters, 10 cursors | **349** / 48 ms | 7 / 10 ms | 7 / 7 ms |
+| Undo of nine letters, 100 cursors | **3,600** / 516 ms | 12 / 23 ms | 13 / 18 ms |
+
+- Finding every `id` in 732 KB (30,000) takes 0.5 ms, so `Ctrl+D` searches the whole text each time.
+- **1.1.0 looks for foldable blocks once per cursor**, which is what makes long scripts slow. So folding is
+  off while there are several cursors, and back with one. This also opens every fold, so no cursor hides
+  in one. What turning it back on costs in a long script is not measured: M2 starts there.
+- Up to about 100 cursors add 2 ms or less to a letter. Beyond that a letter takes more than a frame,
+  which a deliberate mass edit can afford. Moving 1,000 cursors took 7 ms.
+
+### 30.7 Steps
+
+| Step | Files | Needs |
+|---|---|---|
+| U1 the update, on its own branch: compile, the 22 tests, `app`, 0.1 rewritten, Windows CI, `scripts/perf.sh` before and after, every screen looked at | `Cargo.toml`, `ui/src/lib.rs`, `grid/body.rs`, `workspace/value_layer.rs`, dialogs, tests | no other UI branch half done |
+| M1 the finder, pure | new `ui/src/state/occurrences.rs` | |
+| M2 the four commands, status bar, limit | new `editor_panel/cursors.rs`; `actions.rs`, `registry.rs`, `menus.rs`, `workspace/indent_status.rs`, `commands/limits.rs`, `limits_page/texts.rs`, locales | U1, M1 |
+| M3 our commands with several cursors | `word_motion.rs`, `line_edges.rs`, `indentation.rs`, `suggestions.rs`, `editor_panel.rs` | U1; after M2 |
+| M4 lines for each cursor, toggle comment | `line_commands.rs`, `registry.rs` | the next release of the library |
+
+M1 runs beside U1. M2 with M3 is what ships; M4 can wait. U1 touches what K6 and K7 (28.9) touch: after them.
+
+**Gate of U1.** The grid's p95 (Part 21) and the start are no worse, every question still refuses a stray
+Enter, and Windows opens. If one cannot be met, the update waits and so does this Part.
+
+**Acceptance.**
+
+- *Finder:* word at both of its ends, whole words against `grid`, case, accents, `aaa`, wrapping, skip then
+  next, skip the only one, undo after each command, after an edit, over the limit, an empty text.
+- *Editor, through the real keys:* `Ctrl+D` three times, type, one `Ctrl+Z` per step as with one cursor;
+  the same word with `Ctrl+Backspace` at `a.id` in any order of cursors; Escape three times during a run;
+  undo brings cursors back and Up still moves them all; the search field ignores the keys.
+- *Run Current* after `Ctrl+D` sends the whole statement, in Production with its question.
+- *Speed:* undo of nine letters at 100 cursors under 100 ms; a letter at 10 cursors within 1 ms
+  of one cursor, also in 10,000 lines.
+- *By hand:* Alt+Click on GNOME and Windows; accents and quotes with a Brazilian and a US-International
+  keyboard on both.
+
+### 30.8 Risks
+
+- **The update** (30.2). The new `gpui` has no history with us, and 22 failures were counted, not solved.
+- **Dead keys on Linux.** `´` then `e` leaves one cursor, by the library's own rule. On US-International,
+  `'` is a dead key, so quoting ten values does not work there. On ABNT2 `'` is a plain key. On Windows the
+  dead key seems not to start a composition (read in the source, not tried).
+- **Cursors out of sight** change text nobody is looking at. The count in the status bar and one undo are
+  the answer.
+- *Not checked:* Windows, macOS, Wayland, real frames with a GPU, a real input method.
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -9478,6 +9687,8 @@ Pageant has no test.
   fallback on `PlatformFailure` / `NoStorageAccess` (5.1).
 
 ### OPEN-6 detail: multi-cursor plan (revised 2026-11)
+
+*(2026-12)* Replaced by Part 30; kept for its history.
 
 **Original plan** (before verification): build multi-cursor natively because the
 editor had a single `Selection { start, end }`.
@@ -9701,6 +9912,15 @@ fallback paths (a wrapped or custom editor element) remain available.
     *Recommendation:* only read it (28.4); a file of another program is not ours to change.
   - **OPEN-55, the system's `ssh` as an alternative.** It covers second factors, security keys and
     `ProxyCommand`. *Recommendation:* not now; reconsider if russh's advisories go on at this pace.
+- **Several cursors (Part 30), product calls:**
+  - **OPEN-61, updating the library in 0.3.** It moves the whole UI to a new `gpui` for one feature, though
+    it was due. *Recommendation:* yes, on its own branch, after K6 and K7, with the gate of 30.7. If it
+    fails, several cursors go to 0.4 rather than out on 0.9.1.
+  - **OPEN-62, the key to skip.** VS Code's `Ctrl+K Ctrl+D` cannot be used here. *Recommendation:*
+    `Shift+Alt+D`, beside `Shift+Alt+F`; `Ctrl+Shift+D` is the theme's.
+  - **OPEN-63, writing to the library's authors.** About dead keys that leave one cursor and about the
+    folding cost of 30.6. *Recommendation:* yes, both, once the product owner agrees to post them.
+  - **OPEN-64, smart cursors (9.4.1).** *Recommendation:* wait for real use of `Ctrl+D`.
 
 ---
 
