@@ -188,6 +188,10 @@ reasoning kept, rather than deleted.
   new connections check who the server is, saved ones do not change; one SSH tunnel per connection
   through `russh`, with a private socket and no silent host keys. Six product calls are listed as
   OPEN-50 to OPEN-55.
+- **2026-12 — Query parameters.** For version 0.3. New Part 29 **(new 2026-12)** replaces 9.3:
+  `:name` is asked for when it runs, bound and never pasted, with rows still in the server's
+  text; reads run again with the same values, writes always show them. Five product calls are
+  listed as OPEN-56 to OPEN-60.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -240,7 +244,8 @@ Part 24, Configurable Numbers ·
 Part 25, Export Formats and the Result Bar ·
 Part 26, Loading a Result in Portions, and Totals ·
 Part 27, Transaction Modes ·
-Part 28, Verified Servers and SSH Tunnels · Open Decisions · Part 8, Constitution and Philosophy Alignment
+Part 28, Verified Servers and SSH Tunnels ·
+Part 29, Query Parameters · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -1475,9 +1480,10 @@ running arbitrary SQL:
    read with `fetch_many` (rows, then one `QueryResult` boundary). `sqlx::query`
    is never used for unparameterized user SQL: on MySQL it still uses the
    binary protocol, which turns zero-dates into NULL-lookalikes, and it rejects
-   multi-statement text. Parameterized statements (9.3) use the extended
-   protocol with `persistent(false)` / statement cache disabled, so cached
-   plans never go stale after DDL.
+   multi-statement text. Parameterized statements *(revised 2026-12)* bind
+   their values and still read text, each database in its own way (29.2),
+   with `persistent(false)` / statement cache disabled, so cached plans
+   never go stale after DDL.
 3. **Never use `sqlx::Any`.** Its decoding is lossy (decimal, uuid, enums,
    chrono). Use `PgPool` / `MySqlPool` / `SqlitePool` concretely behind the
    `Driver` trait (SQLite raw cell access is in 12.7).
@@ -1815,10 +1821,9 @@ lookup on the pool; MySQL `SET` columns report `CHAR`. Session settings
 what the server rendered and does not normalize it. The server's `TimeZone` and
 `DateStyle` apply to every connection, except that the pool (which reads
 browsed values) writes dates in ISO. sqlx would override both at startup, so
-the repository `sqlx-postgres-dbased` holds a copy patched not to (its README). The binary protocol
-(parameterized statements only) needs per-type decoders for numeric,
-interval, range, array and composite, strips the jsonb version byte, and must
-render MySQL zero-dates faithfully rather than as NULL.
+the repository `sqlx-postgres-dbased` holds a copy patched not to (its README). The binary formats
+are not used for the user's statements, with parameters or without
+*(revised 2026-12, 29.2)*, so they need no decoders.
 
 **Why.** A SQL client must never silently corrupt data. `Decimal` and money
 types as strings prevent float rounding. `Unknown` guarantees we always render
@@ -2021,8 +2026,8 @@ read by a progress handler (12.4). Items 2 to 5 apply to it unchanged.
    run opens a fresh one, with a visible "session reset" note) only when the
    drain times out, the health check fails with an I/O or protocol error, or
    a future was ever dropped mid-operation (a bug path, kept as a guard).
-   Until the extended protocol is verified the same way, a cancelled
-   parameterized statement (9.3) also closes the session. sqlx's `Transaction` API is never used on sessions (user transactions are
+   A cancelled statement with parameters follows the same rules
+   *(revised 2026-12, 29.2)*. sqlx's `Transaction` API is never used on sessions (user transactions are
    plain SQL), so its transaction-depth cancel bugs cannot apply there.
 4. **Pool policy.** Pool connections hold no user state, so a pool connection
    whose work was cancelled or ended abnormally is detached and closed, never
@@ -3070,7 +3075,11 @@ execution complexity in v1. Serves UX and Simplicity.
 Run-all now depends on the splitter being right (compound bodies, `DELIMITER`,
 2.7), and costs one round trip per statement, negligible interactively.
 
-### 9.3 Query parameters (Later, near-term) *(revised 2026-11)*
+### 9.3 Query parameters *(revised 2026-11, replaced 2026-12)*
+
+*(2026-12.)* **Replaced by Part 29.** What stays: the tokenizer finds the markers and values are bound. What
+changed: rows keep the text format, `?` and `$1` wait (OPEN-59), and `ARRAY[:a]` holds values, not a slice.
+The first decision is kept below.
 
 **Decision.** Support `:name` named parameters and opt-in anonymous `?`,
 DBeaver-style, with a bind dialog / parameters panel and remembered values.
@@ -9450,6 +9459,268 @@ Pageant has no test.
 
 ---
 
+## Part 29 — Query Parameters *(new 2026-12)*
+
+For version 0.3. Write `:customer_id` in a statement, run it, and be asked for the value. Replaces 9.3.
+Serves UX (one query, many values, no editing of quotes) and No Magic (the values in use are in sight, and
+are never pasted into the SQL). What was checked, and how, is in 29.9.
+
+### 29.1 What counts as a parameter
+
+**Decision.** `:name`, on the three databases. On SQLite also `@name` and `$name`, which are the same thing
+there. The scanner of 2.7 finds them, one statement at a time, when it runs and never while typing.
+
+| Never a parameter | Why |
+|---|---|
+| anything in strings, quoted names, comments, `$$ … $$`, MySQL `/*! … */` | text; `'10:30'` and `'a:b'` are safe |
+| `::type`, `:=`, `@name` on MySQL | cast, assignment, the user's own variable |
+| `a[1:n]`, `a[:n]` | Postgres slice; `a[:(:n)]` takes a value |
+| a colon that touches a word, number, string or closing bracket before it: `'a':x`, `l:loop` | `JSON_OBJECT('a':x)`, MySQL labels |
+| `?`, `?\|`, `?&` on Postgres | `jsonb` operators |
+| anything in `CREATE` of a function, procedure, trigger or event | the body is stored, not run |
+| `?`, `$1`, `?1` elsewhere | for now they go to the server as typed (OPEN-59) |
+
+- **Two changes to today's scanner,** which gets these wrong: the colon that touches is one. The other is
+  `ARRAY[:a, :b]`: brackets opened by `ARRAY`, `[` or `,` hold values, only others are slices.
+- Names are letters, digits and `_`, and are compared exactly. `:id` and `:Id` are two.
+- A statement with both names and `?1` or `$1` is refused before sending: our own markers would take those
+  numbers.
+- **One name is one value** in the whole run, however many times and in however many statements.
+
+**A false positive never blocks.** The dialog has **"Run as written"**, which sends the text untouched. "Ask
+for parameters", in the Query menu and the palette, turns the feature off for a tab, and is saved with it.
+*Trade-off:* on SQLite a parameter without a value is NULL, silently, so "as written" is never a default.
+
+### 29.2 How values are sent
+
+**Decision.** Always as bound values, never as text inside the SQL, escaped or not. The marker is replaced
+by the database's own, and the results stay the server's text (2.5), so **the grid shows exactly what it
+shows without parameters.** This revises 9.3 and 1.2, which expected the binary formats and new decoders.
+
+| | Marker | How | Rows |
+|---|---|---|---|
+| Postgres | `$n` | extended protocol, values and rows in text format, types left to the server | same text |
+| MySQL | `?` | values bound into `@dbased_n`, then `PREPARE` and `EXECUTE … USING` as plain statements | same text |
+| SQLite | `?n` | `sqlx::query` with bound values | same values |
+
+- **Postgres** needs a second small change in our `sqlx-postgres` (OPEN-58): sqlx always asks for the binary
+  format, for values and rows alike. With "text" for both and type 0 ("you decide") the server reads the
+  value as it reads a quoted literal: dates, enums, `numeric`, `LIMIT`, arrays. *Rejected:* SQL `PREPARE`
+  and `EXECUTE`, which needs no change, but takes no `EXPLAIN`, `CREATE TABLE AS` or `CALL`, and needs the
+  values written as literals.
+- **MySQL** has no text format for prepared statements: over the binary one a zero date arrives as nothing,
+  and `FLOAT`, `ZEROFILL` and dates need our own rendering. `SET @dbased_sql = ?, @dbased_1 = ?, …` binds
+  everything, the text too, and only the `SET` is binary. *Rejected:* `@dbased_1` straight in the user's
+  text, which fails with "Illegal mix of collations" on a column of another collation.
+- **Cost,** only for a run with parameters: Postgres one more round trip, MySQL three. Without parameters
+  nothing changes.
+- **All else is as today,** because it hangs on the stream of rows, not on the protocol: portions and pauses
+  (26.1), caps, cancel and drain, notices, a `CALL` (its first result set), transactions. MySQL's `SET` and
+  `PREPARE` save nothing by themselves. A cancelled statement with parameters keeps its session, which ends
+  the exception of 3.2.
+- **The checks read the text as typed,** never the rewritten one: read-only, transactions, time limits,
+  search path. So a `select … where id = :id` is a read, and `delete … where id = :id` a write.
+- **MySQL:** `ROW_COUNT()`, `FOUND_ROWS()` and a warning count see our `SET` instead of the statement
+  before. A statement that has one of them and a parameter is refused, with the reason.
+
+**What the value is.** The user types plain text without quotes. *Automatic* means:
+
+| Postgres | MySQL | SQLite |
+|---|---|---|
+| the server decides from the place | text, but a number after `LIMIT` and `OFFSET` | a number if written as SQLite writes one (`7`, `1.5`), else text (`007`) |
+
+*Why they differ.* On MySQL a number against a text column does not use the index and matches too much
+(`5551234` found `05551234` and `5551234k`), while text against a number column is exact, above 2^53 too. On
+SQLite text against an expression is silently never equal (`count(*) > '1'` is false), while a number
+against a text column is converted. Where it guesses wrong, such as a MySQL `json` value, the row's menu
+says **Text** or **Number**. On Postgres those send `text`, and the type the same number typed in the SQL
+would have.
+
+- **NULL** is a choice of the row, never the word typed. `= NULL` finds nothing, as in SQL.
+- **`:x is null or id = :x`,** the usual optional filter, fails on Postgres with one `$1`: it cannot tell
+  the type. So a marker before `IS NULL` or `IS NOT NULL` gets a number of its own, as text. Every other use
+  of a name shares one: with two, `GROUP BY date_trunc(:u, d)` fails.
+- **Lists.** A marker alone in `IN (:ids)` takes several values, one per line or separated by commas; one
+  with a comma goes in quotes, as in CSV. Each becomes a marker of its own. "One value" in the menu turns
+  that off. An empty list is refused before sending. The ceiling is the server's: 65,535 values, 32,766 on
+  SQLite. On Postgres `= any(:ids)` with `{1,2}` works too.
+- A value with a zero byte is refused: Postgres cannot take it.
+
+**What cannot be a value:** a table or column name, an `ALTER ROLE … PASSWORD`, a `SET` on Postgres, a
+view's definition, and `date :d` or `interval :d` on Postgres (`:d::date` works). DBased does not paste text
+there instead (OPEN-60).
+
+- `sql` knows the statements that never take one. Their run is refused before anything is sent, with "This
+  statement takes no values. Write it in the text, or run it as written."
+- `order by :column` runs and sorts by nothing. After `ORDER BY`, `GROUP BY`, `FROM`, `JOIN`, `INTO` and
+  `UPDATE` the dialog says "A value cannot be the name of a table or column".
+- In doubt the statement is sent, and the server's error shown, at its place in the text as typed.
+
+### 29.3 Asking
+
+**Decision.** A read asks only for what it does not know. A write always shows its values.
+
+```
+ Values for this query
+ customer_id  [ 42                          ]  number v
+ status       [ late, paid                  ]  2 values v
+ since        [                             ]  automatic v
+ [Run as written]                          [Cancel] [Run]
+```
+
+- **One row per name,** in the order they appear, over all statements that will run. The word at the right
+  says what will be sent, and is its menu: Automatic, Text, Number, NULL, One value or Several, Secret.
+- **Keys.** The first empty field has the focus. `Tab` moves; `Enter` goes to the next empty field, and runs
+  when there is none; `Esc` cancels, and nothing changed. A single parameter is: run, type, `Enter`.
+- **An empty field is not a value.** Running with one shows two buttons in its row, "NULL" and "Empty text".
+- A list field grows to four lines as lines are pasted in, where `Shift+Enter` breaks a line.
+- It opens before the old results are dropped, as 16.5 does.
+
+**Running again.** With every value known, a statement that is clearly read-only runs at once with the same
+values. Any other opens the dialog, filled in: `Enter` runs it. **"Run with Other Values…"**
+(`Ctrl+Alt+Enter`, Query menu, palette) always asks, with the first field selected.
+
+**The strip.** After such a run one line stays under the editor's toolbar: `customer_id 42 · status 2
+values`. A click on one opens the dialog there; long values are cut. It appears, changes and goes only when
+something runs, so typing moves nothing. *Why:* a value that is used without asking must be visible.
+
+**Run all and selection** ask once. Unknown names of a later statement are asked for before the first one
+runs, so a script never stops in the middle to ask.
+
+**On a connection that confirms writes** (Part 16) there is one dialog, not two: the question of 16.4 with
+the fields above the statements. There `Enter` never runs; without an empty field Cancel has the focus.
+
+### 29.4 Remembering
+
+- **Per tab, by name,** and saved with the session (18.1), so tomorrow the tab still knows. A new tab knows
+  nothing: `id` means another thing there. Values follow a tab that changes connection.
+- **Secret.** A name that ends in `password`, `passwd`, `pwd`, `secret` or `token`, or that the user marks.
+  It shows dots, and lives only in memory until the tab closes. It is in no file, no `Debug`, no log and not
+  in the strip. An error of the server that quotes it goes to the history without its message.
+- *Honest limit:* the server may log it. On MySQL it is also in the session's variables, so a secret one is
+  set to NULL after the statement; an administrator could see it until then.
+- Other values are plain text on disk, as the same query with the value typed in is today (18.6).
+
+### 29.5 What it changes elsewhere
+
+| | |
+|---|---|
+| History (20) | one entry per text as typed, with the values of its last run, not the secret ones. Opening it fills the tab's values; still nothing runs. The details show them. Values count in `history_entry_kb` |
+| Export, exact count | take the values of the run that made the result, not the tab's current ones |
+| Load more by running again | the same: the Core keeps them with the result |
+| Error position | counted in the rewritten text, so `sql` maps it back. On MySQL "near '?'" stays as the server wrote it; markers never change lines |
+| Write confirmation | the statements as typed, with their values below; secrets as dots |
+| Copy as INSERT | nothing: it reads the text as typed |
+| Autocomplete | after `:` it stays silent, as today. Names already used in the tab: later |
+| Formatter | keeps `:name` whole, as today; the two scanner changes get cases |
+| Highlight | the grammar knows `?` and `$1`, not `:name`, and takes the colon for an error. The color comes from our own rule in `sql_highlight.rs`, if one can be written; the words after it must keep theirs |
+
+### 29.6 Contract and storage
+
+```rust
+pub enum Parameters { AsWritten, Values(Vec<Parameter>) }
+pub struct Parameter { pub name: String, pub value: ParameterValue, pub secret: bool } // name with its prefix
+pub enum ParameterValue { Null, One(ParameterText), Many(Vec<ParameterText>) }
+pub struct ParameterText { pub text: SecretString, pub kind: ParameterKind }
+pub enum ParameterKind { Automatic, Text, Number }
+
+Execute { .., parameters: Parameters }
+Export { .., parameters: Parameters }
+CountTarget::Statement { .., parameters: Parameters }
+/// What files hold. `None` is a secret: only its name is kept. `Debug` hides the values.
+pub struct SavedParameter { pub name: String, pub value: Option<SavedValue> }
+SavedEditor { .., parameters: Vec<SavedParameter>, asks_parameters: bool }
+HistoryEntry { .., parameters: Vec<SavedParameter> }
+// ErrorKind gains
+ParametersMissing { names: Vec<String> }, ParametersNotAllowed { statement: u32 },
+ParameterInvalid { name: String }
+```
+
+- Two types, so that a secret cannot reach a file by mistake. `CountTarget` stops being comparable.
+- **The Core refuses a marker without a value** (`ParametersMissing`) before it claims the tab, as 16.5 does
+  for writes. So a new way to run that forgets to ask fails, instead of finding NULL on SQLite.
+- `sql` gets `parameters_in(statement, dialect)`, with the place of each marker (list, limit, name, null
+  test), and `bind(statement, dialect, counts)`, which returns the new text, the order of the values and the
+  map of positions. Both are pure.
+- **In the drivers** `UserSql` carries the bound form beside the text as typed. `as_str()` is still the
+  typed one, so every check of 29.2 is right without a change; only the place that sends takes the other. It
+  is built in one function next to `counting` (1.2 rule 1): the user's text with nothing but markers
+  changed.
+- **Session file:** two fields in the tab's record, absent when empty; an older DBased ignores them.
+  **History:** version 2 adds a column `parameters`, JSON or null. An older DBased leaves a version 2 file
+  alone and keeps no history (20.4); the release notes say so.
+- No new number for Part 24: the ceilings are the servers'.
+
+### 29.7 Steps
+
+| Step | Files | Needs |
+|---|---|---|
+| Q1 `sql`: the rules of 29.1, places, `bind` | `sql/src/{scanner,params}.rs`, new `bind.rs`, tests | |
+| Q2 contract and fake | new `commands/src/parameters.rs`, `{command,count,session,history,error}.rs`, `fake/` | |
+| Q3 drivers | our `sqlx-postgres`, `Cargo.toml`, `core/src/{user_sql.rs,drivers/*/session.rs}` | Q1, OPEN-58 |
+| Q4 Core: run, load more, count, export, positions | `service/{tab.rs,tab/,dispatcher*,count/,export/}` | Q2, Q3 |
+| Q5 Core: files | `session/format.rs`, `history/{schema,queries}.rs`, `history_task.rs` | Q2 |
+| Q6 UI: dialog, strip, running again | new `ui/src/{parameters_dialog.rs,state/parameters.rs,editor_panel/parameter_strip.rs}`, `workspace.rs`, `registry.rs`, `menus.rs`, locales | Q1, Q2 |
+| Q7 UI: one question with 16.4, session, history, highlight | `confirm_write.rs`, `state/ui_state/write_intents.rs`, `history_dialog/`, `workspace/session/`, `sql_highlight.rs` | Q5, Q6 |
+| Q8 proof on the three databases, both languages, screenshots | `core/tests/`, `ui/src/tests/` | Q4, Q7 |
+
+In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dispatcher), and Q6 not with K7
+(locales, registry). SQLite and MySQL in Q3 do not wait for OPEN-58.
+
+### 29.8 Acceptance and risks
+
+- *Rules:* a row per line of 29.1 and dialect; a script of 5,000 lines without parameters runs as fast as
+  today.
+- *Same result,* per driver: the type matrix of 2.5 with and without a parameter gives equal cells and
+  headers.
+- *Values,* per driver: `' ; -- \` and line breaks, also with `standard_conforming_strings = off` and
+  `NO_BACKSLASH_ESCAPES`; NULL; 2^53 + 1; dates; `LIMIT`; a list of 1, 3 and 5,000; `:x is null or …`; the
+  same name twice and in two statements; a text column of another collation.
+- *Session:* cancel during each of MySQL's steps; pause, load more, and load more after a pause ended with
+  other values in the tab; an error in a transaction; each mode of Part 27; a table altered between two
+  runs.
+- *Screen,* real keymap: run, type, `Enter`; run again is one `Execute` without a dialog; a `delete` asks
+  each time; `Ctrl+Alt+Enter`; `Esc` keeps the old result; "Run as written" sends the text byte by byte; on
+  Production `Enter` sends nothing; the strip does not move while typing.
+- *Privacy:* a secret is in no file, byte by byte, nor in `Debug` output; other values survive a restart.
+- *Core:* `Execute` with a marker and no value sends nothing.
+
+**Risks.**
+
+- *Our copy of sqlx grows* from one change to two, to redo at each upgrade. The test "same result" fails if
+  it is lost.
+- *One name, two types* (`i = :x or s = :x`) fails on Postgres. The server's message is clear; `:x::text`
+  solves it.
+- *MySQL's `ONLY_FULL_GROUP_BY`* refuses `group by date_format(d, :f)`, because its markers have no numbers.
+  The error stays; grouping by the column's alias works.
+- *A repeated read uses an old value* the user no longer thinks of. The strip is the answer.
+
+### 29.9 What was checked
+
+*By running it* (throwaway program, 2026-12-27; sqlx 0.9.1 with our patch and the change of 29.2, Postgres
+17, MySQL 8.4, bundled SQLite):
+
+- *Postgres:* 23 values of 21 types, equal text by both ways; enum, composite and `xml` headers arrive with
+  their real name, not `?`. Types found for comparisons, `LIMIT`, `IN`, `any`, `jsonb`, `INSERT`, `EXPLAIN
+  ANALYZE`, `CREATE TABLE AS`, `CALL`, `DECLARE`. Every failure named above. Two statements in one text are
+  refused by the server. Cancel, also after a pause of 1 s with 2,000 rows read, and the session goes on. An
+  altered table between two runs. No prepared statement left. 1.1 ms against 0.6 ms per run, local.
+- *MySQL:* 16 column types equal, a zero date and `ZEROFILL` too, and what the binary format gives instead.
+  Text and numbers against each kind of column, with the plans. Collations, `latin1`, `CALL` with two result
+  sets, no commit by `PREPARE`, a read-only transaction, `KILL QUERY`, 5,000 values in 88 ms.
+  `max_execution_time` counts over `EXECUTE`, so 26.1 applies. 2.9 ms against 0.9 ms per run, local.
+- *SQLite:* number and text against columns, expressions, `json_extract`, `LIMIT` and `INSERT`; views and
+  triggers refuse parameters; sqlx refuses `:a` by name, hence `?n`; `:a` without a value is NULL.
+- *Our scanner and the editor's grammar,* on the cases of 29.1 and 29.5.
+
+*By reading:* `sqlx-postgres` (`run`, `Bind`), `sqlx-mysql` (it skips the types the server gives for
+parameters) and `sqlx-sqlite` (`bind`); our drivers, tab and history.
+
+*Not checked:* MariaDB, Postgres 14 and 18, a pooler such as PgBouncer; a cancel during MySQL's `SET`; whether a desktop or gpui takes `Ctrl+Alt+Enter`; a highlight rule for
+`:name`; the ceilings of list sizes, taken from the protocols and SQLite's default.
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -9701,6 +9972,23 @@ fallback paths (a wrapped or custom editor element) remain available.
     *Recommendation:* only read it (28.4); a file of another program is not ours to change.
   - **OPEN-55, the system's `ssh` as an alternative.** It covers second factors, security keys and
     `ProxyCommand`. *Recommendation:* not now; reconsider if russh's advisories go on at this pace.
+
+- **Query parameters (Part 29), product calls** *(new 2026-12)*:
+  - **OPEN-56, asking again.** DBeaver asks at each run. We could too, or run a read at once with the values
+    it had, which are in the strip. *Recommendation:* reads at once, writes always ask (29.3); other values
+    are one shortcut away.
+  - **OPEN-57, values on disk.** In the saved session and the history they are useful tomorrow, and may be
+    personal data. *Recommendation:* keep them, except secret ones (29.4): the same query with the
+    value typed in is kept today.
+  - **OPEN-58, a second change in our `sqlx-postgres`.** About ten lines, in a repository of the product owner,
+    who has to approve the push. Without it, Postgres would lose `EXPLAIN`, `CREATE TABLE AS` and `CALL` with
+    parameters. *Recommendation:* yes, and offer the option to sqlx with the one for `DateStyle`.
+  - **OPEN-59, `?` and `$1`.** SQL copied from a program has them. `$1` on Postgres and `?` on MySQL can mean
+    nothing else in a statement that is run; on Postgres `?` is an operator. *Recommendation:* right after
+    Q8, asked for as "1", "2"; never `?` on Postgres; not mixed with names in one statement.
+  - **OPEN-60, names and other text.** DBeaver can paste any text, such as a table name. It is useful, and is
+    how a wrong value becomes a `DROP`. *Recommendation:* no; if missed, a separate form that only takes a
+    name and quotes it, never free text.
 
 ---
 

@@ -27,6 +27,7 @@ Updated 2026-12-27. Read `docs/PROJECT.md` first (Part A constitution, Part B de
 ## Open questions (product owner)
 
 - OPEN-50 to OPEN-55 (Part 28), each with a recommendation that is being followed.
+- OPEN-56 to OPEN-60 (Part 29, query parameters: designed, not built). OPEN-58 needs a push to `sqlx-postgres-dbased`.
 - Asking the sqlx authors for an option to leave DateStyle and TimeZone alone, which would end the patched copy.
 
 ## Known issues
