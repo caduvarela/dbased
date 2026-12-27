@@ -16,6 +16,7 @@ const UPDATE: i32 = 16;
 const TRUNCATE: i32 = 32;
 const INSTEAD: i32 = 64;
 
+// @NOTE: before Postgres 15 the clone of a partitioned table's trigger is marked internal.
 const TRIGGERS_SQL: &str = "\
     SELECT t.tgname::text AS name, t.tgtype::int4 AS kind, t.tgenabled::text AS enabled, \
         ARRAY(SELECT a.attname::text FROM unnest(t.tgattr::int2[]) WITH ORDINALITY k(attnum, place) \
@@ -27,7 +28,8 @@ const TRIGGERS_SQL: &str = "\
     LEFT JOIN pg_trigger p ON p.oid = t.tgparentid \
     LEFT JOIN pg_class c ON c.oid = p.tgrelid \
     LEFT JOIN pg_namespace n ON n.oid = c.relnamespace \
-    WHERE t.tgrelid = $1 AND NOT t.tgisinternal \
+    WHERE t.tgrelid = $1 AND (NOT t.tgisinternal \
+        OR (t.tgparentid <> 0 AND t.tgconstraint = 0)) \
     ORDER BY t.tgname";
 
 pub(super) async fn load(pool: &PgPool, relation: &Relation) -> Result<Details, CoreError> {
