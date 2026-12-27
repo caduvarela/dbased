@@ -361,6 +361,13 @@ impl ConnectionFlow {
         Some(outcome)
     }
 
+    pub fn connecting(&self, request: RequestId) -> Option<ConnectionId> {
+        match self.pending.get(&request) {
+            Some(Pending::Connect { connection, .. }) => Some(*connection),
+            _ => None,
+        }
+    }
+
     /// The connection a still pending request is connecting for an explorer expansion.
     pub fn expanding(&self, request: RequestId) -> Option<ConnectionId> {
         match self.pending.get(&request) {

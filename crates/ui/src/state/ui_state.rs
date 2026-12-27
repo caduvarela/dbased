@@ -64,6 +64,7 @@ use super::{
     tabs::{Activity, LastRun, NO_CONNECTION, TabModel, TabStatus, TabsModel},
     tracked::Tracked,
     transaction::{ImplicitQuestion, Leaving, TransactionNotice},
+    trouble::{self, Trouble},
 };
 
 pub use folder_intents::{Direction, ExplorerItem, FolderRequests, FolderSaveStatus};
@@ -104,6 +105,8 @@ pub struct UiState {
     /// The connection whose server the notice could not accept, and the weaker way it
     /// offers for it (docs/PROJECT.md 28.1).
     pub notice_offer: Option<(ConnectionId, Retry)>,
+    /// Set while the notice is about reaching a server.
+    notice_trouble: Option<Trouble>,
     /// True once the Core's event channel closed.
     pub core_stopped: bool,
     ids: IdAllocator,
@@ -265,9 +268,24 @@ impl UiState {
         self.notice_offer = None;
     }
 
+    fn show_trouble(&mut self, connection: Option<ConnectionId>, message: String) {
+        self.notice_trouble = Some(Trouble::new(connection, &message));
+        self.show_notice(message);
+    }
+
+    /// Shows an error that names no request of ours.
+    fn show_error(&mut self, error: &ErrorInfo) {
+        let message = crate::i18n::error_message(error);
+        if trouble::is_about_reaching(&error.kind) {
+            self.show_trouble(None, message);
+        } else {
+            self.show_notice(message);
+        }
+    }
+
     pub(super) fn report_refusal(&mut self, connection: ConnectionId, error: &ErrorInfo) {
         let Some(server) = self.server_of(connection) else {
-            self.show_notice(crate::i18n::error_message(error));
+            self.show_trouble(Some(connection), crate::i18n::error_message(error));
             return;
         };
         let tls = server.tls;
@@ -277,6 +295,7 @@ impl UiState {
         if error.kind == ErrorKind::TlsUnknownAuthority && tls == TlsMode::VerifyFull {
             message = format!("{message} {}", tr!("tls.edit_to_choose"));
         }
+        self.notice_trouble = Some(Trouble::new(Some(connection), &message));
         self.notice = Some(message);
         self.notice_offer = retry.map(|retry| (connection, retry));
     }
@@ -661,7 +680,7 @@ impl UiState {
                 .finished(request, status, rows_written, bytes_written, notes),
             Event::SourceTableLoaded { request, table } => self.source_table_loaded(request, table),
             Event::RowsCounted { request, outcome } => self.rows_counted(request, outcome),
-            Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
+            Event::Error { error } => self.show_error(&error),
         }
         Vec::new()
     }
@@ -688,6 +707,14 @@ impl UiState {
         }
         if state != ConnectionState::Connected {
             return Vec::new();
+        }
+        let notice = self.notice.as_deref();
+        if self
+            .notice_trouble
+            .as_ref()
+            .is_some_and(|trouble| trouble.ends_with(id, notice))
+        {
+            self.dismiss_notice();
         }
         let mut commands = self.explorer.open_remembered(id, &mut self.ids);
         commands.extend(self.reload_active(id));
@@ -845,8 +872,12 @@ impl UiState {
                 self.explorer.end_reveal();
             }
         }
+        let connecting = self.flow.connecting(request);
         match self.flow.failed(request, &error) {
-            Some(Outcome::Notice(message)) => self.show_notice(message),
+            Some(Outcome::Notice(message)) => match connecting {
+                Some(connection) => self.show_trouble(Some(connection), message),
+                None => self.show_notice(message),
+            },
             Some(Outcome::Refused { connection, error }) => self.report_refusal(connection, &error),
             Some(_) => {}
             None => self.execution_request_failed(request, error),

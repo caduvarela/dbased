@@ -2,8 +2,8 @@
 //! never refuses an execute, so the refusal is played by hand.
 
 use dbased_commands::{
-    Command, ConnectionId, ErrorInfo, ErrorKind, Event, ExecuteTarget, HostKey, IdentityProblem,
-    PasswordSource, RequestId, SshLoginProblem, SshSecret, TabId,
+    Command, ConnectionId, ConnectionState, ErrorInfo, ErrorKind, Event, ExecuteTarget, HostKey,
+    IdentityProblem, NetworkCause, PasswordSource, RequestId, SshLoginProblem, SshSecret, TabId,
 };
 use secrecy::SecretString;
 
@@ -149,4 +149,24 @@ fn a_wrong_passphrase_on_connect_is_asked_for_again() {
         }]
     ));
     ran_after(&mut harness, tab, commands);
+}
+
+#[test]
+fn a_connect_that_succeeds_clears_the_old_trouble_and_nothing_else() {
+    let mut harness = Harness::new();
+    let connected = Event::ConnectionStateChanged {
+        id: ConnectionId(1),
+        state: ConnectionState::Connected,
+    };
+    let lost = ssh_error(ErrorKind::SshLost(NetworkCause::Closed), None);
+    harness.state.apply(Event::Error { error: lost });
+    assert!(harness.state.notice.is_some());
+
+    harness.state.apply(connected.clone());
+
+    assert_eq!(harness.state.notice, None);
+    let storage = ssh_error(ErrorKind::Storage, None);
+    harness.state.apply(Event::Error { error: storage });
+    harness.state.apply(connected);
+    assert!(harness.state.notice.is_some(), "not about connecting");
 }

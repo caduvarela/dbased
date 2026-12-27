@@ -39,6 +39,7 @@ mod tabs;
 mod total;
 mod tracked;
 mod transaction;
+mod trouble;
 mod ui_state;
 mod value_follow;
 mod value_viewer;
