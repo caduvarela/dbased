@@ -130,6 +130,8 @@ pub struct EditorPanel {
     state: Entity<UiState>,
     sink: CommandSink,
     editor: Entity<EditorState>,
+    /// The panel's own handle, which passes the focus on to the editor.
+    focus_handle: FocusHandle,
     /// The tab's name in the saved session, kept when it moves to another connection.
     saved_tab: SavedTabId,
     /// The text of a restored tab that has not been shown yet.
@@ -156,7 +158,7 @@ pub struct EditorPanel {
     indentation: indentation::TabIndentation,
     /// Set while the tab shows how long a transaction has been open.
     clock: Option<transaction_bar::Clock>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl EditorPanel {
@@ -177,6 +179,12 @@ impl EditorPanel {
             panel.sync_error_underline(cx);
             cx.notify();
             panel.refresh_late_suggestions(cx);
+        });
+        // @NOTE: the dock tracks a panel's handle around it. Tracking the editor's twice makes
+        // a loop in the tab order, and Shift+Tab then never reaches a dialog's buttons.
+        let focus_handle = cx.focus_handle();
+        let pass_focus = cx.on_focus(&focus_handle, window, |panel, window, cx| {
+            panel.editor.read(cx).focus_handle(cx).focus(window, cx);
         });
         let observe_typing = cx.subscribe_in(&editor, window, |panel, _, event, window, cx| {
             panel.on_edits(event, window, cx);
@@ -208,6 +216,7 @@ impl EditorPanel {
             state,
             sink,
             editor,
+            focus_handle,
             saved_tab,
             unfilled: None,
             oversized: false,
@@ -230,6 +239,7 @@ impl EditorPanel {
                 observe_cursor,
                 observe_blur,
                 observe_shortcuts,
+                pass_focus,
             ],
         };
         panel.apply_indentation(cx);
@@ -496,8 +506,8 @@ impl EventEmitter<PanelEvent> for EditorPanel {}
 impl EventEmitter<EditorPanelEvent> for EditorPanel {}
 
 impl Focusable for EditorPanel {
-    fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.editor.read(cx).focus_handle(cx)
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
