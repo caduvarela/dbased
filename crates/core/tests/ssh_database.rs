@@ -13,7 +13,6 @@ mod certificates;
 mod rig;
 #[path = "support/ssh.rs"]
 mod ssh;
-#[allow(dead_code)]
 #[path = "support/ssh_database.rs"]
 mod ssh_database;
 

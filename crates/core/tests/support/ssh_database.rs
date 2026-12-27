@@ -1,6 +1,8 @@
 //! A real database behind the SSH server of the test, and a Core that reaches it through it.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// @NOTE: each test binary uses a different part of this module.
+#![allow(dead_code)]
 
 use std::sync::Arc;
 
