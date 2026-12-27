@@ -28,10 +28,16 @@ MySQL root password: `dbased-root`.
 
 Both servers accept TLS, so DBased's default mode `require` works against them.
 
-- Postgres runs with `ssl=on` and a self-signed certificate (`CN=localhost`, valid 10 years). The first start generates it inside the container into the `postgres_tls` volume and fixes its owner and mode (Postgres rejects a key it does not own with mode 0600). Nothing is committed, and the certificate survives `down`; `down -v` removes it and the next `up` makes a new one.
-- MySQL 8.4 generates its own self-signed certificates on first start; nothing to configure.
+- Postgres runs with `ssl=on`, a certificate for `localhost` and `127.0.0.1`, and the authority that signed it (both valid 10 years). The first start generates them inside the container into the `postgres_tls` volume. Nothing is committed, and they survive `down`; `down -v` removes them and the next `up` makes new ones.
+- MySQL 8.4 generates its own certificates on first start; nothing to configure.
 
-The certificates are self-signed, so only `require` (encrypt, no verification) works; the verify modes need a trusted CA. After pulling a change to `compose.yaml`, `docker compose up -d` recreates only the changed service; data volumes are kept.
+`require` (encrypt, no verification) works with both. For Verified on Postgres, copy the authority out and choose it as the certificate file:
+
+```
+docker compose cp postgres:/var/lib/postgresql-tls/ca.crt ~/dbased-dev-authority.crt
+```
+
+The certificate MySQL makes names no server, so it cannot be verified. After pulling a change to `compose.yaml`, `docker compose up -d` recreates only the changed service; data volumes are kept.
 
 To test the "server without TLS" path, connect with `require` to a plain server, for example a throwaway `docker run postgres:17` (the integration tests do this with testcontainers).
 

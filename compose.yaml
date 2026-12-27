@@ -10,17 +10,24 @@ services:
       POSTGRES_USER: dbased
       POSTGRES_PASSWORD: dbased
       POSTGRES_DB: dbased_dev
-    # @NOTE: the self-signed certificate is generated inside the container, once, into its own
-    # volume (never committed). Postgres refuses a key not owned by the server user with mode
-    # 0600, hence the chown and chmod before the stock entrypoint takes over.
+    # @NOTE: the certificates are generated inside the container, once, into their own volume
+    # (never committed): an authority and a server certificate it signs, which "Verified" can
+    # check with `ca.crt` as the certificate file. A self-signed server certificate cannot be.
+    # Postgres refuses a key not owned by the server user with mode 0600, hence the chown and
+    # chmod before the stock entrypoint takes over.
     command:
       - sh
       - -c
       - |
-        if [ ! -f /var/lib/postgresql-tls/server.key ]; then
-          openssl req -new -x509 -days 3650 -nodes -subj "/CN=localhost" \
-            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
-            -keyout /var/lib/postgresql-tls/server.key -out /var/lib/postgresql-tls/server.crt
+        cd /var/lib/postgresql-tls
+        if [ ! -f ca.crt ]; then
+          openssl req -new -x509 -days 3650 -nodes -subj "/CN=dbased dev authority" \
+            -keyout ca.key -out ca.crt
+          openssl req -new -nodes -subj "/CN=localhost" -keyout server.key -out server.csr
+          printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' > ext
+          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+            -days 3650 -extfile ext -out server.crt
+          rm server.csr ext
         fi
         chown postgres:postgres /var/lib/postgresql-tls/server.key /var/lib/postgresql-tls/server.crt
         chmod 600 /var/lib/postgresql-tls/server.key
