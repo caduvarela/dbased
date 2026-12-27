@@ -25,6 +25,8 @@ pub(super) struct Table {
     pub row_security: bool,
     pub forced_row_security: bool,
     pub comment: Option<String>,
+    /// Its own or inherited `CHECK` constraints.
+    pub has_checks: bool,
     /// Sequences owned by a column that are not those of identity columns.
     pub sequences: Vec<Sequence>,
     pub columns: Vec<Column>,
@@ -81,8 +83,12 @@ pub(super) struct Column {
     pub compression: Option<&'static str>,
     pub default: Option<String>,
     pub generated: Option<String>,
+    /// Computed on read; else the generated value is stored.
+    pub virtual_generated: bool,
     pub identity: Option<Identity>,
     pub not_null: bool,
+    /// Only where `NOT NULL` is a constraint of its own.
+    pub not_null_constraint: Option<NotNull>,
     /// What the parents give an inherited column.
     pub parent_default: Option<String>,
     pub parent_not_null: bool,
@@ -90,6 +96,18 @@ pub(super) struct Column {
     pub storage: Option<&'static str>,
     pub statistics: Option<i32>,
     pub options: Vec<String>,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub(super) struct NotNull {
+    pub name: String,
+    /// The one the server would give it, so that it need not be written.
+    pub usual_name: bool,
+    pub no_inherit: bool,
+    pub validated: bool,
+    /// Declared on this table, or on a partition; else it only comes from a parent.
+    pub local: bool,
     pub comment: Option<String>,
 }
 

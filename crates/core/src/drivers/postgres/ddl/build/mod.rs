@@ -77,6 +77,12 @@ fn describe(gap: &DdlGap) -> String {
         DdlGap::Extension { name } => format!("membership of the extension {name}"),
         DdlGap::TriggersHidden => "triggers this user cannot see".to_owned(),
         DdlGap::ColumnOrder => COLUMN_ORDER_GAP.to_owned(),
+        DdlGap::InheritedConstraint { name } => format!(
+            "constraint {name}, inherited from a parent: its name or validation would not be the same"
+        ),
+        DdlGap::InheritedExpression { column } => {
+            format!("the generation expression of the inherited column {column}")
+        }
         DdlGap::Other { description } => description.clone(),
     }
 }

@@ -1,6 +1,6 @@
 //! A table, in the order its statements can run.
 
-use super::super::facts::{Column, Constraint, ReplicaIdentity, Sequence, Table};
+use super::super::facts::{Column, Constraint, NotNull, ReplicaIdentity, Sequence, Table};
 use super::text::{comment_on, literal, options};
 use super::{access, objects};
 
@@ -13,7 +13,12 @@ pub(in super::super) fn table(table: &Table) -> Vec<String> {
             sequence.name, table.name, sequence.column
         )
     }));
-    statements.extend(column_settings(&table.name, &table.columns));
+    statements.extend(column_settings(
+        &table.name,
+        &table.columns,
+        table.has_checks,
+    ));
+    statements.extend(added_not_nulls(table));
     statements.extend(added_constraints(table, |constraint| {
         !constraint.validated && !constraint.needs_index
     }));
@@ -66,7 +71,11 @@ fn create(table: &Table) -> String {
         .iter()
         .filter(|constraint| constraint.validated && !constraint.needs_index)
         .map(|constraint| format!("CONSTRAINT {} {}", constraint.name, constraint.definition));
-    let parts: Vec<String> = columns.map(column).chain(constraints).collect();
+    let parts: Vec<String> = columns
+        .map(column)
+        .chain(inherited_not_nulls(table))
+        .chain(constraints)
+        .collect();
     let body = if parts.is_empty() {
         String::new()
     } else {
@@ -110,7 +119,12 @@ fn column(column: &Column) -> String {
         parts.push(format!("COLLATE {collation}"));
     }
     if let Some(expression) = &column.generated {
-        parts.push(format!("GENERATED ALWAYS AS ({expression}) STORED"));
+        let kind = if column.virtual_generated {
+            "VIRTUAL"
+        } else {
+            "STORED"
+        };
+        parts.push(format!("GENERATED ALWAYS AS ({expression}) {kind}"));
     }
     if let Some(default) = &column.default {
         parts.push(format!("DEFAULT {default}"));
@@ -127,20 +141,77 @@ fn column(column: &Column) -> String {
             sequence_options(&identity.sequence)
         ));
     }
-    if column.not_null {
-        parts.push("NOT NULL".to_owned());
-    }
+    parts.extend(column_not_null(column));
     parts.join(" ")
 }
 
+fn column_not_null(column: &Column) -> Option<String> {
+    let Some(constraint) = &column.not_null_constraint else {
+        return column.not_null.then(|| "NOT NULL".to_owned());
+    };
+    // @NOTE: one that only comes from a parent would become the child's own if written, and one
+    // not validated cannot be said in `CREATE`.
+    if !constraint.local || !constraint.validated {
+        return None;
+    }
+    let name = if constraint.usual_name {
+        String::new()
+    } else {
+        format!("CONSTRAINT {} ", constraint.name)
+    };
+    Some(format!("{name}NOT NULL{}", no_inherit(constraint)))
+}
+
+fn no_inherit(constraint: &NotNull) -> &'static str {
+    if constraint.no_inherit {
+        " NO INHERIT"
+    } else {
+        ""
+    }
+}
+
+/// Those the table declares on columns it inherits, which `CREATE` lists with the constraints.
+fn inherited_not_nulls(table: &Table) -> impl Iterator<Item = String> {
+    let inherited = table.columns.iter().filter(|column| !column.local);
+    inherited.filter_map(|column| {
+        let constraint = column.not_null_constraint.as_ref()?;
+        (constraint.local && constraint.validated).then(|| {
+            format!(
+                "CONSTRAINT {} NOT NULL {}{}",
+                constraint.name,
+                column.name,
+                no_inherit(constraint)
+            )
+        })
+    })
+}
+
+fn added_not_nulls(table: &Table) -> impl Iterator<Item = String> {
+    table.columns.iter().filter_map(|column| {
+        let constraint = column.not_null_constraint.as_ref()?;
+        (constraint.local && !constraint.validated).then(|| {
+            format!(
+                "ALTER TABLE {} ADD CONSTRAINT {} NOT NULL {}{} NOT VALID;",
+                table.name,
+                constraint.name,
+                column.name,
+                no_inherit(constraint)
+            )
+        })
+    })
+}
+
 /// What `CREATE` cannot say about a column, and what a child changed of an inherited one.
-pub(super) fn column_settings(table: &str, columns: &[Column]) -> Vec<String> {
+pub(super) fn column_settings(table: &str, columns: &[Column], has_checks: bool) -> Vec<String> {
     let mut statements = Vec::new();
     for column in columns {
         let alter = format!("ALTER TABLE ONLY {table} ALTER COLUMN {}", column.name);
         if !column.local {
-            statements.extend(inherited_changes(&alter, column));
-        } else if column.default.is_none() && column.parent_default.is_some() {
+            statements.extend(inherited_changes(&alter, column, has_checks));
+        } else if column.default.is_none()
+            && column.generated.is_none()
+            && column.parent_default.is_some()
+        {
             // @NOTE: a column declared here too still takes the default of its parent.
             statements.push(format!("{alter} DROP DEFAULT;"));
         }
@@ -157,16 +228,26 @@ pub(super) fn column_settings(table: &str, columns: &[Column]) -> Vec<String> {
     statements
 }
 
-fn inherited_changes(alter: &str, column: &Column) -> Vec<String> {
+fn inherited_changes(alter: &str, column: &Column, has_checks: bool) -> Vec<String> {
     let mut statements = Vec::new();
-    // @NOTE: a generation expression is inherited and cannot be set as a default.
-    if column.generated.is_none() && column.default != column.parent_default {
-        statements.push(match &column.default {
-            Some(default) => format!("{alter} SET DEFAULT {default};"),
-            None => format!("{alter} DROP DEFAULT;"),
-        });
+    match &column.generated {
+        // @NOTE: inherited, but a child can be given another one (Postgres 17 on). The server
+        // refuses that for a virtual column of a table with checks, which is a gap.
+        Some(expression) => {
+            let refused = column.virtual_generated && has_checks;
+            if column.generated != column.parent_default && !refused {
+                statements.push(format!("{alter} SET EXPRESSION AS ({expression});"));
+            }
+        }
+        None if column.default != column.parent_default => {
+            statements.push(match &column.default {
+                Some(default) => format!("{alter} SET DEFAULT {default};"),
+                None => format!("{alter} DROP DEFAULT;"),
+            });
+        }
+        None => {}
     }
-    if column.not_null && !column.parent_not_null {
+    if column.not_null && !column.parent_not_null && column.not_null_constraint.is_none() {
         statements.push(format!("{alter} SET NOT NULL;"));
     }
     statements
@@ -211,6 +292,15 @@ fn comments(table: &Table) -> Vec<String> {
         statements.extend(comment_on(&object, sequence.comment.as_deref()));
     }
     for constraint in &table.constraints {
+        let object = format!("CONSTRAINT {} ON {name}", constraint.name);
+        statements.extend(comment_on(&object, constraint.comment.as_deref()));
+    }
+    for constraint in table
+        .columns
+        .iter()
+        .filter_map(|column| column.not_null_constraint.as_ref())
+        .filter(|constraint| constraint.local)
+    {
         let object = format!("CONSTRAINT {} ON {name}", constraint.name);
         statements.extend(comment_on(&object, constraint.comment.as_deref()));
     }

@@ -130,6 +130,12 @@ fn gap_text(gap: &DdlGap) -> String {
         DdlGap::Extension { name } => tr!("detail.gap_extension", name = name),
         DdlGap::TriggersHidden => word("detail.triggers_hidden"),
         DdlGap::ColumnOrder => word("detail.gap_column_order"),
+        DdlGap::InheritedExpression { column } => {
+            tr!("detail.gap_inherited_expression", name = column)
+        }
+        DdlGap::InheritedConstraint { name } => {
+            tr!("detail.gap_inherited_constraint", name = name)
+        }
         DdlGap::Other { description } => tr!("detail.gap_other", description = description),
     }
 }

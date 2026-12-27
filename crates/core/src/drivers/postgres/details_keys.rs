@@ -11,10 +11,12 @@ use super::errors::map_sqlx_error;
 use crate::CoreError;
 
 // @NOTE: a foreign key to a partitioned table has a clone per partition on the same table.
-// @NOTE: `conenforced` exists only from Postgres 18, hence the look into the row as JSON.
+// @NOTE: `conenforced` and `conperiod` exist only from Postgres 18 and 17, hence the look into
+// the row as JSON.
 const OWN_SQL: &str = "\
     SELECT c.contype::text AS kind, c.conname::text AS name, c.convalidated, \
         COALESCE(to_jsonb(c) ->> 'conenforced', 'true') = 'true' AS enforced, \
+        COALESCE(to_jsonb(c) ->> 'conperiod', 'false') = 'true' AS temporal, \
         ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY k(attnum, place) \
             JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum \
             ORDER BY k.place) AS columns, \
@@ -93,11 +95,14 @@ fn key_detail(row: &PgRow) -> Result<KeyDetail, CoreError> {
         },
     };
     let mut states = Vec::new();
-    if !column::<bool>(row, "convalidated")? {
-        states.push(KeyState::NotValidated);
-    }
+    // @NOTE: the server never counts one that is not enforced as validated.
     if !column::<bool>(row, "enforced")? {
         states.push(KeyState::NotEnforced);
+    } else if !column::<bool>(row, "convalidated")? {
+        states.push(KeyState::NotValidated);
+    }
+    if column(row, "temporal")? {
+        states.push(KeyState::Temporal);
     }
     Ok(KeyDetail {
         kind,
