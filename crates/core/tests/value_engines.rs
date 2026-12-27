@@ -23,6 +23,7 @@ async fn run(settings: ConnectionSettings, password: &str, script: &str) -> (Rig
         request,
         id: connection,
         password,
+        ssh_secret: PasswordSource::Saved,
     })
     .await;
     rig.send(Command::OpenTab {
@@ -100,6 +101,8 @@ fn server(
             user: user.into(),
             database: database.into(),
             tls,
+            ca_file: None,
+            ssh: None,
         }),
         environment: None,
         confirm_writes: false,

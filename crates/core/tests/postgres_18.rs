@@ -162,6 +162,8 @@ async fn a_copied_insert_leaves_a_virtual_column_out() {
             user: "postgres".into(),
             database: database.name.clone(),
             tls: TlsMode::Disable,
+            ca_file: None,
+            ssh: None,
         }),
         environment: None,
         confirm_writes: false,

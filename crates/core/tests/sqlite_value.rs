@@ -45,6 +45,7 @@ impl Fixture {
             request,
             id: connection,
             password: PasswordSource::Saved,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
         rig.send(Command::OpenTab {

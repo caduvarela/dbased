@@ -68,7 +68,7 @@ use crate::{
     DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
     ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, PasswordSource,
     PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
-    SshLogin, StatementSpan, TabId, TlsMode, TransactionMode, Value, shortened,
+    SshLogin, StatementSpan, TabId, TransactionMode, Value, shortened,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;

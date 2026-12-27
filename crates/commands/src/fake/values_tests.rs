@@ -14,6 +14,7 @@ fn samples(core: &mut FakeCore) -> ResultId {
         request: RequestId(1),
         id: connection,
         password: crate::PasswordSource::Saved,
+        ssh_secret: crate::PasswordSource::Saved,
     });
     let events = core.handle(Command::OpenBrowse {
         request: RequestId(2),
@@ -88,6 +89,7 @@ fn row_77_waits_until_released() {
         request: RequestId(1),
         id: ConnectionId(1),
         password: crate::PasswordSource::Saved,
+        ssh_secret: crate::PasswordSource::Saved,
     });
     core.handle(Command::OpenTab {
         tab: TabId(1),
