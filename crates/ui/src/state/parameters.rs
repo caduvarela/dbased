@@ -185,15 +185,18 @@ impl RunValues {
         }
     }
 
-    /// What the strip says about this run; secrets are not in it.
+    /// What the strip says about this run; a secret shows as dots, as in the history.
     pub fn strip(&self, all: bool) -> Strip {
         let values = self.list().unwrap_or_default();
         let entries = values
             .iter()
-            .filter(|parameter| !parameter.secret)
             .map(|parameter| StripEntry {
                 name: bare(&parameter.name).to_string(),
-                shown: shown_value(&parameter.value),
+                shown: if parameter.secret {
+                    ShownValue::Hidden
+                } else {
+                    shown_value(&parameter.value)
+                },
             })
             .collect();
         Strip { entries, all }
@@ -371,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn the_strip_leaves_secrets_out_and_cuts_long_values() {
+    fn the_strip_shows_a_secret_as_dots_and_cuts_long_values() {
         let long = "x".repeat(40);
         let values = RunValues::new(vec![
             parameter(":note", &long, false),
@@ -381,7 +384,7 @@ mod tests {
         let strip = values.strip(false);
 
         let expected = ShownValue::Text(format!("{}…", "x".repeat(STRIP_CHARACTERS)));
-        assert_eq!(strip.entries.len(), 1);
+        assert_eq!(strip.entries.len(), 2);
         assert_eq!(strip.entries[0].shown, expected);
         assert_eq!(strip.entries[0].name, "note");
     }

@@ -9734,7 +9734,8 @@ In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dis
   (all, or the current statement or selection), with the focus on that name.
 - On a connection that confirms writes, the fields hold the values, secrets as dots, so the statements are
   not followed by a second list of them. "Run as written" there is a click, never `Enter`.
-- A secret is left out of the strip. In the history's details its name is followed by dots.
+- In the strip and in the history's details a secret's name is followed by dots *(2026-12, K8; it was
+  left out of the strip, which read as a value missing)*.
 - The values of a history entry take one of the eight lines of its SQL preview.
 
 ### 29.8 Acceptance and risks

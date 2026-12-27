@@ -263,7 +263,10 @@ fn a_list_takes_several_values_and_a_secret_stays_out_of_sight(cx: &mut TestAppC
     );
     assert_eq!(
         strip(&workspace, cx),
-        [("status".to_string(), ShownValue::Several(2))]
+        [
+            ("status".to_string(), ShownValue::Several(2)),
+            ("api_token".to_string(), ShownValue::Hidden)
+        ]
     );
     let saved = workspace.update_in(cx, |workspace, window, cx| {
         workspace.session_layout(window, cx)
