@@ -124,7 +124,9 @@ impl HistoryDialog {
                 .small()
                 .outline()
         };
-        let open = button("history-open", "history.open")
+        let open = Button::new("history-open")
+            .label(crate::i18n::text("history.open"))
+            .small()
             .primary()
             .disabled(nothing)
             .on_click(cx.listener(|dialog, _, window, cx| dialog.open_entry(window, cx)));

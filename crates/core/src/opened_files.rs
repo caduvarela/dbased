@@ -98,10 +98,7 @@ impl OpenedFiles {
             // @NOTE: every `RandomState` has keys of its own, so the name cannot be guessed.
             let name = RandomState::new().hash_one((std::process::id(), attempt));
             let directory = root.join(format!("{name:016x}"));
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            match builder.create(&directory) {
+            match create_new_directory(&directory) {
                 Ok(()) => {
                     let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);
                     made.push(directory.clone());
@@ -112,6 +109,19 @@ impl OpenedFiles {
         }
         Err(failure)
     }
+}
+
+/// Fails when it exists. On Windows the user's profile already keeps others out.
+#[cfg(not(unix))]
+fn create_new_directory(directory: &Path) -> io::Result<()> {
+    fs::create_dir(directory)
+}
+
+#[cfg(unix)]
+fn create_new_directory(directory: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+
+    fs::DirBuilder::new().mode(0o700).create(directory)
 }
 
 #[cfg(unix)]
@@ -131,6 +141,7 @@ fn make_read_only(path: &Path) -> io::Result<()> {
 fn remove_copy(directory: &Path) {
     // @NOTE: Windows refuses to delete a read-only file on some file systems.
     #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
         if let Ok(metadata) = entry.metadata() {
             let mut permissions = metadata.permissions();
