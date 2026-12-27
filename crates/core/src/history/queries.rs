@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dbased_commands::{
     ConnectionId, HistoryCursor, HistoryEntry, HistoryId, HistoryOutcome, HistoryPage,
-    HistoryQuery, HistoryRows, LocalTime, SavedConnection,
+    HistoryQuery, HistoryRows, LocalTime, SavedConnection, SavedParameter,
 };
 use futures_util::TryStreamExt;
 use sqlx::sqlite::SqliteRow;
@@ -14,6 +14,7 @@ use sqlx::{Connection, QueryBuilder, Row, Sqlite, SqliteConnection};
 use super::schema::history_error;
 use super::{NewRun, Retention};
 use crate::CoreError;
+use crate::saved_parameters::{parameters, records};
 
 const PAGE_ENTRIES: usize = 100;
 const PAGE_BYTES: i64 = 1024 * 1024;
@@ -93,7 +94,8 @@ pub(super) async fn trim(
 
 async fn upsert(connection: &mut SqliteConnection, run: &NewRun) -> Result<(), CoreError> {
     let connection_id = run.connection.id.0 as i64;
-    let size = run.sql.len() as i64;
+    let size = run.bytes() as i64;
+    let parameters = encoded(&run.parameters)?;
     let hash = sql_hash(&run.sql);
     let repeated: Option<i64> = sqlx::query_scalar(FIND_REPEAT)
         .bind(connection_id)
@@ -108,13 +110,13 @@ async fn upsert(connection: &mut SqliteConnection, run: &NewRun) -> Result<(), C
         Some(_) => {
             "update runs set run_count = run_count + 1, ran_at = ?1, statements = ?2,
              stopped_at = ?3, elapsed_ms = ?4, rows_returned = ?5, rows_affected = ?6,
-             outcome = ?7, error = ?8 where id = ?9"
+             outcome = ?7, error = ?8, parameters = ?9, size = ?10 where id = ?11"
         }
         None => {
             "insert into runs (ran_at, statements, stopped_at, elapsed_ms, rows_returned,
-             rows_affected, outcome, error, connection_id, connection_name, database_name,
-             size, sql_hash, sql)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+             rows_affected, outcome, error, parameters, size, connection_id, connection_name,
+             database_name, sql_hash, sql)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
         }
     };
     let (outcome, stopped_at, message) = match &run.outcome {
@@ -139,19 +141,35 @@ async fn upsert(connection: &mut SqliteConnection, run: &NewRun) -> Result<(), C
         .bind(returned)
         .bind(affected)
         .bind(outcome)
-        .bind(message);
+        .bind(message)
+        .bind(parameters)
+        .bind(size);
     let query = match repeated {
         Some(id) => query.bind(id),
         None => query
             .bind(connection_id)
             .bind(run.connection.name.as_str())
             .bind(run.database.as_deref())
-            .bind(size)
             .bind(hash)
             .bind(run.sql.as_str()),
     };
     query.execute(connection).await.map_err(history_error)?;
     Ok(())
+}
+
+fn encoded(parameters: &[SavedParameter]) -> Result<Option<String>, CoreError> {
+    if parameters.is_empty() {
+        return Ok(None);
+    }
+    serde_json::to_string(&records(parameters))
+        .map(Some)
+        .map_err(|error| CoreError::Internal(format!("cannot encode the parameters: {error}")))
+}
+
+// @NOTE: values that cannot be read, as after a hand edit, do not hide the entry.
+fn decoded(column: Option<String>) -> Vec<SavedParameter> {
+    let records = column.and_then(|json| serde_json::from_str(&json).ok());
+    records.map(parameters).unwrap_or_default()
 }
 
 /// FNV-1a over the bytes. It is stored, so it must never change: the standard library's
@@ -308,7 +326,7 @@ async fn entries(
     }
     let mut builder = QueryBuilder::<Sqlite>::new(
         "select id, sql, run_count, connection_id, connection_name, database_name, statements,
-         stopped_at, elapsed_ms, rows_returned, rows_affected, outcome, error,
+         stopped_at, elapsed_ms, rows_returned, rows_affected, outcome, error, parameters,
          strftime('%Y-%m-%d %H:%M', ran_at / 1000, 'unixepoch', 'localtime') as local
          from runs where id in (",
     );
@@ -347,7 +365,7 @@ fn entry(row: &SqliteRow) -> Result<HistoryEntry, CoreError> {
         let elapsed: i64 = row.try_get("elapsed_ms")?;
         let sql: String = row.try_get("sql")?;
         let entry = HistoryEntry {
-            parameters: Vec::new(),
+            parameters: decoded(row.try_get("parameters")?),
             id: HistoryId(row.try_get("id")?),
             sql: Arc::from(sql),
             // @NOTE: written below, from the text SQLite formats.

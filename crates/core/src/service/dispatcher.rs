@@ -825,7 +825,8 @@ impl Dispatcher {
         check_parameters(&parameters, dialect, statements)?;
         let mode = handle.mode.unwrap_or(entry.settings.transaction_mode);
         let portion = portions::portion(&self.limits, handle.portion_rows);
-        let context = RunContext::new(connection, &entry.settings, &script, target, &plan);
+        let context = RunContext::new(connection, &entry.settings, &script, target, &plan)
+            .with_parameters(&parameters, &script, dialect);
         let token = CancellationToken::new();
         handle.running.begin(request, token.clone())?;
         let allowed_commit = self

@@ -6,15 +6,15 @@ use std::time::Duration;
 
 use dbased_sql::{Dialect, may_hold_password};
 
-use super::parameters::saved_for;
+use super::parameters::used_by;
 use super::script::{ScriptStatement, dialect_of};
 use super::{FakeCore, Running, failed};
 use crate::{
     ConnectionId, DatabaseKind, Endpoint, ErrorKind, Event, ExecuteTarget, ExecutionStatus,
     HistoryCursor, HistoryEntry, HistoryId, HistoryNotice, HistoryOutcome, HistoryPage,
-    HistoryProblem, HistoryQuery, HistoryRows, LimitKey, Limits, LocalTime, ParameterKind,
-    Parameters, RequestId, ResultStatus, SavedConnection, SavedParameter, SavedParameterText,
-    SavedValue, StorageProblem, TabId,
+    HistoryProblem, HistoryQuery, HistoryRows, LimitKey, Limits, LocalTime, Parameter,
+    ParameterKind, Parameters, RequestId, ResultStatus, SavedConnection, SavedParameter,
+    SavedParameterText, SavedValue, StorageProblem, TabId, quotes_a_secret,
 };
 
 /// 2026-12-26 09:00, taking the fake's local time for UTC.
@@ -37,6 +37,8 @@ pub(super) struct Draft {
     statements: u32,
     ran_at_ms: i64,
     parameters: Vec<SavedParameter>,
+    // @NOTE: no message quoting one of these is kept, like the real history.
+    secrets: Vec<Parameter>,
 }
 
 struct Kept {
@@ -125,7 +127,7 @@ impl HistoryState {
         let mut entries = Vec::new();
         let mut last = None;
         for kept in &matching {
-            bytes += kept.entry.sql.len();
+            bytes += entry_size(&kept.entry);
             let full = entries.len() == PAGE_ENTRIES || bytes > PAGE_BYTES;
             if full && !entries.is_empty() {
                 break;
@@ -163,7 +165,7 @@ impl HistoryState {
             .into_iter()
             .take(limits.count(LimitKey::HistoryEntries))
             .take_while(|kept| {
-                bytes += u64::try_from(kept.entry.sql.len()).unwrap_or(u64::MAX);
+                bytes += u64::try_from(entry_size(&kept.entry)).unwrap_or(u64::MAX);
                 kept.ran_at_ms >= oldest_ms && bytes <= limits.history_bytes()
             })
             .count()
@@ -348,9 +350,10 @@ impl FakeCore {
             .iter()
             .map(|statement| statement.text.as_str())
             .collect();
-        let parameters = saved_for(parameters, dialect_of(kind), &texts);
+        let used = used_by(parameters, dialect_of(kind), &texts);
         Some(Draft {
-            parameters,
+            parameters: used.iter().map(Parameter::saved).collect(),
+            secrets: used.into_iter().filter(|value| value.secret).collect(),
             sql: sql.to_owned(),
             dialect: dialect_of(kind),
             connection: saved_connection(connection.id.0, &connection.settings.name),
@@ -363,9 +366,14 @@ impl FakeCore {
     /// Records a run whose events already hold its end.
     pub(super) fn record_finished(&mut self, draft: Option<Draft>, events: &[Event]) {
         let Some(draft) = draft else { return };
-        let Some((outcome, rows)) = ending_of(events) else {
+        let Some((mut outcome, rows)) = ending_of(events) else {
             return;
         };
+        if let HistoryOutcome::Failed { message, .. } = &mut outcome
+            && quotes_a_secret(message, &draft.secrets)
+        {
+            message.clear();
+        }
         let rows = rows.filter(|_| draft.statements == 1);
         self.record(draft, outcome, rows);
     }
@@ -380,7 +388,7 @@ impl FakeCore {
 
     fn record(&mut self, draft: Draft, outcome: HistoryOutcome, rows: Option<HistoryRows>) {
         let excluded = !self.history.keeping
-            || entry_bytes(&draft) > self.limits.history_entry_bytes()
+            || entry_bytes(&draft.sql, &draft.parameters) > self.limits.history_entry_bytes()
             || may_hold_password(&draft.sql, draft.dialect);
         if excluded {
             return;
@@ -397,9 +405,14 @@ impl FakeCore {
     }
 }
 
-fn entry_bytes(draft: &Draft) -> usize {
-    let values: usize = draft.parameters.iter().map(SavedParameter::bytes).sum();
-    draft.sql.len() + values
+/// What an entry takes: its text and its values.
+fn entry_bytes(sql: &str, parameters: &[SavedParameter]) -> usize {
+    let values: usize = parameters.iter().map(SavedParameter::bytes).sum();
+    sql.len() + values
+}
+
+fn entry_size(entry: &HistoryEntry) -> usize {
+    entry_bytes(&entry.sql, &entry.parameters)
 }
 
 /// The outcome of a finished execution and the rows of its last result.

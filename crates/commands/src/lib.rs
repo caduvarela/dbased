@@ -70,7 +70,7 @@ pub use object_names::{
 };
 pub use parameters::{
     Parameter, ParameterKind, ParameterText, ParameterValue, Parameters, SavedParameter,
-    SavedParameterText, SavedValue,
+    SavedParameterText, SavedValue, quotes_a_secret,
 };
 pub use session::{
     CLOSED_TAB_LIMIT, RestoredSession, SavedConnection, SavedEditor, SavedNode, SavedPanel,

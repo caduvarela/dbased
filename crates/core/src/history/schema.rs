@@ -13,7 +13,7 @@ use super::failure;
 use crate::CoreError;
 use crate::files::{create_private_directory, owner_only, storage_problem};
 
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 
 const VERSION_1: [&str; 5] = [
@@ -39,6 +39,12 @@ const VERSION_1: [&str; 5] = [
     "create index runs_by_connection on runs (connection_id, connection_name, ran_at desc, id desc)",
     "create index runs_by_text on runs (connection_id, sql_hash)",
     "pragma user_version = 1",
+];
+
+/// The values of a run's parameters, as JSON; null without any.
+const VERSION_2: [&str; 2] = [
+    "alter table runs add column parameters text",
+    "pragma user_version = 2",
 ];
 
 pub(super) async fn open(path: &Path) -> Result<SqliteConnection, CoreError> {
@@ -124,13 +130,15 @@ async fn migrate(connection: &mut SqliteConnection) -> Result<(), CoreError> {
         .await
         .map_err(history_error)?;
     // @NOTE: read again under the write lock, as another copy may have just done it.
-    if user_version(&mut transaction).await? < VERSION {
-        for statement in VERSION_1 {
-            sqlx::query(statement)
-                .execute(&mut *transaction)
-                .await
-                .map_err(history_error)?;
-        }
+    let found = user_version(&mut transaction).await?;
+    let steps = [VERSION_1.as_slice(), VERSION_2.as_slice()];
+    // @NOTE: a version is the number of steps already taken.
+    let done = usize::try_from(found).unwrap_or(0);
+    for statement in steps.into_iter().skip(done).flatten().copied() {
+        sqlx::query(statement)
+            .execute(&mut *transaction)
+            .await
+            .map_err(history_error)?;
     }
     transaction.commit().await.map_err(history_error)
 }

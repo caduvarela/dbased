@@ -7,6 +7,7 @@ use dbased_commands::{
 use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
+use crate::saved_parameters::{ParameterRecord, parameters, records};
 
 const VERSION: u32 = 1;
 
@@ -72,6 +73,19 @@ struct EditorRecord {
     cursor: usize,
     #[serde(default)]
     scroll: (f32, f32),
+    // @NOTE: both are absent in the usual case, and an older DBased ignores them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    parameters: Vec<ParameterRecord>,
+    #[serde(default = "asks_by_default", skip_serializing_if = "is_asking")]
+    asks_parameters: bool,
+}
+
+fn asks_by_default() -> bool {
+    true
+}
+
+fn is_asking(asks: &bool) -> bool {
+    *asks
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -206,6 +220,8 @@ impl From<&SavedEditor> for EditorRecord {
             anchor: editor.anchor,
             cursor: editor.cursor,
             scroll: (finite(editor.scroll.0), finite(editor.scroll.1)),
+            parameters: records(&editor.parameters),
+            asks_parameters: editor.asks_parameters,
         }
     }
 }
@@ -213,8 +229,8 @@ impl From<&SavedEditor> for EditorRecord {
 impl From<EditorRecord> for SavedEditor {
     fn from(record: EditorRecord) -> Self {
         Self {
-            parameters: Vec::new(),
-            asks_parameters: true,
+            parameters: parameters(record.parameters),
+            asks_parameters: record.asks_parameters,
             id: SavedTabId(record.id),
             connection: record.connection.map(SavedConnection::from),
             number: record.number,

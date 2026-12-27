@@ -7,6 +7,8 @@ mod damage;
 mod delete_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod parameter_tests;
 mod queries;
 mod schema;
 
@@ -18,7 +20,7 @@ use std::time::Duration;
 
 use dbased_commands::{
     HistoryId, HistoryNotice, HistoryOutcome, HistoryPage, HistoryProblem, HistoryQuery,
-    HistoryRows, LimitKey, Limits, SavedConnection, StorageProblem,
+    HistoryRows, LimitKey, Limits, SavedConnection, SavedParameter, StorageProblem,
 };
 use dbased_sql::{Dialect, may_hold_password};
 use etcetera::BaseStrategy;
@@ -52,12 +54,20 @@ pub struct NewRun {
     pub elapsed: Duration,
     pub rows: Option<HistoryRows>,
     pub outcome: HistoryOutcome,
+    /// The values of the run; a secret one has its name alone.
+    pub parameters: Vec<SavedParameter>,
 }
 
 impl NewRun {
     /// Long texts are left out whole, never cut, and so is what seems to hold a password.
     fn is_recordable(&self, text_bytes: usize) -> bool {
-        self.sql.len() <= text_bytes && !may_hold_password(&self.sql, self.dialect)
+        self.bytes() <= text_bytes && !may_hold_password(&self.sql, self.dialect)
+    }
+
+    /// What the entry takes: its text and its values.
+    fn bytes(&self) -> usize {
+        let values: usize = self.parameters.iter().map(SavedParameter::bytes).sum();
+        self.sql.len() + values
     }
 }
 

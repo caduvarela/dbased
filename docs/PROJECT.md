@@ -9647,6 +9647,9 @@ ParameterInvalid { name: String }
 *(2026-12, Q2)* `SavedValue` is `Null`, `One` or `Many` of a text and its kind. `ErrorKind` is no longer
 `Copy`. `statement` counts from 0. A write that was not confirmed is refused before missing values are.
 
+*(2026-12, Q5)* An entry's values count in its `size` too, so also in `history_mb`. A server message
+counts as quoting a secret when it holds the value or its first 16 characters, since servers cut them.
+
 - Two types, so that a secret cannot reach a file by mistake. `CountTarget` stops being comparable.
 - **The Core refuses a marker without a value** (`ParametersMissing`) before it claims the tab, as 16.5 does
   for writes. So a new way to run that forgets to ask fails, instead of finding NULL on SQLite.

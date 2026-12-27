@@ -4,8 +4,8 @@ use super::FakeCore;
 use super::contract::check_one_terminal;
 use crate::{
     Command, ConnectionId, CountTarget, ErrorKind, Event, ExecuteTarget, ExportFormat,
-    HistoryEntry, HistoryQuery, Parameter, ParameterKind, ParameterText, ParameterValue,
-    Parameters, RequestId, SavedValue, TabId,
+    HistoryEntry, HistoryOutcome, HistoryQuery, Parameter, ParameterKind, ParameterText,
+    ParameterValue, Parameters, RequestId, SavedValue, TabId,
 };
 
 const TAB: TabId = TabId(1);
@@ -221,6 +221,26 @@ fn the_history_keeps_the_values_of_the_last_run_but_not_secret_ones() {
     ));
     assert_eq!(entry.parameters[1].value, None);
     assert!(!format!("{entry:?}").contains("hunter2"));
+}
+
+#[test]
+fn a_message_quoting_a_secret_is_not_kept() {
+    let script = "fail where a = :password";
+    for (value, kept) in [("syntax error", ""), ("hunter2", "syntax error")] {
+        let mut core = core_with_tab(FakeCore::new(), 1);
+        let secret = Parameter {
+            secret: true,
+            ..one(":password", value)
+        };
+
+        execute(&mut core, script, Parameters::Values(vec![secret]));
+
+        let entries = entries(&mut core);
+        assert!(
+            matches!(&entries[0].outcome, HistoryOutcome::Failed { message, .. } if message == kept),
+            "{entries:?}"
+        );
+    }
 }
 
 #[test]

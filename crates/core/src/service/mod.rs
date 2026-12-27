@@ -30,6 +30,8 @@ mod file_tests;
 #[cfg(test)]
 mod history_file_tests;
 #[cfg(test)]
+mod history_parameters_tests;
+#[cfg(test)]
 mod history_tests;
 #[cfg(test)]
 mod invalidation_tests;

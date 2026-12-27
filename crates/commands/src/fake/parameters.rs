@@ -5,7 +5,7 @@ use dbased_sql::{BindError, Dialect, bind, mixed_marker, parameters_in, value_re
 use secrecy::ExposeSecret;
 
 use super::{FakeCore, failed};
-use crate::{ErrorKind, Event, Parameter, Parameters, RequestId, SavedParameter};
+use crate::{ErrorKind, Event, Parameter, Parameters, RequestId};
 
 pub(super) fn refusal<'a>(
     request: RequestId,
@@ -90,12 +90,12 @@ fn unbindable_name(values: &[Parameter], dialect: Dialect, statement: &str) -> O
     }
 }
 
-/// What the history keeps of a run's values: those `sql` names, without the secret ones'.
-pub(super) fn saved_for(
+/// The values of a run that `sql` names, which are what its history entry is about.
+pub(super) fn used_by(
     parameters: &Parameters,
     dialect: Dialect,
     statements: &[&str],
-) -> Vec<SavedParameter> {
+) -> Vec<Parameter> {
     let Parameters::Values(values) = parameters else {
         return Vec::new();
     };
@@ -110,7 +110,7 @@ pub(super) fn saved_for(
     values
         .iter()
         .filter(|value| named.contains(&value.name.as_str()))
-        .map(Parameter::saved)
+        .cloned()
         .collect()
 }
 

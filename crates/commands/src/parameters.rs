@@ -116,6 +116,26 @@ impl Parameter {
     }
 }
 
+// @NOTE: servers cut long values they quote, so the start of one is enough to count.
+const QUOTED_CHARACTERS: usize = 16;
+
+/// Whether a server's message quotes the value of a secret parameter, so that the history
+/// must leave the message out (docs/PROJECT.md 29.4).
+pub fn quotes_a_secret(message: &str, values: &[Parameter]) -> bool {
+    values
+        .iter()
+        .filter(|parameter| parameter.secret)
+        .flat_map(|parameter| parameter.value.texts())
+        .any(|value| {
+            let text = value.text.expose_secret();
+            let end = text
+                .char_indices()
+                .nth(QUOTED_CHARACTERS)
+                .map_or(text.len(), |(end, _)| end);
+            end > 0 && message.contains(&text[..end])
+        })
+}
+
 impl SavedParameter {
     /// The parameter to run with again; `None` for a secret, whose value was never kept.
     pub fn restored(&self) -> Option<Parameter> {
@@ -163,6 +183,26 @@ mod tests {
             value,
             secret,
         }
+    }
+
+    #[test]
+    fn a_message_quoting_a_secret_is_seen_also_when_cut() {
+        let long = "correct-horse-battery-staple";
+        let secret = parameter(ParameterValue::One(text(long)), true);
+        let open = parameter(ParameterValue::One(text("plain")), false);
+        let empty = parameter(ParameterValue::One(text("")), true);
+        let values = [secret, open, empty];
+
+        assert!(quotes_a_secret(
+            &format!("invalid input: \"{long}\""),
+            &values
+        ));
+        assert!(quotes_a_secret(
+            "duplicate entry 'correct-horse-bat",
+            &values
+        ));
+        assert!(!quotes_a_secret("duplicate entry 'plain'", &values));
+        assert!(!quotes_a_secret("syntax error", &values));
     }
 
     #[test]
