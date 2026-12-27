@@ -268,6 +268,7 @@ mod tests {
                 hint: None,
                 position: None,
             }),
+            identity: None,
         }
     }
 
@@ -297,6 +298,7 @@ mod tests {
             kind: ErrorKind::Timeout,
             message: "slow".to_string(),
             database: None,
+            identity: None,
         };
         assert!(!table_is_locked(&without_server));
     }

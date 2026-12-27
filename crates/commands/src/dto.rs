@@ -2,7 +2,9 @@ use std::path::PathBuf;
 
 use secrecy::SecretString;
 
-use crate::{ConnectionId, DatabaseError, Environment, ErrorInfo, FolderId, TransactionMode};
+use crate::{
+    ConnectionId, DatabaseError, Environment, ErrorInfo, FolderId, SshTunnel, TransactionMode,
+};
 
 /// Picks the SQL dialect and the labels of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,12 +30,14 @@ impl From<ServerKind> for DatabaseKind {
     }
 }
 
-/// The verify-* modes arrive with docs/PROJECT.md 5.3.
+/// How a connection is encrypted (docs/PROJECT.md 28.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TlsMode {
     Disable,
     Prefer,
     Require,
+    /// Encrypted, and the server's certificate and name are checked.
+    VerifyFull,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,30 +64,35 @@ impl ConnectionSettings {
     }
 
     /// Whether a connection opened with these settings may go on serving `other`: the same
-    /// target, reached the same way. A change of TLS mode needs a new connection.
+    /// target, reached the same way. A change of TLS mode, certificate file or tunnel needs
+    /// a new connection.
     pub fn same_connection(&self, other: &ConnectionSettings) -> bool {
-        let tls = |settings: &ConnectionSettings| match &settings.endpoint {
-            Endpoint::Server(server) => Some(server.tls),
-            Endpoint::File(_) => None,
-        };
-        self.same_target(other) && tls(self) == tls(other)
+        fn way(
+            settings: &ConnectionSettings,
+        ) -> Option<(TlsMode, &Option<PathBuf>, &Option<SshTunnel>)> {
+            match &settings.endpoint {
+                Endpoint::Server(server) => Some((server.tls, &server.ca_file, &server.ssh)),
+                Endpoint::File(_) => None,
+            }
+        }
+        self.same_target(other) && way(self) == way(other)
     }
 
     /// Whether both lead to the same data as the same user, so what was loaded through one
     /// still belongs to the other. The name, the TLS mode, the environment and the confirmation do not
-    /// change that.
+    /// change that. The SSH server does: `localhost` behind another one is another database.
     pub fn same_target(&self, other: &ConnectionSettings) -> bool {
         match (&self.endpoint, &other.endpoint) {
             (Endpoint::Server(left), Endpoint::Server(right)) => {
-                let left = (left.kind, &left.host, left.port, &left.user, &left.database);
-                let right = (
-                    right.kind,
-                    &right.host,
-                    right.port,
-                    &right.user,
-                    &right.database,
-                );
-                left == right
+                let target = |server: &ServerEndpoint| {
+                    let tunnel = server
+                        .ssh
+                        .as_ref()
+                        .map(|ssh| (ssh.host.clone(), ssh.port, ssh.user.clone()));
+                    let database = (server.host.clone(), server.port, server.database.clone());
+                    (server.kind, database, server.user.clone(), tunnel)
+                };
+                target(left) == target(right)
             }
             (Endpoint::File(left), Endpoint::File(right)) => left == right,
             _ => false,
@@ -106,6 +115,10 @@ pub struct ServerEndpoint {
     pub user: String,
     pub database: String,
     pub tls: TlsMode,
+    /// Authorities trusted besides the system's; used by `VerifyFull` only.
+    pub ca_file: Option<PathBuf>,
+    /// `None` connects directly.
+    pub ssh: Option<SshTunnel>,
 }
 
 /// A SQLite database: the file is its whole identity.
@@ -185,6 +198,8 @@ pub struct ConnectionSummary {
     pub id: ConnectionId,
     pub settings: ConnectionSettings,
     pub password_saved: bool,
+    /// The SSH password or passphrase is in the keychain.
+    pub ssh_secret_saved: bool,
     pub state: ConnectionState,
     /// `None` is the root of the explorer.
     pub folder: Option<FolderId>,

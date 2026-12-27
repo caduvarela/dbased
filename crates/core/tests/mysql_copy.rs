@@ -23,6 +23,8 @@ async fn open(database: &TestDatabase) -> CopyTab {
             user: "root".into(),
             database: database.name.clone(),
             tls: TlsMode::Require,
+            ca_file: None,
+            ssh: None,
         }),
         environment: None,
         confirm_writes: false,

@@ -83,6 +83,7 @@ impl Tab {
             request,
             id: connection,
             password,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
         rig.send(Command::OpenTab {
@@ -204,6 +205,8 @@ pub fn server_settings(
                 ServerKind::MySql => TlsMode::Require,
                 ServerKind::Postgres => TlsMode::Disable,
             },
+            ca_file: None,
+            ssh: None,
         }),
         environment: None,
         confirm_writes: false,

@@ -119,6 +119,7 @@ fn a_failed_turn_off_says_whether_the_setting_or_the_files_failed() {
         kind,
         message: "no".to_string(),
         database: None,
+        identity: None,
     };
     let mut model = HistoryModel::default();
 

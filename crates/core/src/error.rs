@@ -25,6 +25,9 @@ impl DatabaseErrorInfo {
     }
 }
 
+/// What is said of everything SSH until the Core opens tunnels.
+pub(crate) const SSH_NOT_YET: &str = "SSH tunnels are not available yet";
+
 const SERVER_WITHOUT_TLS: &str = "server does not support TLS";
 
 #[derive(Debug, Error)]
@@ -38,6 +41,9 @@ pub enum CoreError {
     /// The server answered the TLS handshake request with "no TLS here" (docs/PROJECT.md 5.3).
     #[error("the server does not support TLS, so an encrypted connection could not be made")]
     TlsUnsupported,
+    /// A tunnel, or something of SSH, that cannot be done. Never answered by going direct.
+    #[error("SSH: {0}")]
+    SshUnsupported(&'static str),
     #[error("timed out: {0}")]
     Timeout(&'static str),
     /// The limit in force, in seconds, and where to change it (docs/PROJECT.md Part 24).

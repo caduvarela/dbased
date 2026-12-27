@@ -10,6 +10,7 @@ use dbased_commands::{
 };
 use serde::Deserialize;
 
+use super::ssh::SshRecord;
 use super::{Snapshot, StoredConnection};
 use crate::CoreError;
 
@@ -44,6 +45,8 @@ struct ConnectionRecord {
     user: Option<String>,
     database: Option<String>,
     tls: Option<TlsRecord>,
+    ca_file: Option<String>,
+    ssh: Option<SshRecord>,
     path: Option<String>,
     read_only: Option<bool>,
     #[serde(default)]
@@ -64,6 +67,8 @@ enum TlsRecord {
     Disable,
     Prefer,
     Require,
+    #[serde(rename = "verify-full")]
+    VerifyFull,
 }
 
 /// An entry with the number that orders it among its siblings.
@@ -282,6 +287,10 @@ impl ConnectionRecord {
     fn decode(self) -> Result<StoredConnection, CoreError> {
         let id = ConnectionId(self.id);
         let name = self.name.clone();
+        let ssh_secret_saved = match self.kind {
+            KindRecord::Sqlite => false,
+            _ => self.ssh.as_ref().is_some_and(|ssh| ssh.secret_saved),
+        };
         let (endpoint, password_saved) = match self.kind {
             KindRecord::Postgres => {
                 let password_saved = self.password_saved;
@@ -298,6 +307,7 @@ impl ConnectionRecord {
             id,
             settings: ConnectionSettings::new(name, endpoint),
             password_saved,
+            ssh_secret_saved,
             folder: None,
         })
     }
@@ -315,7 +325,10 @@ impl ConnectionRecord {
                 TlsRecord::Disable => TlsMode::Disable,
                 TlsRecord::Prefer => TlsMode::Prefer,
                 TlsRecord::Require => TlsMode::Require,
+                TlsRecord::VerifyFull => TlsMode::VerifyFull,
             },
+            ca_file: self.ca_file.map(PathBuf::from),
+            ssh: self.ssh.map(|ssh| ssh.decode(id)).transpose()?,
         }))
     }
 

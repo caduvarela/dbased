@@ -90,6 +90,7 @@ async fn postgres_asks_about_time_limits_only_when_they_may_have_changed() {
             request,
             id,
             password: dbased_commands::PasswordSource::Typed(PASSWORD.to_owned().into()),
+            ssh_secret: dbased_commands::PasswordSource::Saved,
         })
         .await;
     tab.run(BIG).await;

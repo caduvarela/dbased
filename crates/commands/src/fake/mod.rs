@@ -14,6 +14,9 @@ mod export;
 mod folders;
 mod guard;
 mod history;
+pub mod identity;
+#[cfg(test)]
+mod identity_tests;
 mod limits;
 mod object_names;
 mod portions;
@@ -61,7 +64,7 @@ use crate::{
     DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
     ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, PasswordSource,
     PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus, SessionState,
-    StatementSpan, TabId, TlsMode, TransactionMode, Value,
+    SshLogin, StatementSpan, TabId, TransactionMode, Value,
 };
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
@@ -142,6 +145,7 @@ pub struct FakeCore {
     /// The `LoadMore` of each tab that stays pending.
     stalled: HashMap<TabId, (RequestId, ResultId)>,
     commits_fail: bool,
+    identity: identity::IdentityState,
 }
 
 impl Default for FakeCore {
@@ -178,6 +182,7 @@ impl FakeCore {
             portions: false,
             stalled: HashMap::new(),
             commits_fail: false,
+            identity: identity::IdentityState::default(),
         }
     }
 
@@ -223,20 +228,28 @@ impl FakeCore {
                 id,
                 settings,
                 password,
+                ssh_secret,
                 folder,
-            } => self.save_connection(request, id, settings, password, folder),
+            } => {
+                let secrets = (password, ssh_secret);
+                self.save_connection(request, id, settings, secrets, folder)
+            }
             Command::DeleteConnection { request, id } => self.delete_connection(request, id),
             Command::TestConnection {
                 request,
                 id,
                 settings,
                 password,
-            } => self.test_connection(request, id, &settings, &password),
+                ssh_secret,
+            } => self.test_connection(request, id, &settings, (&password, &ssh_secret)),
             Command::Connect {
                 request,
                 id,
                 password,
-            } => self.connect(request, id, &password),
+                ssh_secret,
+            } => self.connect(request, id, (&password, &ssh_secret)),
+            Command::TrustHostKey { request, key } => self.trust_host_key(request, key),
+            Command::ForgetHostKey { request, key } => self.forget_host_key(request, key),
             Command::Disconnect { request, id } => self.disconnect(request, id),
             Command::OpenTab { tab, connection } => self.open_tab(tab, connection),
             Command::CloseTab { tab } => self.close_tab(tab),
@@ -311,7 +324,9 @@ impl FakeCore {
                 request,
                 connection,
                 node,
-            } => self.load_children(request, connection, node),
+            } => self
+                .lose_tunnel(request, connection)
+                .unwrap_or_else(|| self.load_children(request, connection, node)),
             Command::LoadObjectNames {
                 request,
                 connection,
@@ -406,7 +421,7 @@ impl FakeCore {
         request: RequestId,
         id: Option<ConnectionId>,
         settings: ConnectionSettings,
-        password: PasswordUpdate,
+        (password, ssh_secret): (PasswordUpdate, PasswordUpdate),
         folder: Option<FolderId>,
     ) -> Vec<Event> {
         if let Some(message) = file_problem(&settings) {
@@ -438,8 +453,10 @@ impl FakeCore {
                 let repointed = !existing.settings.same_target(&settings);
                 let reopen = !existing.settings.same_connection(&settings);
                 let connected = existing.state == ConnectionState::Connected;
+                let other_login = ssh_login(&existing.settings) != ssh_login(&settings);
                 existing.settings = settings;
                 apply_password_update(existing, &password);
+                apply_ssh_secret_update(existing, &ssh_secret, other_login);
                 if reopen && connected {
                     invalidated = self.close_connection(id);
                 }
@@ -458,10 +475,12 @@ impl FakeCore {
                     id: ConnectionId(next),
                     settings,
                     password_saved: false,
+                    ssh_secret_saved: false,
                     state: ConnectionState::Disconnected,
                     folder,
                 };
                 apply_password_update(&mut created, &password);
+                apply_ssh_secret_update(&mut created, &ssh_secret, false);
                 self.connections.push(created);
                 ConnectionId(next)
             }
@@ -496,17 +515,21 @@ impl FakeCore {
         request: RequestId,
         id: Option<ConnectionId>,
         settings: &ConnectionSettings,
-        password: &PasswordSource,
+        (password, ssh_secret): (&PasswordSource, &PasswordSource),
     ) -> Vec<Event> {
         if let Some(message) = file_problem(settings) {
             return vec![failed(request, ErrorKind::Configuration, message)];
         }
-        if let Some(event) = tls_unsupported(settings, request) {
-            return vec![event];
-        }
         let reads_saved = settings.needs_password() && matches!(password, PasswordSource::Saved);
         if reads_saved && !self.has_saved_password(id) {
             return vec![password_required(request)];
+        }
+        let secret_saved = self
+            .connections
+            .iter()
+            .any(|connection| Some(connection.id) == id && connection.ssh_secret_saved);
+        if let Some(event) = self.identity_refusal(settings, ssh_secret, secret_saved, request) {
+            return vec![event];
         }
         vec![Event::RequestCompleted { request }]
     }
@@ -521,7 +544,7 @@ impl FakeCore {
         &mut self,
         request: RequestId,
         id: ConnectionId,
-        password: &PasswordSource,
+        (password, ssh_secret): (&PasswordSource, &PasswordSource),
     ) -> Vec<Event> {
         let Some(known) = self
             .connections
@@ -530,13 +553,15 @@ impl FakeCore {
         else {
             return vec![unknown_connection(request)];
         };
-        if let Some(event) = tls_unsupported(&known.settings, request) {
-            return vec![event];
-        }
         let reads_saved =
             known.settings.needs_password() && matches!(password, PasswordSource::Saved);
         if reads_saved && !known.password_saved {
             return vec![password_required(request)];
+        }
+        let secret_saved = known.ssh_secret_saved;
+        let refusal = self.identity_refusal(&known.settings, ssh_secret, secret_saved, request);
+        if let Some(event) = refusal {
+            return vec![event];
         }
         let mut events = self.set_state(id, ConnectionState::Connecting);
         events.extend(self.set_state(id, ConnectionState::Connected));
@@ -1086,17 +1111,6 @@ fn cancelled_events(running: Running) -> Vec<Event> {
     ]
 }
 
-fn tls_unsupported(settings: &ConnectionSettings, request: RequestId) -> Option<Event> {
-    let Endpoint::Server(server) = &settings.endpoint else {
-        return None;
-    };
-    if server.host != NO_TLS_HOST || server.tls != TlsMode::Require {
-        return None;
-    }
-    let message = "the server does not support TLS, so an encrypted connection could not be made";
-    Some(failed(request, ErrorKind::TlsUnsupported, message))
-}
-
 fn file_problem(settings: &ConnectionSettings) -> Option<&'static str> {
     let Endpoint::File(file) = &settings.endpoint else {
         return None;
@@ -1116,11 +1130,34 @@ fn apply_password_update(connection: &mut ConnectionSummary, update: &PasswordUp
     }
 }
 
+fn ssh_login(settings: &ConnectionSettings) -> Option<&SshLogin> {
+    match &settings.endpoint {
+        Endpoint::Server(server) => server.ssh.as_ref().map(|ssh| &ssh.login),
+        Endpoint::File(_) => None,
+    }
+}
+
+// @NOTE: the secret is the password or passphrase of one login; another one forgets it.
+fn apply_ssh_secret_update(
+    connection: &mut ConnectionSummary,
+    update: &PasswordUpdate,
+    other_login: bool,
+) {
+    let tunnelled = ssh_login(&connection.settings).is_some();
+    connection.ssh_secret_saved = tunnelled
+        && match update {
+            PasswordUpdate::Keep => connection.ssh_secret_saved && !other_login,
+            PasswordUpdate::Save(_) => true,
+            PasswordUpdate::Forget => false,
+        };
+}
+
 fn error_info(kind: ErrorKind, message: &str) -> ErrorInfo {
     ErrorInfo {
         kind,
         message: message.to_string(),
         database: None,
+        identity: None,
     }
 }
 

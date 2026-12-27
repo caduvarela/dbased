@@ -262,6 +262,7 @@ fn a_rename_takes_the_entries_along() {
         id: Some(ConnectionId(1)),
         settings,
         password: crate::PasswordUpdate::Keep,
+        ssh_secret: crate::PasswordUpdate::Keep,
         folder: None,
     });
 

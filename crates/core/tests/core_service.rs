@@ -41,6 +41,8 @@ impl Service {
                 user: user.into(),
                 database: database.name.clone(),
                 tls: TlsMode::Disable,
+                ca_file: None,
+                ssh: None,
             }),
             environment: None,
             confirm_writes: false,
@@ -53,6 +55,7 @@ impl Service {
                     id: None,
                     settings,
                     password: PasswordUpdate::Keep,
+                    ssh_secret: PasswordUpdate::Keep,
                     folder: None,
                 },
                 1,
@@ -126,6 +129,7 @@ async fn connects_lists_schemas_and_tables_and_disconnect_closes_the_pool() {
                 request: RequestId(2),
                 id,
                 password: typed_password(),
+                ssh_secret: PasswordSource::Saved,
             },
             2,
         )
@@ -232,6 +236,7 @@ async fn a_wrong_password_ends_the_request_with_authentication() {
                 request: RequestId(2),
                 id,
                 password: PasswordSource::Typed(SecretString::from("definitely-wrong")),
+                ssh_secret: PasswordSource::Saved,
             },
             2,
         )
@@ -254,6 +259,7 @@ async fn shutdown_closes_the_pool_of_a_connected_connection() {
                 request: RequestId(2),
                 id,
                 password: typed_password(),
+                ssh_secret: PasswordSource::Saved,
             },
             2,
         )
@@ -278,6 +284,8 @@ async fn test_connection_succeeds_and_leaves_nothing_open() {
             user: "postgres".into(),
             database: database.name.clone(),
             tls: TlsMode::Disable,
+            ca_file: None,
+            ssh: None,
         }),
         environment: None,
         confirm_writes: false,
@@ -290,6 +298,7 @@ async fn test_connection_succeeds_and_leaves_nothing_open() {
                 id: None,
                 settings,
                 password: typed_password(),
+                ssh_secret: PasswordSource::Saved,
             },
             1,
         )

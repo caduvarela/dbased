@@ -14,6 +14,7 @@ mod event;
 mod export;
 mod folder;
 mod history;
+mod identity;
 mod ids;
 mod limits;
 mod object_names;
@@ -56,6 +57,7 @@ pub use history::{
     HistoryCursor, HistoryEntry, HistoryId, HistoryNotice, HistoryOutcome, HistoryPage,
     HistoryProblem, HistoryQuery, HistoryRows, LocalTime,
 };
+pub use identity::{HostKey, IdentityProblem, KnownKey, SshLogin, SshTunnel};
 pub use ids::{ConnectionId, FolderId, RequestId, ResultId, SavedTabId, TabId};
 pub use limits::{
     Correction, FileValue, LIMIT_SPECS, LIMITS_TABLE, LimitGroup, LimitKey, LimitSpec, LimitUnit,

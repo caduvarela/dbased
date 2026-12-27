@@ -31,6 +31,7 @@ impl Rig {
                 request,
                 id,
                 password: PasswordSource::Saved,
+                ssh_secret: PasswordSource::Saved,
             })
             .await;
         assert!(
@@ -58,6 +59,8 @@ impl Rig {
                 user: user.into(),
                 database: database.into(),
                 tls,
+                ca_file: None,
+                ssh: None,
             }),
             environment: None,
             confirm_writes: false,

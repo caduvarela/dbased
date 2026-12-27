@@ -13,6 +13,7 @@ fn connect(core: &mut FakeCore, connection: ConnectionId) {
         request: RequestId(1),
         id: connection,
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     });
 }
 

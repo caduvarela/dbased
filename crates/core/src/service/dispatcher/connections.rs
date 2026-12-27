@@ -2,11 +2,12 @@
 
 use dbased_commands::{
     ConnectionId, ConnectionSettings, Endpoint, Environment, Event, FileEndpoint, FolderId,
-    PasswordUpdate, RequestId, SavedConnection,
+    PasswordUpdate, RequestId, SavedConnection, SshLogin,
 };
 
 use super::{ConnectionEntry, Dispatcher, blocking};
 use crate::CoreError;
+use crate::error::SSH_NOT_YET;
 use crate::service::SecretStore;
 use crate::service::error_info::error_info;
 use crate::service::history_task::HistoryJob;
@@ -18,10 +19,13 @@ impl Dispatcher {
         request: RequestId,
         id: Option<ConnectionId>,
         settings: ConnectionSettings,
-        password: PasswordUpdate,
+        (password, ssh_secret): (PasswordUpdate, PasswordUpdate),
         folder: Option<FolderId>,
     ) {
-        match self.try_save(id, settings, password, folder).await {
+        match self
+            .try_save(id, settings, (password, ssh_secret), folder)
+            .await
+        {
             Ok(id) => self.emit(Event::ConnectionSaved { request, id }).await,
             Err(error) => self.fail(request, &error).await,
         }
@@ -31,10 +35,14 @@ impl Dispatcher {
         &mut self,
         id: Option<ConnectionId>,
         mut settings: ConnectionSettings,
-        password: PasswordUpdate,
+        (password, ssh_secret): (PasswordUpdate, PasswordUpdate),
         folder: Option<FolderId>,
     ) -> Result<ConnectionId, CoreError> {
         validate_settings(&settings)?;
+        // @NOTE: refused rather than dropped, so nobody believes it is in the keychain.
+        if matches!(ssh_secret, PasswordUpdate::Save(_)) {
+            return Err(CoreError::SshUnsupported(SSH_NOT_YET));
+        }
         let existing = match id {
             Some(id) => Some(
                 self.connections
@@ -58,10 +66,16 @@ impl Dispatcher {
             PasswordUpdate::Save(_) => true,
             PasswordUpdate::Forget => false,
         };
+        let ssh_secret_saved = existing.is_some_and(|entry| {
+            entry.ssh_secret_saved
+                && ssh_login(&entry.settings) == ssh_login(&settings)
+                && !matches!(ssh_secret, PasswordUpdate::Forget)
+        });
         let change = ConnectionChange {
             id,
             settings: settings.clone(),
             password_saved,
+            ssh_secret_saved,
             folder,
             highest_known_id: self.connections.keys().next_back().map_or(0, |id| id.0),
         };
@@ -87,6 +101,7 @@ impl Dispatcher {
             Some(entry) => {
                 entry.settings = settings;
                 entry.password_saved = password_saved;
+                entry.ssh_secret_saved = ssh_secret_saved;
             }
             None => {
                 self.connections
@@ -216,6 +231,14 @@ fn apply_password_update(
         PasswordUpdate::Keep => Ok(()),
         PasswordUpdate::Save(password) => secrets.set(id, password),
         PasswordUpdate::Forget => secrets.delete(id),
+    }
+}
+
+// @NOTE: a secret belongs to one login; without a tunnel there is none.
+fn ssh_login(settings: &ConnectionSettings) -> Option<&SshLogin> {
+    match &settings.endpoint {
+        Endpoint::Server(server) => server.ssh.as_ref().map(|ssh| &ssh.login),
+        Endpoint::File(_) => None,
     }
 }
 

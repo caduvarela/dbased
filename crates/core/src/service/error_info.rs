@@ -13,6 +13,7 @@ pub fn error_info(error: &CoreError) -> ErrorInfo {
         kind: error_kind(error),
         message: error.to_string(),
         database,
+        identity: None,
     }
 }
 
@@ -32,6 +33,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::Authentication(_) => ErrorKind::Authentication,
         CoreError::Tls(_) => ErrorKind::Tls,
         CoreError::TlsUnsupported => ErrorKind::TlsUnsupported,
+        CoreError::SshUnsupported(_) => ErrorKind::SshUnsupported,
         CoreError::Timeout(_) | CoreError::ConnectTimeout(_) => ErrorKind::Timeout,
         CoreError::Configuration(_) => ErrorKind::Configuration,
         CoreError::Database(_) => ErrorKind::Database,

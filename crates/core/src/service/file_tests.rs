@@ -50,6 +50,7 @@ fn save_to_file(
         id,
         settings,
         password_saved,
+        ssh_secret_saved: false,
         folder: None,
         highest_known_id: 0,
     };
@@ -125,9 +126,12 @@ fn a_file_written_before_sqlite_loads_and_saves_unchanged() {
                 user: "root".to_owned(),
                 database: "shop".to_owned(),
                 tls: TlsMode::Prefer,
+                ca_file: None,
+                ssh: None,
             }),
         ),
         password_saved: true,
+        ssh_secret_saved: false,
         folder: None,
     };
     assert_eq!(loaded, vec![expected.clone()]);
@@ -233,6 +237,7 @@ async fn save(
         id,
         settings,
         password,
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     };
     let events = harness.request(command, RequestId(request)).await;
@@ -257,6 +262,7 @@ async fn test_connection(
         id,
         settings,
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     };
     let events = harness.request(command, RequestId(request)).await;
     events.into_iter().last().unwrap()
@@ -362,6 +368,7 @@ async fn turning_a_server_connection_into_a_file_drops_its_secret() {
         id: Some(id),
         settings: file,
         password: PasswordUpdate::Keep,
+        ssh_secret: PasswordUpdate::Keep,
         folder: None,
     };
     let events = harness.request(request, RequestId(2)).await;

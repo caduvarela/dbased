@@ -134,6 +134,7 @@ impl Rig {
                 id: None,
                 settings,
                 password,
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             })
             .await;

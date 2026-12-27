@@ -17,7 +17,12 @@ pub(super) fn save_connection(
     let highest = contents.highest_connection_id.max(change.highest_known_id);
     let id = change.id.unwrap_or(ConnectionId(highest + 1));
     let table = entry_of(document, CONNECTIONS, id.0)?;
-    write_connection(table, &change.settings, change.password_saved)?;
+    write_connection(
+        table,
+        &change.settings,
+        change.password_saved,
+        change.ssh_secret_saved,
+    )?;
     if change.id.is_none() {
         record_last_id(document, id.0)?;
         place_new_connection(document, contents, id, change.folder)?;

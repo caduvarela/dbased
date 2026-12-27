@@ -78,6 +78,7 @@ fn ssl_mode(mode: TlsMode) -> MySqlSslMode {
         TlsMode::Disable => MySqlSslMode::Disabled,
         TlsMode::Prefer => MySqlSslMode::Preferred,
         TlsMode::Require => MySqlSslMode::Required,
+        TlsMode::VerifyFull => MySqlSslMode::VerifyIdentity,
     }
 }
 

@@ -24,6 +24,7 @@ fn connect(request: u64, id: ConnectionId) -> Command {
         request: RequestId(request),
         id,
         password: PasswordSource::None,
+        ssh_secret: PasswordSource::Saved,
     }
 }
 
@@ -123,6 +124,7 @@ async fn children_requested_while_an_execute_connects_wait_for_it() {
                 id: Some(id),
                 settings: settings("db"),
                 password: PasswordUpdate::Save(SecretString::from("secret")),
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             },
             RequestId(4),

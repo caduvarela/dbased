@@ -136,6 +136,7 @@ async fn details_asked_while_connecting_do_not_wait() {
             request: RequestId(2),
             id,
             password: PasswordSource::None,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
     harness

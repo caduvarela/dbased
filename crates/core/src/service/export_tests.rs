@@ -337,6 +337,7 @@ async fn an_unconfirmed_writing_export_from_a_tab_is_refused() {
                 id: None,
                 settings: careful,
                 password: PasswordUpdate::Keep,
+                ssh_secret: PasswordUpdate::Keep,
                 folder: None,
             },
             RequestId(1),

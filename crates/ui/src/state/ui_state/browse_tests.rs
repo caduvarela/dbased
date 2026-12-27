@@ -38,6 +38,7 @@ fn failure(request: RequestId, kind: ErrorKind) -> Event {
             kind,
             message: "boom".to_string(),
             database: None,
+            identity: None,
         },
     }
 }

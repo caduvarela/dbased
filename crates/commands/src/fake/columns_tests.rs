@@ -15,6 +15,7 @@ fn connected(mut core: FakeCore, connection: ConnectionId) -> FakeCore {
         request: RequestId(1),
         id: connection,
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     });
     core.handle(Command::OpenTab {
         tab: TAB,

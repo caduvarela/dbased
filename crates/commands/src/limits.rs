@@ -31,6 +31,7 @@ pub enum LimitKey {
     SuggestionRows,
     IndexedObjects,
     ConnectSeconds,
+    SshKeepaliveSeconds,
     TransactionReminderMinutes,
 }
 
@@ -106,6 +107,7 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (SuggestionRows, "suggestion_rows", EditorAndSearch, Rows, 8, 4, 20),
     (IndexedObjects, "indexed_objects", EditorAndSearch, Names, 100_000, 1_000, 1_000_000),
     (ConnectSeconds, "connect_seconds", Connections, Seconds, 15, 1, 300),
+    (SshKeepaliveSeconds, "ssh_keepalive_seconds", Connections, Seconds, 15, 0, 600),
     (TransactionReminderMinutes, "transaction_reminder_minutes", Connections, Minutes, 10, 0, 1_440),
 ];
 

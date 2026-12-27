@@ -48,6 +48,7 @@ async fn the_answer_of_the_driver_is_one_event() {
             kind: ErrorKind::Database,
             message: "permission denied".into(),
             database: None,
+            identity: None,
         }),
         search_path: vec!["public".into()],
     };
@@ -119,6 +120,7 @@ async fn names_asked_while_connecting_do_not_wait() {
             request: RequestId(2),
             id,
             password: PasswordSource::None,
+            ssh_secret: PasswordSource::Saved,
         })
         .await;
     harness.send(load(3, id)).await;

@@ -39,6 +39,7 @@ fn with_browse() -> FakeCore {
         request: RequestId(1),
         id: POSTGRES,
         password: PasswordSource::Saved,
+        ssh_secret: PasswordSource::Saved,
     });
     core.handle(Command::OpenBrowse {
         request: RequestId(1),

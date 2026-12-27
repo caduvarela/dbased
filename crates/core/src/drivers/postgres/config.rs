@@ -70,6 +70,7 @@ fn ssl_mode(mode: TlsMode) -> PgSslMode {
         TlsMode::Disable => PgSslMode::Disable,
         TlsMode::Prefer => PgSslMode::Prefer,
         TlsMode::Require => PgSslMode::Require,
+        TlsMode::VerifyFull => PgSslMode::VerifyFull,
     }
 }
 

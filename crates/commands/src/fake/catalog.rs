@@ -26,6 +26,7 @@ fn file_connection(id: u64, name: &str, path: &str) -> ConnectionSummary {
             }),
         ),
         password_saved: false,
+        ssh_secret_saved: false,
         state: ConnectionState::Disconnected,
         folder: None,
     }
@@ -43,9 +44,12 @@ fn connection(id: u64, name: &str, kind: ServerKind, port: u16) -> ConnectionSum
                 user: "dbased".to_string(),
                 database: "dbased".to_string(),
                 tls: TlsMode::Prefer,
+                ca_file: None,
+                ssh: None,
             }),
         ),
         password_saved: true,
+        ssh_secret_saved: false,
         state: ConnectionState::Disconnected,
         folder: None,
     }

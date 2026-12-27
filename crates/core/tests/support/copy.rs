@@ -34,6 +34,7 @@ impl CopyTab {
                 request,
                 id,
                 password,
+                ssh_secret: PasswordSource::Saved,
             })
             .await;
         assert!(

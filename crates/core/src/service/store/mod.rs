@@ -6,6 +6,9 @@ mod decode;
 mod edit;
 mod layout;
 mod lock;
+mod ssh;
+#[cfg(test)]
+mod ssh_tests;
 
 #[cfg(test)]
 mod tests;
@@ -37,6 +40,7 @@ pub struct StoredConnection {
     pub id: ConnectionId,
     pub settings: ConnectionSettings,
     pub password_saved: bool,
+    pub ssh_secret_saved: bool,
     /// `None` is the root.
     pub folder: Option<FolderId>,
 }
@@ -55,6 +59,7 @@ pub struct ConnectionChange {
     pub id: Option<ConnectionId>,
     pub settings: ConnectionSettings,
     pub password_saved: bool,
+    pub ssh_secret_saved: bool,
     /// Used only for a new connection.
     pub folder: Option<FolderId>,
     /// The highest id the caller knows, which a new id must pass even if the file lost it.
