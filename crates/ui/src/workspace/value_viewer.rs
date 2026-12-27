@@ -34,11 +34,8 @@ impl Workspace {
     }
 
     fn toggle_value_viewer(&mut self, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            state.viewer.open = !state.viewer.open;
-            state.viewer.notice = None;
-            cx.notify();
-        });
+        self.state
+            .update(cx, |state, cx| state.toggle_value_viewer(cx));
     }
 
     fn open_value_viewer(&mut self, cx: &mut Context<Self>) {

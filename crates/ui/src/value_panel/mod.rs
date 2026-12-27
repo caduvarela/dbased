@@ -22,11 +22,15 @@ use crate::{
 mod actions;
 mod body;
 mod follow;
+#[cfg(test)]
+mod probe;
 mod render;
 mod slot;
 mod target;
 mod words;
 
+#[cfg(test)]
+pub use actions::CopyWhat;
 pub use slot::{Host, ViewerSlot};
 
 /// The key context of the panel, deeper than the workspace's so that Escape comes here first.

@@ -69,6 +69,8 @@ mod scenario_dialogs;
 // @NOTE: tests use only some of the sessions.
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
 pub(crate) mod scenario_sessions;
+#[cfg(feature = "scenarios")]
+mod scenario_value;
 mod title_bar;
 mod zoom;
 #[cfg(all(feature = "perf", target_os = "linux"))]

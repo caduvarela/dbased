@@ -68,6 +68,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.explorer_shown = layout.explorer.open;
+        let viewer = layout.viewer;
+        self.state.update(cx, |state, cx| {
+            state.viewer.open = viewer.open;
+            if viewer.size > 0.0 {
+                state.viewer.width = viewer.size;
+            }
+            cx.notify();
+        });
         if layout.explorer.size > 0.0 {
             self.session.explorer_width = layout
                 .explorer

@@ -147,3 +147,81 @@ fn is_animated(bytes: &[u8], file: FileType) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../commands/src/fake/samples");
+
+    fn sample(name: &str) -> Vec<u8> {
+        std::fs::read(std::path::Path::new(SAMPLES).join(name)).expect("a sample")
+    }
+
+    fn decoded(name: &str) -> Picture {
+        let bytes = sample(name);
+        let file = FileType::of(&bytes).expect("a known type");
+        decode(&bytes, file, &PictureLimits::default()).expect("a picture")
+    }
+
+    #[test]
+    fn every_drawn_format_is_decoded() {
+        for name in [
+            "landscape.png",
+            "landscape.jpg",
+            "landscape.bmp",
+            "animated.gif",
+            "animated.webp",
+        ] {
+            let picture = decoded(name);
+            assert!(picture.width > 0 && picture.height > 0, "{name}");
+            assert_eq!(picture.pixels.dimensions(), (picture.width, picture.height));
+        }
+    }
+
+    #[test]
+    fn a_turned_photo_is_turned_and_animations_say_so() {
+        let turned = decoded("turned.jpg");
+        assert!(turned.height > turned.width);
+        assert!(decoded("animated.gif").is_animated);
+        assert!(decoded("animated.webp").is_animated);
+        assert!(!decoded("landscape.png").is_animated);
+    }
+
+    #[test]
+    fn a_large_picture_is_reduced() {
+        let limits = PictureLimits {
+            shown_side: 100,
+            ..PictureLimits::default()
+        };
+        let picture = decode(&sample("landscape.png"), FileType::Png, &limits).expect("a picture");
+
+        assert!(picture.is_reduced());
+        assert_eq!((picture.width, picture.height), (320, 200));
+        assert!(picture.pixels.width() <= 100);
+    }
+
+    #[test]
+    fn a_header_claiming_a_huge_picture_is_refused_before_decoding() {
+        // A BMP header saying 60000 x 60000 with no pixels behind it.
+        let mut bytes = sample("landscape.bmp")[..54].to_vec();
+        bytes[18..22].copy_from_slice(&60_000_u32.to_le_bytes());
+        bytes[22..26].copy_from_slice(&60_000_u32.to_le_bytes());
+
+        let refused = decode(&bytes, FileType::Bmp, &PictureLimits::default());
+
+        assert!(matches!(
+            refused,
+            Err(PictureError::TooLarge { .. } | PictureError::Damaged)
+        ));
+    }
+
+    #[test]
+    fn a_cut_file_is_damaged() {
+        let bytes = sample("landscape.png");
+
+        let refused = decode(&bytes[..40], FileType::Png, &PictureLimits::default());
+
+        assert!(matches!(refused, Err(PictureError::Damaged)));
+    }
+}

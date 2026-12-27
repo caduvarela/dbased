@@ -428,3 +428,93 @@ pub fn stored_text(value: &Value) -> String {
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rules() -> Rules {
+        Rules {
+            limits: Limits::default(),
+            picture: PictureLimits::default(),
+        }
+    }
+
+    fn ask(value: &Value, view: ViewAs) -> Ask<'_> {
+        Ask {
+            value,
+            type_name: "text",
+            is_cut: false,
+            view,
+            stored: false,
+            wrap_columns: 80,
+        }
+    }
+
+    fn shown(ask: Ask) -> Presented {
+        present(ask, &rules(), &|| false)
+    }
+
+    fn words(presented: &Presented) -> &Words {
+        match &presented.body {
+            Body::Text(words) => words,
+            _ => panic!("not text: {presented:?}"),
+        }
+    }
+
+    #[test]
+    fn json_is_laid_out_and_stored_is_exact() {
+        let value = Value::Text(r#"{"a":1.0}"#.to_string());
+
+        let formatted = shown(ask(&value, ViewAs::Auto));
+        assert!(formatted.told.formatted);
+        assert_eq!(&*words(&formatted).whole, "{\n  \"a\": 1.0\n}");
+
+        let stored = shown(Ask {
+            stored: true,
+            ..ask(&value, ViewAs::Auto)
+        });
+        assert_eq!(&*words(&stored).whole, r#"{"a":1.0}"#);
+    }
+
+    #[test]
+    fn a_refused_choice_says_why_and_keeps_the_stored_text() {
+        let value = Value::Text("{\"a\":1,}".to_string());
+
+        let presented = shown(ask(&value, ViewAs::Json));
+
+        assert!(matches!(presented.told.issue, Some(Issue::NotJson(_))));
+        assert_eq!(&*words(&presented).whole, "{\"a\":1,}");
+    }
+
+    #[test]
+    fn a_cut_value_is_never_formatted() {
+        let value = Value::Text("{\"a\":1}".to_string());
+
+        let presented = shown(Ask {
+            is_cut: true,
+            ..ask(&value, ViewAs::Json)
+        });
+
+        assert_eq!(presented.told.issue, Some(Issue::Cut));
+        assert!(!presented.told.formatted);
+    }
+
+    #[test]
+    fn invalid_utf8_as_text_is_marked_and_counted() {
+        let value = Value::Bytes(vec![b'a', 0xff, b'b']);
+
+        let presented = shown(ask(&value, ViewAs::Text));
+
+        assert_eq!(presented.told.invalid_marks, 1);
+    }
+
+    #[test]
+    fn printing_never_shows_the_value() {
+        let value = Value::Text("secret".to_string());
+
+        let printed = format!("{:?}", shown(ask(&value, ViewAs::Auto)));
+
+        assert!(!printed.contains("secret"));
+    }
+}

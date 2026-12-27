@@ -39,6 +39,7 @@ mod tab_keys;
 mod theme_choice;
 mod title_bar;
 mod transaction;
+mod value_viewer;
 mod workspace;
 mod zoom;
 

@@ -10,7 +10,7 @@ use gpui::{ClipboardItem, Context, Window};
 use super::ValuePanel;
 use crate::{
     client,
-    state::{RowRef, SaveKind, format_bytes, format_count},
+    state::{SaveKind, format_bytes, format_count},
     value_view::{
         detect::{FileType, Shown},
         present::{self, Body},
@@ -103,10 +103,7 @@ impl ValuePanel {
         } else {
             SaveSource::Cell {
                 result: shown.key.result,
-                row: match shown.key.row {
-                    RowRef::Loaded(row) => row,
-                    RowRef::New(_) => return None,
-                },
+                row: shown.key.row.loaded_index()?,
                 column: shown.key.column,
             }
         };
@@ -156,7 +153,7 @@ impl ValuePanel {
     }
 
     /// What the system's application would be handed, when it may be.
-    pub(super) fn open_as(&self, cx: &Context<Self>) -> Option<OpenAs> {
+    pub fn open_as(&self, cx: &Context<Self>) -> Option<OpenAs> {
         let (_, _, file) = self.source(cx)?;
         let shown = self.shown.as_ref()?;
         if shown.part.is_cut() && shown.key.staged.is_some() {

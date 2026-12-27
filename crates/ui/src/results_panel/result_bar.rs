@@ -12,9 +12,9 @@ use gpui_kit_assets::IconName;
 use super::ResultPanel;
 use crate::{registry::ActionId, state::ResultModel, toolbar};
 
-/// Room for "5,000,000 rows" and for the two buttons.
+/// Room for "5,000,000 rows" and for the three buttons.
 const STATUS_WIDTH: f32 = 112.0;
-const ACTIONS_WIDTH: f32 = 44.0;
+const ACTIONS_WIDTH: f32 = 68.0;
 
 /// What a tab without a result shows in place of the bar.
 // @NOTE: the dock scrolls to a new tab by the width the tabs had one frame earlier, so a bar
@@ -79,7 +79,18 @@ impl ResultPanel {
                 .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx))),
             )
         });
-        actions_slot().children(autosize).children(export)
+        let value = self.has_grid().then(|| {
+            toolbar::tagged(
+                "show-value",
+                toolbar::icon_button("show-value", IconName::PanelRight, ActionId::ShowValue)
+                    .xsmall()
+                    .on_click(cx.listener(|panel, _, _, cx| panel.toggle_value(cx))),
+            )
+        });
+        actions_slot()
+            .children(value)
+            .children(autosize)
+            .children(export)
     }
 
     /// The long texts, each present only while there is something to say.

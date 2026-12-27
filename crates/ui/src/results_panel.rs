@@ -375,6 +375,11 @@ impl ResultPanel {
         self.viewer.wrap(host, body, window, cx)
     }
 
+    pub(super) fn toggle_value(&mut self, cx: &mut Context<Self>) {
+        self.state
+            .update(cx, |state, cx| state.toggle_value_viewer(cx));
+    }
+
     pub fn value_panel(&self) -> Option<&Entity<ValuePanel>> {
         self.viewer.panel()
     }

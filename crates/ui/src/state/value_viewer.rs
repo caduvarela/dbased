@@ -5,6 +5,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use dbased_commands::{ErrorInfo, RequestId};
+use gpui::Context;
+
+use super::UiState;
 
 /// The width before the user drags it.
 pub const VIEWER_WIDTH: f32 = 360.0;
@@ -76,5 +79,13 @@ impl ViewerState {
     /// The copies waiting to be handed to the system's application.
     pub fn take_to_open(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.to_open)
+    }
+}
+
+impl UiState {
+    pub fn toggle_value_viewer(&mut self, cx: &mut Context<Self>) {
+        self.viewer.open = !self.viewer.open;
+        self.viewer.notice = None;
+        cx.notify();
     }
 }

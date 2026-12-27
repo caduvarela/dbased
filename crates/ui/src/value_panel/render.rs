@@ -2,7 +2,7 @@
 
 use dbased_commands::LimitKey;
 use gpui::{
-    AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     accesskit, div, prelude::FluentBuilder as _,
 };
@@ -89,7 +89,7 @@ impl Render for ValuePanel {
 
 impl ValuePanel {
     /// What was done to show the value, or why it could not be.
-    pub(super) fn line_two(&self, cx: &Context<Self>) -> String {
+    pub(super) fn line_two(&self, cx: &App) -> String {
         if let Some(note) = &self.note {
             return note.clone();
         }
@@ -160,8 +160,14 @@ impl ValuePanel {
         } else {
             title = title.child(div().text_sm().child(crate::i18n::text("value.title")));
         }
-        let close =
-            toolbar::icon_button("value-close", IconName::Close, ActionId::ShowValue).xsmall();
+        let close = toolbar::icon_button("value-close", IconName::Close, ActionId::ShowValue)
+            .xsmall()
+            .on_click(cx.listener(|panel, _, window, cx| {
+                panel.leave(window, cx);
+                panel
+                    .state
+                    .update(cx, |state, cx| state.toggle_value_viewer(cx));
+            }));
         h_flex()
             .flex_shrink_0()
             .px_2()

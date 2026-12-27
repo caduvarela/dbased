@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// How long the grid has to rest before the value is asked for.
-pub const MOVE_WAIT: Duration = Duration::from_millis(60);
+const MOVE_WAIT: Duration = Duration::from_millis(60);
 /// How long before "Loading…" is said.
 const SLOW_AFTER: Duration = Duration::from_millis(200);
 /// The width of one character of the text, to count the rows it wraps into.
@@ -311,12 +311,7 @@ impl ValuePanel {
         view.copied().unwrap_or_default()
     }
 
-    pub(super) fn choose_view(
-        &mut self,
-        view: ViewAs,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn choose_view(&mut self, view: ViewAs, window: &mut Window, cx: &mut Context<Self>) {
         let Some(loaded) = &self.loaded else {
             return;
         };

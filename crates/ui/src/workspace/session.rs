@@ -296,7 +296,7 @@ impl Workspace {
     }
 
     /// Everything that is saved but the texts.
-    pub(super) fn session_layout(&self, window: &Window, cx: &Context<Self>) -> SessionLayout {
+    pub(crate) fn session_layout(&self, window: &Window, cx: &Context<Self>) -> SessionLayout {
         let state = self.state.read(cx);
         let dock = self.dock.read(cx);
         let order: Vec<PanelId> = [
@@ -378,7 +378,10 @@ impl Workspace {
                 // @NOTE: nothing lets the user close it; a browse tab only hides it.
                 open: true,
             },
-            viewer: SavedPanel::CLOSED,
+            viewer: SavedPanel {
+                size: state.viewer.width,
+                open: state.viewer.open,
+            },
             closed_folders: state.explorer.closed_folders(),
             expanded: state.expanded_to_save(),
         }
