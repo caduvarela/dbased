@@ -1,11 +1,12 @@
 use std::fmt;
 
-use dbased_commands::Parameter;
+use dbased_commands::{Parameter, Parameters};
 use dbased_sql::Dialect;
 use sqlx::AssertSqlSafe;
+use tokio_util::sync::CancellationToken;
 
-use crate::CoreError;
 use crate::bound_sql::{BoundSql, bind_values};
+use crate::{CoreError, RowSink, Session, StatementOutcome};
 
 /// What `counting` puts in front; error positions from the server include it.
 pub(crate) const COUNT_PREFIX: &str = "SELECT count(*) FROM (\n";
@@ -45,13 +46,39 @@ impl UserSql {
     pub(crate) fn counting(statement: &UserSql) -> Self {
         let count_of = |text: &str| format!("{COUNT_PREFIX}{text}\n) AS t");
         let bound = statement.bound.as_ref().map(|bound| {
-            let sql = count_of(&bound.sql);
-            let values = bound.values.clone();
-            Box::new(BoundSql { sql, values })
+            let mut counted = bound.clone();
+            counted.sql = count_of(&bound.sql);
+            counted.prefix_characters += COUNT_PREFIX.chars().count();
+            counted
         });
         Self {
             typed: count_of(&statement.typed),
             bound,
+        }
+    }
+
+    /// A statement of a run: with the run's values, or as written.
+    pub(crate) fn for_run(
+        statement: &str,
+        dialect: Dialect,
+        parameters: &Parameters,
+    ) -> Result<Self, CoreError> {
+        match parameters {
+            Parameters::AsWritten => Ok(Self::new(statement)),
+            Parameters::Values(values) => Self::with_parameters(statement, dialect, values),
+        }
+    }
+
+    /// Where a position of the server's, counted in the text that was sent, is in this text.
+    fn typed_position(&self, sent: u32) -> u32 {
+        let Some(bound) = self.bound() else {
+            return sent;
+        };
+        // @NOTE: what `counting` put in front is in both texts, so it is left where it is.
+        let prefix = u32::try_from(bound.prefix_characters).unwrap_or(u32::MAX);
+        match sent.checked_sub(prefix).filter(|position| *position > 0) {
+            Some(position) => prefix + bound.positions.typed_position(position),
+            None => sent,
         }
     }
 
@@ -71,6 +98,21 @@ impl fmt::Debug for UserSql {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "UserSql({} bytes)", self.typed.len())
     }
+}
+
+/// `Session::execute`, with the position of the server's error in the text the user typed.
+pub(crate) async fn execute_typed(
+    session: &mut dyn Session,
+    sql: UserSql,
+    sink: RowSink,
+    token: CancellationToken,
+) -> Result<StatementOutcome, CoreError> {
+    let positions = sql.bound().is_some().then(|| sql.clone());
+    let mut outcome = session.execute(sql, sink, token).await?;
+    if let (Some(sent), Some(error)) = (positions, outcome.server_error.as_mut()) {
+        error.position = error.position.map(|position| sent.typed_position(position));
+    }
+    Ok(outcome)
 }
 
 /// The single place user SQL becomes executable text. SQL assembled by DBased
@@ -119,6 +161,28 @@ mod tests {
         );
         assert_eq!(counting.bound().unwrap().values.len(), 1);
         assert!(!format!("{counting:?}").contains("hunter2"));
+    }
+
+    #[test]
+    fn an_error_position_is_in_the_typed_text_counted_or_not() {
+        let value = Parameter {
+            name: ":customer".to_owned(),
+            value: ParameterValue::Null,
+            secret: false,
+        };
+        // @NOTE: Postgres is the database that reports positions.
+        let typed = "select :customer, x";
+        let sql = UserSql::with_parameters(typed, Dialect::Postgres, &[value]).unwrap();
+        let sent = assert_user_sql(&sql).into_sql_str().as_str().to_owned();
+        let in_sent = u32::try_from(sent.find('x').unwrap()).unwrap() + 1;
+        let in_typed = u32::try_from(typed.find('x').unwrap()).unwrap() + 1;
+
+        assert_eq!(sql.typed_position(in_sent), in_typed);
+
+        let counting = UserSql::counting(&sql);
+        let prefix = u32::try_from(COUNT_PREFIX.chars().count()).unwrap();
+        assert_eq!(counting.typed_position(prefix + in_sent), prefix + in_typed);
+        assert_eq!(counting.typed_position(3), 3);
     }
 
     #[test]

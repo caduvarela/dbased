@@ -18,7 +18,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::Sender;
-use dbased_commands::{DatabaseKind, Event, ExportFormat, ExportNote, ExportStatus, RequestId};
+use dbased_commands::{
+    DatabaseKind, Event, ExportFormat, ExportNote, ExportStatus, Parameters, RequestId,
+};
 use dbased_sql::{Dialect, is_clearly_read_only, split_statements};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -27,6 +29,7 @@ use self::encode::{SqlForms, check_format};
 use self::streamer::{Counts, Streamer, TableLookup};
 use self::writer::FileWriter;
 use super::error_info::error_info;
+use crate::user_sql::execute_typed;
 use crate::{
     CoreError, Driver, RowSink, SessionContext, StatementOutcome, StatementStatus, UserSql,
 };
@@ -45,6 +48,7 @@ pub(super) struct ExportJob {
     pub(super) format: ExportFormat,
     pub(super) kind: DatabaseKind,
     pub(super) dialect: Dialect,
+    pub(super) parameters: Parameters,
     /// `None` when the export was not started from a tab.
     pub(super) context: Option<PendingContext>,
     /// Cancelled by `CancelExport`, a disconnect or shutdown.
@@ -93,6 +97,7 @@ async fn export(
     pending: Option<PendingContext>,
 ) -> Result<Finished, CoreError> {
     let statement = single_statement(&job.sql, job.dialect)?;
+    let statement = UserSql::for_run(statement.as_str(), job.dialect, &job.parameters)?;
     let context = tokio::select! {
         context = tab_context(pending) => context?,
         () = job.token.cancelled() => return Ok(Finished::cancelled_before_start()),
@@ -284,7 +289,7 @@ async fn stream_to_file(
         .looking_up_the_table(&job.format, lookup);
     // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
     let (executed, ()) = tokio::join!(
-        session.execute(statement, sink, stop),
+        execute_typed(session.as_mut(), statement, sink, stop),
         streamer.run(&mut receiver),
     );
     // @NOTE: a dedicated session is never reused, and callers always close (3.2.4).

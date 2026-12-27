@@ -273,6 +273,7 @@ impl TabActor {
         if job.token.is_cancelled() {
             return Ok(());
         }
+        let sql = UserSql::for_run(&kind.statement, self.dialect, &kind.parameters)?;
         self.ensure_session(driver).await?;
         let Some(session) = self.session.take() else {
             return Err(CoreError::Internal("the tab has no session".to_owned()));
@@ -287,7 +288,6 @@ impl TabActor {
             keep_open: true,
             pause: job.pause,
         };
-        let sql = UserSql::new(&*kind.statement);
         let collector = Collector::staged(
             self.events.clone(),
             self.results.clone(),

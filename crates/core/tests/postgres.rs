@@ -1068,6 +1068,6 @@ async fn a_statement_with_values_is_refused_and_not_sent_without_them() {
 
     let refused = session.execute(sql, sink, CancellationToken::new()).await;
 
-    assert!(matches!(refused, Err(CoreError::NotImplemented(_))));
+    assert!(matches!(refused, Err(CoreError::ParametersUnsupported)));
     assert_eq!(run(&mut session, "SELECT 1").await.rows.len(), 1);
 }

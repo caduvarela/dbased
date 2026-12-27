@@ -30,18 +30,25 @@ impl Rig {
     }
 
     pub async fn start_with(connector: Arc<dyn DriverConnector>) -> Self {
-        Self::start_over(connector, None).await
+        Self::start_over(connector, None, None).await
     }
 
     /// A rig that saves the session under `root`.
     pub async fn start_with_session(root: &std::path::Path) -> Self {
         let (store, _) = dbased_core::session::open(root, true);
-        Self::start_over(Arc::new(DefaultConnector), Some(store)).await
+        Self::start_over(Arc::new(DefaultConnector), Some(store), None).await
+    }
+
+    /// A rig that keeps the history under `directory`.
+    pub async fn start_with_history(directory: &std::path::Path) -> Self {
+        let history = Some(directory.to_path_buf());
+        Self::start_over(Arc::new(DefaultConnector), None, history).await
     }
 
     async fn start_over(
         connector: Arc<dyn DriverConnector>,
         session_store: Option<SessionStore>,
+        history_directory: Option<std::path::PathBuf>,
     ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let (link, core_link) = bridge(256, 1024);
@@ -50,7 +57,7 @@ impl Rig {
             secret_store: Arc::new(InMemorySecretStore::default()),
             connector,
             session_store,
-            history_directory: None,
+            history_directory,
             opened_directory: None,
             limits: Default::default(),
         });

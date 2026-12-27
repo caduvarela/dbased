@@ -240,7 +240,7 @@ impl Session for PostgresSession {
         self.ensure_open().await?;
         // @NOTE: sending the text without its values would run something else.
         if sql.bound().is_some() {
-            return Err(CoreError::NotImplemented("query parameters"));
+            return Err(CoreError::ParametersUnsupported);
         }
         if token.is_cancelled() {
             // @NOTE: a cancel that fired before the first poll would otherwise be lost.

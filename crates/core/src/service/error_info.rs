@@ -118,6 +118,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::ImplicitCommit(statements) => ErrorKind::ImplicitCommit {
             statements: *statements,
         },
+        CoreError::ParametersUnsupported => ErrorKind::ParametersUnsupported,
         CoreError::ParametersMissing(names) => ErrorKind::ParametersMissing {
             names: names.clone(),
         },

@@ -2,7 +2,7 @@
 //! A value is never written into the text.
 
 use dbased_commands::{Parameter, ParameterKind, ParameterText, ParameterValue};
-use dbased_sql::{BindError, Dialect, ValueSlot, bind, parameters_in};
+use dbased_sql::{BindError, Dialect, PositionMap, ValueSlot, bind, parameters_in};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::CoreError;
@@ -17,6 +17,10 @@ pub(crate) struct BoundSql {
     pub(crate) sql: String,
     /// In the order of the markers.
     pub(crate) values: Vec<BoundValue>,
+    /// From positions in `sql` back to the text as typed.
+    pub(crate) positions: PositionMap,
+    /// Characters DBased put in front of the statement, outside what `positions` covers.
+    pub(crate) prefix_characters: usize,
 }
 
 /// One value with the type it is bound as.
@@ -60,6 +64,8 @@ pub(crate) fn bind_values(
     Ok(Some(BoundSql {
         sql: bound.sql,
         values,
+        positions: bound.positions,
+        prefix_characters: 0,
     }))
 }
 

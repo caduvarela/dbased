@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::error_info::error_info;
 use super::export::{PendingContext, check_temporary_objects, tab_context};
+use crate::user_sql::execute_typed;
 use crate::{
     CoreError, Driver, RowSink, RowSinkMessage, Session, StatementOutcome, StatementStatus,
     TableRef, UserSql,
@@ -107,7 +108,7 @@ async fn execute(
     let (sink, receiver) = RowSink::channel(SINK_CAPACITY);
     // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
     let (executed, rows) = tokio::join!(
-        session.execute(UserSql::counting(statement), sink, token),
+        execute_typed(session, UserSql::counting(statement), sink, token),
         first_value(receiver),
     );
     counted_from(executed?, rows)

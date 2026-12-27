@@ -687,6 +687,7 @@ error:
   parameters_missing: "faltam valores para os parâmetros: %{names}"
   parameters_not_allowed: "este comando não aceita valores; escreva-os no texto ou execute como está"
   parameters_unseen_statement: "ROW_COUNT(), FOUND_ROWS() e a contagem de avisos não veriam o comando anterior; escreva os valores no texto ou execute como está"
+  parameters_unsupported: "os parâmetros ainda não estão disponíveis no PostgreSQL; escreva os valores no texto ou execute como está"
   parameter_invalid: "o parâmetro %{name} não pode ser enviado"
   transaction_aborted: "a transação falhou; só é possível fazer rollback"
   transaction_lost: "a conexão caiu antes do commit: as alterações foram perdidas"

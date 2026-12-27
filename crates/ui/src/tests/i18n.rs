@@ -5,7 +5,9 @@ use std::{
     path::Path,
 };
 
-use dbased_commands::{Command, ErrorInfo, ErrorKind, SettingValue, SettingsTable, fake::FakeCore};
+use dbased_commands::{
+    Command, ErrorInfo, ErrorKind, ParameterRefusal, SettingValue, SettingsTable, fake::FakeCore,
+};
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::{commands, dialog_open, launch, launch_on, settle};
@@ -361,6 +363,30 @@ fn an_error_of_the_core_is_translated_and_a_server_message_is_not() {
     assert_eq!(error_message(&server), "syntax error (SQLSTATE 42601)");
     crate::i18n::set_locale(ENGLISH);
     assert_eq!(error_message(&refused), "could not connect: refused");
+}
+
+#[test]
+fn a_refusal_of_parameters_is_told_in_both_languages() {
+    let message = |kind| {
+        error_message(&ErrorInfo {
+            kind,
+            message: "from the Core".to_string(),
+            database: None,
+            identity: None,
+        })
+    };
+    let unseen = ErrorKind::ParametersNotAllowed {
+        statement: 0,
+        reason: ParameterRefusal::ReadsStatementBefore,
+    };
+
+    crate::i18n::set_locale(PORTUGUESE);
+    assert!(message(ErrorKind::ParametersUnsupported).contains("ainda não estão disponíveis"));
+    assert!(message(unseen.clone()).contains("o comando anterior"));
+    crate::i18n::set_locale(ENGLISH);
+    // @NOTE: in English the Core's own text is shown.
+    assert_eq!(message(ErrorKind::ParametersUnsupported), "from the Core");
+    assert_eq!(message(unseen), "from the Core");
 }
 
 #[gpui::test]

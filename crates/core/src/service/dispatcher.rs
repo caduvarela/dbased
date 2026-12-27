@@ -895,6 +895,7 @@ impl Dispatcher {
             dialect,
             token,
             context,
+            parameters: Arc::new(parameters),
         };
         let connected = match (&entry.driver, entry.state) {
             (Some(driver), ConnectionState::Connected) => Some(driver.clone()),
@@ -1198,6 +1199,7 @@ impl Dispatcher {
             kind,
             dialect,
             context,
+            parameters,
             token,
             events: self.events.clone(),
         };

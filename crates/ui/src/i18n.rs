@@ -141,6 +141,9 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::ImplicitCommit { statements } => {
             return tr_count!("error.implicit_commit", statements);
         }
+        ErrorKind::ParametersUnsupported => {
+            return fixed(error, "error.parameters_unsupported");
+        }
         ErrorKind::ParametersMissing { ref names } => {
             return tr!("error.parameters_missing", names = names.join(", "));
         }

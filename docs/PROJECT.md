@@ -9673,6 +9673,15 @@ MySQL keeps the names, empty, until the session ends. So a `ROW_COUNT()`, `FOUND
 being bound with them. A number with a fraction is bound as `DECIMAL` of its own size, not as a float.
 `ParametersNotAllowed` says why. The Postgres driver refuses a statement with values until OPEN-58.
 
+*(2026-12, Q4)* The difference above is kept. What DBased itself shows is right: the affected row count
+is the statement's, the same with values as without (tested), and DBased shows no server warnings. The
+`SET` of more than 1,000 values is split, one round trip each, because MySQL 8.4 overruns its thread stack
+near 21,000 assignments. Until OPEN-58 the Core refuses values on Postgres before anything is claimed
+(`ParametersUnsupported`); `sends_values` in `service/parameters.rs` and the guard in the Postgres
+session's `execute` are what Postgres joins by. The values of a run are kept with its results, for loading
+more by running again; export and exact count get them in the command, so the UI keeps them per result.
+An error's position is mapped where the statement is executed, for runs, counts and exports.
+
 - Two types, so that a secret cannot reach a file by mistake. `CountTarget` stops being comparable.
 - **The Core refuses a marker without a value** (`ParametersMissing`) before it claims the tab, as 16.5 does
   for writes. So a new way to run that forgets to ask fails, instead of finding NULL on SQLite.

@@ -18,6 +18,8 @@ use crate::{
 #[derive(Default)]
 pub(super) struct SessionLog {
     pub(super) executed: Mutex<Vec<String>>,
+    /// How many values each executed statement was sent with.
+    pub(super) values_sent: Mutex<Vec<usize>>,
     pub(super) order: Mutex<Vec<&'static str>>,
     pub(super) opens: AtomicUsize,
     pub(super) exports: AtomicUsize,
@@ -109,6 +111,8 @@ impl Session for ScriptedSession {
     ) -> Result<StatementOutcome, CoreError> {
         let text = sql.as_str().to_owned();
         self.log.executed.lock().unwrap().push(text.clone());
+        let values = sql.bound().map_or(0, |bound| bound.values.len());
+        self.log.values_sent.lock().unwrap().push(values);
         self.log.started.fetch_add(1, Ordering::SeqCst);
         let mut words = text.split_whitespace();
         let command = words.next().unwrap_or("");
@@ -124,6 +128,14 @@ impl Session for ScriptedSession {
                 let mut truncated = outcome(StatementStatus::Truncated, argument);
                 truncated.partial = true;
                 truncated
+            }
+            // Fails at this position of the text that was sent.
+            "at" => {
+                let mut failed = outcome(StatementStatus::Failed, 0);
+                let mut error = DatabaseErrorInfo::new("42000", "not here");
+                error.position = u32::try_from(argument).ok();
+                failed.server_error = Some(error);
+                failed
             }
             "affect" => {
                 sink.send(RowSinkMessage::Columns(Vec::new()))
