@@ -17,6 +17,7 @@ pub mod portions;
 pub mod proxy;
 pub mod rig;
 pub mod sqlite;
+pub mod transactions;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
