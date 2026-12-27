@@ -189,6 +189,8 @@ pub(super) struct TabHandle {
     pub(super) mode: Option<TransactionMode>,
     /// Taken by the next run.
     pub(super) allowed_commit: Option<u32>,
+    /// The tab's own portion; `None` follows `rows_per_query`.
+    pub(super) portion_rows: Option<u64>,
 }
 
 /// The handle and the actor's run future; the dispatcher owns the task so it sees a panic.
@@ -233,6 +235,7 @@ pub(super) fn new_tab(
         generation,
         mode: None,
         allowed_commit: None,
+        portion_rows: None,
     };
     (handle, actor.run(mailbox))
 }

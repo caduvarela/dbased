@@ -380,6 +380,7 @@ impl Dispatcher {
             } => {
                 self.execute(request, tab, script, target, confirmed).await;
             }
+            Command::SetPortionRows { tab, rows } => self.set_portion_rows(tab, rows),
             Command::SetTransactionMode { tab, mode } => {
                 self.set_transaction_mode(tab, mode).await;
             }
@@ -765,6 +766,7 @@ impl Dispatcher {
             .map(|span| script.get(span.start..span.end).unwrap_or_default());
         require_confirmation(&entry.settings, confirmed, statements)?;
         let mode = handle.mode.unwrap_or(entry.settings.transaction_mode);
+        let portion = portions::portion(&self.limits, handle.portion_rows);
         let context = RunContext::new(connection, &entry.settings, &script, target, &plan);
         let token = CancellationToken::new();
         handle.running.begin(request, token.clone())?;
@@ -776,7 +778,7 @@ impl Dispatcher {
             mode,
             allowed_commit,
             limits: SessionLimits::from(&self.limits),
-            portion: portions::portion(&self.limits),
+            portion,
             request,
             tab,
             script,
