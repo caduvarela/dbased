@@ -4,10 +4,10 @@ use dbased_commands::{BrowseId, Environment};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Subscription, Window, div, px,
+    Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    dock::{BasePanel, Panel, PanelEvent},
+    dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex, v_flex,
 };
 
@@ -15,11 +15,13 @@ use crate::{
     browse_panel::DetailsPane,
     client::{self, CommandSink},
     environment,
+    moved_panel::Placed,
     state::UiState,
     toolbar_actions::{self, Room},
 };
 
 pub struct RoutinePanel {
+    placed: Placed,
     routine: BrowseId,
     state: Entity<UiState>,
     sink: CommandSink,
@@ -46,6 +48,7 @@ impl RoutinePanel {
             sink,
             details,
             focus_handle: cx.focus_handle(),
+            placed: Placed::default(),
             toolbar_width: px(0.0),
             _observe_state: observe_state,
         }
@@ -105,6 +108,15 @@ impl BasePanel for RoutinePanel {
 
     fn zoomable(&self, _cx: &App) -> bool {
         false
+    }
+
+    fn on_added_to(
+        &mut self,
+        _group: WeakEntity<TabGroup>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.placed.arrived(window, cx);
     }
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {

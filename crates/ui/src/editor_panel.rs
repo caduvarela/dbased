@@ -6,12 +6,13 @@ use dbased_commands::{
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    dock::{BasePanel, Panel, PanelEvent},
+    dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex,
     input::{Editor, EditorState},
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -25,6 +26,7 @@ use crate::{
     client::{self, CommandSink},
     environment,
     icons::with_hint,
+    moved_panel::Placed,
     registry::ActionId,
     state::{TabStatus, UiState, kind_label, state_label},
     toolbar,
@@ -133,6 +135,7 @@ pub enum RunMode {
 
 /// One SQL editor tab (docs/PROJECT.md 6.1, 9.1): its execution toolbar over the editor.
 pub struct EditorPanel {
+    placed: Placed,
     tab: TabId,
     state: Entity<UiState>,
     sink: CommandSink,
@@ -223,6 +226,7 @@ impl EditorPanel {
             state,
             sink,
             editor,
+            placed: Placed::default(),
             focus_handle,
             saved_tab,
             unfilled: None,
@@ -531,6 +535,15 @@ impl BasePanel for EditorPanel {
     // built-in close button and draws its own, which asks.
     fn closable(&self, cx: &App) -> bool {
         !self.state.read(cx).tab_in_transaction(self.tab)
+    }
+
+    fn on_added_to(
+        &mut self,
+        _group: WeakEntity<TabGroup>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.placed.arrived(window, cx);
     }
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
