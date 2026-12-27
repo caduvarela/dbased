@@ -10,6 +10,7 @@ pub mod opened_files;
 mod portion;
 mod service;
 pub mod session;
+pub mod ssh;
 mod transaction;
 mod user_sql;
 

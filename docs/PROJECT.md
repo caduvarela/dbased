@@ -9176,6 +9176,10 @@ clients. So:
 *Cost:* 70 more packages in `Cargo.lock`, all with accepted licenses, about 80 s of one processor in a
 clean build, and about 3 MB in the binary.
 
+*(2026-12, K4)* russh features: `ring`, AES-CTR and GCM (ChaCha20 is built in), DH, ECDH, ML-KEM,
+ECDSA, RSA and encrypted keys. The audit is its own workflow, `audit.yml`; its first run needed
+`serde_json`, `url` and `libsqlite3-sys` updated, none of them brought by SSH.
+
 ### 28.3 How the user proves who they are
 
 Three choices. The first is right for most people and needs no other field:
@@ -9208,6 +9212,13 @@ name like `work-db` and nothing more. We take host, port, user, key files, agent
 **Jump hosts: next** (OPEN-52). russh can open one connection inside another, but each hop has its own
 key, secret and question.
 
+*(2026-12, K4)* Also refused by name, since going on would ignore them: `KnownHostsCommand`,
+`RevokedHostKeys`, `BindAddress`, `BindInterface`, `CertificateFile`, `PKCS11Provider` and a
+`CanonicalizeHostname` with domains. `IdentitiesOnly`, `IdentityAgent none` and `AddressFamily` are
+followed. Among the agent's keys, those the config names are tried first. Algorithm lists
+(`Ciphers`, `HostKeyAlgorithms` and the like) are not read: `ssh -G` prints the defaults too, so a
+user's choice cannot be told from them.
+
 ### 28.4 The server's key: never silent
 
 DBased reads `~/.ssh/known_hosts`, the system's file, and its own `known_hosts` beside `config.toml`, in
@@ -9233,6 +9244,10 @@ the same format. It writes only its own: the other belongs to `ssh`.
 - The files are read by the parser of `ssh-key`, line by line, and a damaged line is skipped. Names
   saved as hashes are compared with `ring`. russh's own check is not used: it ignores `@revoked` and
   patterns.
+
+*(2026-12, K4)* `StrictHostKeyChecking yes` is followed: the error for an unknown server says it must
+not be added from DBased. With `HostKeyAlias` a key is saved under the alias alone, as `ssh` does,
+so `HostKey` then carries port 22.
 
 ### 28.5 One tunnel per open connection
 
@@ -9268,6 +9283,10 @@ since `localhost` then means the SSH server.
 - MySQL with Encryption Off can fail for a user whose password the server has not cached: sqlx sends it
   only over TLS. The message says to use Encrypted.
 
+*(2026-12, K4)* The socket is named `.s.PGSQL.<database port>` for both drivers. A lock file in its
+directory is held while the tunnel lives; `ssh::remove_stale_sockets` (at start, and at each new
+tunnel) removes the directories whose lock is free.
+
 ### 28.6 When it drops
 
 - **Noticing.** russh asks the server after `ssh_keepalive_seconds` without hearing from it, and gives up
@@ -9281,6 +9300,9 @@ since `localhost` then means the SSH server.
 - The secret stays in memory while the connection is open, as the database password does (5.1).
 
 *Trade-off:* a paused laptop shows the loss at the first action, which then takes a second longer.
+
+*(2026-12, K4)* A write that a silent network never takes is not covered by the keepalives, so russh
+also gets an inactivity limit of five keepalive intervals. With keepalives off there is neither.
 
 ### 28.7 The connection dialog
 
@@ -9419,6 +9441,12 @@ the agent's pipe name in Microsoft's OpenSSH sources; `MaxAuthTries` 6 in the Op
 Microsoft's `ssh` forwards from a Unix socket; security keys through the agent; keyboard-interactive
 against a real server; reconnecting; host key order against a real server with two kinds; Amazon RDS and
 other providers.
+
+*(2026-12, K4)* By running it, on Linux: password, "keyboard-interactive", RSA and encrypted key
+files, `ssh-agent`, the three kinds of host key, hashed names, `ssh -G`, 30 channels with
+`MaxSessions 2`, against OpenSSH 10.0. The Windows code was compiled and linted for
+`x86_64-pc-windows-gnu`, not run: the CI proves the port's owner check, the pipe and `ssh.exe`.
+Pageant has no test.
 
 ---
 
