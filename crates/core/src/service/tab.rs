@@ -165,6 +165,8 @@ pub(super) enum TabMessage {
     PauseExpired,
     /// Answers what the tab's session holds, once the running statement is over.
     ReadContext {
+        /// The asker's cancel, which cancels the drain of a paused statement too.
+        stop: CancellationToken,
         done: oneshot::Sender<Result<SessionContext, CoreError>>,
     },
     /// Closes the session and keeps the tab. The dispatcher cancels a running statement first.
@@ -297,14 +299,23 @@ impl TabActor {
                 TabMessage::Released { result } => {
                     self.continuable.remove(&result);
                     if self.is_paused_on(result) {
-                        self.end_pause_listening(&mut mailbox, &mut backlog).await;
+                        let never = CancellationToken::new();
+                        self.end_pause_listening(never, &mut mailbox, &mut backlog)
+                            .await;
                     }
                 }
                 TabMessage::PauseExpired => {
-                    self.end_pause_listening(&mut mailbox, &mut backlog).await;
+                    let never = CancellationToken::new();
+                    self.end_pause_listening(never, &mut mailbox, &mut backlog)
+                        .await;
                 }
-                TabMessage::ReadContext { done } => {
-                    self.end_pause(CancellationToken::new()).await;
+                TabMessage::ReadContext { stop, done } => {
+                    // @NOTE: whoever gave up before this was reached ends no pause.
+                    if stop.is_cancelled() {
+                        continue;
+                    }
+                    self.end_pause_listening(stop, &mut mailbox, &mut backlog)
+                        .await;
                     done.send(self.read_context().await).ok();
                 }
                 TabMessage::ReleaseSession { done } => {

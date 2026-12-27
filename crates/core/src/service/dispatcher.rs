@@ -1047,14 +1047,15 @@ impl Dispatcher {
         };
         let kind = entry.settings.kind();
         let dialect = dialect_of(kind);
-        let context = match tab.map(|tab| self.ask_context(tab, connection)).transpose() {
+        let token = CancellationToken::new();
+        let asked = tab.map(|tab| self.ask_context(tab, connection, &token));
+        let context = match asked.transpose() {
             Ok(context) => context,
             Err(error) => {
                 self.fail(request, &error).await;
                 return;
             }
         };
-        let token = CancellationToken::new();
         let (done, finished) = oneshot::channel();
         self.exports.insert(
             request,
@@ -1084,11 +1085,13 @@ impl Dispatcher {
         });
     }
 
-    /// Asks the tab's actor what its session holds; the export waits for the answer.
+    /// Asks the tab's actor what its session holds; the export waits for the answer. `stop`
+    /// is the asker's cancel, which also cancels a drain the answer has to wait for.
     fn ask_context(
         &self,
         tab: TabId,
         connection: ConnectionId,
+        stop: &CancellationToken,
     ) -> Result<PendingContext, CoreError> {
         let handle = self
             .tabs
@@ -1098,7 +1101,10 @@ impl Dispatcher {
         let (done, answer) = oneshot::channel();
         handle
             .messages
-            .send(TabMessage::ReadContext { done })
+            .send(TabMessage::ReadContext {
+                stop: stop.clone(),
+                done,
+            })
             .map_err(|_| CoreError::Internal("the tab stopped".into()))?;
         Ok(answer)
     }
