@@ -22,6 +22,10 @@ use crate::actions::{
     WORKSPACE_CONTEXT,
 };
 use crate::actions::{
+    CommitTransaction, RollbackTransaction, UseTransactionManual, UseTransactionOff,
+    UseTransactionSmart,
+};
+use crate::actions::{
     CopyAsCsv, CopyAsInList, CopyAsInsert, CopyAsJson, CopyAsMarkdown, CopyWithHeaders, OpenCopyAs,
     SelectColumns, SelectRows,
 };
@@ -48,6 +52,11 @@ pub enum ActionId {
     RunCurrent,
     RunAll,
     Cancel,
+    Commit,
+    Rollback,
+    TransactionOff,
+    TransactionSmart,
+    TransactionManual,
     SelectPreviousStatement,
     SelectNextStatement,
     MoveLineUp,
@@ -403,6 +412,16 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::Cancel,
         "action.cancel",
         bound("escape", WHILE_RUNNING),
+    ),
+    // @NOTE: no keys, so that nothing is saved or undone by a slip of the hand.
+    spec::<CommitTransaction>(ActionId::Commit, "action.commit", None),
+    spec::<RollbackTransaction>(ActionId::Rollback, "action.rollback", None),
+    spec::<UseTransactionOff>(ActionId::TransactionOff, "action.transaction_off", None),
+    spec::<UseTransactionSmart>(ActionId::TransactionSmart, "action.transaction_smart", None),
+    spec::<UseTransactionManual>(
+        ActionId::TransactionManual,
+        "action.transaction_manual",
+        None,
     ),
     spec::<SelectPreviousStatement>(
         ActionId::SelectPreviousStatement,

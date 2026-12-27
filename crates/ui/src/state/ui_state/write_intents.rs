@@ -22,6 +22,9 @@ pub struct WriteQuestion {
     pub writes: Vec<WriteStatement>,
     /// How many statements the run has, writing or not.
     pub total: usize,
+    /// The waiting statements the run would also save by itself (MySQL, Part 27), said here
+    /// so that the user is asked once.
+    pub also_saves: Option<u32>,
 }
 
 impl UiState {
@@ -69,6 +72,7 @@ impl UiState {
             connection,
             writes,
             total,
+            also_saves: self.implicit_commit_count(tab, script, target),
         })
     }
 }

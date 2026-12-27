@@ -38,6 +38,7 @@ mod line_edges;
 mod session_content;
 mod statement_selection;
 mod suggestions;
+mod transaction_bar;
 mod word_motion;
 
 pub use line_commands::LineCommand;
@@ -153,6 +154,8 @@ pub struct EditorPanel {
     /// The state of the suggestions' data when it was last looked at.
     seen_revision: u64,
     indentation: indentation::TabIndentation,
+    /// Set while the tab shows how long a transaction has been open.
+    clock: Option<transaction_bar::Clock>,
     _subscriptions: [Subscription; 6],
 }
 
@@ -219,6 +222,7 @@ impl EditorPanel {
             statement_start: None,
             seen_revision: 0,
             indentation: Default::default(),
+            clock: None,
             _subscriptions: [
                 observe_typing,
                 observe_state,
@@ -391,7 +395,15 @@ impl EditorPanel {
     /// Only for states that need attention: the selector's dot already says "connected".
     fn status_chip(&self, cx: &App) -> Option<Div> {
         let status = self.state.read(cx).tab_status(self.tab)?;
-        if !status.needs_attention() {
+        // @NOTE: the transaction controls say it better.
+        let tab = self.state.read(cx).tabs.get(self.tab)?;
+        let told = tab.ending.is_some()
+            || (tab.transaction.is_some()
+                && matches!(
+                    status,
+                    TabStatus::InTransaction | TabStatus::TransactionAborted
+                ));
+        if !status.needs_attention() || told {
             return None;
         }
         let color = match status {
@@ -417,13 +429,20 @@ impl EditorPanel {
         // @NOTE: `value` would copy the whole text on every draw.
         let blank = self.tab_text(cx).is_blank();
         let can_run = state.can_run(self.tab) && !blank;
-        let can_cancel = state.can_cancel(self.tab);
         let last_run = state
             .tabs
             .get(self.tab)
             .and_then(|tab| tab.last_run.as_ref())
             .map(|run| run.label());
+        let can_cancel = state.can_cancel(self.tab);
+        let mode_menu = self.render_mode_menu(cx);
+        let transaction = self.render_transaction(cx);
+        // @NOTE: a second line rather than controls cut off in a narrow tab.
         toolbar::bar(cx)
+            .h_auto()
+            .min_h(px(36.0))
+            .flex_wrap()
+            .py_0p5()
             .child(toolbar::tagged(
                 "run-current",
                 toolbar::icon_button("run-current", IconName::Play, ActionId::RunCurrent)
@@ -449,7 +468,9 @@ impl EditorPanel {
             )
             .child(toolbar::divider(cx))
             .child(self.connection_picker(cx))
+            .children(mode_menu)
             .children(self.status_chip(cx))
+            .children(transaction)
             .children(last_run.map(|label| {
                 div()
                     .min_w_0()
@@ -567,6 +588,7 @@ impl Panel for EditorPanel {
 impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fill(window, cx);
+        self.follow_clock(cx);
         let popup = self.render_suggestions(window, cx);
         let editor = Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx);
         let editor = Self::capture_indentation_actions(editor, cx);

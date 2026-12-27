@@ -28,12 +28,13 @@ mod staging;
 pub mod suggest;
 mod tabs;
 mod tracked;
+mod transaction;
 mod ui_state;
 mod value_follow;
 mod value_viewer;
 mod window_cache;
 
-pub use at_risk::{WorkAtRisk, rollback_consequence, staged_consequence};
+pub use at_risk::{WorkAtRisk, staged_consequence};
 pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
 pub use connection_flow::{CreateFileStatus, PendingExecute, SaveStatus, TestStatus};
 pub use connection_form::{
@@ -64,7 +65,8 @@ pub use search::{
 };
 pub use session::{ClosedTab, SaveFailure, SessionTracker, TextToSend};
 pub use staging::{RowRef, original_row};
-pub use tabs::TabStatus;
+pub use tabs::{Activity, TabStatus};
+pub use transaction::{Departure, ImplicitQuestion, Leaving, OpenTransaction, TransactionNotice};
 pub use ui_state::{
     Direction, ExplorerItem, FolderSaveStatus, SearchStatus, SendFailure, UiState, WriteQuestion,
     WriteStatement,

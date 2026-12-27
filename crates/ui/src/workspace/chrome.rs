@@ -21,7 +21,7 @@ use crate::{
     icons::with_hint,
     password_dialog,
     registry::{self, ActionId},
-    state::ConnectionForm,
+    state::{ConnectionForm, Departure},
     theme::ThemeChoice,
     toolbar, unencrypted_alert,
 };
@@ -189,22 +189,29 @@ impl Workspace {
         let Some(confirmation) = self.state.read(cx).delete_confirmation(connection) else {
             return;
         };
-        let state = self.state.clone();
-        let sink = self.sink.clone();
+        if confirmation.at_risk.open_transactions > 0 {
+            self.ask_to_leave(Departure::Delete(connection), window, cx);
+            return;
+        }
+        let workspace = cx.entity();
         discard_alert::confirm(
             crate::i18n::text("confirm.delete_title"),
             confirmation.message(),
             crate::i18n::text("common.delete"),
             move |_, cx| {
-                let commands = state.update(cx, |state, cx| {
-                    cx.notify();
-                    state.delete_connection(connection)
-                });
-                client::dispatch(&sink, &state, commands, cx);
+                workspace.update(cx, |workspace, cx| workspace.delete_now(connection, cx));
             },
             window,
             cx,
         );
+    }
+
+    pub(super) fn delete_now(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.delete_connection(connection)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 
     /// Asks before retrying a connection without TLS; confirming changes only that connection.

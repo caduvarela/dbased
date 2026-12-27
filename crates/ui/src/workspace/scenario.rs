@@ -49,7 +49,7 @@ const SIXTH_ROW_NUMBER: (f32, f32) = (292.0, 364.0);
 
 use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
-use super::scenario_export::ExportShot;
+use super::{scenario_export::ExportShot, scenario_transactions::TransactionShot};
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 // @NOTE: enough result tabs to overflow the tab row.
@@ -79,6 +79,7 @@ pub enum Scenario {
     SearchReveal,
     ErrorUnderline,
     Export(ExportShot),
+    Transaction(TransactionShot),
     ConnectedIdle,
     ConnectionPicker,
     InTransaction,
@@ -266,6 +267,15 @@ impl Scenario {
         "value-image",
         "value-cut",
         "value-narrow",
+        "transaction-open",
+        "transaction-old",
+        "transaction-aborted",
+        "transaction-mode-menu",
+        "transaction-settings",
+        "transaction-close",
+        "transaction-close-several",
+        "transaction-implicit",
+        "transaction-narrow",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -346,6 +356,9 @@ impl Scenario {
             "history-no-match" => Self::HistoryNoMatch,
             "history-damaged" => Self::HistoryDamaged,
             "history-off" => Self::HistoryOff,
+            _ if name.starts_with("transaction-") => {
+                Self::Transaction(TransactionShot::parse(name)?)
+            }
             _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
                 (Some(shot), _) => Self::Dialog(shot),
                 (None, Some(shot)) => Self::Export(shot),
@@ -509,6 +522,7 @@ impl Scenario {
                 RunAll,
             ],
             Self::Export(shot) => shot.steps(),
+            Self::Transaction(shot) => shot.steps(),
             Self::ConnectedIdle => vec![Connect, ExpandPublic, Sql("select * from users")],
             Self::ConnectionPicker => vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)],
             Self::InTransaction => vec![
@@ -754,6 +768,10 @@ pub(super) enum Step {
     TypeHistory(&'static str),
     ShowHistoryFilter,
     TurnHistoryOff,
+    /// The active tab's transaction, as if it had opened this many minutes ago.
+    AgeTransaction(u64),
+    UseConnection(ConnectionId),
+    Resize(f32),
 }
 
 impl Workspace {
@@ -891,6 +909,9 @@ impl Workspace {
                     dialog.update(cx, |dialog, cx| dialog.show_filter(window, cx));
                 }
             }
+            Step::AgeTransaction(minutes) => self.age_transaction(*minutes, window, cx),
+            Step::UseConnection(connection) => self.use_connection(*connection, cx),
+            Step::Resize(width) => window.resize(size(px(*width), px(900.0))),
             Step::Do(_)
             | Step::Click(_)
             | Step::RightClick(_)

@@ -38,7 +38,7 @@ use crate::{
     routine_panel::RoutinePanel,
     search_box::SearchBox,
     settings::Settings,
-    state::{DetailView, NameIndex, PendingExecute, UiState, rollback_consequence},
+    state::{Departure, DetailView, NameIndex, PendingExecute, UiState},
 };
 
 mod chrome;
@@ -74,8 +74,11 @@ mod scenario_export;
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
 pub(crate) mod scenario_sessions;
 #[cfg(feature = "scenarios")]
+mod scenario_transactions;
+#[cfg(feature = "scenarios")]
 mod scenario_value;
 mod title_bar;
+mod transactions;
 mod zoom;
 #[cfg(all(feature = "perf", target_os = "linux"))]
 pub use perf::PerfRun;
@@ -112,6 +115,7 @@ pub struct Workspace {
     history_dialog: WeakEntity<HistoryDialog>,
     /// The quit confirmation is on screen.
     asking_to_quit: bool,
+    transaction_dialogs: transactions::TransactionDialogs,
     focus_handle: FocusHandle,
     settings: Settings,
     /// What the config file holds that could not be used (docs/PROJECT.md Part 24).
@@ -162,6 +166,7 @@ impl Workspace {
             workspace.sync_panels(window, cx);
             workspace.observe_session(window, cx);
             workspace.sync_dialogs(window, cx);
+            workspace.sync_transactions(window, cx);
             workspace.load_names_of_active_editor(cx);
             workspace.finish_reveal(window, cx);
             cx.notify();
@@ -212,6 +217,7 @@ impl Workspace {
             search_box: WeakEntity::new_invalid(),
             history_dialog: WeakEntity::new_invalid(),
             asking_to_quit: false,
+            transaction_dialogs: Default::default(),
             focus_handle,
             settings: Settings::default(),
             limit_corrections: Vec::new(),
@@ -312,9 +318,12 @@ impl Workspace {
                 self.build_name_index(request, connection, names, cx);
                 continue;
             }
+            let now = cx.background_executor().now();
             let produced = self.state.update(cx, |state, cx| {
                 cx.notify();
-                state.apply(event)
+                let produced = state.apply(event);
+                state.stamp_transactions(now);
+                produced
             });
             commands.extend(produced);
         }
@@ -422,31 +431,14 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    /// Disconnects; asks first when it would roll a transaction back.
+    /// Disconnects; with a transaction open it asks first.
     pub fn disconnect(
         &mut self,
         connection: ConnectionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let transactions = self.state.read(cx).transaction_count_of(connection);
-        if transactions == 0 {
-            self.disconnect_now(connection, cx);
-            return;
-        }
-        let workspace = cx.entity();
-        discard_alert::confirm(
-            crate::i18n::text("confirm.disconnect_title"),
-            rollback_consequence(transactions),
-            crate::i18n::text("common.disconnect"),
-            move |_, cx| {
-                workspace.update(cx, |workspace, cx| {
-                    workspace.disconnect_now(connection, cx);
-                });
-            },
-            window,
-            cx,
-        );
+        self.leave(Departure::Disconnect(connection), window, cx);
     }
 
     fn disconnect_now(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
@@ -511,6 +503,7 @@ impl Workspace {
                 script,
                 target,
                 confirmed: false,
+                allowed_commit: None,
             }
         };
         let question = self
@@ -521,6 +514,7 @@ impl Workspace {
             self.start_run(run, cx);
             return;
         };
+        let also_saves = question.also_saves;
         // @NOTE: asked before `start_run`, which already drops the old results.
         let workspace = cx.entity();
         confirm_write::open(
@@ -529,6 +523,7 @@ impl Workspace {
             move |_, cx| {
                 let confirmed = PendingExecute {
                     confirmed: true,
+                    allowed_commit: also_saves,
                     ..run.clone()
                 };
                 workspace.update(cx, |workspace, cx| workspace.start_run(confirmed, cx));
@@ -604,23 +599,7 @@ impl Workspace {
 
     /// Closes an editor tab; with an open transaction it asks first.
     fn close_tab_asking(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.state.read(cx).tab_in_transaction(tab) {
-            self.close_tab_now(tab, window, cx);
-            return;
-        }
-        let workspace = cx.entity();
-        discard_alert::confirm(
-            crate::i18n::text("confirm.close_tab_title"),
-            rollback_consequence(1),
-            crate::i18n::text("confirm.close_tab_ok"),
-            move |window, cx| {
-                workspace.update(cx, |workspace, cx| {
-                    workspace.close_tab_now(tab, window, cx);
-                });
-            },
-            window,
-            cx,
-        );
+        self.leave(Departure::CloseTab(tab), window, cx);
     }
 
     fn close_tab_now(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
@@ -646,6 +625,10 @@ impl Workspace {
             return self.save_before_closing(window, cx);
         }
         self.asking_to_quit = true;
+        if at_risk.open_transactions > 0 {
+            self.ask_to_leave(Departure::Quit, window, cx);
+            return false;
+        }
         let workspace = cx.weak_entity();
         let closing = cx.weak_entity();
         discard_alert::confirm_then(

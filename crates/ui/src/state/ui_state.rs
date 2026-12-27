@@ -12,6 +12,7 @@ mod reveal_intents;
 mod search_sources;
 mod setting_intents;
 mod suggest_intents;
+mod transaction_intents;
 mod write_intents;
 
 #[cfg(test)]
@@ -42,6 +43,7 @@ use super::{
     CopyModel, ViewerState,
     browse::BrowsesModel,
     connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
+    connection_form::ConnectionForm,
     connections::{ConnectionsModel, kind_label},
     error_marker::ErrorMarkers,
     explorer::{ExplorerModel, LoadFailure, NodeKey},
@@ -53,6 +55,7 @@ use super::{
     search::RecentObject,
     tabs::{Activity, LastRun, NO_CONNECTION, TabModel, TabStatus, TabsModel},
     tracked::Tracked,
+    transaction::{ImplicitQuestion, Leaving, TransactionNotice},
 };
 
 pub use folder_intents::{Direction, ExplorerItem, FolderRequests, FolderSaveStatus};
@@ -110,6 +113,16 @@ pub struct UiState {
     pub limits: Limits,
     /// The value viewer, one for every grid.
     pub viewer: ViewerState,
+    /// A departure waiting for its transactions to end (Part 27).
+    pub leaving: Option<Leaving>,
+    pub transaction_notices: Vec<TransactionNotice>,
+    pub implicit_question: Option<ImplicitQuestion>,
+    /// A save of other settings that waits for the user to end transactions.
+    pub save_to_confirm: Option<Box<ConnectionForm>>,
+    /// Tabs whose session the UI asked to release.
+    releasing: HashSet<TabId>,
+    /// Running tabs the user chose to roll back by closing them.
+    abandoned: HashSet<TabId>,
 }
 
 impl UiState {
@@ -254,6 +267,10 @@ impl UiState {
 
     pub fn core_stopped(&mut self) {
         self.core_stopped = true;
+        if let Some(leaving) = &mut self.leaving {
+            leaving.pending.clear();
+            leaving.failed = true;
+        }
         self.exports
             .fail_active(crate::i18n::text("core.stopped_reason"));
         self.show_notice(tr!("core.stopped"));
@@ -300,6 +317,7 @@ impl UiState {
         if closed.unbound.is_some() {
             return Vec::new();
         }
+        self.released(tab);
         vec![Command::CloseTab { tab }]
     }
 
@@ -324,6 +342,7 @@ impl UiState {
         }
         let mut commands = Vec::new();
         if old.unbound.is_none() {
+            self.released(tab);
             commands.push(Command::CloseTab { tab });
         }
         commands.push(Command::OpenTab {
@@ -341,6 +360,7 @@ impl UiState {
             script,
             target,
             confirmed: false,
+            allowed_commit: None,
         })
     }
 
@@ -350,6 +370,7 @@ impl UiState {
             ref script,
             target,
             confirmed,
+            allowed_commit,
         } = run;
         let script = script.clone();
         let request = self.ids.request();
@@ -359,6 +380,7 @@ impl UiState {
         if model.activity.is_busy() {
             return Vec::new();
         }
+        self.releasing.remove(&tab);
         self.flow.track_execute(request, run);
         self.markers.submitted(request, tab, script.clone());
         let stale = std::mem::take(&mut model.results);
@@ -370,6 +392,9 @@ impl UiState {
             self.results.remove(&result);
             commands.push(Command::ReleaseResult { result });
         }
+        commands.extend(
+            allowed_commit.map(|statements| Command::AllowImplicitCommit { tab, statements }),
+        );
         commands.push(Command::Execute {
             request,
             tab,
@@ -448,6 +473,9 @@ impl UiState {
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
             Event::RequestCompleted { request } => {
+                if self.transaction_ended(request, None) {
+                    return Vec::new();
+                }
                 if let Some(commands) = self.history_completed(request) {
                     return commands;
                 }
@@ -477,6 +505,9 @@ impl UiState {
                 return self.connection_state_changed(id, state);
             }
             Event::RequestFailed { request, error } => {
+                if self.transaction_ended(request, Some(&error)) {
+                    return Vec::new();
+                }
                 if let Some(commands) = self.history_failed(request, &error) {
                     return commands;
                 }
@@ -554,8 +585,10 @@ impl UiState {
             Event::DetailsLoaded { request, details } => self.details_loaded(request, details),
             Event::HistoryLoaded { request, page } => return self.history_loaded(request, page),
             Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
-            // @TODO: the toolbar and the close dialog show these (27, T2).
-            Event::TransactionChanged { .. } | Event::ChangesLost { .. } => {}
+            Event::TransactionChanged { tab, transaction } => {
+                self.transaction_changed(tab, transaction);
+            }
+            Event::ChangesLost { tab, statements } => self.changes_lost(tab, statements),
             Event::ExportProgress {
                 request,
                 rows_written,
@@ -760,6 +793,15 @@ impl UiState {
     fn execution_request_failed(&mut self, request: RequestId, error: ErrorInfo) {
         let execute = self.flow.take_execute(request);
         self.markers.finished(request);
+        if let ErrorKind::ImplicitCommit { statements } = error.kind
+            && let Some(run) = execute.clone()
+        {
+            if let Some(model) = self.tabs.by_request_mut(request) {
+                model.activity = Activity::Idle;
+            }
+            self.ask_about_implicit_commit(run, statements);
+            return;
+        }
         if let Some(model) = self.tabs.by_request_mut(request) {
             if error.kind == ErrorKind::PasswordRequired
                 && let Some(execute) = execute
