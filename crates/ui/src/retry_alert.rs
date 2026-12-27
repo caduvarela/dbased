@@ -1,14 +1,22 @@
 //! The question before a connection is made weaker (docs/PROJECT.md 5.3, 28.1).
 
-use gpui::{App, Window};
+use std::rc::Rc;
+
+use gpui::{
+    App, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    Window, div,
+};
 use gpui_component::button::ButtonVariant;
 
-use crate::{modal, state::Retry};
+use crate::{
+    question_dialog::{self, Answer, Question},
+    state::Retry,
+};
 
 /// The label of every control that offers `retry`.
 pub fn action_label(retry: Retry) -> &'static str {
     match retry {
-        Retry::Unencrypted => crate::i18n::text("tls.action"),
+        Retry::Unencrypted | Retry::UnencryptedHere => crate::i18n::text("tls.action"),
         Retry::Unchecked => crate::i18n::text("tls.unchecked_action"),
     }
 }
@@ -18,28 +26,33 @@ pub fn action_label(retry: Retry) -> &'static str {
 pub fn open(
     retry: Retry,
     connection_name: &str,
-    on_confirm: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
 ) {
     let (title, confirm) = match retry {
-        Retry::Unencrypted => ("tls.title", "tls.confirm"),
+        Retry::Unencrypted | Retry::UnencryptedHere => ("tls.title", "tls.confirm"),
         Retry::Unchecked => ("tls.unchecked_title", "tls.unchecked_confirm"),
     };
-    let description = description(retry, connection_name);
-    modal::alert(window, cx, move |alert, _, _| {
-        let on_confirm = on_confirm.clone();
-        alert
-            .title(crate::i18n::text(title))
-            .description(description.clone())
-            .confirm()
-            .ok_text(crate::i18n::text(confirm))
-            .ok_variant(ButtonVariant::Danger)
-            .on_ok(move |_, window, cx| {
-                on_confirm(window, cx);
-                true
-            })
-    });
+    let description = SharedString::from(description(retry, connection_name));
+    let question = Question {
+        title: crate::i18n::text(title),
+        body: Rc::new(move |_| {
+            div()
+                .debug_selector(|| "retry-question".to_string())
+                .text_sm()
+                .child(description.clone())
+                .into_any_element()
+        }),
+        answer: Some(Answer {
+            label: crate::i18n::text(confirm),
+            variant: ButtonVariant::Danger,
+            accept: Rc::new(on_confirm),
+        }),
+        dismiss: crate::i18n::text("common.cancel"),
+        dismissed: Rc::new(|_| {}),
+    };
+    question_dialog::open(question, window, cx);
 }
 
 fn description(retry: Retry, connection_name: &str) -> String {
@@ -51,6 +64,7 @@ fn description(retry: Retry, connection_name: &str) -> String {
     match retry {
         Retry::Unencrypted => tr!("tls.description", target = target),
         Retry::Unchecked => tr!("tls.unchecked_description", target = target),
+        Retry::UnencryptedHere => tr!("tls.here_description", target = target),
     }
 }
 
@@ -73,6 +87,14 @@ mod tests {
         assert!(text.contains("\"Reports\""));
         assert!(text.contains("stays encrypted"));
         assert!(text.contains("impostor"));
+    }
+
+    #[test]
+    fn this_computer_is_not_told_of_an_impostor() {
+        let text = description(Retry::UnencryptedHere, "Reports");
+        assert!(text.contains("\"Reports\""));
+        assert!(text.contains("has no TLS"), "{text}");
+        assert!(!text.contains("impostor"), "{text}");
     }
 
     #[test]

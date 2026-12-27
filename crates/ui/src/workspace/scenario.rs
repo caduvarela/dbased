@@ -51,6 +51,7 @@ use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
 use super::scenario_export::ExportShot;
 use super::scenario_portions::{PortionShot, PortionStep};
+use super::scenario_ssh::{self, SshShot, SshStep};
 use super::scenario_tls::{self, TlsShot, TlsStep};
 use super::scenario_transactions::TransactionShot;
 
@@ -152,6 +153,7 @@ pub enum Scenario {
     HistoryOff,
     Dialog(DialogShot),
     Tls(TlsShot),
+    Ssh(SshShot),
 }
 
 impl Scenario {
@@ -190,6 +192,30 @@ impl Scenario {
         "notice-tls",
         "notice-tls-none",
         "notice-tls-narrow",
+        "ssh-tab-off",
+        "ssh-tab",
+        "ssh-tab-key-file",
+        "ssh-tab-password",
+        "ssh-tab-errors",
+        "ssh-tab-narrow",
+        "ssh-unreachable",
+        "ssh-login-refused",
+        "ssh-forwarding",
+        "ssh-target",
+        "ssh-unsupported",
+        "ssh-secret-password",
+        "ssh-secret-passphrase",
+        "ssh-host-unknown",
+        "ssh-host-strict",
+        "ssh-host-changed",
+        "ssh-host-forget",
+        "ssh-host-changed-system",
+        "ssh-host-revoked",
+        "ssh-host-narrow",
+        "ssh-notice",
+        "tls-here",
+        "tls-here-question",
+        "tls-here-notice",
         "palette",
         "search",
         "search-query",
@@ -391,6 +417,7 @@ impl Scenario {
             }
             _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
             _ if let Some(shot) = scenario_tls::parse(name) => Self::Tls(shot),
+            _ if let Some(shot) = scenario_ssh::parse(name) => Self::Ssh(shot),
             _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
                 (Some(shot), _) => Self::Dialog(shot),
                 (None, Some(shot)) => Self::Export(shot),
@@ -511,6 +538,7 @@ impl Scenario {
             Self::HistoryNoMatch => history(vec![TypeHistory("invoices")]),
             Self::Dialog(shot) => shot.steps(),
             Self::Tls(shot) => shot.steps(),
+            Self::Ssh(shot) => shot.steps(),
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
             Self::Browse => vec![Connect, ExpandPublic, OpenUsers],
@@ -780,6 +808,7 @@ pub(super) enum Step {
     ShowTab(DialogTab),
     SubmitDialog,
     Tls(TlsStep),
+    Ssh(SshStep),
     /// The export dialog for a statement no fake result comes from.
     OpenExport(&'static str),
     /// The format the next export dialog opens with.
@@ -905,6 +934,7 @@ impl Workspace {
                 self.apply_dialog_step(step, window, cx)
             }
             Step::Tls(step) => self.apply_tls_step(*step, window, cx),
+            Step::Ssh(step) => self.apply_ssh_step(*step, window, cx),
             Step::Sql(script) => {
                 if let Some(editor) = self.active_editor(cx) {
                     editor.update(cx, |editor, cx| {

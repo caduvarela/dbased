@@ -9341,6 +9341,11 @@ that says it has no TLS is offered nothing: an impostor can say that. The status
 choose the file; its message says to edit the connection. A weaker mode is accepted only from the mode
 it was offered for (`state::Retry`). Certificate dates are shown as days in UTC.
 
+*(2026-12, K7)* The result of a test does not say what was used ("ana@10.1.2.3:2222, key ..."):
+no event carries it. On `localhost`, `127.0.0.1` and `::1` with no tunnel, a verified connection to a
+server without TLS says so plainly and offers to connect without encryption; no other host is
+offered that. Security questions open with Cancel focused, and Enter only presses the focused button.
+
 ### 28.8 Contract, storage, numbers
 
 ```rust

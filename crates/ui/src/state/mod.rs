@@ -30,6 +30,8 @@ mod results;
 mod retry;
 mod search;
 mod session;
+mod ssh_flow;
+mod ssh_form;
 mod staging;
 pub mod suggest;
 mod tabs;
@@ -66,12 +68,14 @@ pub use grid_selection::{GridMove, GridTarget, SelectModifiers, SelectionDrag};
 pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
 pub use name_index::{NameIndex, is_routine};
 pub use results::ResultModel;
-pub use retry::{Retry, is_refusal, retry_for};
+pub use retry::{Retry, is_refusal, is_this_computer, retry_for};
 pub use search::{
     COMMAND_PREFIX, CommandSource, RecentObject, RowKind, SearchResults, SearchRow, SearchSources,
     SectionTitle, Target, search,
 };
 pub use session::{ClosedTab, SaveFailure, SessionTracker, TextToSend};
+pub use ssh_flow::{HostKeyQuestion, PasswordPrompt, Retest, Secret, Target as AskTarget};
+pub use ssh_form::{LoginChoice, SshForm};
 pub use staging::{RowRef, original_row};
 pub use tabs::{Activity, TabStatus};
 pub use total::{Total, counted_tooltip, estimate_text};

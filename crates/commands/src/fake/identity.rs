@@ -13,6 +13,8 @@ use crate::{
     TlsMode,
 };
 
+/// A database whose server has no TLS whatever its host is, for the hosts of this computer.
+pub const NO_TLS_DATABASE: &str = "no-tls";
 pub const UNKNOWN_AUTHORITY_HOST: &str = "unknown-authority.test";
 pub const WRONG_NAME_HOST: &str = "wrong-name.test";
 /// A certificate that names no server.
@@ -66,6 +68,15 @@ fn with_identity(kind: ErrorKind, message: &str, identity: IdentityProblem) -> E
         identity: Some(Box::new(identity)),
         ..error_info(kind, message)
     }
+}
+
+fn secret_required(login: &SshLogin) -> ErrorInfo {
+    let message = if *login == SshLogin::Password {
+        "SSH: a secret is needed: the password of the SSH user"
+    } else {
+        "SSH: a secret is needed: the passphrase of ~/.ssh/id_ed25519"
+    };
+    plain(ErrorKind::SshSecretRequired, message)
 }
 
 fn certificate_failure(host: &str) -> Option<ErrorInfo> {
@@ -164,7 +175,8 @@ impl FakeCore {
             return Some(error);
         }
         let encrypts = matches!(server.tls, TlsMode::Require | TlsMode::VerifyFull);
-        if server.host == NO_TLS_HOST && encrypts {
+        let without_tls = server.host == NO_TLS_HOST || server.database == NO_TLS_DATABASE;
+        if without_tls && encrypts {
             let message =
                 "the server does not support TLS, so an encrypted connection could not be made";
             return Some(plain(ErrorKind::TlsUnsupported, message));
@@ -184,11 +196,14 @@ impl FakeCore {
         match ssh.host.as_str() {
             SSH_UNSUPPORTED_HOST => Some(plain(
                 ErrorKind::SshUnsupported,
-                "`ProxyJump` in the SSH config is not supported",
+                "SSH: not supported: `ProxyJump` in the SSH configuration",
             )),
             SSH_UNREACHABLE_HOST => Some(plain(
                 ErrorKind::SshUnreachable,
-                "the SSH server could not be reached",
+                &format!(
+                    "SSH: the SSH server {}:{} could not be reached: connection timed out",
+                    place.0, place.1
+                ),
             )),
             SSH_UNKNOWN_KEY_HOST if !trusted => Some(unknown_key(ssh)),
             SSH_STRICT_KEY_HOST => Some(host_key_failure(
@@ -220,21 +235,18 @@ impl FakeCore {
                 Some(known_key(false)),
                 false,
             )),
-            _ if needs_secret && !has_secret => Some(plain(
-                ErrorKind::SshSecretRequired,
-                "the SSH password or passphrase is required",
-            )),
+            _ if needs_secret && !has_secret => Some(secret_required(&ssh.login)),
             SSH_LOGIN_REFUSED_HOST => Some(plain(
                 ErrorKind::SshLoginRefused,
-                "the SSH server refused the login",
+                "SSH: the SSH server did not accept the login: the keys were not accepted",
             )),
             SSH_FORWARDING_HOST => Some(plain(
                 ErrorKind::SshForwardingRefused,
-                "the SSH server does not allow forwarding",
+                "SSH: the SSH server does not allow forwarding",
             )),
             SSH_TARGET_HOST => Some(plain(
                 ErrorKind::SshTargetUnreachable,
-                "SSH works, but the database could not be reached from there",
+                "SSH: the SSH server could not reach db.internal:5432",
             )),
             _ => None,
         }

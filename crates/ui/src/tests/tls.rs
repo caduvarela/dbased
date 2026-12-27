@@ -147,6 +147,14 @@ fn skipping_the_check_asks_first_and_stays_encrypted(cx: &mut TestAppContext) {
     click("retry-offer", cx);
     cx.simulate_keystrokes("enter");
     settle(cx);
+    assert_eq!(
+        mode(&dialog, cx),
+        TlsMode::VerifyFull,
+        "Cancel had the focus"
+    );
+
+    click("retry-offer", cx);
+    click("accept-question", cx);
     assert_eq!(mode(&dialog, cx), TlsMode::Require);
     assert_eq!(status(&workspace, cx), TestStatus::Success);
 }
@@ -206,6 +214,8 @@ fn the_offer_is_reached_and_accepted_by_keyboard(cx: &mut TestAppContext) {
         }
         tab_from_the_name(&dialog, stops, cx);
         press("space", cx);
+        // From Cancel to the accepting button.
+        press("tab", cx);
         press("enter", cx);
         assert_eq!(mode(&dialog, cx), TlsMode::Require, "{stops} stops");
         assert_eq!(status(&workspace, cx), TestStatus::Success);
@@ -382,7 +392,6 @@ fn the_notice_offers_to_skip_the_check_and_sets_encrypted(cx: &mut TestAppContex
     });
     settle(cx);
     assert_eq!(saved_mode(&workspace, id, cx), TlsMode::VerifyFull);
-    cx.simulate_keystrokes("enter");
-    settle(cx);
+    click("accept-question", cx);
     assert_eq!(saved_mode(&workspace, id, cx), TlsMode::Require);
 }

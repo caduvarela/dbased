@@ -141,7 +141,7 @@ fn connecting_to_sqlite_never_opens_the_password_prompt(cx: &mut TestAppContext)
     let (prompting, state) = workspace.read_with(cx, |workspace, cx| {
         let state = workspace.state().read(cx);
         (
-            state.flow.password_prompt.is_some(),
+            state.flow.questions.password_prompt.is_some() || state.notice.is_some(),
             state.connections.state_of(Some(FAKE_SQLITE)),
         )
     });
