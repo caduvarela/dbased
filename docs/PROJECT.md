@@ -184,6 +184,10 @@ reasoning kept, rather than deleted.
   right of the grid (`F7`) shows the active cell laid out, as an image or as hex, always says
   how, and saves or opens it. The grid stops loading whole values (23.4). Five product calls
   are listed as OPEN-45 to OPEN-49.
+- **2026-12 — Verified servers and SSH tunnels.** For version 0.3. New Part 28 **(new 2026-12)**:
+  new connections check who the server is, saved ones do not change; one SSH tunnel per connection
+  through `russh`, with a private socket and no silent host keys. Six product calls are listed as
+  OPEN-50 to OPEN-55.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -235,7 +239,8 @@ Result Grid · Part 22, Grid Selection and Copy · Part 23, Value Viewer ·
 Part 24, Configurable Numbers ·
 Part 25, Export Formats and the Result Bar ·
 Part 26, Loading a Result in Portions, and Totals ·
-Part 27, Transaction Modes · Open Decisions · Part 8, Constitution and Philosophy Alignment
+Part 27, Transaction Modes ·
+Part 28, Verified Servers and SSH Tunnels · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -2486,19 +2491,12 @@ which Postgres insists on). MySQL 8.4 generates its own certificates. Both accep
 containers, with and without TLS (a stock Postgres, a Postgres with a
 certificate generated on start, and MySQL with its own or `--tls-version=`).
 
-SSH tunneling is a **post-MVP** feature. When built it uses `russh` (pure Rust,
-tokio-native, pre-1.0 so pinned) to open a local forwarded port that sqlx
-connects to (sqlx cannot accept a custom stream). Host-key verification is
-mandatory with a known-hosts store; unknown host keys are never accepted
-silently. TLS server-name verification against `127.0.0.1` is handled by an
-explicit host override. If the tunnel needs richer stream control, the
-`tokio-postgres` escape hatch (`connect_raw`) is the cleaner path for Postgres.
+*(2026-12)* For version 0.3, Part 28 adds the check of the server's identity, which becomes the
+default for new connections, and connecting through an SSH server.
 
-**Why.** Defaults must be safe, and SSH must not influence the MVP while still
-having a worked-out landing place.
+**Why.** Defaults must be safe.
 
-**Trade-off.** A local forwarded port is a small local attack surface; it binds
-to loopback on an ephemeral port only.
+**Trade-off.** Until Part 28 is built, an encrypted connection does not say who answers it.
 
 ---
 
@@ -2773,7 +2771,8 @@ is used and exists, and that no text is written straight into the code.
 - With an alert over a dialog, only the workspace is dimmed.
 - **The connection dialog has two tabs**, so that creating a connection stays simple. *Connection* has what
   is needed to connect. *Environment* has the environment, the question before writes (Part 16) and
-  later the transaction mode (Part 27). Its label shows the environment chosen.
+  later the transaction mode (Part 27). Its label shows the environment chosen. Version 0.3 adds *SSH*
+  between them (28.7).
   An error on the other tab brings that tab up, on its field. Switching never moves the buttons.
 - **History search:** Enter before the results of the typed text arrive opens the first one when they do.
 
@@ -9029,6 +9028,323 @@ aborted transaction, a lost connection and a close with each answer.
 
 ---
 
+## Part 28 — Verified Servers and SSH Tunnels *(new 2026-12)*
+
+First part of version 0.3. Extends 5.3 and replaces its paragraph on SSH. Serves UX (reach the
+databases people really have) and No Magic (it is always said who was checked and who was not).
+SQLite has neither. What was checked, and how, is in 28.10.
+
+### 28.1 TLS: four modes
+
+The field is called "Encryption", not "TLS"; the line below it explains the choice, as today.
+
+| File | English | Portuguese | What the line says |
+|---|---|---|---|
+| `verify-full` (new) | Verified | Verificada | encrypted, and the server proves who it is |
+| `require` | Encrypted | Criptografada | encrypted, but an impostor server would be accepted |
+| `prefer` | If possible | Se possível | as today |
+| `disable` | Off | Desligada | as today |
+
+- **A new connection starts as Verified.** *Why:* without it, whoever controls the network can read
+  the password. *Trade-off:* a server with its own certificate needs one more click (below), once.
+- **A saved connection keeps its mode.** `require` goes on meaning what it meant. Nothing is raised by
+  itself, no saved connection stops working, and no badge appears on it.
+- **"Certificate file"**, optional, shows only with Verified: the authority's `.pem` or `.crt` that a
+  provider gives (Amazon RDS does). The path is saved, not the content. The Core reads the file at each
+  connect, refuses one without a certificate, and gives sqlx the bytes it checked.
+- The file adds to the system's authorities and does not replace them: sqlx always loads both.
+- **"Right authority, any name" (`verify-ca`) is not offered.** Because sqlx adds the system's
+  authorities, a certificate anyone can get for their own site would pass. We proved it.
+- **Client certificates: later** (OPEN-51). Both drivers take them, but only with an unencrypted key
+  file, and most servers do not ask for one.
+
+**When the check fails**, the connect fails, before the password is sent. The test result and the notice
+say what is wrong and what can be done:
+
+| Case | Says | Offers |
+|---|---|---|
+| Unknown authority | "This computer does not know who signed the server's certificate." | choose the certificate file |
+| Wrong name | "The certificate is for `a`, `b`, not for `<host>`", or "names no server" | correct the host |
+| Expired, or not valid yet | the date, and that this computer's clock may be wrong | |
+| Self-signed as an authority | "The server signs its own certificate in a form that cannot be checked." | |
+
+All of them also offer **"Connect without checking the server (this connection only)"**. It asks first,
+as "without encryption" does (5.3), and sets that connection to Encrypted, never lower.
+
+**A limit to state openly.** Two common certificates can never be Verified, even with their file chosen:
+what `openssl req -x509` makes by default, as many Postgres servers have, and the ones MySQL makes for
+itself, which name no server. Pinning such a certificate, as SSH does with keys, needs a change in
+sqlx (OPEN-50). The dev Postgres of `compose.yaml` gets a certificate that can be verified.
+
+### 28.2 SSH: the library
+
+**Decision.** `russh`, pinned with `=`, inside `core` only, with the `ring` backend that sqlx already
+brings and without its default features (no compression, no SHA-1, no `aws-lc-rs`).
+
+| | `russh` 0.67.1 | the system's `ssh` | `ssh2` (libssh2) |
+|---|---|---|---|
+| Setup | none | absent on some Windows | C library to build |
+| Errors | typed | English text to interpret | typed |
+| Password, passphrase | direct | through a helper program | direct |
+| Jump hosts, security keys, odd setups | our work | all of them | our work |
+| Socket for sqlx | ours, private | on Windows probably an open port | ours |
+| Security history | many advisories in 2026 | the reference | not examined |
+
+*Why:* a typed error is what turns "it does not connect" into a sentence, and no secret goes through
+another program. *Trade-off, and the main risk of this part:* russh is before 1.0, breaks its API often
+and published about 45 advisories in 2026. Most concern servers or memory use, but some concern
+clients. So:
+
+- CI gets a job that fails on a known advisory (`cargo audit`), also once a week without a push.
+- One module, `core::ssh`, uses russh. Nothing else names it, so it can be replaced.
+- An advisory that affects clients is a reason for a release of DBased.
+
+*Cost:* 70 more packages in `Cargo.lock`, all with accepted licenses, about 80 s of one processor in a
+clean build, and about 3 MB in the binary.
+
+### 28.3 How the user proves who they are
+
+Three choices. The first is right for most people and needs no other field:
+
+- **My keys** (default): the agent first, then the key files of `~/.ssh/config`, or
+  `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa`. At most 5 tries, because a server gives up at 6.
+- **Key file:** one file, and only that key is tried. The agent signs if it holds it.
+- **Password.** If the server asks through "keyboard-interactive" instead, one hidden question gets
+  the same password. More questions (a second factor) are refused with a clear message, for now.
+
+An encrypted key asks for its passphrase in the password dialog, with the same "save" box.
+
+**Agent.** `SSH_AUTH_SOCK`, or `IdentityAgent` of the config, on Linux; the pipe
+`\\.\pipe\openssh-ssh-agent` and then Pageant on Windows. No agent is not an error. If the desktop did
+not give the variable to DBased, the message says that no agent was found.
+
+**`~/.ssh/config` is used by asking the system: `ssh -G -- <name>`.** So the SSH server field takes a
+name like `work-db` and nothing more. We take host, port, user, key files, agent, known-host files and
+`HostKeyAlias`. What is typed in the form wins.
+
+- *Why not `russh-config`:* it does not know `Include`, and skips the `Match` line but not what is
+  below it, so the settings of one server land on another. *Why not our own:* the same rules, again.
+- It runs only on connect and test, never while typing, because `Match exec` runs commands. On Windows
+  it opens no console window.
+- Without `ssh` installed the name is used as a plain host. If a config file exists, it says so.
+- The test result shows what was used: "ana@10.1.2.3:2222, key ~/.ssh/work".
+- `ProxyJump` or `ProxyCommand` there is refused with its name, never ignored: going direct would reach
+  another machine, or none.
+
+**Jump hosts: next** (OPEN-52). russh can open one connection inside another, but each hop has its own
+key, secret and question.
+
+### 28.4 The server's key: never silent
+
+DBased reads `~/.ssh/known_hosts`, the system's file, and its own `known_hosts` beside `config.toml`, in
+the same format. It writes only its own: the other belongs to `ssh`.
+
+| | What happens |
+|---|---|
+| Known and equal | connects |
+| Never seen | the connect ends; a dialog shows server, kind and SHA-256 fingerprint, with **Cancel** (has the focus) and **Trust and connect** |
+| Different from the known one | refused; a dialog shows both fingerprints and where the old one is saved |
+| Marked `@revoked` | refused, no way around |
+
+- The key is checked before any secret is sent.
+- The question is not asked inside the connect, so no time limit runs while the user reads. The answer
+  carries the key that was shown, and only that key is accepted afterwards.
+- **A changed key has no "connect anyway".** If the old one is in our file, "Forget the old key…" asks a
+  second time and then the first-time question comes. If it is in `~/.ssh/known_hosts`, the dialog
+  shows the file, the line and the `ssh-keygen -R` command to copy.
+- We ask the server first for the kinds of key we already know. Otherwise a server with two kinds would
+  look unknown. Another kind from a server we know counts as different.
+- `StrictHostKeyChecking no` is not followed. Certificates of servers (`@cert-authority`) are not
+  supported yet: such a server is asked about like any other.
+- The files are read by the parser of `ssh-key`, line by line, and a damaged line is skipped. Names
+  saved as hashes are compared with `ring`. russh's own check is not used: it ignores `@revoked` and
+  patterns.
+
+### 28.5 One tunnel per open connection
+
+```
+Tunnel (one SSH connection) --- one channel each --> pool, tab sessions, exports, cancel
+```
+
+**Decision.** The connector opens the tunnel, then the driver. The driver holds the tunnel, and closing
+the connection closes both. A test has its own. Nothing else in the drivers changes: every socket they
+open, the cancel's too (3.2), becomes one channel.
+
+- A paused result (Part 26) stops only its own channel, so the cancel still gets through.
+- `MaxSessions` of the server does not count these channels.
+
+**sqlx needs a socket, and nobody else may use it.**
+
+- **Linux:** a Unix socket in a new directory with mode 0700, in `XDG_RUNTIME_DIR` or else the temporary
+  directory. No port is opened. The user of each client is checked as well.
+- **Windows:** sqlx has no Unix sockets there, so it is a port on 127.0.0.1, chosen by the system. Each
+  client is accepted only if Windows says that **our own process** owns it (`netstat2`, a safe
+  interface to the system's table, on Windows only). Any other is closed before a channel is opened.
+- *Rejected:* a port without that check, as `ssh -L` has: any user of the machine would reach the
+  database's login. *Later:* sqlx's pull request 4281 gives it a stream directly. Then all this goes.
+
+**TLS through the tunnel** checks the name in the Host field, not the socket. Postgres and MySQL both
+allow it. Through a tunnel, Verified stays the default.
+
+**Host and port of the database are as the SSH server sees them.** The form says so below the field,
+since `localhost` then means the SSH server.
+
+- `same_target` includes the SSH host, port and user: `localhost` behind another server is
+  another database. A change of anything in SSH reconnects.
+- MySQL with Encryption Off can fail for a user whose password the server has not cached: sqlx sends it
+  only over TLS. The message says to use Encrypted.
+
+### 28.6 When it drops
+
+- **Noticing.** russh asks the server after `ssh_keepalive_seconds` without hearing from it, and gives up
+  after three questions without an answer: about 60 s with the default of 15.
+- **What is lost** is what a lost connection loses today: a running statement fails, an open transaction
+  is `TransactionLost`, or `CommitUnknown` during a commit, `ChangesLost` is sent, and a paused result
+  counts as ended (26.1). One notice says that the SSH connection was lost, not one per tab.
+- **Reconnecting** happens once, at the next thing the user does, not in a loop: a server that blocks
+  after failed logins must not be provoked. It uses the secret in memory and the same key check. If
+  either needs a question, that action fails with it and the dialog comes. Nothing runs again by itself.
+- The secret stays in memory while the connection is open, as the database password does (5.1).
+
+*Trade-off:* a paused laptop shows the loss at the first action, which then takes a second longer.
+
+### 28.7 The connection dialog
+
+A third tab, **SSH**, between Connection and Environment; it is absent for SQLite. Its label shows the
+server when it is on, as the environment's does. Nobody without SSH sees more than one more tab.
+
+```
+[x] Connect through an SSH server
+SSH server  [ bastion.example.com or a name of ~/.ssh/config ]   Port [ 22 ]
+User        [ ana ]
+Log in with ( My keys ) ( Key file ) ( Password )
+```
+
+- Only the server is required. An empty user or port means the config's, or your system user and 22.
+- The key file, or the password with its "save" box, shows only for that choice.
+- "Test connection" covers both, and says which half failed: "SSH works, but `db:5432` could not be
+  reached from there."
+- On the Connection tab only the "Certificate file" row is new, and only with Verified.
+- The explorer's tooltip says "through bastion.example.com".
+
+### 28.8 Contract, storage, numbers
+
+```rust
+pub enum TlsMode { Disable, Prefer, Require, VerifyFull }
+pub struct ServerEndpoint { /* as today */ pub ca_file: Option<PathBuf>, pub ssh: Option<SshTunnel> }
+pub struct SshTunnel {
+    pub host: String, pub port: Option<u16>, pub user: Option<String>, pub login: SshLogin,
+}
+pub enum SshLogin { MyKeys, KeyFile(PathBuf), Password }
+
+SaveConnection { .., ssh_secret: PasswordUpdate }
+TestConnection { .., ssh_secret: PasswordSource }
+Connect { .., ssh_secret: PasswordSource }
+TrustHostKey { request, key: HostKey }        // writes our file
+ForgetHostKey { request, key: HostKey }       // only from our file
+pub struct HostKey { pub host: String, pub port: u16, pub openssh: String, pub fingerprint: String }
+
+ConnectionSummary { .., ssh_secret_saved: bool }
+ErrorInfo { .., identity: Option<Box<IdentityProblem>> }
+pub enum IdentityProblem {
+    Certificate { names: Vec<String>, valid_from: Option<SystemTime>, valid_until: Option<SystemTime> },
+    HostKey { presented: HostKey, known: Option<KnownKey> },   // KnownKey: fingerprint, file, line
+}
+```
+
+New `ErrorKind`: `TlsUnknownAuthority`, `TlsWrongName`, `TlsExpired`, `TlsSelfSigned`; `SshUnreachable`,
+`SshHostKeyUnknown`, `SshHostKeyChanged`, `SshHostKeyRevoked`, `SshSecretRequired`, `SshLoginRefused`,
+`SshForwardingRefused`, `SshTargetUnreachable`, `SshUnsupported`, `SshLost`.
+
+- `SshSecretRequired` and `SshHostKeyUnknown` are answered as `PasswordRequired` is: the UI asks, then
+  connects and carries on with what the user wanted (run, expand, load).
+- sqlx gives certificate errors as `Io` errors, which today show as "could not connect". The drivers
+  look inside for `rustls::Error`, so `core` names `rustls` too, in the version sqlx uses. A test fails
+  if they ever differ. A closed channel reaches the driver as a reset, so the tunnel keeps why.
+
+```toml
+[[connections]]
+tls = "verify-full"
+ca_file = "/home/ana/certs/rds.pem"   # absent: only the system's authorities
+
+[connections.ssh]                     # absent: no tunnel
+host = "bastion"
+port = 2222                           # absent: from ~/.ssh/config, or 22
+user = "ana"
+login = "keys"                        # "keys", "key-file" or "password"
+key_file = "/home/ana/.ssh/work"
+secret_saved = true
+```
+
+- **A damaged `ssh` table or `tls` value never loads as "none":** that would connect directly, and send
+  the password there. It is an error, as an unknown `tls` is today.
+- *Going back to 0.2:* it refuses a file with `verify-full`, but does not know `ssh` and would connect
+  directly. The release notes say so.
+- The secret is in the keychain as `connection-7-ssh`, one per connection: the password or the
+  passphrase. Changing the login or turning SSH off forgets it; so does deleting the connection.
+- `[limits] ssh_keepalive_seconds = 15` (0 to 600; 0 is off). `connect_seconds` counts for SSH and for
+  the database separately. The 5 tries are the server's limit, not a setting (Part 24).
+
+### 28.9 Tests, steps
+
+- **Most SSH tests need no container:** russh is also a server, so one runs inside the test, on Linux and
+  in the Windows CI. A container with OpenSSH proves the real thing, built by `testcontainers`.
+- **Certificates** are made by `openssl` in the test's container, as today, one per row of 28.1.
+
+| Step | Files | Needs |
+|---|---|---|
+| K1 contract and fake, for both halves, with a fake host per failure | `commands/{dto,error,command,event,limits}.rs`, `fake/` | |
+| K2 Core: TLS | `drivers/{certificate.rs,postgres,mysql}`, `store/{decode,edit}.rs`, `compose.yaml` | K1 |
+| K3 Core: host keys and `ssh -G` | new `core/src/ssh/{host_keys,config}.rs` | |
+| K4 Core: tunnel, login, agent, private socket | new `core/src/ssh/{tunnel,login,agent,socket}.rs`; CI audit job | K3 |
+| K5 Core: wiring, secrets, drop and reconnect | `connector.rs`, `dispatcher*`, `secrets.rs`, `keychain.rs`, `store/`, driver configs | K1, K2, K4 |
+| K6 UI: TLS | `connection_dialog/connection_fields.rs`, `unencrypted_alert.rs`, `state/connection_*`, locales | K1 |
+| K7 UI: SSH tab, host key dialogs, secret prompt | new `connection_dialog/ssh_fields.rs`, `host_key_dialog.rs`, `tabs.rs`, `password_dialog.rs`, locales | K6 |
+| K8 OpenSSH container, both languages, screenshots, `dev/README.md` | `core/tests/ssh*.rs`, `ui/src/tests/` | K5, K7 |
+
+In parallel: K1 with K3; then K2, K4 and K6; then K5 and K7. K2 with K6 can ship alone. K4 starts with
+the Windows check of 28.5, the one part not yet proven.
+
+**Acceptance.**
+
+- *TLS:* each row of 28.1 on both databases, with its kind and names; a file without a certificate is
+  refused; a 0.2 file loads and connects unchanged; the retry sets `require`, never `disable`; the
+  password never reaches a server that failed the check.
+- *Login:* password, plain, encrypted and RSA key, agent; wrong passphrase; seven keys in the agent;
+  one hidden question and two.
+- *Host key:* first use, equal, changed in each file, another kind, revoked, hashed name, port not 22;
+  a server that changes its key between the question and the answer; no secret sent in any refused case.
+- *Tunnel:* metadata, a run, an export and a cancel while another tab is paused, on both databases;
+  Verified by name through it; the four failures (SSH server, login, forwarding, database) told apart.
+- *Drop:* silent and abrupt, idle, during a run, in a transaction, during a commit, while paused; the
+  next action reconnects; nothing runs twice; a changed key at the reconnect is refused.
+- *Privacy:* on Linux the mode of the directory, and that it is gone after closing; on Windows a second
+  process is closed without a channel; no secret in `Debug` or logs.
+- *Dialog:* a connection without SSH has the fields of today; an error on a hidden tab brings it up.
+
+### 28.10 What was checked
+
+*By running it* (throwaway program, 2026-12-27; sqlx 0.9.1 with our patch, russh 0.67.1, Postgres 17,
+MySQL 8.4, OpenSSH in Debian 13): every row of 28.1 except "not valid yet", most on Postgres only; the
+`verify-ca` hole; certificates that cannot be verified; password, key files, passphrase and agent; Verified
+by name through a Unix socket; MySQL through one, and its failure without TLS and cache; a paused
+channel beside a working one; 30 channels with `MaxSessions=2`; a frozen server noticed after 8 s with
+a 2 s keepalive; refused forwarding and unreachable database told apart. Release build on one machine:
+0.31 ms per round trip through the tunnel against 0.14 ms direct, and 200 MB in 0.77 s against 0.73 s.
+`ssh -G` with `Include`, `Match exec` and hostile names, on OpenSSH 10.0.
+
+*By reading:* versions, licenses and dates on crates.io; advisories and releases of russh on GitHub;
+pull request 4281 (open, with conflicts, no answer from the maintainers); the sources of sqlx, russh,
+`russh-config`, `ssh-key` and `netstat2`; RUSTSEC-2023-0071, fixed in the `rsa` 0.10 that russh uses;
+the agent's pipe name in Microsoft's OpenSSH sources; `MaxAuthTries` 6 in the OpenBSD manual.
+
+*Not checked:* anything on Windows (the owner check, the pipe, Pageant, `ssh.exe`) or macOS; whether
+Microsoft's `ssh` forwards from a Unix socket; security keys through the agent; keyboard-interactive
+against a real server; reconnecting; host key order against a real server with two kinds; Amazon RDS and
+other providers.
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -9264,6 +9580,23 @@ fallback paths (a wrapped or custom editor element) remain available.
     types (23.5).
   - **OPEN-49, decoding Base64 by itself.** It is a guess, though a strict one. *Recommendation:*
     yes: the panel always says so, and `Stored` is one click away (23.3).
+
+- **Verified servers and SSH (Part 28), product calls** *(new 2026-12)*:
+  - **OPEN-50, trusting one certificate.** Certificates that a server made for itself often cannot be
+    Verified (28.1). "Trust this certificate", as for SSH keys, would solve it, but needs our own
+    change in `sqlx-core`, a second patched crate to keep. *Recommendation:* not in the first step;
+    propose it to sqlx, and patch only if users ask. Until then such a connection is Encrypted.
+  - **OPEN-51, client certificates.** Two more fields for the few servers that ask for them, and only
+    unencrypted key files work. *Recommendation:* later, on the first request.
+  - **OPEN-52, jump hosts.** Common in companies with `ProxyJump`. *Recommendation:* right after K8,
+    read from `~/.ssh/config` only, with no new fields; until then refused with a clear message.
+  - **OPEN-53, Verified for `localhost` too.** A local server with TLS usually has its own certificate,
+    so a developer meets the question on the first connect. *Recommendation:* no exception: one rule
+    is easier to trust, and it is one click per connection.
+  - **OPEN-54, writing to `~/.ssh/known_hosts`.** Then `ssh` and DBased would share what was trusted.
+    *Recommendation:* only read it (28.4); a file of another program is not ours to change.
+  - **OPEN-55, the system's `ssh` as an alternative.** It covers second factors, security keys and
+    `ProxyCommand`. *Recommendation:* not now; reconsider if russh's advisories go on at this pace.
 
 ---
 
