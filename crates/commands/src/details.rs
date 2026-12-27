@@ -132,6 +132,8 @@ pub enum ColumnExtra {
         expression: String,
     },
     Invisible,
+    /// `NOT NULL` holds for new rows only: older ones may be `NULL` (Postgres 18).
+    NotNullNotValidated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +225,8 @@ pub enum ReferentialAction {
 pub enum KeyState {
     NotValidated,
     NotEnforced,
+    /// Compares a period for overlap or cover: `WITHOUT OVERLAPS`, `PERIOD` (Postgres 18).
+    Temporal,
 }
 
 /// A foreign key of another table (or of this one) that points here.
@@ -322,6 +326,16 @@ pub enum DdlGap {
     /// A parent changed after the table was created, so the order of its columns cannot be
     /// rebuilt.
     ColumnOrder,
+    /// A constraint the table only inherits, whose name or validation creating the table again
+    /// would not give (Postgres).
+    InheritedConstraint {
+        name: String,
+    },
+    /// A virtual column the table only inherits has another expression than its parent's, and
+    /// the server refuses to set it (Postgres 18).
+    InheritedExpression {
+        column: String,
+    },
     /// Named by the server.
     Other {
         description: String,

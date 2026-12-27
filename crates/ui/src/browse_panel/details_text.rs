@@ -187,6 +187,7 @@ fn extra_text(extra: &ColumnExtra) -> String {
             tr!("detail.on_update_extra", expression = expression)
         }
         ColumnExtra::Invisible => word("detail.invisible"),
+        ColumnExtra::NotNullNotValidated => word("detail.not_null_not_validated"),
     }
 }
 

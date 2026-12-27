@@ -10,6 +10,7 @@ use dbased_commands::{Ddl, DdlNote, DdlOrigin, DetailObject, DetailSection, Deta
 use dbased_core::{Driver, RoutineKind};
 use sqlx::Connection as _;
 use support::details_corpus::{Object, ROUTINES, build_base, objects, run_script};
+use support::details_corpus_18;
 use support::details_server::DumpServer;
 
 fn relation(object: &Object) -> DetailObject {
@@ -49,7 +50,8 @@ async fn the_ddl_of_the_corpus_builds_the_same_objects() {
     let mut copy = server.connection("copy").await;
     build_base(&mut source).await;
     build_base(&mut copy).await;
-    let corpus = objects();
+    let mut corpus = objects();
+    corpus.extend(details_corpus_18::prepare(&mut [&mut source, &mut copy]).await);
     for object in &corpus {
         run_script(&mut source, object.setup).await;
     }
@@ -105,10 +107,17 @@ async fn the_ddl_of_routines_builds_the_same_routines() {
     build_base(&mut source).await;
     build_base(&mut copy).await;
     run_script(&mut source, ROUTINES).await;
+    let mut expected_routines = 5;
+    if details_corpus_18::server_major(&mut source).await >= 18 {
+        // @NOTE: the table the new routine names, with no routine in the copy yet.
+        run_script(&mut copy, "CREATE TABLE base.counter (value integer)").await;
+        run_script(&mut source, details_corpus_18::ROUTINES).await;
+        expected_routines += 1;
+    }
     let reads_source = server.driver("source", "postgres").await;
     let reads_copy = server.driver("copy", "postgres").await;
     let routines = reads_source.list_routines("routines").await.unwrap();
-    assert_eq!(routines.len(), 5);
+    assert_eq!(routines.len(), expected_routines);
 
     for routine in routines {
         let object = DetailObject::Routine {

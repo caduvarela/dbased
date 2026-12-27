@@ -68,10 +68,14 @@ pub(super) async fn describe_table(
         "f" => TableKind::ForeignTable,
         _ => TableKind::Table,
     };
+    // @NOTE: a `NOT NULL` not yet validated (Postgres 18) leaves old `NULL`s, so such a column
+    // cannot identify a row.
     let records = sqlx::query_as::<_, ColumnRecord>(
         "SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), format_type(a.atttypid, NULL), \
                 t.typname::text, t.typtype::text, t.typbasetype::int8, \
-                NOT a.attnotnull, a.atthasdef OR a.attidentity <> '', \
+                NOT a.attnotnull OR EXISTS (SELECT 1 FROM pg_constraint k \
+                    WHERE k.conrelid = a.attrelid AND k.contype = 'n' AND NOT k.convalidated \
+                    AND a.attnum = ANY (k.conkey)), a.atthasdef OR a.attidentity <> '', \
                 a.attgenerated::text, a.attidentity::text \
          FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid \
          WHERE a.attrelid = ($1::int8)::oid AND a.attnum > 0 AND NOT a.attisdropped \
@@ -150,7 +154,8 @@ async fn shape_column(pool: &PgPool, record: ColumnRecord) -> Result<ShapeColumn
     } else {
         (type_name, assign_type)
     };
-    let read_only = if generated == "s" {
+    // @NOTE: stored (`s`) or virtual (`v`).
+    let read_only = if !generated.is_empty() {
         Some(ColumnReadOnly::Generated)
     } else if identity == "a" {
         Some(ColumnReadOnly::IdentityAlways)

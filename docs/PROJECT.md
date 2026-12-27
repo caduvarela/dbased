@@ -2814,6 +2814,9 @@ regressions cheaply. Serves Testing and Maintainability.
 4. **Automated tests never depend on a shared, long-lived database.** They use
    `testcontainers` exclusively: one container per test binary, one database
    per test.
+   *(2026-12, Postgres 18)* `DBASED_TEST_POSTGRES_IMAGE` overrides the Postgres image, so
+   that `.env` stays at 17 and the default run is not doubled. One more CI job runs the
+   Postgres suites on 18.
 5. **Podman is supported** through testcontainers (`DOCKER_HOST`); the project
    does not require Docker specifically.
 6. **Manual development environment.** A `compose.yaml` at the repository root
@@ -7204,8 +7207,30 @@ catalog" (Postgres), "From SHOW CREATE TABLE" (MySQL), "As stored in the file" (
 
 **Newer servers.** A new major version can add a property to an object the builder already
 handles, which `pg_depend` does not show. `NEWEST_PROVEN_MAJOR` is the highest version on
-which 19.9 passes, **17 today**. Above it every DDL has the gap "PostgreSQL 18 is newer
-than the versions this was checked on" (OPEN-27). Raising it is a test run, not an opinion.
+which 19.9 passes, **18 today** *(2026-12, Postgres 18)*. Above it every DDL has the gap
+"PostgreSQL 19 is newer than the versions this was checked on" (OPEN-27). Raising it is a
+test run, not an opinion, after reading that version's release notes.
+
+**What Postgres 18 changed** *(2026-12, Postgres 18)*. No new privileges, and nothing new
+for indexes, triggers or routines.
+
+| Change | DDL | Lists, grid, copies |
+|---|---|---|
+| `NOT NULL` is a constraint in `pg_constraint` | on the column, named only when the name is not `table_column_not_null`; `NO INHERIT`; a child's own on an inherited column in `CREATE`; `NOT VALID` by `ALTER TABLE` after it; comments | Columns says "not validated"; the grid treats such a column as nullable, so it identifies no row |
+| Virtual generated columns, now the default | `VIRTUAL` or `STORED` always written | Columns says which; read-only in the grid; left out of copied `INSERT`s |
+| `NOT ENFORCED` checks and foreign keys | printed by the server | Keys says "not enforced" only, though the catalog also says not validated |
+| `WITHOUT OVERLAPS`, `PERIOD` | printed by the server | Keys says "temporal"; "Referenced by" does not |
+
+Two new gaps, both about what a table only inherits:
+
+- a constraint whose name or validation `CREATE TABLE ... INHERITS` would not give again: a
+  `NOT NULL` named after a parent other than the first that has one, or left `NOT VALID`.
+  This also covers an inherited `CHECK` left `NOT VALID`, on every version;
+- a virtual column with another expression than its parent's, in a table with checks: the
+  server refuses `SET EXPRESSION` there.
+
+The catalog is read the same way on every version: what 18 added is either absent before it
+(`contype = 'n'`) or read through `to_jsonb` of the row.
 
 Line breaks in a name are replaced by spaces inside the comment: otherwise a hostile name
 would end the comment and become SQL.
@@ -9252,10 +9277,9 @@ fallback paths (a wrapped or custom editor element) remain available.
     fail on a server without the same roles. *Recommendation:* always include them, as
     the last block under a comment line, easy to leave out when copying; hiding them would
     be a silent gap (19.5).
-  - **OPEN-27, Postgres versions to prove.** Only 17 is proven; on 18 every DDL would show
-    the "newer than checked" warning (19.5). *Recommendation:* add 18 to the test images
-    before 0.2 ships, and 14 to 16 as Part 7 already plans, so that the warning appears
-    only on versions that do not exist yet.
+  - **OPEN-27, Postgres versions to prove.** *Partly closed (2026-12, Postgres 18):* 17 and
+    18 pass every Postgres suite, and CI runs both (7.1). 14 to 16 are still to be added to
+    the test images, as Part 7 plans.
   - **OPEN-28, where a table opens.** Double-click could return to the view used last.
     *Recommendation:* always Data, with `Alt+Enter` for the structure (19.1): the same
     gesture then always does the same thing.

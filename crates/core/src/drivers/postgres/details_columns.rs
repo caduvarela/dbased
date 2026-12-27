@@ -19,6 +19,9 @@ const COLUMNS_SQL: &str = "\
         CASE WHEN a.attgenerated <> '' THEN pg_get_expr(d.adbin, d.adrelid, true) END AS generated, \
         a.attgenerated::text AS generation, a.attidentity::text AS identity, \
         EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = a.attrelid \
+            AND k.contype = 'n' AND NOT k.convalidated \
+            AND a.attnum = ANY (k.conkey)) AS not_null_unproven, \
+        EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = a.attrelid \
             AND k.contype = 'p' AND a.attnum = ANY (k.conkey)) AS primary_key, \
         EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = a.attrelid \
             AND k.contype = 'f' AND a.attnum = ANY (k.conkey)) AS foreign_key, \
@@ -117,6 +120,9 @@ fn extras(row: &PgRow) -> Result<Vec<ColumnExtra>, CoreError> {
             expression: column(row, "generated")?,
             stored: generation == 's',
         });
+    }
+    if column(row, "not_null_unproven")? {
+        extras.push(ColumnExtra::NotNullNotValidated);
     }
     Ok(extras)
 }

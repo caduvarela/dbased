@@ -8,7 +8,7 @@ use super::super::errors::map_sqlx_error;
 use crate::CoreError;
 
 /// The highest major version on which the round trip passes. Raising it is a test run.
-const NEWEST_PROVEN_MAJOR: u32 = 17;
+const NEWEST_PROVEN_MAJOR: u32 = 18;
 
 const VERSION_SQL: &str = "SELECT current_setting('server_version_num')::int4";
 
@@ -72,6 +72,38 @@ const COLUMN_ORDER_SQL: &str = "\
     SELECT EXISTS (SELECT 1 FROM placed WHERE rebuilt <> current) \
         AND NOT (SELECT relispartition FROM pg_class WHERE oid = $1)";
 
+// @NOTE: what a table only inherits is not written; creating it again gives it valid, and a
+// `NOT NULL` named after that of its first parent. A `NOT ENFORCED` one is never validated.
+const INHERITED_CONSTRAINTS_SQL: &str = "\
+    SELECT quote_ident(k.conname) FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid \
+    WHERE k.conrelid = $1 AND NOT c.relispartition AND NOT k.conislocal \
+        AND k.contype IN ('c', 'n') \
+        AND ((NOT k.convalidated AND COALESCE(to_jsonb(k) ->> 'conenforced', 'true') = 'true') \
+            OR (k.contype = 'n' AND k.conname <> ( \
+                SELECT p.conname FROM pg_inherits i \
+                JOIN pg_attribute a ON a.attrelid = i.inhrelid AND a.attnum = k.conkey[1] \
+                JOIN pg_attribute pa ON pa.attrelid = i.inhparent AND pa.attname = a.attname \
+                    AND NOT pa.attisdropped \
+                JOIN pg_constraint p ON p.conrelid = i.inhparent AND p.contype = 'n' \
+                    AND p.conkey[1] = pa.attnum AND NOT p.connoinherit \
+                WHERE i.inhrelid = k.conrelid ORDER BY i.inhseqno LIMIT 1))) \
+    ORDER BY 1";
+
+// @NOTE: see the builder: the only statement that would give it is refused.
+const INHERITED_EXPRESSIONS_SQL: &str = "\
+    SELECT quote_ident(a.attname) FROM pg_attribute a \
+    JOIN pg_class c ON c.oid = a.attrelid \
+    JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+    WHERE a.attrelid = $1 AND a.attgenerated = 'v' AND NOT a.attislocal \
+        AND c.relchecks > 0 AND NOT c.relispartition \
+        AND pg_get_expr(d.adbin, d.adrelid) <> ( \
+            SELECT pg_get_expr(pd.adbin, pd.adrelid) FROM pg_inherits i \
+            JOIN pg_attribute pa ON pa.attrelid = i.inhparent AND pa.attname = a.attname \
+                AND NOT pa.attisdropped \
+            JOIN pg_attrdef pd ON pd.adrelid = pa.attrelid AND pd.adnum = pa.attnum \
+            WHERE i.inhrelid = a.attrelid ORDER BY i.inhseqno LIMIT 1) \
+    ORDER BY a.attnum";
+
 const DETACH_SQL: &str = "\
     SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname) \
     FROM pg_inherits i \
@@ -130,6 +162,18 @@ pub(super) async fn relation(
     if exists(connection, COLUMN_ORDER_SQL, oid).await? {
         gaps.push(DdlGap::ColumnOrder);
     }
+    let inherited = names(connection, INHERITED_CONSTRAINTS_SQL, oid).await?;
+    gaps.extend(
+        inherited
+            .into_iter()
+            .map(|name| DdlGap::InheritedConstraint { name }),
+    );
+    let expressions = names(connection, INHERITED_EXPRESSIONS_SQL, oid).await?;
+    gaps.extend(
+        expressions
+            .into_iter()
+            .map(|column| DdlGap::InheritedExpression { column }),
+    );
     if exists(connection, CHECKS_OFF_SQL, oid).await? {
         gaps.push(DdlGap::ForeignKeyChecksOff);
     }
@@ -219,10 +263,10 @@ mod tests {
     #[test]
     fn only_a_newer_major_version_is_a_gap() {
         assert_eq!(newer_server(150_004), None);
-        assert_eq!(newer_server(170_012), None);
+        assert_eq!(newer_server(180_001), None);
         assert_eq!(
-            newer_server(180_001),
-            Some(DdlGap::NewerServer { major: 18 })
+            newer_server(190_000),
+            Some(DdlGap::NewerServer { major: 19 })
         );
     }
 }

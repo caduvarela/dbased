@@ -54,7 +54,7 @@ Windows build prerequisites (MSVC): the Visual Studio Build Tools with the C++ w
 
 CI (`.github/workflows/ci.yml`) runs on pushes to `master` and `ci/**`, pull requests and by hand: all checks on Linux (integration tests in their own job), clippy, tests and the Credential Manager test on Windows, and release builds for both as downloadable artifacts. The Windows one is also checked for extra DLLs and smoke tested (`scripts/ci/`).
 
-Integration tests (real Postgres/MySQL via testcontainers) live behind the `integration` cargo feature of `dbased-core` (`cargo test -p dbased-core --features integration`, needs Docker; images come from `.env`).
+Integration tests (real Postgres/MySQL via testcontainers) live behind the `integration` cargo feature of `dbased-core` (`cargo test -p dbased-core --features integration`, needs Docker; images come from `.env`; `DBASED_TEST_POSTGRES_IMAGE=postgres:18` runs the Postgres suites on another version).
 
 Manual dev databases with sample data (never used by tests; see `dev/README.md`):
 

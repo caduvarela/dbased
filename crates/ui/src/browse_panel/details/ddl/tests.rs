@@ -19,6 +19,8 @@ fn gaps() -> Vec<DdlGap> {
         DdlGap::Extension { name: name() },
         DdlGap::TriggersHidden,
         DdlGap::ColumnOrder,
+        DdlGap::InheritedConstraint { name: name() },
+        DdlGap::InheritedExpression { column: name() },
         DdlGap::Other {
             description: name(),
         },

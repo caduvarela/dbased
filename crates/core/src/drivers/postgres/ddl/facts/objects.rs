@@ -42,13 +42,15 @@ const RULES_SQL: &str = "\
         ev_enabled::text AS enabled, obj_description(oid, 'pg_rewrite') AS comment \
     FROM pg_rewrite WHERE ev_class = $1 AND rulename <> '_RETURN' ORDER BY rulename";
 
+// @NOTE: before Postgres 15 the clone of a partitioned table's trigger is marked internal.
 const TRIGGERS_SQL: &str = "\
     SELECT quote_ident(t.tgname) AS name, \
         CASE WHEN t.tgparentid = 0 THEN pg_get_triggerdef(t.oid) END AS definition, \
         t.tgparentid = 0 AS own, t.tgenabled::text AS enabled, \
         p.tgenabled::text AS parent_enabled, obj_description(t.oid, 'pg_trigger') AS comment \
     FROM pg_trigger t LEFT JOIN pg_trigger p ON p.oid = t.tgparentid \
-    WHERE t.tgrelid = $1 AND NOT t.tgisinternal ORDER BY t.tgname";
+    WHERE t.tgrelid = $1 AND (NOT t.tgisinternal \
+        OR (t.tgparentid <> 0 AND t.tgconstraint = 0)) ORDER BY t.tgname";
 
 const POLICIES_SQL: &str = "\
     SELECT quote_ident(p.polname) AS name, p.polpermissive, p.polcmd::text AS command, \

@@ -143,6 +143,7 @@ fn key_row(key: &KeyDetail) -> Row {
             word(match state {
                 KeyState::NotValidated => "detail.not_validated",
                 KeyState::NotEnforced => "detail.not_enforced",
+                KeyState::Temporal => "detail.temporal",
             })
         })
         .collect();

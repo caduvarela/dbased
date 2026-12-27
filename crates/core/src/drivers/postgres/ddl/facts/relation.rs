@@ -7,7 +7,9 @@ use sqlx::postgres::types::Oid;
 use super::super::super::details::{column, letter, missing};
 use super::super::super::errors::map_sqlx_error;
 use super::super::defined;
-use super::{Column, Constraint, Identity, PartitionOf, ReplicaIdentity, Sequence, Table, View};
+use super::{
+    Column, Constraint, Identity, NotNull, PartitionOf, ReplicaIdentity, Sequence, Table, View,
+};
 use crate::CoreError;
 
 const RELATION_SQL: &str = "\
@@ -22,6 +24,7 @@ const RELATION_SQL: &str = "\
         pg_get_partkeydef(c.oid) AS partition_key, \
         pg_get_expr(c.relpartbound, c.oid) AS bound, \
         c.relreplident::text AS replica_identity, c.relrowsecurity, c.relforcerowsecurity, \
+        c.relchecks > 0 AS has_checks, \
         obj_description(c.oid, 'pg_class') AS comment, \
         CASE WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid, true) END AS query \
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
@@ -34,6 +37,8 @@ const PARENTS_SQL: &str = "\
     JOIN pg_namespace n ON n.oid = c.relnamespace \
     WHERE i.inhrelid = $1 ORDER BY i.inhseqno";
 
+// @NOTE: `NOT NULL` is a constraint in `pg_constraint` only since Postgres 18; before it the
+// join finds nothing.
 // @NOTE: only a generated column names others; printing with the relation gathers the names of
 // all its columns on each call, which takes seconds on a very wide table.
 // @NOTE: options starting with `pg_` are the server's own bookkeeping and cannot be set.
@@ -53,11 +58,18 @@ const COLUMNS_SQL: &str = "\
         a.attstattarget::int4 AS statistics, \
         ARRAY(SELECT o FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_%') AS options, \
         col_description(a.attrelid, a.attnum) AS comment, \
-        p.parent_default, COALESCE(p.parent_not_null, false) AS parent_not_null \
+        p.parent_default, COALESCE(p.parent_not_null, false) AS parent_not_null, \
+        quote_ident(k.conname) AS not_null_name, \
+        k.conname = c.relname || '_' || a.attname || '_not_null' AS not_null_usual, \
+        k.connoinherit AS not_null_alone, k.convalidated AS not_null_validated, \
+        k.conislocal OR c.relispartition AS not_null_local, \
+        obj_description(k.oid, 'pg_constraint') AS not_null_comment \
     FROM pg_attribute a \
     JOIN pg_class c ON c.oid = a.attrelid \
     JOIN pg_type t ON t.oid = a.atttypid \
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+    LEFT JOIN pg_constraint k ON k.conrelid = a.attrelid AND k.contype = 'n' \
+        AND k.conkey[1] = a.attnum \
     LEFT JOIN LATERAL ( \
         SELECT (array_agg(pg_get_expr(pd.adbin, \
                         CASE pa.attgenerated WHEN '' THEN 0 ELSE pd.adrelid END) \
@@ -143,6 +155,7 @@ pub(in super::super) async fn table(
         row_security: column(&row, "relrowsecurity")?,
         forced_row_security: column(&row, "relforcerowsecurity")?,
         comment: column(&row, "comment")?,
+        has_checks: column(&row, "has_checks")?,
         columns,
         sequences,
         constraints: constraints(connection, oid).await?,
@@ -235,8 +248,8 @@ fn column_facts(row: &PgRow, identities: &[(i32, Sequence)]) -> Result<Column, C
     if column::<bool>(row, "atthasdef")? {
         expression = Some(defined(expression)?);
     }
-    let generated = letter(row, "generation")? != ' ';
-    let (default, generated) = if generated {
+    let generation = letter(row, "generation")?;
+    let (default, generated) = if generation != ' ' {
         (None, expression)
     } else {
         (expression, None)
@@ -275,8 +288,10 @@ fn column_facts(row: &PgRow, identities: &[(i32, Sequence)]) -> Result<Column, C
         compression,
         default,
         generated,
+        virtual_generated: generation == 'v',
         identity,
         not_null: column(row, "attnotnull")?,
+        not_null_constraint: not_null_constraint(row)?,
         parent_default: column(row, "parent_default")?,
         parent_not_null: column(row, "parent_not_null")?,
         storage,
@@ -285,6 +300,20 @@ fn column_facts(row: &PgRow, identities: &[(i32, Sequence)]) -> Result<Column, C
         options: column(row, "options")?,
         comment: column(row, "comment")?,
     })
+}
+
+fn not_null_constraint(row: &PgRow) -> Result<Option<NotNull>, CoreError> {
+    let Some(name) = column::<Option<String>>(row, "not_null_name")? else {
+        return Ok(None);
+    };
+    Ok(Some(NotNull {
+        name,
+        usual_name: column(row, "not_null_usual")?,
+        no_inherit: column(row, "not_null_alone")?,
+        validated: column(row, "not_null_validated")?,
+        local: column(row, "not_null_local")?,
+        comment: column(row, "not_null_comment")?,
+    }))
 }
 
 async fn constraints(

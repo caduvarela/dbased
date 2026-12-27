@@ -1,5 +1,6 @@
 //! Test support: one database container per test binary, one database per test.
 //! The images come from the repo-root `.env` so versions never drift (docs/PROJECT.md Part 7).
+//! `DBASED_TEST_POSTGRES_IMAGE` runs the same suites on another Postgres version.
 // @NOTE: each test binary uses a different part of this shared module.
 #![allow(dead_code)]
 // @NOTE: clippy.toml only exempts test functions, not the helpers they call.
@@ -9,6 +10,7 @@ pub mod browse;
 pub mod copy;
 pub mod count;
 pub mod details_corpus;
+pub mod details_corpus_18;
 pub mod details_corpus_more;
 pub mod details_server;
 pub mod mysql;
@@ -40,13 +42,19 @@ pub const PASSWORD: &str = "test-password";
 
 const ENV_FILE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env"));
 
-/// `POSTGRES_IMAGE` from `.env`, split into repository and tag.
+const IMAGE_OVERRIDE: &str = "DBASED_TEST_POSTGRES_IMAGE";
+
+/// `POSTGRES_IMAGE` from `.env` or the override, split into repository and tag.
 pub fn postgres_image() -> (String, String) {
-    let image = ENV_FILE
+    let declared = ENV_FILE
         .lines()
         .filter_map(|line| line.trim().strip_prefix("POSTGRES_IMAGE="))
         .next()
         .expect("POSTGRES_IMAGE is declared in .env");
+    let chosen = std::env::var(IMAGE_OVERRIDE)
+        .ok()
+        .filter(|image| !image.is_empty());
+    let image = chosen.as_deref().unwrap_or(declared);
     let (name, tag) = image.split_once(':').unwrap_or((image, "latest"));
     (name.to_owned(), tag.to_owned())
 }
