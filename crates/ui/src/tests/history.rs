@@ -604,3 +604,29 @@ fn the_notices_are_shown_in_the_dialog(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+fn opening_an_entry_fills_the_tabs_values_and_a_secret_is_asked_for(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = launch_on(FakeCore::with_parameter_history(), cx);
+    open(&workspace, cx);
+    assert!(cx.debug_bounds("history-values").is_some());
+
+    press("enter", cx);
+    press("ctrl-shift-enter", cx);
+
+    assert!(
+        dialog_open(cx),
+        "nothing ran by itself, and the secret is missing"
+    );
+    let dialog = workspace
+        .read_with(cx, |workspace, _| workspace.parameters_dialog())
+        .expect("the values dialog");
+    let fields = dialog.read_with(cx, |dialog, cx| {
+        (0..4)
+            .map(|index| dialog.field_text(index, cx))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(fields, ["42", "late\npaid", "", ""]);
+    let focused = dialog.update_in(cx, |dialog, window, cx| dialog.focused_row(window, cx));
+    assert_eq!(focused, Some(3));
+}

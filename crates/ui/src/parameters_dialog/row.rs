@@ -25,6 +25,8 @@ use crate::{
 const NAME_WIDTH: f32 = 130.0;
 const WORD_WIDTH: f32 = 112.0;
 const LIST_ROWS: usize = 4;
+/// A small field, whose first line the name sits beside.
+const FIELD_HEIGHT: f32 = 24.0;
 
 /// Several lines for a list, one for the rest and for what shows as dots.
 enum Field {
@@ -315,7 +317,8 @@ impl Row {
         let name = div()
             .w(px(NAME_WIDTH))
             .flex_shrink_0()
-            .pt_1()
+            .h(px(FIELD_HEIGHT))
+            .line_height(px(FIELD_HEIGHT))
             .truncate()
             .text_sm()
             .font_family(cx.theme().mono_font_family.clone())

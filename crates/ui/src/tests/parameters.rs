@@ -249,7 +249,9 @@ fn a_list_takes_several_values_and_a_secret_stays_out_of_sight(cx: &mut TestAppC
         cx,
     );
 
-    type_text("late, paid", cx);
+    type_text("late", cx);
+    press("shift-enter", cx);
+    type_text("paid", cx);
     press("enter", cx);
     type_text("hunter2", cx);
     press("enter", cx);
