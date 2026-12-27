@@ -316,7 +316,11 @@ impl ConnectionFlow {
                         name,
                         password_login,
                     };
-                    self.questions.ask(error, Target::Test(tested), typed);
+                    // @NOTE: the question says what failed; a red line behind it would say it
+                    // twice.
+                    if self.questions.ask(error, Target::Test(tested), typed) {
+                        self.test = TestStatus::Idle;
+                    }
                 }
                 Outcome::None
             }
