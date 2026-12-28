@@ -2870,7 +2870,8 @@ real graphics hardware, display scaling or keyboard layouts.
   the binaries.
 - **Version:** only `[workspace.package] version` in `Cargo.toml`.
 - **Icon:** `assets/icon/`; after changing a drawing run
-  `scripts/release/render-icons.py`.
+  `scripts/release/render-icons.py`. A database whose middle slice is a visor;
+  `variants/sunglasses*.svg` is the runner-up the product owner asked to keep *(2026-12)*.
 
 **Why Inno Setup and not WiX.** Inno Setup is free for any use, is on the Windows
 runner, installs per user naturally and is a first-class `winget` installer type.
