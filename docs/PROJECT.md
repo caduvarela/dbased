@@ -1824,7 +1824,7 @@ lookup on the pool; MySQL `SET` columns report `CHAR`. Session settings
 what the server rendered and does not normalize it. The server's `TimeZone` and
 `DateStyle` apply to every connection, except that the pool (which reads
 browsed values) writes dates in ISO. sqlx would override both at startup, so
-the repository `sqlx-postgres-dbased` holds a copy patched not to (its README). The binary formats
+the repository `sqlx-postgres-dbased` holds a copy patched not to, and to take values for text rows (its README). The binary formats
 are not used for the user's statements, with parameters or without
 *(revised 2026-12, 29.2)*, so they need no decoders.
 
@@ -9541,7 +9541,7 @@ shows without parameters.** This revises 9.3 and 1.2, which expected the binary 
   and `FLOAT`, `ZEROFILL` and dates need our own rendering. `SET @dbased_sql = ?, @dbased_1 = ?, …` binds
   everything, the text too, and only the `SET` is binary. *Rejected:* `@dbased_1` straight in the user's
   text, which fails with "Illegal mix of collations" on a column of another collation.
-- **Cost,** only for a run with parameters: Postgres one more round trip, MySQL three. Without parameters
+- **Cost,** only for a run with parameters: MySQL three round trips more, Postgres none as built (29.7). Without parameters
   nothing changes.
 - **All else is as today,** because it hangs on the stream of rows, not on the protocol: portions and pauses
   (26.1), caps, cancel and drain, notices, a `CALL` (its first result set), transactions. MySQL's `SET` and
@@ -9676,14 +9676,12 @@ only the secret ones, and the statement is deallocated: two or three round trips
 MySQL keeps the names, empty, until the session ends. So a `ROW_COUNT()`, `FOUND_ROWS()` or
 `SHOW WARNINGS` run *after* a statement with values sees this cleanup. MySQL takes 65,534 values, the text
 being bound with them. A number with a fraction is bound as `DECIMAL` of its own size, not as a float.
-`ParametersNotAllowed` says why. The Postgres driver refuses a statement with values until OPEN-58.
+`ParametersNotAllowed` says why.
 
 *(2026-12, Q4)* The difference above is kept. What DBased itself shows is right: the affected row count
 is the statement's, the same with values as without (tested), and DBased shows no server warnings. The
 `SET` of more than 1,000 values is split, one round trip each, because MySQL 8.4 overruns its thread stack
-near 21,000 assignments. Until OPEN-58 the Core refuses values on Postgres before anything is claimed
-(`ParametersUnsupported`); `sends_values` in `service/parameters.rs` and the guard in the Postgres
-session's `execute` are what Postgres joins by. The values of a run are kept with its results, for loading
+near 21,000 assignments. The values of a run are kept with its results, for loading
 more by running again; export and exact count get them in the command, so the UI keeps them per result.
 An error's position is mapped where the statement is executed, for runs, counts and exports.
 
@@ -9718,11 +9716,44 @@ An error's position is mapped where the statement is executed, for runs, counts 
 In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dispatcher), and Q6 not with K7
 (locales, registry). SQLite and MySQL in Q3 do not wait for OPEN-58.
 
+*(2026-12, Postgres, OPEN-58 approved)* How it differs from 29.2 and 29.9:
+
+- **One batch, no extra round trip.** `PgArguments::use_text_format()` makes sqlx send `Parse`, `Bind`,
+  `Describe` (portal), `Execute` and one `Sync` of the unnamed statement. The server is not asked for the
+  types first, so the columns arrive as in the simple protocol, custom types included, and DBased names them
+  as it does without values. The cost in 29.2 for Postgres is gone. About 60 lines instead of 10.
+- **What is declared.** Automatic is OID 0. "Text" is `text`. "Number" is `int4`, `int8` or `numeric`, as
+  the server types the same number typed in the SQL; anything else is refused. A marker before `IS NULL` is
+  always `text`.
+- **Headers** of a slow or empty result come from a `Parse` and `Describe` with the same types (`prepare_with`);
+  the statement cache is off, so it is unnamed and nothing stays prepared.
+- `ParametersUnsupported` is gone: every database takes values.
+- **Pooler in transaction mode** (tried: PgBouncer 1.26, pool of 2, four clients, 1,200 runs with values):
+  every run got its own values and columns, no error. The batch has one `Sync`, so the pooler cannot put
+  another client between its steps. What a pooler does to session settings is as without values.
+- The server's errors for a value are its own, and can quote it: `invalid input syntax for type integer:
+  "word"` has no position, unlike the same literal. History treats it as 29.6 says.
+
+**Ending the patched copy.** Read in sqlx `main` (b509740, 2026-12-20; 0.9.1 is the last release): it still
+asks only for binary and forces `DateStyle` and `TimeZone`; `message` and the stream are private, so no
+public hook can send another `Bind`, `raw_sql` takes no values, and `after_connect` cannot undo a startup
+parameter. Open upstream: #1480 (types without binary input) and #2382 (`TimeZone` cannot be overridden).
+
+| Way | What it takes | Verdict |
+|---|---|---|
+| Offer both options to sqlx | Two small PRs: do not send `DateStyle`/`TimeZone` (like `extra_float_digits(None)`), and a text format for a query's values and rows (answers #1480) | **Recommended.** Nothing to maintain once released; may take long or be refused |
+| A public hook that exists | None does either | Not possible |
+| Our own protocol layer for the user's statements (`postgres-protocol`) | Startup, SCRAM, TLS, cancel, rows, notices, types, errors, beside sqlx's connection, whose stream cannot be shared | No: a second driver to prove and keep |
+| Another driver (`tokio-postgres`) | Does not force the settings and lets a value be text, but asks for binary rows (`Some(1)` in `encode_bind_raw`); text rows only by `simple_query`, without values | No: the same patch, after rewriting the Postgres driver |
+
+Until upstream takes them, each change is a file in `sqlx-postgres-dbased/patches/`, and `import.sh
+<version>` imports a release and applies them, or says which no longer applies.
+
 *(2026-12, Q6 and Q7)* How the screens differ from, or settle, 29.3 to 29.5:
 
 - **The UI asks the Core before it asks the user.** A run that needs the dialog first sends an `Execute` with
   no value at all, which the Core refuses before it claims or sends anything. `ParametersMissing` opens the
-  dialog; any other refusal, such as Postgres until OPEN-58, is said in the status bar, and the old results
+  dialog; any other refusal, such as a statement that takes no values, is said in the status bar, and the old results
   stay. A run that needs no dialog is sent at once, and a refusal fails it like any other.
 - A click on a value of the strip is "Run with Other Values…" from the editor as it is then, run the same way
   (all, or the current statement or selection), with the focus on that name.
@@ -9751,8 +9782,8 @@ In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dis
 
 **Risks.**
 
-- *Our copy of sqlx grows* from one change to two, to redo at each upgrade. The test "same result" fails if
-  it is lost.
+- *Our copy of sqlx has two changes,* imported at each upgrade by its `import.sh`. If they are lost, the
+  build or the tests "same result" and server settings fail.
 - *One name, two types* (`i = :x or s = :x`) fails on Postgres. The server's message is clear; `:x::text`
   solves it.
 - *MySQL's `ONLY_FULL_GROUP_BY`* refuses `group by date_format(d, :f)`, because its markers have no numbers.
@@ -9780,7 +9811,10 @@ In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dis
 *By reading:* `sqlx-postgres` (`run`, `Bind`), `sqlx-mysql` (it skips the types the server gives for
 parameters) and `sqlx-sqlite` (`bind`); our drivers, tab and history.
 
-*Not checked:* MariaDB, Postgres 14 and 18, a pooler such as PgBouncer; a cancel during MySQL's `SET`; whether a desktop or gpui takes `Ctrl+Alt+Enter`; a highlight rule for
+*Checked with the implementation:* Postgres 14, 17 and 18, the type matrix (52 values of 46 types, with
+`DateStyle` and `TimeZone` set by database and by role), and PgBouncer in transaction mode (29.7).
+
+*Not checked:* MariaDB; a cancel during MySQL's `SET`; whether a desktop or gpui takes `Ctrl+Alt+Enter`; a highlight rule for
 `:name`; the ceilings of list sizes, taken from the protocols and SQLite's default.
 
 ---
@@ -10267,6 +10301,7 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-58, a second change in our `sqlx-postgres`.** About ten lines, in a repository of the product owner,
     who has to approve the push. Without it, Postgres would lose `EXPLAIN`, `CREATE TABLE AS` and `CALL` with
     parameters. *Recommendation:* yes, and offer the option to sqlx with the one for `DateStyle`.
+    *Approved by the product owner* and built (29.7); offering it upstream is still to do.
   - **OPEN-59, `?` and `$1`.** SQL copied from a program has them. `$1` on Postgres and `?` on MySQL can mean
     nothing else in a statement that is run; on Postgres `?` is an operator. *Recommendation:* right after
     Q8, asked for as "1", "2"; never `?` on Postgres; not mixed with names in one statement.
