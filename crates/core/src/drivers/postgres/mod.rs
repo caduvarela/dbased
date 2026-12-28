@@ -14,6 +14,7 @@ mod details_triggers;
 mod dialect;
 mod errors;
 mod metadata;
+mod parameters;
 mod search_path;
 mod session;
 mod source;

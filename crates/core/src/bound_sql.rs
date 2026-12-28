@@ -17,6 +17,8 @@ pub(crate) struct BoundSql {
     pub(crate) sql: String,
     /// In the order of the markers.
     pub(crate) values: Vec<BoundValue>,
+    /// Postgres only: the OID each value is declared as, 0 to let the server decide.
+    pub(crate) server_types: Vec<u32>,
     /// From positions in `sql` back to the text as typed.
     pub(crate) positions: PositionMap,
     /// Characters DBased put in front of the statement, outside what `positions` covers.
@@ -61,12 +63,76 @@ pub(crate) fn bind_values(
                 .ok_or_else(|| CoreError::ParameterInvalid(slot.name.clone()))
         })
         .collect::<Result<_, _>>()?;
+    let server_types = match dialect {
+        Dialect::Postgres => postgres_types(&bound.values, parameters)?,
+        Dialect::MySql | Dialect::Sqlite => Vec::new(),
+    };
     Ok(Some(BoundSql {
+        server_types,
         sql: bound.sql,
         values,
         positions: bound.positions,
         prefix_characters: 0,
     }))
+}
+
+// @NOTE: the server's own numbers for its types.
+const UNDECIDED: u32 = 0;
+const INT8: u32 = 20;
+const INT4: u32 = 23;
+const TEXT: u32 = 25;
+const NUMERIC: u32 = 1700;
+
+fn postgres_types(slots: &[ValueSlot], parameters: &[Parameter]) -> Result<Vec<u32>, CoreError> {
+    let declared = |slot: &ValueSlot| {
+        let value = &parameters.iter().find(|p| p.name == slot.name)?.value;
+        postgres_type(value, slot)
+    };
+    slots
+        .iter()
+        .map(|slot| declared(slot).ok_or_else(|| CoreError::ParameterInvalid(slot.name.clone())))
+        .collect()
+}
+
+/// `None` for a number that is not one.
+fn postgres_type(value: &ParameterValue, slot: &ValueSlot) -> Option<u32> {
+    // @NOTE: nothing around a NULL test tells the server a type.
+    if slot.null_test {
+        return Some(TEXT);
+    }
+    let text = match value {
+        ParameterValue::Null => return Some(UNDECIDED),
+        ParameterValue::One(text) => text,
+        ParameterValue::Many(texts) => texts.get(slot.item)?,
+    };
+    match text.kind {
+        ParameterKind::Automatic => Some(UNDECIDED),
+        ParameterKind::Text => Some(TEXT),
+        ParameterKind::Number => literal_type(text.text.expose_secret().trim()),
+    }
+}
+
+/// The type the server gives the same number written in the SQL.
+fn literal_type(number: &str) -> Option<u32> {
+    if number.parse::<i32>().is_ok() {
+        return Some(INT4);
+    }
+    if number.parse::<i64>().is_ok() {
+        return Some(INT8);
+    }
+    let unsigned = number.strip_prefix(['+', '-']).unwrap_or(number);
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (unsigned, None),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let exponent_digits = exponent.map(|e| e.strip_prefix(['+', '-']).unwrap_or(e));
+    let well_formed = digits(whole)
+        && digits(fraction)
+        && whole.len() + fraction.len() > 0
+        && exponent_digits.is_none_or(|e| !e.is_empty() && digits(e));
+    well_formed.then_some(NUMERIC)
 }
 
 fn refused(error: BindError) -> CoreError {
@@ -92,7 +158,7 @@ fn value_of(value: &ParameterValue, slot: &ValueSlot, dialect: Dialect) -> Optio
         return None;
     }
     match dialect {
-        // @NOTE: the server decides the type from the place.
+        // @NOTE: the server reads the text as it reads a quoted literal.
         Dialect::Postgres => Some(as_text(text)),
         Dialect::MySql => match text.kind {
             ParameterKind::Automatic if slot.limit => {

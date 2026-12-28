@@ -1,7 +1,7 @@
 #![cfg(feature = "integration")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! Runs with parameter values through the Core, on real SQLite and MySQL (docs/PROJECT.md 29).
+//! Runs with parameter values through the Core, on the three databases (docs/PROJECT.md 29).
 
 mod support;
 
@@ -437,6 +437,63 @@ async fn mysql_runs_with_values_end_to_end() {
 #[tokio::test]
 async fn mysql_runs_again_with_the_runs_values_after_a_pause_ended() {
     let (_database, mut tab) = mysql_tab().await;
+    let above = values([one(":above", "10")]);
+    let ran = tab.run(FROM, ExecuteTarget::All, above).await;
+    let result = first_result(&ran);
+    assert_eq!(finished(&ran)[0].0, ResultStatus::Paused, "{ran:?}");
+    tab.rig
+        .until(|event| matches!(event, Event::PauseEnded { .. }))
+        .await;
+
+    let more = tab.more(result).await;
+
+    assert!(
+        more.iter()
+            .any(|event| matches!(event, Event::RowsReplaced { .. })),
+        "{more:?}"
+    );
+    assert_eq!(tab.column(result, 0, 100).await, numbers_from(11, 100));
+}
+
+async fn postgres_tab() -> (support::TestDatabase, Tab) {
+    let database = support::TestDatabase::create().await;
+    let settings = server_settings(
+        ServerKind::Postgres,
+        database.server.port,
+        "postgres",
+        &database.name,
+    );
+    let password = secrecy::SecretString::from(support::PASSWORD);
+    let tab = Tab::open(settings, PasswordUpdate::Save(password)).await;
+    (database, tab)
+}
+
+/// The server's position is given in the text as typed, not in the text that was sent.
+async fn an_error_is_where_it_was_typed(tab: &mut Tab) {
+    let sql = "SELECT n FROM nums\nWHERE n = :a_rather_long_name AND nope = 1";
+    let parameters = values([one(":a_rather_long_name", "1")]);
+
+    let events = tab.run(sql, ExecuteTarget::All, parameters).await;
+
+    let position = sql.find("nope").unwrap() + 1;
+    let shown = format!("{events:?}");
+    assert!(
+        shown.contains(&format!("position: Some({position})")),
+        "{shown}"
+    );
+}
+
+#[tokio::test]
+async fn postgres_runs_with_values_end_to_end() {
+    let (_database, mut tab) = postgres_tab().await;
+
+    flows(&mut tab, "SELECT pg_sleep(30) WHERE :a = 1").await;
+    an_error_is_where_it_was_typed(&mut tab).await;
+}
+
+#[tokio::test]
+async fn postgres_runs_again_with_the_runs_values_after_a_pause_ended() {
+    let (_database, mut tab) = postgres_tab().await;
     let above = values([one(":above", "10")]);
     let ran = tab.run(FROM, ExecuteTarget::All, above).await;
     let result = first_result(&ran);

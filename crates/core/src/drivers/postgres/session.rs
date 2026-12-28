@@ -18,6 +18,7 @@ use super::errors::{
     QUERY_CANCELED, TRANSACTION_ABORTED, database_error_info, map_sqlx_error,
     sqlstate_means_session_lost,
 };
+use super::parameters;
 use super::search_path;
 use super::source::column_origins;
 use super::sql::looks_row_returning;
@@ -238,10 +239,6 @@ impl Session for PostgresSession {
         token: CancellationToken,
     ) -> Result<StatementOutcome, CoreError> {
         self.ensure_open().await?;
-        // @NOTE: sending the text without its values would run something else.
-        if sql.bound().is_some() {
-            return Err(CoreError::ParametersUnsupported);
-        }
         if token.is_cancelled() {
             // @NOTE: a cancel that fired before the first poll would otherwise be lost.
             let report = RunReport {
@@ -573,7 +570,16 @@ async fn run_statement(
     }
 
     if cancel.reason.is_none() && !report.drain_timed_out {
-        let mut stream = sqlx::raw_sql(assert_user_sql(sql)).fetch_many(&mut *connection);
+        let mut stream = match sql.bound() {
+            None => sqlx::raw_sql(assert_user_sql(sql)).fetch_many(&mut *connection),
+            Some(bound) => match parameters::query(sql, bound) {
+                Ok(query) => (&mut *connection).fetch_many(query),
+                Err(error) => {
+                    report.fatal = Some(error);
+                    futures_util::stream::empty().boxed()
+                }
+            },
+        };
         loop {
             let item = match cancel.drain_deadline {
                 Some(deadline) => tokio::select! {
@@ -772,7 +778,9 @@ async fn prepare_early(
     cancel: &mut CancelState,
     report: &mut RunReport,
 ) -> Option<Vec<PgColumn>> {
-    let preparing = connection.prepare(sqlx::SqlSafeStr::into_sql_str(assert_user_sql(sql)));
+    let types = parameters::declared_types(sql);
+    let statement = sqlx::SqlSafeStr::into_sql_str(assert_user_sql(sql));
+    let preparing = connection.prepare_with(statement, &types);
     tokio::pin!(preparing);
     loop {
         let draining = cancel.drain_deadline.is_some();
@@ -801,7 +809,9 @@ async fn describe_columns(
     connection: &mut PgConnection,
     sql: &UserSql,
 ) -> Option<Vec<ColumnMeta>> {
-    let preparing = connection.prepare(sqlx::SqlSafeStr::into_sql_str(assert_user_sql(sql)));
+    let types = parameters::declared_types(sql);
+    let statement = sqlx::SqlSafeStr::into_sql_str(assert_user_sql(sql));
+    let preparing = connection.prepare_with(statement, &types);
     let Ok(prepared) = timeout(context.settings.health_check_timeout, preparing).await else {
         return None;
     };

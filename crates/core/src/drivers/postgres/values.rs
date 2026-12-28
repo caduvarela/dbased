@@ -94,8 +94,8 @@ pub(super) fn estimated_size(row: &[Value]) -> usize {
         .sum()
 }
 
-/// Reads every cell of a text-protocol row. `raw_sql` results are always text
-/// format, so a string read is faithful for every type (docs/PROJECT.md 1.2 rule 3).
+/// Reads every cell of a row in the server's text format, which both `raw_sql` and a statement
+/// with values ask for, so a string read is faithful for every type (docs/PROJECT.md 1.2 rule 3).
 pub(super) fn convert_row(row: &PgRow) -> Result<Vec<Value>, CoreError> {
     let mut values = Vec::with_capacity(row.columns().len());
     for (index, column) in row.columns().iter().enumerate() {

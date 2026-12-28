@@ -22,9 +22,6 @@ pub(super) fn check_parameters<'a>(
         if markers.is_empty() {
             continue;
         }
-        if !sends_values(dialect) {
-            return Err(CoreError::ParametersUnsupported);
-        }
         if let Some(reason) = value_refusal(statement, dialect) {
             let statement = u32::try_from(index).unwrap_or(u32::MAX);
             return Err(CoreError::ParametersNotAllowed { statement, reason });
@@ -50,12 +47,6 @@ pub(super) fn check_parameters<'a>(
         return Err(CoreError::ParametersMissing(missing));
     }
     Ok(())
-}
-
-// @TODO: Postgres joins here and in its session's `execute`, once our sqlx-postgres sends
-// values for rows in text (OPEN-58).
-fn sends_values(dialect: Dialect) -> bool {
-    dialect != Dialect::Postgres
 }
 
 /// The message of a statement that takes no values.
@@ -146,18 +137,9 @@ mod tests {
     }
 
     #[test]
-    fn mysql_and_sqlite_send_values_and_postgres_does_not_yet() {
-        for dialect in [Dialect::MySql, Dialect::Sqlite] {
+    fn every_database_takes_values() {
+        for dialect in [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite] {
             assert!(check_parameters(&values(&[":a"]), dialect, ["select :a"]).is_ok());
         }
-
-        let refused = check_parameters(&values(&[]), Dialect::Postgres, ["select :a"]);
-
-        assert!(
-            matches!(refused, Err(CoreError::ParametersUnsupported)),
-            "{refused:?}"
-        );
-        let without = check_parameters(&values(&[]), Dialect::Postgres, ["select 1"]);
-        assert!(without.is_ok());
     }
 }
