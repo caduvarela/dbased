@@ -465,7 +465,7 @@ impl BrowsePanel {
 }
 
 impl BrowsePanel {
-    fn confirm_all_columns_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn confirm_all_columns_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
         let browse = self.browse;
         let agree = crate::i18n::text("browse.all_columns_ok");
