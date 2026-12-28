@@ -12,7 +12,7 @@ use gpui_component::{
 };
 
 use super::ConnectionDialog;
-use crate::{environment, state::FormErrors};
+use crate::{environment, modal, state::FormErrors};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DialogTab {
@@ -201,6 +201,7 @@ impl ConnectionDialog {
             }));
         let ring = cx.theme().ring;
         div()
+            .key_context(modal::ANSWERS_CONTEXT)
             .track_focus(&self.tabs_focus)
             .on_key_down(cx.listener(Self::tab_key))
             .border_1()

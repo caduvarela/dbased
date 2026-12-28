@@ -1,6 +1,5 @@
 //! The question before a possible write (docs/PROJECT.md 16.4). `Enter` never runs: the focus
-//! starts on Cancel, and running takes a click, or `Tab` to the button and `Space`. `Enter` on
-//! the focused Cancel closes.
+//! starts on Cancel, and running takes a click, or `Tab` to the button and `Space`.
 
 use std::cell::Cell;
 
@@ -142,13 +141,8 @@ pub fn open(
     let cancel_focus = cx.focus_handle();
     let initial_focus = Cell::new(true);
     modal::open(window, cx, move |shell, window, cx| {
-        if initial_focus.replace(false) {
-            // @NOTE: deferred, or the dialog takes the focus back after its first build.
-            let cancel_focus = cancel_focus.clone();
-            window.defer(cx, move |window, cx| cancel_focus.focus(window, cx));
-        }
+        modal::focus_on_open(&initial_focus, &cancel_focus, window, cx);
         let on_run = on_run.clone();
-        let on_enter = cancel_focus.clone();
         let cancel = Button::new("write-cancel")
             .label(crate::i18n::text("common.cancel"))
             .outline()
@@ -167,16 +161,13 @@ pub fn open(
             .title(title.clone())
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            // @NOTE: the dialog takes Enter before the focused button sees it. It answers
-            // for Cancel only, so no Enter ever runs.
-            .on_ok(move |_, window, _| on_enter.is_focused(window))
             .child(body(&state, &question, cx))
             .footer(
                 h_flex()
                     .justify_end()
                     .gap_2()
                     .child(toolbar::tagged("write-cancel", cancel))
-                    .child(toolbar::tagged("write-run", run)),
+                    .child(modal::no_enter(toolbar::tagged("write-run", run))),
             )
     });
 }

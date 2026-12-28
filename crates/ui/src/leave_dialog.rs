@@ -100,11 +100,7 @@ pub fn open(
     let cancel_focus = cx.focus_handle();
     let initial_focus = Cell::new(true);
     modal::open(window, cx, move |shell, window, cx| {
-        if initial_focus.replace(false) {
-            // @NOTE: deferred, or the dialog takes the focus back after its first build.
-            let cancel_focus = cancel_focus.clone();
-            window.defer(cx, move |window, cx| cancel_focus.focus(window, cx));
-        }
+        modal::focus_on_open(&initial_focus, &cancel_focus, window, cx);
         let current = state.read(cx);
         let waiting = current.leaving.is_some();
         let tabs = current.tabs_at_stake(&departure);
@@ -147,13 +143,11 @@ pub fn open(
                 .on_click(choose(TransactionEnd::Commit));
             toolbar::tagged("leave-commit", button)
         });
-        let on_enter = cancel_focus.clone();
         let (escaping, closed) = (workspace.clone(), workspace.clone());
         shell
             .title(title(&departure))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            .on_ok(move |_, window, _| !waiting && on_enter.is_focused(window))
             // @NOTE: while ending, Esc cancels that and the dialog waits for the answer.
             .on_cancel(move |_, _, cx| {
                 escaping.update(cx, |workspace, cx| workspace.cancel_leave(cx))
@@ -167,8 +161,8 @@ pub fn open(
                     .justify_end()
                     .gap_2()
                     .child(toolbar::tagged("leave-cancel", cancel))
-                    .child(toolbar::tagged("leave-rollback", rollback))
-                    .children(commit),
+                    .child(modal::no_enter(toolbar::tagged("leave-rollback", rollback)))
+                    .children(commit.map(modal::no_enter)),
             )
     });
 }

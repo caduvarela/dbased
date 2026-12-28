@@ -34,9 +34,7 @@ pub struct ParametersDialog {
     sink: CommandSink,
     prompt: Rc<ParameterPrompt>,
     rows: Vec<Row>,
-    written_focus: FocusHandle,
     cancel_focus: FocusHandle,
-    run_focus: FocusHandle,
 }
 
 /// Where the keyboard goes when the dialog opens.
@@ -103,9 +101,7 @@ impl ParametersDialog {
             sink,
             prompt: Rc::new(prompt),
             rows,
-            written_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
-            run_focus: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -142,14 +138,8 @@ impl ParametersDialog {
         }
     }
 
-    /// What `Enter` does where the keyboard is; whether the dialog closes.
+    /// What `Enter` does in a field; whether the dialog closes.
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.cancel_focus.is_focused(window) {
-            return true;
-        }
-        if self.written_focus.is_focused(window) {
-            return !self.confirms() && self.run_as_written(cx);
-        }
         let field = self.rows.iter().position(|row| row.is_focused(window, cx));
         if let Some(current) = field {
             let after = (1..self.rows.len()).map(|step| (current + step) % self.rows.len());
@@ -211,7 +201,6 @@ impl ParametersDialog {
             .label(crate::i18n::text("parameters.run_as_written"))
             .ghost()
             .small()
-            .track_focus(&self.written_focus)
             .on_click(cx.listener(|dialog, _, window, cx| {
                 if dialog.run_as_written(cx) {
                     window.close_dialog(cx);
@@ -226,16 +215,16 @@ impl ParametersDialog {
         let run = Button::new("parameters-run")
             .label(run_label)
             .small()
-            .track_focus(&self.run_focus)
             .on_click(cx.listener(|dialog, _, window, cx| {
                 if dialog.run(window, cx) {
                     window.close_dialog(cx);
                 }
             }));
-        let run = if self.confirms() {
-            run.danger()
+        let (written, run) = if self.confirms() {
+            let run = modal::no_enter(run.danger());
+            (modal::no_enter(written), run)
         } else {
-            run.primary()
+            (div().child(written), div().child(run.primary()))
         };
         h_flex()
             .gap_2()
@@ -279,7 +268,7 @@ impl Render for ParametersDialog {
         let rows: Vec<_> = (0..self.rows.len())
             .map(|index| self.rows[index].render(index, cx))
             .collect();
-        v_flex()
+        modal::answer_from_fields(v_flex())
             .debug_selector(|| "parameters".to_string())
             .gap_3()
             .child(

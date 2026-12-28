@@ -9,7 +9,6 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
-    dialog::DialogButtonProps,
     h_flex, v_flex,
 };
 
@@ -33,16 +32,14 @@ impl BrowsePanel {
         let panel = cx.entity();
         let state = self.state.clone();
         let browse = self.browse;
-        // @NOTE: on a connection that confirms writes this dialog is the question, so it has
-        // its own buttons, starts on Close and ignores Enter.
+        // @NOTE: on a connection that confirms writes this dialog is the question, and no
+        // Enter applies.
         let confirms = self.confirms_writes(cx);
         let close_focus = cx.focus_handle();
-        let initial_focus = Cell::new(confirms);
+        let initial_focus = Cell::new(true);
         modal::open(window, cx, move |shell, window, cx| {
-            if initial_focus.replace(false) {
-                close_focus.focus(window, cx);
-            }
-            let on_ok = panel.clone();
+            modal::focus_on_open(&initial_focus, &close_focus, window, cx);
+            let applying = panel.clone();
             let on_close = panel.clone();
             let copied = sql.clone();
             let text = SharedString::from(sql.clone());
@@ -73,7 +70,7 @@ impl BrowsePanel {
                         .child(text),
                 )
                 .child(
-                    div().child(
+                    h_flex().child(
                         Button::new("preview-copy")
                             .label(crate::i18n::text("common.copy"))
                             .small()
@@ -83,32 +80,15 @@ impl BrowsePanel {
                             }),
                     ),
                 );
-            let shell = shell
+            shell
                 .title(crate::i18n::text("action.preview_changes"))
                 .w(px(DIALOG_WIDTH))
                 .overlay_closable(false)
                 .on_close(move |_, _, cx| {
                     on_close.update(cx, |panel, cx| panel.preview_closed(cx));
                 })
-                .child(content);
-            if !confirms {
-                return shell
-                    .button_props(
-                        DialogButtonProps::default()
-                            .ok_text(crate::i18n::text("common.apply"))
-                            .cancel_text(crate::i18n::text("common.close"))
-                            .show_cancel(true),
-                    )
-                    .on_ok(move |_, window, cx| {
-                        on_ok.update(cx, |panel, cx| panel.apply_changes(window, cx));
-                        true
-                    });
-            }
-            let on_enter = close_focus.clone();
-            shell
-                // @NOTE: Enter closes from the focused Close and never applies.
-                .on_ok(move |_, window, _| on_enter.is_focused(window))
-                .footer(confirming_footer(on_ok, &close_focus))
+                .child(content)
+                .footer(footer(applying, &close_focus, confirms))
         });
     }
 
@@ -122,24 +102,39 @@ impl BrowsePanel {
     }
 }
 
-fn confirming_footer(panel: Entity<BrowsePanel>, close_focus: &FocusHandle) -> Div {
+fn footer(panel: Entity<BrowsePanel>, close_focus: &FocusHandle, confirms: bool) -> Div {
+    let closing = panel.clone();
     let close = Button::new("preview-close")
         .label(crate::i18n::text("common.close"))
         .outline()
         .small()
         .track_focus(close_focus)
-        .on_click(|_, window, cx| window.close_dialog(cx));
+        .on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            closing.update(cx, |panel, cx| panel.preview_closed(cx));
+        });
     let apply = Button::new("preview-apply")
         .label(crate::i18n::text("common.apply"))
-        .danger()
         .small()
         .on_click(move |_, window, cx| {
             window.close_dialog(cx);
-            panel.update(cx, |panel, cx| panel.apply_previewed(cx));
+            panel.update(cx, |panel, cx| {
+                panel.preview_closed(cx);
+                if confirms {
+                    panel.apply_previewed(cx);
+                } else {
+                    panel.apply_changes(window, cx);
+                }
+            });
         });
+    let apply = if confirms {
+        modal::no_enter(toolbar::tagged("preview-apply", apply.danger()))
+    } else {
+        toolbar::tagged("preview-apply", apply.primary())
+    };
     h_flex()
         .justify_end()
         .gap_2()
         .child(toolbar::tagged("preview-close", close))
-        .child(toolbar::tagged("preview-apply", apply))
+        .child(apply)
 }

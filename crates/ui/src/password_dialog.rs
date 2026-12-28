@@ -199,7 +199,7 @@ impl Render for PasswordDialog {
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_save(*checked, cx);
             }));
-        v_flex()
+        modal::answer_from_fields(v_flex())
             .gap_3()
             .child(
                 div()

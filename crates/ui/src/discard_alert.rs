@@ -1,5 +1,4 @@
 use gpui::{App, Window};
-use gpui_component::button::ButtonVariant;
 
 use crate::{modal, state::staged_consequence};
 
@@ -38,15 +37,12 @@ pub fn confirm_then(
     window: &mut Window,
     cx: &mut App,
 ) {
-    modal::alert(window, cx, move |alert, _, _| {
+    modal::question(ok_text, window, cx, move |alert, _, _| {
         let on_confirm = on_confirm.clone();
         let on_close = on_close.clone();
         alert
             .title(title)
             .description(description.clone())
-            .confirm()
-            .ok_text(ok_text)
-            .ok_variant(ButtonVariant::Danger)
             .on_ok(move |_, window, cx| {
                 on_confirm(window, cx);
                 true

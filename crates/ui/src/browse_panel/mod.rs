@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex,
     input::{Copy, Escape},
@@ -468,17 +468,15 @@ impl BrowsePanel {
 }
 
 impl BrowsePanel {
-    fn confirm_all_columns_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn confirm_all_columns_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
         let browse = self.browse;
-        modal::alert(window, cx, move |alert, _, _| {
+        let agree = crate::i18n::text("browse.all_columns_ok");
+        modal::question(agree, window, cx, move |alert, _, _| {
             let state = state.clone();
             alert
                 .title(crate::i18n::text("browse.all_columns_title"))
                 .description(crate::i18n::text("browse.all_columns_explanation"))
-                .confirm()
-                .ok_text(crate::i18n::text("browse.all_columns_ok"))
-                .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
                     state.update(cx, |state, cx| {
                         state.enable_all_columns_key(browse);

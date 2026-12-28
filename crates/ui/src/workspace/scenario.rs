@@ -52,6 +52,7 @@ use super::scenario_dialogs::{self, DialogShot};
 use super::scenario_export::ExportShot;
 use super::scenario_parameters::{self, ParameterShot};
 use super::scenario_portions::{PortionShot, PortionStep};
+use super::scenario_questions::QuestionShot;
 use super::scenario_ssh::{self, SshShot, SshStep};
 use super::scenario_tls::{self, TlsShot, TlsStep};
 use super::scenario_transactions::TransactionShot;
@@ -86,6 +87,7 @@ pub enum Scenario {
     Export(ExportShot),
     Transaction(TransactionShot),
     Portions(PortionShot),
+    Question(QuestionShot),
     ConnectedIdle,
     ConnectionPicker,
     InTransaction,
@@ -421,6 +423,7 @@ impl Scenario {
             _ if let Some(shot) = scenario_tls::parse(name) => Self::Tls(shot),
             _ if let Some(shot) = scenario_ssh::parse(name) => Self::Ssh(shot),
             _ if let Some(shot) = scenario_parameters::parse(name) => Self::Parameters(shot),
+            _ if let Some(shot) = QuestionShot::parse(name) => Self::Question(shot),
             _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
                 (Some(shot), _) => Self::Dialog(shot),
                 (None, Some(shot)) => Self::Export(shot),
@@ -531,6 +534,12 @@ impl Scenario {
         use Step::*;
         match self {
             Self::Portions(shot) => shot.steps(),
+            Self::Question(shot) => {
+                let mut staged = Self::BrowseEditing.steps();
+                // @NOTE: the conflicting edit of that scenario is not needed here.
+                staged.truncate(5);
+                shot.steps(staged)
+            }
             Self::SessionProduction => Vec::new(),
             Self::Value(shot) => shot.steps(),
             Self::Details(shot) => vec![Connect, ExpandPublic, OpenDetails(shot)],
@@ -854,6 +863,8 @@ pub(super) enum Step {
     UseConnection(ConnectionId),
     Resize(f32),
     Portion(PortionStep),
+    /// What no key or action reaches.
+    Workspace(fn(&mut super::Workspace, &mut Window, &mut Context<super::Workspace>)),
 }
 
 impl Workspace {
@@ -999,6 +1010,7 @@ impl Workspace {
             Step::UseConnection(connection) => self.use_connection(*connection, cx),
             Step::Resize(width) => window.resize(size(px(*width), px(900.0))),
             Step::Portion(step) => self.apply_portion_step(*step, window, cx),
+            Step::Workspace(run) => run(self, window, cx),
             Step::Do(_)
             | Step::Click(_)
             | Step::RightClick(_)

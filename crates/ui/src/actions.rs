@@ -171,12 +171,6 @@ pub fn bind_keys(cx: &mut App) {
 
 /// The dialog's own keys (docs/PROJECT.md 20.2), deeper than its input's `Shift+Delete`.
 fn bind_history_keys(cx: &mut App) {
-    // @NOTE: the dialog's own `Enter` would close it where a button has the keyboard.
-    cx.bind_keys([KeyBinding::new(
-        "enter",
-        gpui::NoAction,
-        Some(HISTORY_CONTEXT),
-    )]);
     let input = format!("{HISTORY_CONTEXT} > Input");
     cx.bind_keys([
         KeyBinding::new(

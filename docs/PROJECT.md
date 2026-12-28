@@ -6437,12 +6437,15 @@ connection's own checkbox, a deliberate act away from the moment of running.
 - Cancel changes nothing: the previous results, the cursor and the focus stay.
 
 *Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, and the
-binding takes the key before the focused button sees it: `Enter` on a focused button does
-nothing by itself. `Space` presses it. So this dialog's `on_ok` answers `true`, closing,
-only while Cancel has the focus, and `false` otherwise; `Enter` never runs anything, from
-any focus. The preview (13.5) does the same with its Close button on such a connection,
-and the export dialog moves the focus to Cancel when it shows what must be accepted,
-because "Export anyway" appears where "Export" was.
+binding takes the key before the focused button sees it, so `Enter` on Cancel
+confirmed. `crates/ui/src/modal.rs` unbinds it, for every dialog of the app *(2026-12)*:
+
+- `Enter` presses the focused button. A text field still answers its dialog.
+- A question opens on Cancel (or Close), visibly; a dialog with one button opens on it,
+  except the news of lost changes, which opens by itself and must not vanish under an Enter being typed.
+  Settings closes with `Escape`.
+- Run, Run and save, Commit, Roll back, Apply on a confirming connection (13.5) and
+  "Export anyway" ignore `Enter`: they take a click or `Space`.
 
 ### 16.5 Where it is enforced: both sides
 
@@ -7705,7 +7708,7 @@ nothing typed is lost. The log gets the reason, never the SQL.
   *Honest limit:* `insert into users (password) values ('…')` is kept. It prevents
   accidents, it does not find secrets.
 - SQL and error text have no `Debug` output but their length, and are never logged.
-- **Limits, fixed** (OPEN-31): 365 days since the last run, 10,000 entries, 50 MB of SQL.
+- **Limits, fixed** (OPEN-31): 90 days since the last run (365 until 2026-12-27, product owner), 10,000 entries, 50 MB of SQL.
   The oldest go first, at the first write after a start and then every 100 writes.
 
 **Why no setting for the limits.** Nobody should have to think about them. Simplicity.
@@ -8768,7 +8771,7 @@ rows_per_load = 200         # 50 to 5,000      rows a table tab loads at a time
 cell_characters = 512       # 64 to 4,096      drawn per cell
 copy_mb = 10                # 1 to 100         one copy; over 15, X11 may not paste it
 delete_rows = 1000          # 1 to 100,000     rows one Delete Row marks
-history_days = 365          # 1 to 3,650
+history_days = 90           # 1 to 3,650
 history_entries = 10000     # 100 to 1,000,000
 history_mb = 50             # 1 to 2,000
 history_entry_kb = 256      # 1 to 4,096       a longer text is not kept
@@ -10243,7 +10246,7 @@ fallback paths (a wrapped or custom editor element) remain available.
     out (20.5), as the `mysql` client does by default for statements with `IDENTIFIED` or
     `PASSWORD`.
   - **OPEN-31, on by default, and for how long.** *Recommendation:* on, with one switch that
-    also deletes; 365 days, 10,000 entries and 50 MB, without settings for them (20.5). A
+    also deletes; 365 days (90 since 2026-12), 10,000 entries and 50 MB, without settings for them (20.5). A
     history that must first be turned on is empty the day it is needed.
   - **OPEN-32, history of a deleted connection.** Deleting it with the connection is
     tidier and more private; keeping it saves SQL that exists nowhere else.

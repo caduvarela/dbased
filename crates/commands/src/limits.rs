@@ -105,7 +105,7 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (MaxResultMb, "max_result_mb", Results, Megabytes, 512, 16, 8_192),
     (RowsPerQuery, "rows_per_query", Results, Rows, 1_000, 50, 100_000),
     (PauseSeconds, "pause_seconds", Results, Seconds, 120, 5, 3_600),
-    (HistoryDays, "history_days", History, Days, 365, 1, 3_650),
+    (HistoryDays, "history_days", History, Days, 90, 1, 3_650),
     (HistoryEntries, "history_entries", History, Entries, 10_000, 100, 1_000_000),
     (HistoryMb, "history_mb", History, Megabytes, 50, 1, 2_000),
     (HistoryEntryKb, "history_entry_kb", History, Kilobytes, 256, 1, 4_096),

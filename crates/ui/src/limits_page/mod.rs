@@ -18,7 +18,7 @@ use gpui_component::{
     v_flex,
 };
 
-use crate::{toolbar, workspace::Workspace};
+use crate::{modal, toolbar, workspace::Workspace};
 
 /// The list scrolls past this height, or less in a short window.
 const LIST_HEIGHT: f32 = 520.0;
@@ -215,7 +215,8 @@ impl Render for LimitsPage {
         let height = (window.viewport_size().height - px(AROUND_THE_LIST))
             .max(px(160.0))
             .min(px(LIST_HEIGHT));
-        v_flex().gap_2().text_sm().child(header).child(
+        let page = modal::answer_from_fields(v_flex());
+        page.gap_2().text_sm().child(header).child(
             v_flex()
                 .id("limits-list")
                 .h(height)

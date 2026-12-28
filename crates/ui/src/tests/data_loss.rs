@@ -4,7 +4,9 @@
 use dbased_commands::{BrowseId, ConnectionId};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use super::{browse_ids, dialog_open, launch, open_public, open_with_enter, panel, run_script};
+use super::{
+    browse_ids, confirm_alert, dialog_open, launch, open_public, open_with_enter, panel, run_script,
+};
 use crate::{browse_panel::BrowsePanel, workspace::Workspace};
 
 const FIRST: ConnectionId = ConnectionId(1);
@@ -106,7 +108,7 @@ fn quitting_with_staged_changes_asks_and_names_the_table(cx: &mut TestAppContext
     assert!(only_one_dialog(cx));
 
     quit_asks(cx);
-    press("enter", cx);
+    confirm_alert(cx);
     assert!(cx.cx.windows().is_empty());
 }
 
