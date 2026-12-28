@@ -60,9 +60,21 @@ mod tests {
 
     static INSTALLED: Once = Once::new();
 
-    fn color(text: &str, offset: usize) -> Option<gpui::Hsla> {
+    fn highlighter() -> SyntaxHighlighter {
         INSTALLED.call_once(install);
-        let mut highlighter = SyntaxHighlighter::new(LANGUAGE);
+        SyntaxHighlighter::new(LANGUAGE)
+    }
+
+    fn color(text: &str, offset: usize) -> Option<gpui::Hsla> {
+        color_with(&mut highlighter(), text, offset)
+    }
+
+    // @NOTE: a highlighter compiles every rule when made, so a test of many texts keeps one.
+    fn color_with(
+        highlighter: &mut SyntaxHighlighter,
+        text: &str,
+        offset: usize,
+    ) -> Option<gpui::Hsla> {
         highlighter.update(None, &Rope::from(text), None);
         let theme = HighlightTheme::default_dark();
         highlighter
@@ -152,10 +164,12 @@ mod tests {
         scripts.extend(others.map(str::to_string));
         let parameter = color("select * from a where id = :id", 27);
         assert!(parameter.is_some());
+        let mut kept = highlighter();
         for script in scripts {
             for (colon, _) in script.match_indices(':') {
-                assert_eq!(color(&script, colon), parameter, "{script}");
-                assert_eq!(color(&script, colon + 1), parameter, "{script}");
+                assert_eq!(color_with(&mut kept, &script, colon), parameter, "{script}");
+                let name = color_with(&mut kept, &script, colon + 1);
+                assert_eq!(name, parameter, "{script}");
             }
         }
     }
