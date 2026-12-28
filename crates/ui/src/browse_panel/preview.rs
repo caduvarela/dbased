@@ -70,7 +70,7 @@ impl BrowsePanel {
                         .child(text),
                 )
                 .child(
-                    div().child(
+                    h_flex().child(
                         Button::new("preview-copy")
                             .label(crate::i18n::text("common.copy"))
                             .small()
