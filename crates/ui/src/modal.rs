@@ -5,8 +5,9 @@
 use std::{cell::Cell, time::Duration};
 
 use gpui::{
-    App, Div, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
-    SharedString, Styled as _, Window, black, div, prelude::FluentBuilder as _,
+    Action, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyBinding, NoAction,
+    ParentElement as _, SharedString, Styled as _, Window, actions, black, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_base::{
     Easing,
@@ -17,35 +18,79 @@ use gpui_component::{
     ActiveTheme as _, Theme, ThemeStyled as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{AlertDialog, Dialog, DialogEntrance, DialogFooter},
+    input::Enter,
 };
 
 const DURATION: Duration = Duration::from_millis(140);
 const DARK_DIM: f32 = 0.5;
 const LIGHT_DIM: f32 = 0.2;
-/// The library's key context around what a dialog holds.
-const DIALOG_CONTENT: &str = "DialogContent";
-/// Our key context around a button that backs out of a dialog.
-const BACKS_OUT: &str = "DialogBacksOut";
+/// The library's key context around everything a dialog holds.
+const DIALOG: &str = "Dialog";
+/// Around a button that not even its own `Enter` may press.
+const NO_ENTER: &str = "DialogNoEnter";
+/// Around what is not a button and still answers the dialog with `Enter`.
+pub const ANSWERS_CONTEXT: &str = "DialogAnswers";
 
-/// Makes the dialog answer Enter before the focused button does, except on a button that
-/// backs out.
-///
-/// Every `on_ok` here counts on it: a button that got Enter would be clicked, and Enter must
-/// never run a write or give a protection up.
-fn take_enter_before_buttons(cx: &mut App) {
-    // @NOTE: the library leaves Enter to the focused control; a later binding of the same
-    // depth wins over that, and the deeper context of a Cancel button wins over both. A text
-    // field is deeper too and still gets the key first.
+actions!(dbased_dialog, [IgnoreEnter]);
+
+/// Leaves `Enter` to whatever has the focus: a button presses itself, and the dialog answers
+/// nothing on its own. A dialog with text fields goes through `answer_from_fields`.
+fn leave_enter_to_the_focused_control(cx: &mut App) {
+    // @NOTE: the library also confirms an Enter that nothing in a dialog took, which would
+    // answer a question after a click on its text. It leaves alone one already claimed.
+    cx.intercept_keystrokes(|event, window, _| {
+        let keystroke = &event.keystroke;
+        let in_dialog = event
+            .context_stack
+            .iter()
+            .any(|context| context.contains(DIALOG));
+        if in_dialog && keystroke.key == "enter" && !keystroke.modifiers.modified() {
+            window.prevent_default();
+        }
+    })
+    .detach();
+    // @NOTE: the library's own binding answers Enter before a button outside the dialog's
+    // body sees it, so Enter on Cancel confirmed. Must be bound after `gpui_component::init` to win over it.
     cx.bind_keys([
-        KeyBinding::new("enter", Confirm { secondary: false }, Some(DIALOG_CONTENT)),
-        KeyBinding::new("enter", Cancel, Some(BACKS_OUT)),
+        KeyBinding::new("enter", NoAction, Some(DIALOG)),
+        KeyBinding::new("enter", Confirm { secondary: false }, Some(ANSWERS_CONTEXT)),
+        KeyBinding::new("enter", IgnoreEnter, Some(NO_ENTER)),
     ]);
 }
 
-/// Every Cancel or Close of a dialog whose `on_ok` does not look at the focus goes through
-/// here, so Enter on it backs out.
-pub fn backing_out(button: Button) -> Div {
-    div().key_context(BACKS_OUT).child(button)
+/// Around the text fields of a dialog: `Enter` in one answers the dialog.
+pub fn answer_from_fields<E: InteractiveElement>(content: E) -> E {
+    // @NOTE: a field passes its Enter on. Unclaimed, it would be typed into the field.
+    content.on_action(|enter: &Enter, window, cx| {
+        if enter.secondary {
+            cx.propagate();
+        } else {
+            window.dispatch_action(Box::new(Confirm { secondary: false }), cx);
+        }
+    })
+}
+
+/// For what only a click or `Space` may do.
+pub fn no_enter(button: impl IntoElement) -> Div {
+    div()
+        .key_context(NO_ENTER)
+        .on_action(|_: &IgnoreEnter, _, _| {})
+        .child(button)
+}
+
+/// Gives `handle` the focus as the dialog opens, which is what `Enter` then presses: Cancel
+/// in a question, the one button of a message.
+pub fn focus_on_open(
+    first_build: &Cell<bool>,
+    handle: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if first_build.replace(false) {
+        // @NOTE: deferred, or the dialog takes the focus back after its first build.
+        let handle = handle.clone();
+        window.defer(cx, move |window, cx| handle.focus(window, cx));
+    }
 }
 
 /// Draws the ring on a button the app focused itself, which says what Enter will do.
@@ -56,50 +101,57 @@ pub fn show_focus(button: Button, focus: &FocusHandle, window: &Window, cx: &App
     button.when(unmarked, |button| button.focus_ring_style(window, cx))
 }
 
-/// The two buttons of a question. The library's own cannot be given the key context.
-pub fn answer_footer(
-    cancel_label: impl Into<SharedString>,
+/// An alert that asks before a yes: Cancel, with the focus, and the button that agrees.
+pub fn question(
     ok_label: impl Into<SharedString>,
-    ok_variant: ButtonVariant,
-) -> DialogFooter {
-    let cancel = Button::new("cancel")
-        .label(cancel_label.into())
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(Cancel), cx));
-    let ok = Button::new("ok")
-        .label(ok_label.into())
-        .with_variant(ok_variant)
-        .on_click(|_, window, cx| {
-            window.dispatch_action(Box::new(Confirm { secondary: false }), cx)
-        });
-    DialogFooter::new().child(backing_out(cancel)).child(ok)
-}
-
-/// Gives the focus back to a dialog that just opened and asked for none.
-///
-/// The library moves it to the first control. Here a new dialog holds it itself, so Enter
-/// answers the question and no button looks chosen.
-fn hold_focus(window: &mut Window, cx: &mut App) {
-    // @NOTE: called after the first build, so this runs after a focus that the build deferred
-    // and before the library's own move, which skips a dialog that lost the focus.
-    window.defer(cx, |window, cx| {
-        let Some(dialog) = window.focused(cx) else {
-            return;
-        };
-        if !window
-            .context_stack()
-            .last()
-            .is_some_and(|context| context.contains("Dialog"))
-        {
-            return;
-        }
-        window.blur(cx);
-        window.defer(cx, move |window, cx| dialog.focus(window, cx));
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static,
+) {
+    let ok_label = ok_label.into();
+    let cancel_focus = cx.focus_handle();
+    let first_build = Cell::new(true);
+    alert(window, cx, move |alert, window, cx| {
+        focus_on_open(&first_build, &cancel_focus, window, cx);
+        // @NOTE: the library's own buttons cannot be given the focus.
+        let cancel = Button::new("cancel")
+            .label(crate::i18n::text("common.cancel"))
+            .track_focus(&cancel_focus)
+            .on_click(|_, window, cx| answer(&Cancel, window, cx));
+        let ok = Button::new("ok")
+            .label(ok_label.clone())
+            .with_variant(ButtonVariant::Danger)
+            .on_click(|_, window, cx| answer(&Confirm { secondary: false }, window, cx));
+        build(alert, window, cx).footer(DialogFooter::new().child(cancel).child(ok))
     });
 }
 
-/// Sets how dialogs take Enter, and the time and curve of their motion.
+/// An alert with nothing to decide: its one button has the focus.
+pub fn message(
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static,
+) {
+    let ok_focus = cx.focus_handle();
+    let first_build = Cell::new(true);
+    alert(window, cx, move |alert, window, cx| {
+        focus_on_open(&first_build, &ok_focus, window, cx);
+        let ok = Button::new("ok")
+            .label(crate::i18n::text("common.ok"))
+            .primary()
+            .track_focus(&ok_focus)
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        build(alert, window, cx).footer(DialogFooter::new().child(ok))
+    });
+}
+
+fn answer(action: &dyn Action, window: &mut Window, cx: &mut App) {
+    window.dispatch_action(action.boxed_clone(), cx);
+}
+
+/// Sets how dialogs take `Enter`, and the time and curve of their motion.
 pub fn install(cx: &mut App) {
-    take_enter_before_buttons(cx);
+    leave_enter_to_the_focused_control(cx);
     // @NOTE: dialogs read these tokens for both directions; nothing else the app shows does.
     // Upstream's curve is over half way after one frame, which reads as a jump.
     Theme::update(cx, |theme| {
@@ -127,18 +179,13 @@ pub fn open_instant(
     open_with(DialogEntrance::None, window, cx, build);
 }
 
-pub fn alert(
+fn alert(
     window: &mut Window,
     cx: &mut App,
     build: impl Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static,
 ) {
-    let first_build = Cell::new(true);
     window.open_alert_dialog(cx, move |alert, window, cx| {
-        let alert = build(alert.entrance(DialogEntrance::FadeSlide), window, cx);
-        if first_build.replace(false) {
-            hold_focus(window, cx);
-        }
-        alert
+        build(alert.entrance(DialogEntrance::FadeSlide), window, cx)
     });
 }
 
@@ -174,12 +221,7 @@ fn open_with(
     cx: &mut App,
     build: impl Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
 ) {
-    let first_build = Cell::new(true);
     window.open_dialog(cx, move |shell, window, cx| {
-        let shell = build(shell.entrance(entrance), window, cx);
-        if first_build.replace(false) {
-            hold_focus(window, cx);
-        }
-        shell
+        build(shell.entrance(entrance), window, cx)
     });
 }

@@ -1,6 +1,7 @@
 //! The certificate side of `VerifyFull` (docs/PROJECT.md 28.1): the authority file, and what
 //! was wrong with a certificate that failed the check.
 
+use dbased_commands::CoreSentence;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -29,25 +30,26 @@ pub(super) async fn authorities(
 }
 
 fn read_authorities(path: PathBuf) -> Result<Vec<u8>, CoreError> {
-    let refused = |reason: &str| {
-        let message = format!("the certificate file `{}` {reason}", path.display());
+    let refused = |reason: CoreSentence| {
+        let message = format!("{}`{}`", reason.english(), path.display());
         CoreError::Configuration(message)
     };
-    let metadata = std::fs::metadata(&path).map_err(|_| refused("cannot be read"))?;
+    let metadata =
+        std::fs::metadata(&path).map_err(|_| refused(CoreSentence::CertificateUnreadable))?;
     // @NOTE: a device or a pipe has no end.
     if !metadata.is_file() {
-        return Err(refused("is not a file"));
+        return Err(refused(CoreSentence::CertificateNotFile));
     }
-    let bytes = std::fs::read(&path).map_err(|_| refused("cannot be read"))?;
+    let bytes = std::fs::read(&path).map_err(|_| refused(CoreSentence::CertificateUnreadable))?;
     let mut checked = RootCertStore::empty();
     for certificate in CertificateDer::pem_slice_iter(&bytes) {
-        let certificate = certificate.map_err(|_| refused("is damaged"))?;
+        let certificate = certificate.map_err(|_| refused(CoreSentence::CertificateDamaged))?;
         checked
             .add(certificate)
-            .map_err(|_| refused("holds a certificate that cannot be used"))?;
+            .map_err(|_| refused(CoreSentence::CertificateUnusable))?;
     }
     if checked.is_empty() {
-        return Err(refused("holds no certificate"));
+        return Err(refused(CoreSentence::CertificateNone));
     }
     Ok(bytes)
 }

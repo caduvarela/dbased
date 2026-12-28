@@ -13,6 +13,7 @@ mod ssh_tests;
 #[cfg(test)]
 mod tests;
 
+use dbased_commands::CoreSentence;
 use std::path::{Path, PathBuf};
 
 use dbased_commands::{
@@ -79,8 +80,12 @@ impl ConnectionStore {
 
     /// `<config dir>/dbased/config.toml` (XDG on Linux).
     pub fn default_path() -> Result<PathBuf, CoreError> {
-        let strategy = etcetera::choose_base_strategy()
-            .map_err(|error| CoreError::Storage(format!("no config directory: {error}")))?;
+        let strategy = etcetera::choose_base_strategy().map_err(|error| {
+            CoreError::Storage(format!(
+                "{}{error}",
+                CoreSentence::NoConfigDirectory.english()
+            ))
+        })?;
         Ok(strategy.config_dir().join("dbased").join("config.toml"))
     }
 
@@ -282,12 +287,11 @@ impl ConnectionStore {
         let target = self.target();
         let parent = target.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent)
-            .map_err(|error| storage_error("cannot create config directory", &error))?;
+            .map_err(|error| storage_error(CoreSentence::ConfigDirectory, &error))?;
         let _lock = ConfigLock::acquire(&target.with_file_name("config.lock"))?;
-        let mut document = self
-            .read()?
-            .parse::<DocumentMut>()
-            .map_err(|error| CoreError::Storage(format!("invalid config file: {error}")))?;
+        let mut document = self.read()?.parse::<DocumentMut>().map_err(|error| {
+            CoreError::Storage(format!("{}{error}", CoreSentence::ConfigInvalid.english()))
+        })?;
         let before = document.to_string();
         let value = change(&mut document)?;
         let after = document.to_string();
@@ -299,7 +303,7 @@ impl ConnectionStore {
         };
         if after != before {
             replace_atomically(&target, after.as_bytes(), Access::Unchanged)
-                .map_err(|error| storage_error("cannot write config", &error))?;
+                .map_err(|error| storage_error(CoreSentence::ConfigWrite, &error))?;
         }
         Ok(value)
     }
@@ -314,15 +318,15 @@ impl ConnectionStore {
             // @NOTE: DBased never writes an empty file, so this is a lost write; taking it for
             // "no connections" would hide that.
             Ok(text) if text.is_empty() => Err(CoreError::Storage(
-                "the config file is empty; restore it, or delete it to start over".to_owned(),
+                CoreSentence::ConfigEmpty.english().to_owned(),
             )),
             Ok(text) => Ok(text),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-            Err(error) => Err(storage_error("cannot read config", &error)),
+            Err(error) => Err(storage_error(CoreSentence::ConfigRead, &error)),
         }
     }
 }
 
-fn storage_error(context: &str, error: &std::io::Error) -> CoreError {
-    CoreError::Storage(format!("{context}: {error}"))
+fn storage_error(failure: CoreSentence, error: &std::io::Error) -> CoreError {
+    CoreError::Storage(format!("{}{error}", failure.english()))
 }

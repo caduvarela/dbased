@@ -16,7 +16,8 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use gpui_component::Root;
 
 use super::{
-    active_editor, browse_ids, click, dialog_open, open_dialog, panel, set_text, settle, tab_count,
+    active_editor, browse_ids, click, confirm_alert, dialog_open, open_dialog, panel, set_text,
+    settle, tab_count,
 };
 use crate::{connection_dialog::Field, init, workspace::Workspace};
 
@@ -586,8 +587,7 @@ fn quitting_while_saving_fails_asks_first(cx: &mut TestAppContext) {
     settle(cx);
 
     assert!(dialog_open(cx));
-    cx.simulate_keystrokes("enter");
-    cx.cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(windows_open(cx), 0);
 }
 
@@ -636,8 +636,7 @@ fn turning_saving_off_asks_and_then_quitting_with_text_asks(cx: &mut TestAppCont
         core.sent(|command| matches!(command, Command::SetSessionSaving { .. })),
         0
     );
-    cx.simulate_keystrokes("enter");
-    settle(cx);
+    confirm_alert(cx);
 
     assert!(!workspace.read_with(cx, |workspace, _| workspace.session_saving()));
     assert!(core.next_start().texts.is_empty());
@@ -802,4 +801,54 @@ fn a_folder_closed_last_time_starts_closed(cx: &mut TestAppContext) {
             .iter()
             .all(|(layout, _)| layout.closed_folders == [folder])
     );
+}
+
+/// Releases a key too, which the buttons and the dialog's runs answer to.
+fn run_all(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("ctrl-shift-enter");
+    settle(cx);
+}
+
+fn asked_fields(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    let dialog = workspace
+        .read_with(cx, |workspace, _| workspace.parameters_dialog())
+        .expect("the values dialog");
+    dialog.read_with(cx, |dialog, cx| {
+        (0..2).map(|index| dialog.field_text(index, cx)).collect()
+    })
+}
+
+#[gpui::test]
+fn values_survive_a_closed_tab_and_a_restart_and_secrets_are_asked_again(cx: &mut TestAppContext) {
+    const SCRIPT: &str = "select 4 where a = :status and t = :api_token";
+    let (workspace, core, cx) = start(FakeCore::new(), fresh(), cx);
+    cx.simulate_input(SCRIPT);
+    settle(cx);
+    run_all(cx);
+    cx.simulate_input("late");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("hunter2");
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert!(!dialog_open(cx));
+    wait(Duration::from_secs(2), cx);
+    let session = core.next_start();
+    let written = format!("{:?}", session.layout);
+    assert!(written.contains(":api_token"), "{written}");
+    assert!(!written.contains("hunter2"), "{written}");
+
+    cx.simulate_keystrokes("ctrl-w");
+    wait(Duration::from_secs(1), cx);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    settle(cx);
+    run_all(cx);
+    assert!(dialog_open(cx), "a reopened tab asks for its secret again");
+    assert_eq!(asked_fields(&workspace, cx), ["late", ""]);
+    cx.simulate_keystrokes("escape");
+
+    let (restarted, _, cx) = start(core_holding(&session), session, cx);
+    settle(cx);
+    run_all(cx);
+    assert!(dialog_open(cx));
+    assert_eq!(asked_fields(&restarted, cx), ["late", ""]);
 }

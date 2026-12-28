@@ -2,6 +2,7 @@
 //! understood fails the load: read as absent, it would connect directly and send the password
 //! there.
 
+use dbased_commands::CoreSentence;
 use std::path::PathBuf;
 
 use dbased_commands::{SshLogin, SshTunnel};
@@ -87,7 +88,7 @@ pub(super) fn write(
         SshLogin::KeyFile(file) => {
             let file = file
                 .to_str()
-                .ok_or_else(|| CoreError::Storage("the key path is not valid UTF-8".to_owned()))?;
+                .ok_or_else(|| CoreError::Storage(CoreSentence::NotUtf8Key.english().to_owned()))?;
             ("key-file", Some(file))
         }
     };

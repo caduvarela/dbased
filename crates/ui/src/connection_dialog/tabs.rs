@@ -12,7 +12,7 @@ use gpui_component::{
 };
 
 use super::ConnectionDialog;
-use crate::{environment, state::FormErrors};
+use crate::{environment, modal, state::FormErrors};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DialogTab {
@@ -226,6 +226,7 @@ impl ConnectionDialog {
             }));
         // @NOTE: the library rings the focused tab, so the strip draws no ring of its own.
         div()
+            .key_context(modal::ANSWERS_CONTEXT)
             .track_focus(&self.tabs_focus)
             .capture_key_down(cx.listener(Self::tab_key))
             .py(px(1.))

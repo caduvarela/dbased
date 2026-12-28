@@ -11,8 +11,8 @@ use gpui::{
 };
 
 use super::{
-    Sent, active_editor, click, commands, dialog_open, launch_on, open_dialog, open_with_enter,
-    run_script, set_text, settle, tab_count,
+    Sent, active_editor, click, commands, confirm_alert, dialog_open, launch_on, open_dialog,
+    open_with_enter, run_script, set_text, settle, tab_count,
 };
 use crate::{
     connection_dialog::Field,
@@ -274,6 +274,7 @@ fn export_to_nowhere(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) 
         connection: ConnectionId(1),
         tab: None,
         sql: "select 3".to_string(),
+        values: crate::state::RunValues::AS_WRITTEN,
     };
     let dialog = cx.update(|window, cx| export_dialog::open(state, sink, origin, None, window, cx));
     settle(cx);
@@ -514,7 +515,7 @@ fn clearing_asks_first(cx: &mut TestAppContext) {
     assert_eq!(listed(&workspace, cx).len(), 8);
 
     click("history-clear", cx);
-    press("enter", cx);
+    confirm_alert(cx);
 
     assert!(dialog_open(cx), "the history stays open");
     assert_eq!(content(&workspace, cx), "Empty");
@@ -602,4 +603,30 @@ fn the_notices_are_shown_in_the_dialog(cx: &mut TestAppContext) {
             "{notice:?}"
         );
     }
+}
+
+#[gpui::test]
+fn opening_an_entry_fills_the_tabs_values_and_a_secret_is_asked_for(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = launch_on(FakeCore::with_parameter_history(), cx);
+    open(&workspace, cx);
+    assert!(cx.debug_bounds("history-values").is_some());
+
+    press("enter", cx);
+    press("ctrl-shift-enter", cx);
+
+    assert!(
+        dialog_open(cx),
+        "nothing ran by itself, and the secret is missing"
+    );
+    let dialog = workspace
+        .read_with(cx, |workspace, _| workspace.parameters_dialog())
+        .expect("the values dialog");
+    let fields = dialog.read_with(cx, |dialog, cx| {
+        (0..4)
+            .map(|index| dialog.field_text(index, cx))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(fields, ["42", "late\npaid", "", ""]);
+    let focused = dialog.update_in(cx, |dialog, window, cx| dialog.focused_row(window, cx));
+    assert_eq!(focused, Some(3));
 }

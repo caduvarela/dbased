@@ -7,6 +7,7 @@ mod errors;
 #[cfg(test)]
 mod tests;
 
+use dbased_commands::CoreSentence;
 use std::sync::Arc;
 
 use dbased_commands::{CountOutcome, DatabaseKind, Event, RequestId, RowCount, Value};
@@ -16,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::error_info::error_info;
 use super::export::{PendingContext, check_temporary_objects, tab_context};
+use crate::user_sql::execute_typed;
 use crate::{
     CoreError, Driver, RowSink, RowSinkMessage, Session, StatementOutcome, StatementStatus,
     TableRef, UserSql,
@@ -43,9 +45,7 @@ pub(super) fn countable_statement(sql: &str, dialect: Dialect) -> Result<UserSql
         return Err(CoreError::EmptyScript);
     };
     if !is_countable(sql, dialect) {
-        return Err(CoreError::Unsupported(
-            "only one query that reads and changes nothing can be counted",
-        ));
+        return Err(CoreError::Unsupported(CoreSentence::NotCountable.english()));
     }
     Ok(UserSql::new(first.text(sql)))
 }
@@ -107,7 +107,7 @@ async fn execute(
     let (sink, receiver) = RowSink::channel(SINK_CAPACITY);
     // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
     let (executed, rows) = tokio::join!(
-        session.execute(UserSql::counting(statement), sink, token),
+        execute_typed(session, UserSql::counting(statement), sink, token),
         first_value(receiver),
     );
     counted_from(executed?, rows)

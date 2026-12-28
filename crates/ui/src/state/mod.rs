@@ -26,6 +26,7 @@ mod name_indexes;
     expect(dead_code, reason = "wired to the editor by step M2")
 )]
 mod occurrences;
+mod parameters;
 mod results;
 mod retry;
 mod search;
@@ -38,6 +39,7 @@ mod tabs;
 mod total;
 mod tracked;
 mod transaction;
+mod trouble;
 mod ui_state;
 mod value_follow;
 mod value_viewer;
@@ -67,6 +69,10 @@ pub use grid_selection::{Extent, GridSelection};
 pub use grid_selection::{GridMove, GridTarget, SelectModifiers, SelectionDrag};
 pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
 pub use name_index::{NameIndex, is_routine};
+pub use parameters::{
+    HIDDEN, RunValues, ShownValue, StripEntry, bare, join_list, parameter_text, shown_saved,
+    split_list,
+};
 pub use results::ResultModel;
 pub use retry::{Retry, is_refusal, is_this_computer, retry_for};
 pub use search::{
@@ -81,8 +87,8 @@ pub use tabs::{Activity, TabStatus};
 pub use total::{Total, counted_tooltip, estimate_text};
 pub use transaction::{Departure, ImplicitQuestion, Leaving, OpenTransaction, TransactionNotice};
 pub use ui_state::{
-    Direction, ExplorerItem, FolderSaveStatus, SearchStatus, SendFailure, UiState, WriteQuestion,
-    WriteStatement,
+    Ask, Direction, ExplorerItem, FolderSaveStatus, ParameterPrompt, PromptRow, RunPlan,
+    SearchStatus, SendFailure, UiState, WriteQuestion, WriteStatement,
 };
 pub use value_follow::{CellKey, ValueFollow};
 pub use value_viewer::{SaveKind, VIEWER_WIDTH, ValueNotice, ViewerState};

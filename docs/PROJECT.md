@@ -1825,7 +1825,7 @@ lookup on the pool; MySQL `SET` columns report `CHAR`. Session settings
 what the server rendered and does not normalize it. The server's `TimeZone` and
 `DateStyle` apply to every connection, except that the pool (which reads
 browsed values) writes dates in ISO. sqlx would override both at startup, so
-the repository `sqlx-postgres-dbased` holds a copy patched not to (its README). The binary formats
+the repository `sqlx-postgres-dbased` holds a copy patched not to, and to take values for text rows (its README). The binary formats
 are not used for the user's statements, with parameters or without
 *(revised 2026-12, 29.2)*, so they need no decoders.
 
@@ -2033,6 +2033,15 @@ read by a progress handler (12.4). Items 2 to 5 apply to it unchanged.
    A cancelled statement with parameters follows the same rules
    *(revised 2026-12, 29.2)*. sqlx's `Transaction` API is never used on sessions (user transactions are
    plain SQL), so its transaction-depth cancel bugs cannot apply there.
+   *(Revised 2026-12, K8.)* While a transaction holds the user's work, the drain
+   and the health check wait `transaction_cancel_wait_seconds` (Settings >
+   Limits, 60 s) instead of the drivers' 10 s and 5 s: closing the session there
+   loses that work, waiting loses nothing. Outside a transaction nothing
+   changed. A tab still cancelling after 1 s says it is waiting and offers
+   "Close the session", on a line away from Cancel, which sends
+   `GiveUpCancel`; the drivers then close the session as on a timeout. 60 s
+   covers a server busy undoing a large statement or a stalled link, without
+   leaving the tab stuck for good when nobody is watching.
 4. **Pool policy.** Pool connections hold no user state, so a pool connection
    whose work was cancelled or ended abnormally is detached and closed, never
    returned. Short metadata queries are not cancelled; an unwanted result is
@@ -2197,6 +2206,10 @@ Serves UX, Maintainability, and the Constitution's error-handling rules.
 **Trade-off.** Maintaining the enum as new error sources appear. Expected cost.
 
 ---
+
+*(2026-12, K8)* The fixed English a `CoreError` carries after its kind (what timed out, why a
+selection or a setting is refused, why a session closed) is a `CoreSentence` of `commands`, so the UI
+translates it without copying the words. What the system, a parser or a server says stays as sent.
 
 ## Part 4 — Metadata and Explorer
 
@@ -6424,13 +6437,17 @@ connection's own checkbox, a deliberate act away from the moment of running.
   does nothing there, so running twice in a hurry confirms nothing.
 - Cancel changes nothing: the previous results, the cursor and the focus stay.
 
-*Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, and the
-binding takes the key before the focused button sees it: `Enter` on a focused button does
-nothing by itself. `Space` presses it. So this dialog's `on_ok` answers `true`, closing,
-only while Cancel has the focus, and `false` otherwise; `Enter` never runs anything, from
-any focus. The preview (13.5) does the same with its Close button on such a connection,
-and the export dialog moves the focus to Cancel when it shows what must be accepted,
-because "Export anyway" appears where "Export" was.
+*Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, so `Enter` on
+a button of the footer confirmed; and since 1.1.0 it also confirms an `Enter` that nothing in the
+dialog took *(2026-12, U1)*. `crates/ui/src/modal.rs` unbinds the first and marks every plain
+`Enter` in a dialog as taken against the second, for every dialog of the app:
+
+- `Enter` presses the focused button. A text field still answers its dialog.
+- A question opens on Cancel (or Close), visibly; a dialog with one button opens on it,
+  except the news of lost changes, which opens by itself and must not vanish under an Enter being typed.
+  Settings closes with `Escape`.
+- Run, Run and save, Commit, Roll back, Apply on a confirming connection (13.5) and
+  "Export anyway" ignore `Enter`: they take a click or `Space`.
 
 ### 16.5 Where it is enforced: both sides
 
@@ -7693,7 +7710,7 @@ nothing typed is lost. The log gets the reason, never the SQL.
   *Honest limit:* `insert into users (password) values ('…')` is kept. It prevents
   accidents, it does not find secrets.
 - SQL and error text have no `Debug` output but their length, and are never logged.
-- **Limits, fixed** (OPEN-31): 365 days since the last run, 10,000 entries, 50 MB of SQL.
+- **Limits, fixed** (OPEN-31): 90 days since the last run (365 until 2026-12-27, product owner), 10,000 entries, 50 MB of SQL.
   The oldest go first, at the first write after a start and then every 100 writes.
 
 **Why no setting for the limits.** Nobody should have to think about them. Simplicity.
@@ -8756,7 +8773,7 @@ rows_per_load = 200         # 50 to 5,000      rows a table tab loads at a time
 cell_characters = 512       # 64 to 4,096      drawn per cell
 copy_mb = 10                # 1 to 100         one copy; over 15, X11 may not paste it
 delete_rows = 1000          # 1 to 100,000     rows one Delete Row marks
-history_days = 365          # 1 to 3,650
+history_days = 90           # 1 to 3,650
 history_entries = 10000     # 100 to 1,000,000
 history_mb = 50             # 1 to 2,000
 history_entry_kb = 256      # 1 to 4,096       a longer text is not kept
@@ -9415,6 +9432,14 @@ secret_saved = true
 - On Windows the tunnel is a loopback port, and sqlx-mysql cannot name the server apart from the address
   it dials: Verified MySQL through SSH is refused there unless the host is `127.0.0.1`.
 
+*(2026-12, K8)* What the UI says about an SSH failure comes as data in the `ErrorKind` (server and
+cause, login problem, secret asked, what is unsupported), never parsed out of the Core's sentences;
+the common network causes are a `NetworkCause`, translated by the UI. A wrong passphrase on a connect
+is asked for again, as is a saved or typed SSH or database password the server refuses, once per
+attempt. A login the server refuses for another reason (Postgres class 28 other than 28P01, a MySQL
+host that is not allowed) is `LoginRefused`, which asks for nothing. A run whose question is cancelled
+leaves the reason on its tab. A test that ends in a question shows no error behind it. A running statement that loses its tunnel fails with the tunnel's reason.
+
 ### 28.9 Tests, steps
 
 - **Most SSH tests need no container:** russh is also a server, so one runs inside the test, on Linux and
@@ -9542,7 +9567,7 @@ shows without parameters.** This revises 9.3 and 1.2, which expected the binary 
   and `FLOAT`, `ZEROFILL` and dates need our own rendering. `SET @dbased_sql = ?, @dbased_1 = ?, …` binds
   everything, the text too, and only the `SET` is binary. *Rejected:* `@dbased_1` straight in the user's
   text, which fails with "Illegal mix of collations" on a column of another collation.
-- **Cost,** only for a run with parameters: Postgres one more round trip, MySQL three. Without parameters
+- **Cost,** only for a run with parameters: MySQL three round trips more, Postgres none as built (29.7). Without parameters
   nothing changes.
 - **All else is as today,** because it hangs on the stream of rows, not on the protocol: portions and pauses
   (26.1), caps, cancel and drain, notices, a `CALL` (its first result set), transactions. MySQL's `SET` and
@@ -9672,6 +9697,20 @@ ParameterInvalid { name: String }
 *(2026-12, Q5)* An entry's values count in its `size` too, so also in `history_mb`. A server message
 counts as quoting a secret when it holds the value or its first 16 characters, since servers cut them.
 
+*(2026-12, Q3, MySQL and SQLite)* After every run with values the `SET` variables are all set to NULL, not
+only the secret ones, and the statement is deallocated: two or three round trips more than 29.2 counts.
+MySQL keeps the names, empty, until the session ends. So a `ROW_COUNT()`, `FOUND_ROWS()` or
+`SHOW WARNINGS` run *after* a statement with values sees this cleanup. MySQL takes 65,534 values, the text
+being bound with them. A number with a fraction is bound as `DECIMAL` of its own size, not as a float.
+`ParametersNotAllowed` says why.
+
+*(2026-12, Q4)* The difference above is kept. What DBased itself shows is right: the affected row count
+is the statement's, the same with values as without (tested), and DBased shows no server warnings. The
+`SET` of more than 1,000 values is split, one round trip each, because MySQL 8.4 overruns its thread stack
+near 21,000 assignments. The values of a run are kept with its results, for loading
+more by running again; export and exact count get them in the command, so the UI keeps them per result.
+An error's position is mapped where the statement is executed, for runs, counts and exports.
+
 - Two types, so that a secret cannot reach a file by mistake. `CountTarget` stops being comparable.
 - **The Core refuses a marker without a value** (`ParametersMissing`) before it claims the tab, as 16.5 does
   for writes. So a new way to run that forgets to ask fails, instead of finding NULL on SQLite.
@@ -9703,6 +9742,53 @@ counts as quoting a secret when it holds the value or its first 16 characters, s
 In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dispatcher), and Q6 not with K7
 (locales, registry). SQLite and MySQL in Q3 do not wait for OPEN-58.
 
+*(2026-12, Postgres, OPEN-58 approved)* How it differs from 29.2 and 29.9:
+
+- **One batch, no extra round trip.** `PgArguments::use_text_format()` makes sqlx send `Parse`, `Bind`,
+  `Describe` (portal), `Execute` and one `Sync` of the unnamed statement. The server is not asked for the
+  types first, so the columns arrive as in the simple protocol, custom types included, and DBased names them
+  as it does without values. The cost in 29.2 for Postgres is gone. About 60 lines instead of 10.
+- **What is declared.** Automatic is OID 0. "Text" is `text`. "Number" is `int4`, `int8` or `numeric`, as
+  the server types the same number typed in the SQL; anything else is refused. A marker before `IS NULL` is
+  always `text`.
+- **Headers** of a slow or empty result come from a `Parse` and `Describe` with the same types (`prepare_with`);
+  the statement cache is off, so it is unnamed and nothing stays prepared.
+- `ParametersUnsupported` is gone: every database takes values.
+- **Pooler in transaction mode** (tried: PgBouncer 1.26, pool of 2, four clients, 1,200 runs with values):
+  every run got its own values and columns, no error. The batch has one `Sync`, so the pooler cannot put
+  another client between its steps. What a pooler does to session settings is as without values.
+- The server's errors for a value are its own, and can quote it: `invalid input syntax for type integer:
+  "word"` has no position, unlike the same literal. History treats it as 29.6 says.
+
+**Ending the patched copy.** Read in sqlx `main` (b509740, 2026-12-20; 0.9.1 is the last release): it still
+asks only for binary and forces `DateStyle` and `TimeZone`; `message` and the stream are private, so no
+public hook can send another `Bind`, `raw_sql` takes no values, and `after_connect` cannot undo a startup
+parameter. Open upstream: #1480 (types without binary input) and #2382 (`TimeZone` cannot be overridden).
+
+| Way | What it takes | Verdict |
+|---|---|---|
+| Offer both options to sqlx | Two small PRs: do not send `DateStyle`/`TimeZone` (like `extra_float_digits(None)`), and a text format for a query's values and rows (answers #1480) | **Recommended.** Nothing to maintain once released; may take long or be refused |
+| A public hook that exists | None does either | Not possible |
+| Our own protocol layer for the user's statements (`postgres-protocol`) | Startup, SCRAM, TLS, cancel, rows, notices, types, errors, beside sqlx's connection, whose stream cannot be shared | No: a second driver to prove and keep |
+| Another driver (`tokio-postgres`) | Does not force the settings and lets a value be text, but asks for binary rows (`Some(1)` in `encode_bind_raw`); text rows only by `simple_query`, without values | No: the same patch, after rewriting the Postgres driver |
+
+Until upstream takes them, each change is a file in `sqlx-postgres-dbased/patches/`, and `import.sh
+<version>` imports a release and applies them, or says which no longer applies.
+
+*(2026-12, Q6 and Q7)* How the screens differ from, or settle, 29.3 to 29.5:
+
+- **The UI asks the Core before it asks the user.** A run that needs the dialog first sends an `Execute` with
+  no value at all, which the Core refuses before it claims or sends anything. `ParametersMissing` opens the
+  dialog; any other refusal, such as a statement that takes no values, is said in the status bar, and the old results
+  stay. A run that needs no dialog is sent at once, and a refusal fails it like any other.
+- A click on a value of the strip is "Run with Other Values…" from the editor as it is then, run the same way
+  (all, or the current statement or selection), with the focus on that name.
+- On a connection that confirms writes, the fields hold the values, secrets as dots, so the statements are
+  not followed by a second list of them. "Run as written" there is a click, never `Enter`.
+- In the strip and in the history's details a secret's name is followed by dots *(2026-12, K8; it was
+  left out of the strip, which read as a value missing)*.
+- The values of a history entry take one of the eight lines of its SQL preview.
+
 ### 29.8 Acceptance and risks
 
 - *Rules:* a row per line of 29.1 and dialect; a script of 5,000 lines without parameters runs as fast as
@@ -9723,8 +9809,8 @@ In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dis
 
 **Risks.**
 
-- *Our copy of sqlx grows* from one change to two, to redo at each upgrade. The test "same result" fails if
-  it is lost.
+- *Our copy of sqlx has two changes,* imported at each upgrade by its `import.sh`. If they are lost, the
+  build or the tests "same result" and server settings fail.
 - *One name, two types* (`i = :x or s = :x`) fails on Postgres. The server's message is clear; `:x::text`
   solves it.
 - *MySQL's `ONLY_FULL_GROUP_BY`* refuses `group by date_format(d, :f)`, because its markers have no numbers.
@@ -9752,7 +9838,10 @@ In parallel: Q1 with Q2; then Q3, Q5 and Q6; then Q4 and Q7. Q4 not with K5 (dis
 *By reading:* `sqlx-postgres` (`run`, `Bind`), `sqlx-mysql` (it skips the types the server gives for
 parameters) and `sqlx-sqlite` (`bind`); our drivers, tab and history.
 
-*Not checked:* MariaDB, Postgres 14 and 18, a pooler such as PgBouncer; a cancel during MySQL's `SET`; whether a desktop or gpui takes `Ctrl+Alt+Enter`; a highlight rule for
+*Checked with the implementation:* Postgres 14, 17 and 18, the type matrix (52 values of 46 types, with
+`DateStyle` and `TimeZone` set by database and by role), and PgBouncer in transaction mode (29.7).
+
+*Not checked:* MariaDB; a cancel during MySQL's `SET`; whether a desktop or gpui takes `Ctrl+Alt+Enter`; a highlight rule for
 `:name`; the ceilings of list sizes, taken from the protocols and SQLite's default.
 
 ---
@@ -9940,10 +10029,10 @@ M1 runs beside U1. M2 with M3 is what ships; M4 can wait. U1 touches what K6 and
 
 **Done in U1** *(2026-12, U1)*, gpui-component 1.1.0 on `gpui` 0.3.0:
 
-- Its dialogs give Enter to the focused button and focus their first control. Ours keep the earlier rule
-  through `modal`: Enter is the dialog's `on_ok`, a new dialog holds the focus itself, and a Cancel or Close
-  goes through `modal::backing_out` so that Enter on it backs out. Before, Enter on the Cancel of an alert
-  ran the deletion. A test per dialog presses Enter on each button (`tests/dialog_enter`).
+- Its dialogs focus their first control and confirm an Enter nothing took. The rule of 16.4 holds through
+  `modal`; a dialog that must open with no button chosen (Settings, the news of lost changes) puts the focus
+  on its own text. A button clicks as the key is released, and one Enter still answers one dialog
+  (`tests/dialog_enter/stacked.rs`).
 - Its tab bar is a tab stop of its own and gets a menu button when the tabs overflow. Its scrollbar asks for
   frames to fade in. Keyboard now reaches the choices of the settings (`ButtonGroup`).
 - It rings a button only after a key press, so one the app focuses goes through `modal::show_focus`. It
@@ -10173,7 +10262,7 @@ fallback paths (a wrapped or custom editor element) remain available.
     out (20.5), as the `mysql` client does by default for statements with `IDENTIFIED` or
     `PASSWORD`.
   - **OPEN-31, on by default, and for how long.** *Recommendation:* on, with one switch that
-    also deletes; 365 days, 10,000 entries and 50 MB, without settings for them (20.5). A
+    also deletes; 365 days (90 since 2026-12), 10,000 entries and 50 MB, without settings for them (20.5). A
     history that must first be turned on is empty the day it is needed.
   - **OPEN-32, history of a deleted connection.** Deleting it with the connection is
     tidier and more private; keeping it saves SQL that exists nowhere else.
@@ -10253,6 +10342,7 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-58, a second change in our `sqlx-postgres`.** About ten lines, in a repository of the product owner,
     who has to approve the push. Without it, Postgres would lose `EXPLAIN`, `CREATE TABLE AS` and `CALL` with
     parameters. *Recommendation:* yes, and offer the option to sqlx with the one for `DateStyle`.
+    *Approved by the product owner* and built (29.7); offering it upstream is still to do.
   - **OPEN-59, `?` and `$1`.** SQL copied from a program has them. `$1` on Postgres and `?` on MySQL can mean
     nothing else in a statement that is run; on Postgres `?` is an operator. *Recommendation:* right after
     Q8, asked for as "1", "2"; never `?` on Postgres; not mixed with names in one statement.

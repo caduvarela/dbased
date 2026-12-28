@@ -13,12 +13,15 @@ mod encoder_tests;
 #[cfg(test)]
 mod write_failure_tests;
 
+use dbased_commands::CoreSentence;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::Sender;
-use dbased_commands::{DatabaseKind, Event, ExportFormat, ExportNote, ExportStatus, RequestId};
+use dbased_commands::{
+    DatabaseKind, Event, ExportFormat, ExportNote, ExportStatus, Parameters, RequestId,
+};
 use dbased_sql::{Dialect, is_clearly_read_only, split_statements};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -27,6 +30,7 @@ use self::encode::{SqlForms, check_format};
 use self::streamer::{Counts, Streamer, TableLookup};
 use self::writer::FileWriter;
 use super::error_info::error_info;
+use crate::user_sql::execute_typed;
 use crate::{
     CoreError, Driver, RowSink, SessionContext, StatementOutcome, StatementStatus, UserSql,
 };
@@ -45,6 +49,7 @@ pub(super) struct ExportJob {
     pub(super) format: ExportFormat,
     pub(super) kind: DatabaseKind,
     pub(super) dialect: Dialect,
+    pub(super) parameters: Parameters,
     /// `None` when the export was not started from a tab.
     pub(super) context: Option<PendingContext>,
     /// Cancelled by `CancelExport`, a disconnect or shutdown.
@@ -93,6 +98,7 @@ async fn export(
     pending: Option<PendingContext>,
 ) -> Result<Finished, CoreError> {
     let statement = single_statement(&job.sql, job.dialect)?;
+    let statement = UserSql::for_run(statement.as_str(), job.dialect, &job.parameters)?;
     let context = tokio::select! {
         context = tab_context(pending) => context?,
         () = job.token.cancelled() => return Ok(Finished::cancelled_before_start()),
@@ -103,7 +109,7 @@ async fn export(
     let temporary = temporary_path(&job.path, job.request)?;
 
     // @NOTE: the file is created before the query starts, so a bad path fails fast.
-    let file = blocking(storage_context("create", {
+    let file = blocking(storage_context(CoreSentence::CreateExportFile, {
         let temporary = temporary.clone();
         move || std::fs::File::create(temporary)
     }))
@@ -125,7 +131,7 @@ async fn export(
         remove_file(&temporary).await;
         return Ok(finished);
     }
-    let renamed = blocking(storage_context("finalize", {
+    let renamed = blocking(storage_context(CoreSentence::FinishExportFile, {
         let (temporary, target) = (temporary.clone(), job.path.clone());
         move || std::fs::rename(temporary, target)
     }))
@@ -150,7 +156,7 @@ impl Finished {
 
 fn finished_from((status, counts): (ExportStatus, Counts)) -> Result<Finished, CoreError> {
     if status == ExportStatus::Completed && !counts.has_columns {
-        return Err(CoreError::Unsupported("the statement returns no rows"));
+        return Err(CoreError::Unsupported(CoreSentence::ExportNoRows.english()));
     }
     Ok(Finished {
         status,
@@ -202,7 +208,7 @@ pub(super) fn check_temporary_objects(
     });
     if named {
         return Err(CoreError::Unsupported(
-            "the statement reads a temporary table, which only the tab's own session can see",
+            CoreSentence::ExportTemporaryTable.english(),
         ));
     }
     Ok(())
@@ -229,7 +235,7 @@ fn single_statement(sql: &str, dialect: Dialect) -> Result<UserSql, CoreError> {
         return Err(if statements.is_empty() {
             CoreError::EmptyScript
         } else {
-            CoreError::Unsupported("an export runs exactly one statement")
+            CoreError::Unsupported(CoreSentence::ExportSeveral.english())
         });
     };
     let text = sql
@@ -241,7 +247,7 @@ fn single_statement(sql: &str, dialect: Dialect) -> Result<UserSql, CoreError> {
 fn temporary_path(target: &Path, request: RequestId) -> Result<PathBuf, CoreError> {
     let name = target
         .file_name()
-        .ok_or_else(|| CoreError::Configuration("the export path has no file name".into()))?;
+        .ok_or_else(|| CoreError::Configuration(CoreSentence::NoFileName.english().into()))?;
     let mut temporary_name = std::ffi::OsString::from(".");
     temporary_name.push(name);
     temporary_name.push(format!(".{}.part", request.0));
@@ -284,7 +290,7 @@ async fn stream_to_file(
         .looking_up_the_table(&job.format, lookup);
     // @NOTE: join, never select: the execute future runs to its terminal result (3.2).
     let (executed, ()) = tokio::join!(
-        session.execute(statement, sink, stop),
+        execute_typed(session.as_mut(), statement, sink, stop),
         streamer.run(&mut receiver),
     );
     // @NOTE: a dedicated session is never reused, and callers always close (3.2.4).
@@ -318,14 +324,10 @@ fn export_status(outcome: StatementOutcome) -> Result<ExportStatus, CoreError> {
 }
 
 fn storage_context<T: Send + 'static>(
-    action: &'static str,
+    failure: CoreSentence,
     work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> impl FnOnce() -> Result<T, CoreError> + Send + 'static {
-    move || {
-        work().map_err(|error| {
-            CoreError::Storage(format!("could not {action} the export file: {error}"))
-        })
-    }
+    move || work().map_err(|error| CoreError::Storage(format!("{}{error}", failure.english())))
 }
 
 async fn blocking<T: Send + 'static>(

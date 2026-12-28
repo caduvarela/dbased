@@ -6,7 +6,7 @@ use dbased_commands::{
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use super::{dialog_open, launch, open_dialog, set_text};
+use super::{confirm_alert, dialog_open, launch, open_dialog, set_text};
 use crate::{
     connection_dialog::{ConnectionDialog, Field},
     explorer_panel::ExplorerEvent,
@@ -256,8 +256,7 @@ fn deleting_asks_first_then_closes_the_open_tabs(cx: &mut TestAppContext) {
     let tabs = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len());
     assert_eq!(tabs, 1);
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(connection_count(&workspace, cx), 2);
     let tabs = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len());
     assert_eq!(tabs, 0, "its tabs closed with it");

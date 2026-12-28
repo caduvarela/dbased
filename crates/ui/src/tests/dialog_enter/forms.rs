@@ -1,14 +1,8 @@
-//! The connection form and the dialogs it opens, and the folder name.
+//! The connection form, the password prompt, the folder dialogs, the settings and the
+//! export dialog.
 
-use super::*;
-
-/// The connection dialog after a test through an SSH server, with what it asked.
-fn through_ssh<'a>(cx: &'a mut TestAppContext, host: &str) -> Launched<'a> {
-    let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
-    let dialog = super::ssh::tunnelled(&workspace, host, cx);
-    super::ssh::test(&dialog, cx);
-    (workspace, sent, cx)
-}
+use super::{super::connection::forget_password_of_second, *};
+use crate::connection_dialog::Field;
 
 fn connection_form(cx: &mut TestAppContext, id: Option<ConnectionId>) -> Launched<'_> {
     let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
@@ -16,116 +10,16 @@ fn connection_form(cx: &mut TestAppContext, id: Option<ConnectionId>) -> Launche
     (workspace, sent, cx)
 }
 
-fn password_asked(cx: &mut TestAppContext) -> Launched<'_> {
-    through_ssh(cx, SSH_SECRET_HOST)
-}
-
 fn saved_form(cx: &mut TestAppContext) -> Launched<'_> {
     connection_form(cx, Some(ConnectionId(1)))
 }
 
-/// The SSH tab of a form that signs in with a key file.
-fn key_login(cx: &mut TestAppContext) -> Launched<'_> {
+fn password_asked(cx: &mut TestAppContext) -> Launched<'_> {
     let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
-    let dialog = super::ssh::tunnelled(&workspace, "bastion", cx);
-    set_text(&dialog, Field::SshUser, "ana", cx);
-    dialog.update(cx, |dialog, cx| {
-        dialog.set_ssh_login(LoginChoice::KeyFile, cx);
-    });
-    set_text(&dialog, Field::KeyFile, "~/.ssh/work", cx);
-    click("tab-ssh", cx);
+    forget_password_of_second(&workspace, cx);
+    workspace.update(cx, |workspace, cx| workspace.connect(ConnectionId(2), cx));
+    settle(cx);
     (workspace, sent, cx)
-}
-
-/// The question over the connection dialog is gone and nothing was trusted or forgotten.
-fn refused(names: Vec<String>, cx: &mut VisualTestContext) {
-    assert!(
-        !sends(&names, "TrustHostKey") && !sends(&names, "ForgetHostKey"),
-        "{names:?}"
-    );
-    assert!(cx.debug_bounds("accept-question").is_none());
-    assert!(dialog_open(cx), "the connection dialog stays");
-}
-
-#[gpui::test]
-fn a_host_key_is_trusted_only_from_its_button(cx: &mut TestAppContext) {
-    for button in [None, Some("dismiss-question")] {
-        let mut app = cx.new_app();
-        let (_workspace, sent, cx) = through_ssh(&mut app, SSH_UNKNOWN_KEY_HOST);
-        if let Some(button) = button {
-            tab_to(button, cx);
-        }
-        let names = pressed("enter", &sent, cx);
-        refused(names, cx);
-    }
-    // @NOTE: reaching the button with Tab and pressing Enter is an explicit yes.
-    for typed in ["enter", "space"] {
-        let mut app = cx.new_app();
-        let asked = through_ssh(&mut app, SSH_UNKNOWN_KEY_HOST);
-        answers("accept-question", typed, "TrustHostKey", asked);
-    }
-}
-
-#[gpui::test]
-fn a_saved_key_is_forgotten_only_after_both_buttons(cx: &mut TestAppContext) {
-    for typed in ["enter", "space"] {
-        let mut app = cx.new_app();
-        let (_workspace, sent, cx) = through_ssh(&mut app, SSH_CHANGED_KEY_HOST);
-        tab_to("accept-question", cx);
-        assert_eq!(pressed(typed, &sent, cx), Vec::<String>::new(), "{typed}");
-        tab_to("accept-question", cx);
-        assert!(
-            sends(&pressed(typed, &sent, cx), "ForgetHostKey"),
-            "{typed}"
-        );
-    }
-}
-
-#[gpui::test]
-fn a_key_the_system_holds_offers_a_command_to_copy(cx: &mut TestAppContext) {
-    let mut app = cx.new_app();
-    let (_workspace, sent, cx) = through_ssh(&mut app, SSH_CHANGED_SYSTEM_KEY_HOST);
-    tab_to("copy-command", cx);
-    assert_eq!(pressed("space", &sent, cx), Vec::<String>::new());
-    assert!(cx.read_from_clipboard().is_some());
-    let names = pressed("enter", &sent, cx);
-    refused(names, cx);
-}
-
-#[gpui::test]
-fn the_password_question_backs_out_from_cancel_and_answers_from_its_field(cx: &mut TestAppContext) {
-    let (names, open) = on(
-        "cancel-password",
-        "enter",
-        password_asked(&mut cx.new_app()),
-    );
-    assert!(!sends(&names, "TestConnection") && open, "{names:?}");
-    let mut app = cx.new_app();
-    let (_workspace, sent, cx2) = password_asked(&mut app);
-    assert!(sends(&pressed("enter", &sent, cx2), "TestConnection"));
-    answers(
-        "connect-password",
-        "enter",
-        "TestConnection",
-        password_asked(&mut cx.new_app()),
-    );
-}
-
-#[gpui::test]
-fn the_folder_name_backs_out_from_cancel_and_saves_from_its_field(cx: &mut TestAppContext) {
-    for (button, saves) in [(Some("close-folder"), false), (None, true)] {
-        let mut app = cx.new_app();
-        let (workspace, sent, cx) = launch_on(FakeCore::new(), &mut app);
-        run_action(&workspace, "New folder", cx);
-        cx.simulate_input("Reports");
-        settle(cx);
-        if let Some(button) = button {
-            tab_to(button, cx);
-        }
-        let names = pressed("enter", &sent, cx);
-        assert_eq!(!names.is_empty(), saves, "{names:?}");
-        assert!(!dialog_open(cx));
-    }
 }
 
 fn run_action(workspace: &Entity<Workspace>, title: &str, cx: &mut VisualTestContext) {
@@ -140,33 +34,183 @@ fn run_action(workspace: &Entity<Workspace>, title: &str, cx: &mut VisualTestCon
     settle(cx);
 }
 
+fn new_folder(cx: &mut TestAppContext) -> Launched<'_> {
+    let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
+    run_action(&workspace, "New folder", cx);
+    cx.simulate_input("Reports");
+    settle(cx);
+    (workspace, sent, cx)
+}
+
+fn moving(cx: &mut TestAppContext) -> Launched<'_> {
+    let (workspace, sent, cx) = launch_on(FakeCore::with_folders(), cx);
+    select(&workspace, "Local SQLite", cx);
+    run_action(&workspace, "Move to folder…", cx);
+    press_key("up", cx);
+    (workspace, sent, cx)
+}
+
 #[gpui::test]
-fn the_connection_form_backs_out_from_cancel_and_saves_from_a_field(cx: &mut TestAppContext) {
+fn the_connection_form_backs_out_from_cancel_and_close(cx: &mut TestAppContext) {
     for id in [None, Some(ConnectionId(1))] {
-        backs_out("cancel-connection", connection_form(&mut cx.new_app(), id));
+        for button in ["cancel-connection", "close"] {
+            backs_out(
+                button,
+                "SaveConnection",
+                connection_form(&mut cx.new_app(), id),
+            );
+        }
     }
-    let mut app = cx.new_app();
-    let (_workspace, sent, cx2) = saved_form(&mut app);
-    assert!(sends(&pressed("enter", &sent, cx2), "SaveConnection"));
+}
+
+#[gpui::test]
+fn the_connection_form_saves_from_a_field_and_from_save(cx: &mut TestAppContext) {
+    let (names, _) = fresh(saved_form(&mut cx.new_app()));
+    assert!(sends(&names, "SaveConnection"), "{names:?}");
     answers(
         "save-connection",
-        "enter",
         "SaveConnection",
         saved_form(&mut cx.new_app()),
     );
 }
 
 #[gpui::test]
-fn the_picking_buttons_of_the_form_open_with_space_and_enter_saves(cx: &mut TestAppContext) {
+fn the_other_buttons_of_the_form_do_their_own_thing(cx: &mut TestAppContext) {
+    let (names, open) = on("test-connection", saved_form(&mut cx.new_app()));
+    assert_eq!((names, open), (vec!["TestConnection".to_string()], true));
+
     let mut app = cx.new_app();
-    let (_workspace, _sent, cx2) = key_login(&mut app);
-    tab_to("browse-key-file", cx2);
-    key("space", cx2);
-    assert!(cx2.did_prompt_for_paths());
+    let (workspace, sent, cx) = launch_on(FakeCore::new(), &mut app);
+    let dialog = open_dialog(&workspace, None, cx);
+    set_text(&dialog, Field::Name, "New", cx);
+    set_text(&dialog, Field::User, "ana", cx);
+    let before = dialog.read_with(cx, |dialog, cx| dialog.collect(cx).save_password);
+    tab_to("save-password", cx);
+    assert_eq!(pressed("enter", &sent, cx), Vec::<String>::new());
+    let after = dialog.read_with(cx, |dialog, cx| dialog.collect(cx).save_password);
+    assert_ne!(before, after, "Enter ticks the box it is on");
+    assert!(dialog_open(cx));
+}
+
+#[gpui::test]
+fn the_password_prompt_answers_from_its_field_and_buttons(cx: &mut TestAppContext) {
+    for button in ["cancel-password", "close"] {
+        backs_out(button, "Connect", password_asked(&mut cx.new_app()));
+    }
+    for button in [None, Some("connect-password")] {
+        let mut app = cx.new_app();
+        let launched = password_asked(&mut app);
+        let (names, open) = match button {
+            Some(button) => on(button, launched),
+            None => fresh(launched),
+        };
+        assert!(sends(&names, "Connect") && !open, "{button:?}: {names:?}");
+    }
+}
+
+#[gpui::test]
+fn the_folder_name_saves_only_from_its_field_and_save(cx: &mut TestAppContext) {
+    for button in ["close-folder", "close"] {
+        backs_out(button, "SaveFolder", new_folder(&mut cx.new_app()));
+    }
+    for button in [None, Some("save-folder")] {
+        let mut app = cx.new_app();
+        let launched = new_folder(&mut app);
+        let (names, open) = match button {
+            Some(button) => on(button, launched),
+            None => fresh(launched),
+        };
+        assert!(
+            sends(&names, "SaveFolder") && !open,
+            "{button:?}: {names:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_move_dialog_picks_from_its_list_and_closes_from_close(cx: &mut TestAppContext) {
+    backs_out("close", "MoveConnection", moving(&mut cx.new_app()));
+    let (names, open) = fresh(moving(&mut cx.new_app()));
+    assert!(sends(&names, "MoveConnection") && !open, "{names:?}");
+}
+
+#[gpui::test]
+fn a_button_of_the_settings_does_not_close_them(cx: &mut TestAppContext) {
+    let mut app = cx.new_app();
+    let (_workspace, sent, cx2) = launch_on(FakeCore::new(), &mut app);
+    press_key("ctrl-,", cx2);
+    tab_to("settings-limits", cx2);
+    pressed("enter", &sent, cx2);
+    assert!(dialog_open(cx2), "the limits page is shown");
+
+    let mut app = cx.new_app();
+    let (_workspace, sent, cx2) = launch_on(FakeCore::new(), &mut app);
+    press_key("ctrl-,", cx2);
+    tab_to("close", cx2);
+    pressed("enter", &sent, cx2);
+    assert!(!dialog_open(cx2));
+}
+
+#[gpui::test]
+fn the_export_dialog_exports_only_from_a_field_or_export(cx: &mut TestAppContext) {
+    for button in ["close-export", "close"] {
+        backs_out(button, "Export", exporting(&mut cx.new_app(), "select 1"));
+    }
+    let (names, _) = fresh(exporting(&mut cx.new_app(), "select 1"));
+    assert!(sends(&names, "Export"), "{names:?}");
     answers(
-        "browse-key-file",
-        "enter",
-        "SaveConnection",
-        key_login(&mut cx.new_app()),
+        "start-export",
+        "Export",
+        exporting(&mut cx.new_app(), "select 1"),
     );
+
+    let mut app = cx.new_app();
+    let (_workspace, sent, cx2) = exporting(&mut app, "select 1");
+    tab_to("browse-export", cx2);
+    assert_eq!(pressed("enter", &sent, cx2), Vec::<String>::new());
+    assert!(cx2.did_prompt_for_new_path() && dialog_open(cx2));
+}
+
+/// The export dialog after its first press, asking about the statement.
+fn export_asked(cx: &mut TestAppContext) -> Launched<'_> {
+    let (workspace, sent, cx) = exporting(cx, "delete from users returning *");
+    click("start-export", cx);
+    (workspace, sent, cx)
+}
+
+#[gpui::test]
+fn an_export_that_writes_is_accepted_by_no_enter(cx: &mut TestAppContext) {
+    for button in ["close-export", "close"] {
+        backs_out(button, "Export", export_asked(&mut cx.new_app()));
+    }
+    does_nothing("confirm-export", export_asked(&mut cx.new_app()));
+}
+
+/// The first press moves the focus to Cancel; releasing that Enter must not press it.
+#[gpui::test]
+fn the_question_of_an_export_outlives_the_enter_that_asked_it(cx: &mut TestAppContext) {
+    let (_workspace, sent, cx) = exporting(cx, "delete from users returning *");
+    assert_eq!(pressed("enter", &sent, cx), Vec::<String>::new());
+    assert!(cx.debug_bounds("confirm-export").is_some(), "still asking");
+    assert!(has_focus("close-export", cx));
+}
+
+#[gpui::test]
+fn the_settings_close_with_escape_only(cx: &mut TestAppContext) {
+    let (_workspace, sent, cx) = launch_on(FakeCore::new(), cx);
+    press_key("ctrl-,", cx);
+    pressed("enter", &sent, cx);
+    assert!(dialog_open(cx));
+    press_key("escape", cx);
+    assert!(!dialog_open(cx));
+}
+
+#[gpui::test]
+fn the_about_box_closes_from_its_button(cx: &mut TestAppContext) {
+    let mut app = cx.new_app();
+    let (workspace, sent, cx) = launch_on(FakeCore::new(), &mut app);
+    run_action(&workspace, crate::i18n::text("action.about"), cx);
+    assert!(has_focus("ok", cx));
+    pressed("enter", &sent, cx);
+    assert!(!dialog_open(cx));
 }

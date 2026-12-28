@@ -106,7 +106,8 @@ impl FakeCore {
         }
         let dialect = dialect_of(known.settings.kind());
         let statement = [sql].into_iter();
-        if let Some(event) = super::parameters::refusal(request, parameters, dialect, statement) {
+        let refusal = super::parameters::refusal(request, parameters, dialect, statement);
+        if let Some(event) = refusal {
             return vec![event];
         }
         match parse_cue(sql) {

@@ -6,12 +6,13 @@ use dbased_commands::{
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    dock::{BasePanel, Panel, PanelEvent},
+    dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex,
     input::{Editor, EditorState},
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -25,16 +26,19 @@ use crate::{
     client::{self, CommandSink},
     environment,
     icons::with_hint,
+    moved_panel::Placed,
     registry::ActionId,
     state::{TabStatus, UiState, kind_label, state_label},
     toolbar,
 };
 
+mod cancel_wait;
 mod error_underline;
 mod format_command;
 mod indentation;
 mod line_commands;
 mod line_edges;
+mod parameter_strip;
 mod session_content;
 mod statement_selection;
 mod suggestions;
@@ -42,6 +46,7 @@ mod transaction_bar;
 mod word_motion;
 
 pub use line_commands::LineCommand;
+pub use parameter_strip::entry_text;
 pub use session_content::{EditorView, TabText};
 pub use statement_selection::Step;
 
@@ -114,6 +119,11 @@ pub enum EditorPanelEvent {
     Edited,
     /// The cursor, selection or scroll moved.
     Moved,
+    /// A value of the strip was clicked: ask again, starting at its name.
+    AskValues {
+        name: String,
+        mode: RunMode,
+    },
 }
 
 /// Which part of the script a run covers.
@@ -126,6 +136,7 @@ pub enum RunMode {
 
 /// One SQL editor tab (docs/PROJECT.md 6.1, 9.1): its execution toolbar over the editor.
 pub struct EditorPanel {
+    placed: Placed,
     tab: TabId,
     state: Entity<UiState>,
     sink: CommandSink,
@@ -158,6 +169,7 @@ pub struct EditorPanel {
     indentation: indentation::TabIndentation,
     /// Set while the tab shows how long a transaction has been open.
     clock: Option<transaction_bar::Clock>,
+    slow_cancel: Option<cancel_wait::SlowCancel>,
     _subscriptions: [Subscription; 7],
 }
 
@@ -216,6 +228,7 @@ impl EditorPanel {
             state,
             sink,
             editor,
+            placed: Placed::default(),
             focus_handle,
             saved_tab,
             unfilled: None,
@@ -232,6 +245,7 @@ impl EditorPanel {
             seen_revision: 0,
             indentation: Default::default(),
             clock: None,
+            slow_cancel: None,
             _subscriptions: [
                 observe_typing,
                 observe_state,
@@ -444,6 +458,8 @@ impl EditorPanel {
             .get(self.tab)
             // @NOTE: loading more rows keeps the last run, which would read "Running... Done".
             .filter(|tab| !tab.activity.is_busy())
+            // @NOTE: a failure that asks a question is said once the question is gone.
+            .filter(|_| !state.flow.questions.is_asking())
             .and_then(|tab| tab.last_run.as_ref())
             .map(|run| run.label());
         let can_cancel = state.can_cancel(self.tab);
@@ -526,6 +542,15 @@ impl BasePanel for EditorPanel {
         !self.state.read(cx).tab_in_transaction(self.tab)
     }
 
+    fn on_added_to(
+        &mut self,
+        _group: WeakEntity<TabGroup>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.placed.arrived(window, cx);
+    }
+
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !active {
             self.close_suggestions(cx);
@@ -601,6 +626,7 @@ impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fill(window, cx);
         self.follow_clock(cx);
+        self.follow_cancel(cx);
         let popup = self.render_suggestions(window, cx);
         let editor = Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx);
         let editor = Self::capture_indentation_actions(editor, cx);
@@ -613,6 +639,8 @@ impl Render for EditorPanel {
                 cx,
             ))
             .child(self.render_toolbar(cx))
+            .children(self.render_cancel_wait(cx))
+            .children(self.render_strip(cx))
             .child(
                 self.capture_suggestion_keys(editor, cx)
                     .flex_1()

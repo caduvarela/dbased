@@ -49,6 +49,7 @@ fn main() -> ExitCode {
         history: scenario.has_history(),
         damaged_history: scenario.history_was_damaged(),
         portions: scenario.loads_in_portions(),
+        parameter_history: scenario.has_parameter_history(),
     });
     #[cfg(not(feature = "fake-core"))]
     let fixture = Fixture::default();
@@ -117,6 +118,7 @@ struct Fixture {
     history: bool,
     damaged_history: bool,
     portions: bool,
+    parameter_history: bool,
 }
 
 #[cfg(feature = "fake-core")]
@@ -127,6 +129,8 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, fixture: Fixture) -> Start
         FakeCore::without_connections()
     } else if fixture.saving_fails {
         FakeCore::with_failing_session()
+    } else if fixture.parameter_history {
+        FakeCore::with_parameter_history()
     } else if fixture.history {
         FakeCore::with_history()
     } else if fixture.folders {

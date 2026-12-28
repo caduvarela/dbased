@@ -692,6 +692,10 @@ fn every_core_error_maps_to_its_error_kind() {
         (CoreError::TlsUnsupported, ErrorKind::TlsUnsupported),
         (CoreError::Timeout("x"), ErrorKind::Timeout),
         (
+            CoreError::ConnectTimeout(15),
+            ErrorKind::ConnectTimeout { seconds: 15 },
+        ),
+        (
             CoreError::Configuration("x".into()),
             ErrorKind::Configuration,
         ),

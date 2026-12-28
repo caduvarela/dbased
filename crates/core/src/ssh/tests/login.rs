@@ -92,7 +92,10 @@ async fn plain_encrypted_and_rsa_key_files_log_in() {
     let needed = SecretKind::Passphrase(locked.clone());
     assert_eq!(error, SshError::SecretRequired(needed));
     let error = refused(&home, with_secret(with_file(&locked), "wrong")).await;
-    assert_eq!(error, login_refused(LoginProblem::WrongPassphrase));
+    assert_eq!(
+        error,
+        login_refused(LoginProblem::WrongPassphrase(locked.clone()))
+    );
     assert_eq!(server.attempts().len(), attempts);
     assert_eq!(
         used(&home, with_secret(with_file(&locked), "open sesame")).await,

@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
@@ -258,14 +259,18 @@ pub(super) fn value_part(
 pub(super) fn stored_cell(rows: &ResultRows, cell: (u64, u32)) -> Result<Arc<[u8]>, CoreError> {
     let rows = rows.read().map_err(|_| poisoned())?;
     let bytes = stored_bytes(cell_of(&rows, cell)?);
-    let bytes = bytes.ok_or(CoreError::InvalidSelection("NULL has nothing to save"))?;
+    let bytes = bytes.ok_or(CoreError::InvalidSelection(
+        CoreSentence::NullNothingToSave.english(),
+    ))?;
     Ok(Arc::from(bytes.as_ref()))
 }
 
 fn cell_of(rows: &[Vec<Value>], (row, column): (u64, u32)) -> Result<&Value, CoreError> {
     let row = usize::try_from(row).ok().and_then(|row| rows.get(row));
     row.and_then(|values| values.get(column as usize))
-        .ok_or(CoreError::InvalidSelection("no such cell"))
+        .ok_or(CoreError::InvalidSelection(
+            CoreSentence::NoSuchCell.english(),
+        ))
 }
 
 fn poisoned() -> CoreError {

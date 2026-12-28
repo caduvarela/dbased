@@ -3,7 +3,10 @@
 
 use std::borrow::Cow;
 
-use dbased_commands::{ErrorInfo, ErrorKind, HistoryProblem, StorageProblem};
+use dbased_commands::{
+    CoreSentence, ErrorInfo, ErrorKind, HistoryProblem, NetworkCause, ParameterRefusal,
+    StorageProblem,
+};
 
 pub const ENGLISH: &str = "en";
 pub const PORTUGUESE: &str = "pt-BR";
@@ -97,6 +100,7 @@ pub fn error_message(error: &ErrorInfo) -> String {
     let (key, prefix) = match error.kind {
         ErrorKind::Connection => ("error.connection", "could not connect: "),
         ErrorKind::Authentication => ("error.authentication", "authentication failed: "),
+        ErrorKind::LoginRefused => ("error.login_refused", "the server refused the login: "),
         ErrorKind::Tls => ("error.tls", "TLS failure: "),
         ErrorKind::Timeout => ("error.timeout", "timed out: "),
         ErrorKind::Configuration => ("error.configuration", "invalid configuration: "),
@@ -122,16 +126,19 @@ pub fn error_message(error: &ErrorInfo) -> String {
         | ErrorKind::TlsExpired
         | ErrorKind::TlsSelfSigned => return error.message.clone(),
         // @NOTE: told above, keeping what the Core named.
-        ErrorKind::SshUnreachable
+        ErrorKind::SshUnreachable { .. }
         | ErrorKind::SshHostKeyUnknown
         | ErrorKind::SshHostKeyChanged
         | ErrorKind::SshHostKeyRevoked
-        | ErrorKind::SshSecretRequired
-        | ErrorKind::SshLoginRefused
+        | ErrorKind::SshSecretRequired(_)
+        | ErrorKind::SshLoginRefused(_)
         | ErrorKind::SshForwardingRefused
-        | ErrorKind::SshTargetUnreachable
-        | ErrorKind::SshUnsupported
-        | ErrorKind::SshLost => return error.message.clone(),
+        | ErrorKind::SshTargetUnreachable { .. }
+        | ErrorKind::SshUnsupported(_)
+        | ErrorKind::SshLost(_) => return error.message.clone(),
+        ErrorKind::ConnectTimeout { seconds } => {
+            return tr!("error.connect_timeout", seconds = seconds);
+        }
         ErrorKind::PasswordRequired => return fixed(error, "error.password_required"),
         ErrorKind::UnknownConnection => return fixed(error, "error.unknown_connection"),
         ErrorKind::UnknownTab => return fixed(error, "error.unknown_tab"),
@@ -148,8 +155,12 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::ParametersMissing { ref names } => {
             return tr!("error.parameters_missing", names = names.join(", "));
         }
-        ErrorKind::ParametersNotAllowed { .. } => {
-            return fixed(error, "error.parameters_not_allowed");
+        ErrorKind::ParametersNotAllowed { reason, .. } => {
+            let key = match reason {
+                ParameterRefusal::Statement => "error.parameters_not_allowed",
+                ParameterRefusal::ReadsStatementBefore => "error.parameters_unseen_statement",
+            };
+            return fixed(error, key);
         }
         ErrorKind::ParameterInvalid { ref name } => {
             return tr!("error.parameter_invalid", name = name);
@@ -163,12 +174,52 @@ pub fn error_message(error: &ErrorInfo) -> String {
             "the commit failed and the database undid the changes: ",
         ),
         ErrorKind::CommitCancelled => return fixed(error, "error.commit_cancelled"),
-        ErrorKind::Database => return error.message.clone(),
+        // @NOTE: a driver refuses a statement in this shape too, with no SQLSTATE.
+        ErrorKind::Database => return core_detail(&error.message),
     };
     match error.message.strip_prefix(prefix) {
-        Some(detail) => tr!(key, detail = detail),
+        Some(detail) if error.kind == ErrorKind::Connection => {
+            let detail = system_detail(&core_detail(detail));
+            tr!(key, detail = detail)
+        }
+        Some(detail) => {
+            let detail = core_detail(detail);
+            tr!(key, detail = detail)
+        }
         None => error.message.clone(),
     }
+}
+
+/// The Core's own sentence in the user's language; anything else is shown as sent.
+fn core_detail(detail: &str) -> String {
+    // @NOTE: in English the Core's words are the text.
+    if current() == ENGLISH {
+        return detail.to_string();
+    }
+    match CoreSentence::find(detail) {
+        Some((sentence, rest)) => format!("{}{rest}", text(sentence.text_key())),
+        None => detail.to_string(),
+    }
+}
+
+/// What a driver passes on from the system, with its common causes in the user's language.
+/// Anything else is shown as sent, as is the text of another system, which Windows has already
+/// translated.
+fn system_detail(detail: &str) -> String {
+    let lower = detail.to_ascii_lowercase();
+    let said = |phrases: &[&str]| phrases.iter().any(|phrase| lower.contains(phrase));
+    let cause = if said(&["connection refused"]) {
+        NetworkCause::Refused
+    } else if said(&["timed out"]) {
+        NetworkCause::TimedOut
+    } else if said(&["failed to lookup address"]) {
+        NetworkCause::NameNotFound
+    } else if said(&["network is unreachable", "no route to host"]) {
+        NetworkCause::Unreachable
+    } else {
+        return detail.to_string();
+    };
+    crate::ssh_texts::network_cause(&cause)
 }
 
 /// Why the query history cannot be read or written.
@@ -209,4 +260,86 @@ fn fixed(error: &ErrorInfo, key: &'static str) -> String {
         return error.message.clone();
     }
     text(key).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_common_system_cause_is_said_in_portuguese() {
+        set_locale(PORTUGUESE);
+        let error = ErrorInfo {
+            kind: ErrorKind::Connection,
+            message: "could not connect: error communicating with database: Connection refused \
+                      (os error 111)"
+                .to_string(),
+            database: None,
+            identity: None,
+        };
+
+        let shown = error_message(&error);
+        set_locale(ENGLISH);
+
+        assert!(shown.contains("a conexão foi recusada"), "{shown}");
+    }
+
+    #[test]
+    fn a_connect_timeout_is_said_whole_in_portuguese() {
+        set_locale(PORTUGUESE);
+        let error = ErrorInfo {
+            kind: ErrorKind::ConnectTimeout { seconds: 15 },
+            message: "timed out: the server did not answer".to_string(),
+            database: None,
+            identity: None,
+        };
+
+        let shown = error_message(&error);
+        set_locale(ENGLISH);
+
+        assert!(shown.contains("15 s"), "{shown}");
+        assert!(!shown.contains("server"), "{shown}");
+    }
+
+    fn failed(kind: ErrorKind, message: &str) -> ErrorInfo {
+        ErrorInfo {
+            kind,
+            message: message.to_string(),
+            database: None,
+            identity: None,
+        }
+    }
+
+    #[test]
+    fn every_sentence_of_the_core_has_its_text_in_both_languages() {
+        for sentence in CoreSentence::ALL {
+            set_locale(ENGLISH);
+            assert_eq!(text(sentence.text_key()), sentence.english());
+            set_locale(PORTUGUESE);
+            let said = text(sentence.text_key());
+            assert_ne!(said, sentence.english(), "{sentence:?}");
+            assert_ne!(said, sentence.text_key(), "{sentence:?}");
+            set_locale(ENGLISH);
+        }
+    }
+
+    #[test]
+    fn a_sentence_of_the_core_is_said_in_portuguese_with_what_follows_it() {
+        set_locale(PORTUGUESE);
+        let timeout = failed(ErrorKind::Timeout, "timed out: sending the cancel");
+        let storage = failed(
+            ErrorKind::Storage,
+            "storage failure: cannot read config: denied",
+        );
+
+        let timeout = error_message(&timeout);
+        let storage = error_message(&storage);
+        set_locale(ENGLISH);
+
+        assert!(timeout.ends_with("ao enviar o cancelamento"), "{timeout}");
+        assert!(
+            storage.ends_with("não foi possível ler a configuração: denied"),
+            "{storage}"
+        );
+    }
 }

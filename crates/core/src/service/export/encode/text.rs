@@ -1,5 +1,6 @@
 //! CSV, JSON, JSON Lines and `INSERT` files.
 
+use dbased_commands::CoreSentence;
 use std::io::{BufWriter, Write as _};
 
 use dbased_commands::{ColumnMeta, CsvOptions, DatabaseKind, ExportNote, Value, table_name_parts};
@@ -144,8 +145,9 @@ fn row_text(
             kind,
             dialect,
         } => {
-            let parts = table_name_parts(typed)
-                .ok_or_else(|| CoreError::Configuration("the table name is empty".into()))?;
+            let parts = table_name_parts(typed).ok_or_else(|| {
+                CoreError::Configuration(CoreSentence::EmptyTableName.english().into())
+            })?;
             let quoted: Vec<String> = parts
                 .iter()
                 .map(|part| dialect.quote_identifier(part))

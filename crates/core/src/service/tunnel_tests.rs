@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering;
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, ConnectionState, Endpoint, ErrorKind, Event,
-    ExecuteTarget, HostKey, PasswordSource, PasswordUpdate, RequestId, SshLogin, SshTunnel, TabId,
-    TransactionMode,
+    ExecuteTarget, HostKey, Parameter, ParameterValue, Parameters, PasswordSource, PasswordUpdate,
+    RequestId, ServerKind, SshLogin, SshTunnel, TabId, TransactionMode,
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::watch;
@@ -231,6 +231,10 @@ struct Dropped {
 }
 
 async fn open_with_a_transaction() -> Dropped {
+    open_with_a_transaction_on(ServerKind::Postgres).await
+}
+
+async fn open_with_a_transaction_on(kind: ServerKind) -> Dropped {
     let (cable, _) = watch::channel(false);
     let connector = ScriptedConnector {
         tunnel: Some(cable.clone()),
@@ -238,7 +242,11 @@ async fn open_with_a_transaction() -> Dropped {
     };
     let harness = Harness::with_connector(connector).await;
     let keep = (PasswordUpdate::Keep, PasswordUpdate::Keep);
-    let events = save(&harness, 1, None, tunnelled(SshLogin::Password), keep).await;
+    let mut settings = tunnelled(SshLogin::Password);
+    if let Endpoint::Server(server) = &mut settings.endpoint {
+        server.kind = kind;
+    }
+    let events = save(&harness, 1, None, settings, keep).await;
     let id = saved_id(&events);
     let typed = |secret| PasswordSource::Typed(text(secret));
     connect(&harness, 2, id, typed("database"), typed("once")).await;
@@ -259,13 +267,22 @@ async fn open_with_a_transaction() -> Dropped {
 }
 
 async fn run(harness: &Harness, request: u64, script: &str) -> Vec<Event> {
+    run_with(harness, request, script, Parameters::AsWritten).await
+}
+
+async fn run_with(
+    harness: &Harness,
+    request: u64,
+    script: &str,
+    parameters: Parameters,
+) -> Vec<Event> {
     let command = Command::Execute {
         request: RequestId(request),
         tab: TAB,
         script: script.into(),
         target: ExecuteTarget::All,
         confirmed: true,
-        parameters: dbased_commands::Parameters::AsWritten,
+        parameters,
     };
     harness.send(command).await;
     let mut seen = Vec::new();
@@ -284,7 +301,7 @@ async fn run(harness: &Harness, request: u64, script: &str) -> Vec<Event> {
 }
 
 fn losses(events: &[Event]) -> usize {
-    let lost = |event: &&Event| matches!(event, Event::Error { error } if error.kind == ErrorKind::SshLost);
+    let lost = |event: &&Event| matches!(event, Event::Error { error } if matches!(error.kind, ErrorKind::SshLost(_)));
     events.iter().filter(lost).count()
 }
 
@@ -320,6 +337,51 @@ async fn a_dropped_tunnel_is_told_once_and_the_next_run_reconnects_once() {
     );
     let executed = harness.connector.sessions.executed.lock().unwrap().clone();
     assert_eq!(executed, ["insert 1", "rows 1"]);
+}
+
+#[tokio::test]
+async fn a_dropped_tunnel_runs_a_statement_with_values_once() {
+    let dropped = open_with_a_transaction_on(ServerKind::MySql).await;
+    let harness = &dropped.harness;
+
+    dropped.cable.send_replace(true);
+    let mut seen = Vec::new();
+    while losses(&seen) == 0 {
+        seen.push(harness.next_event().await);
+    }
+    dropped.cable.send_replace(false);
+    let again = run_with(harness, 4, "rows :a", values_of(":a")).await;
+
+    assert_eq!(losses(&again), 0, "{again:?}");
+    assert_eq!(harness.connector.connects.load(Ordering::SeqCst), 2);
+    let sessions = &harness.connector.sessions;
+    let executed = sessions.executed.lock().unwrap().clone();
+    assert_eq!(executed, ["insert 1", "rows :a"]);
+    assert_eq!(*sessions.values_sent.lock().unwrap(), [0, 1]);
+}
+
+#[tokio::test]
+async fn an_error_position_is_reported_in_the_typed_text() {
+    let dropped = open_with_a_transaction_on(ServerKind::MySql).await;
+    // @NOTE: sent as `at 8 ? x`, where the `x` is the eighth character.
+    let script = "at 8 :customer x";
+
+    let events = run_with(&dropped.harness, 4, script, values_of(":customer")).await;
+
+    let position = events.iter().find_map(|event| match event {
+        Event::ResultFinished { outcome, .. } => outcome.error.as_ref()?.position,
+        _ => None,
+    });
+    let typed = u32::try_from(script.find('x').unwrap()).unwrap() + 1;
+    assert_eq!(position, Some(typed), "{events:?}");
+}
+
+fn values_of(name: &str) -> Parameters {
+    Parameters::Values(vec![Parameter {
+        name: name.to_owned(),
+        value: ParameterValue::Null,
+        secret: false,
+    }])
 }
 
 #[tokio::test]

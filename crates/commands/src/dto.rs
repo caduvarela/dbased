@@ -329,6 +329,9 @@ pub struct ResultOutcome {
     pub rows_affected: Option<u64>,
     pub partial: bool,
     pub error: Option<DatabaseError>,
+    /// Set when what failed is not an error the server sent, for the UI to say it in the
+    /// user's language. `error` then only carries the English text.
+    pub failure: Option<Box<ErrorInfo>>,
     pub cancel_error: Option<String>,
     /// The database ended the open transaction by itself while running the statement
     /// (docs/PROJECT.md 12.5).

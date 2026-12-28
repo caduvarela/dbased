@@ -132,7 +132,7 @@ impl Workspace {
     }
 
     pub(super) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        modal::alert(window, cx, |alert, _, _| {
+        modal::message(window, cx, |alert, _, _| {
             alert
                 .title(crate::i18n::text("action.about"))
                 .description(tr!("about.text", version = env!("CARGO_PKG_VERSION")))

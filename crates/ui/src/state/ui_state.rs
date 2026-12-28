@@ -7,6 +7,7 @@ mod export_intents;
 mod folder_intents;
 mod history_intents;
 mod name_intents;
+mod parameter_intents;
 mod portion_intents;
 mod restore_intents;
 mod reveal_intents;
@@ -17,6 +18,15 @@ mod suggest_intents;
 mod transaction_intents;
 mod write_intents;
 
+/// The status bar says whole sentences; the errors of the contract start in lower case.
+fn sentence(message: String) -> String {
+    let mut characters = message.chars();
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => message,
+    }
+}
+
 #[cfg(test)]
 mod browse_edit_tests;
 #[cfg(test)]
@@ -26,6 +36,7 @@ mod name_tests;
 #[cfg(test)]
 mod ssh_tests;
 
+pub use parameter_intents::{Ask, ParameterPrompt, PromptRow, RunPlan};
 pub use restore_intents::TabClosing;
 pub use search_sources::SearchStatus;
 #[cfg(test)]
@@ -62,6 +73,7 @@ use super::{
     tabs::{Activity, LastRun, NO_CONNECTION, TabModel, TabStatus, TabsModel},
     tracked::Tracked,
     transaction::{ImplicitQuestion, Leaving, TransactionNotice},
+    trouble::{self, Trouble},
 };
 
 pub use folder_intents::{Direction, ExplorerItem, FolderRequests, FolderSaveStatus};
@@ -102,6 +114,8 @@ pub struct UiState {
     /// The connection whose server the notice could not accept, and the weaker way it
     /// offers for it (docs/PROJECT.md 28.1).
     pub notice_offer: Option<(ConnectionId, Retry)>,
+    /// Set while the notice is about reaching a server.
+    notice_trouble: Option<Trouble>,
     /// True once the Core's event channel closed.
     pub core_stopped: bool,
     ids: IdAllocator,
@@ -125,6 +139,10 @@ pub struct UiState {
     pub implicit_question: Option<ImplicitQuestion>,
     /// A save of other settings that waits for the user to end transactions.
     pub save_to_confirm: Option<Box<ConnectionForm>>,
+    /// A run asking the Core whether its parameters can have values, and its dialog.
+    parameter_probe: Option<(RequestId, Box<ParameterPrompt>)>,
+    /// The values dialog to open.
+    pub parameter_prompt: Option<ParameterPrompt>,
     /// Tabs whose session the UI asked to release.
     releasing: HashSet<TabId>,
     /// Running tabs the user chose to roll back by closing them.
@@ -255,13 +273,29 @@ impl UiState {
 
     /// Replaces the notice; any retry offer belonged to the old one.
     pub(super) fn show_notice(&mut self, message: String) {
-        self.notice = Some(message);
+        self.notice = Some(sentence(message));
         self.notice_offer = None;
+    }
+
+    fn show_trouble(&mut self, connection: Option<ConnectionId>, message: String) {
+        let message = sentence(message);
+        self.notice_trouble = Some(Trouble::new(connection, &message));
+        self.show_notice(message);
+    }
+
+    /// Shows an error that names no request of ours.
+    fn show_error(&mut self, error: &ErrorInfo) {
+        let message = crate::i18n::error_message(error);
+        if trouble::is_about_reaching(&error.kind) {
+            self.show_trouble(None, message);
+        } else {
+            self.show_notice(message);
+        }
     }
 
     pub(super) fn report_refusal(&mut self, connection: ConnectionId, error: &ErrorInfo) {
         let Some(server) = self.server_of(connection) else {
-            self.show_notice(crate::i18n::error_message(error));
+            self.show_trouble(Some(connection), crate::i18n::error_message(error));
             return;
         };
         let tls = server.tls;
@@ -271,6 +305,7 @@ impl UiState {
         if error.kind == ErrorKind::TlsUnknownAuthority && tls == TlsMode::VerifyFull {
             message = format!("{message} {}", tr!("tls.edit_to_choose"));
         }
+        self.notice_trouble = Some(Trouble::new(Some(connection), &message));
         self.notice = Some(message);
         self.notice_offer = retry.map(|retry| (connection, retry));
     }
@@ -291,6 +326,7 @@ impl UiState {
     }
 
     pub fn send_failed(&mut self, failure: SendFailure) {
+        self.parameter_probe = None;
         self.show_notice(match failure {
             SendFailure::Full => tr!("core.not_responding"),
             SendFailure::Closed => tr!("core.unavailable"),
@@ -394,6 +430,7 @@ impl UiState {
             target,
             confirmed: false,
             allowed_commit: None,
+            values: crate::state::RunValues::AS_WRITTEN,
         })
     }
 
@@ -404,16 +441,21 @@ impl UiState {
             target,
             confirmed,
             allowed_commit,
+            ref values,
         } = run;
+        let values = values.clone();
         let script = script.clone();
         let request = self.ids.request();
         let Some(model) = self.tabs.get_mut(tab) else {
             return Vec::new();
         };
-        if model.activity.is_busy() {
+        // @NOTE: the Core was never told of an unbound tab, and the keys reach here too.
+        if model.activity.is_busy() || model.unbound.is_some() {
             return Vec::new();
         }
         self.releasing.remove(&tab);
+        let all = target == dbased_commands::ExecuteTarget::All;
+        model.parameters.strip = values.strip(all);
         self.flow.track_execute(request, run);
         self.markers.submitted(request, tab, script.clone());
         let stale = std::mem::take(&mut model.results);
@@ -427,8 +469,7 @@ impl UiState {
             allowed_commit.map(|statements| Command::AllowImplicitCommit { tab, statements }),
         );
         commands.push(Command::Execute {
-            // @TODO: ask for the values of `:name` parameters.
-            parameters: dbased_commands::Parameters::AsWritten,
+            parameters: values.to_parameters(),
             request,
             tab,
             script,
@@ -449,6 +490,16 @@ impl UiState {
         model.activity = Activity::Cancelling(request);
         self.block_scroll_loading(request);
         vec![Command::Cancel { tab, request }]
+    }
+
+    /// Stops waiting for the answer to a cancel, at the price of the tab's session.
+    pub fn give_up_cancel(&mut self, tab: TabId) -> Vec<Command> {
+        match self.tabs.get(tab).map(|model| model.activity) {
+            Some(Activity::Cancelling(request)) => {
+                vec![Command::GiveUpCancel { tab, request }]
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Drops results that are going away, stopping what still counts their rows.
@@ -650,7 +701,7 @@ impl UiState {
                 .finished(request, status, rows_written, bytes_written, notes),
             Event::SourceTableLoaded { request, table } => self.source_table_loaded(request, table),
             Event::RowsCounted { request, outcome } => self.rows_counted(request, outcome),
-            Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
+            Event::Error { error } => self.show_error(&error),
         }
         Vec::new()
     }
@@ -677,6 +728,14 @@ impl UiState {
         }
         if state != ConnectionState::Connected {
             return Vec::new();
+        }
+        let notice = self.notice.as_deref();
+        if self
+            .notice_trouble
+            .as_ref()
+            .is_some_and(|trouble| trouble.ends_with(id, notice))
+        {
+            self.dismiss_notice();
         }
         let mut commands = self.explorer.open_remembered(id, &mut self.ids);
         commands.extend(self.reload_active(id));
@@ -786,6 +845,9 @@ impl UiState {
             self.show_notice(tr!("settings.not_saved", error = reason));
             return;
         }
+        if self.parameter_probe_failed(request, &error) {
+            return;
+        }
         if self.folder_request_failed(request, &error) {
             return;
         }
@@ -826,16 +888,44 @@ impl UiState {
         // `Disconnected` does, so the next expand starts over.
         if let Some(connection) = self.flow.expanding(request) {
             self.explorer.forget_connection(connection);
-            // @NOTE: a password prompt follows, and the reveal goes on after it.
-            if !ssh_flow::asks(&error) {
-                self.explorer.end_reveal();
-            }
         }
-        match self.flow.failed(request, &error) {
-            Some(Outcome::Notice(message)) => self.show_notice(message),
+        let connecting = self.flow.connecting(request);
+        // @NOTE: said on the tab, where it stays if the question that follows is cancelled.
+        if let Some(tab) = self.flow.waiting_tab(request)
+            && let Some(model) = self.tabs.get_mut(tab)
+        {
+            model.last_run = Some(LastRun::from_error(&error));
+        }
+        let expanding = self.flow.expanding(request).is_some();
+        let saved = connecting.map(|connection| self.saved_secrets(connection));
+        let outcome = self.flow.failed(request, &error, saved.unwrap_or_default());
+        // @NOTE: after a question, the reveal goes on once it is answered.
+        if expanding && !self.flow.questions.is_asking() {
+            self.explorer.end_reveal();
+        }
+        match outcome {
+            Some(Outcome::Notice(message)) => match connecting {
+                Some(connection) => self.show_trouble(Some(connection), message),
+                None => self.show_notice(message),
+            },
             Some(Outcome::Refused { connection, error }) => self.report_refusal(connection, &error),
             Some(_) => {}
             None => self.execution_request_failed(request, error),
+        }
+    }
+
+    /// What a connect of `connection` sends by itself. Nothing for one that is connected: a
+    /// refusal then is not about a secret a new connect would replace.
+    fn saved_secrets(&self, connection: ConnectionId) -> ssh_flow::Saved {
+        let summary = self.connections.get(connection);
+        let state = self.connections.state_of(Some(connection));
+        let connected = state == Some(ConnectionState::Connected);
+        match summary.filter(|_| !connected) {
+            Some(summary) => ssh_flow::Saved {
+                password: summary.password_saved,
+                ssh: summary.ssh_secret_saved,
+            },
+            None => ssh_flow::Saved::default(),
         }
     }
 
@@ -851,19 +941,27 @@ impl UiState {
             self.ask_about_implicit_commit(run, statements);
             return;
         }
-        if let Some(model) = self.tabs.by_request_mut(request) {
-            if ssh_flow::asks(&error)
-                && let Some(execute) = execute
-            {
-                model.activity = Activity::Idle;
+        let bound = self.tabs.by_request_mut(request);
+        if let Some(connection) = bound.map(|model| {
+            model.last_run = Some(LastRun::from_error(&error));
+            model.connection
+        }) {
+            let saved = self.saved_secrets(connection);
+            if let Some(execute) = execute {
                 let target = ssh_flow::Target::Connect {
-                    connection: model.connection,
+                    connection,
                     resume: Some(Resume::Execute(execute)),
                 };
                 let typed = Default::default();
-                self.flow.questions.ask(&error, target, typed);
-                return;
+                if self.flow.questions.ask(&error, target, typed, saved) {
+                    if let Some(model) = self.tabs.by_request_mut(request) {
+                        model.activity = Activity::Idle;
+                    }
+                    return;
+                }
             }
+        }
+        if let Some(model) = self.tabs.by_request_mut(request) {
             model.activity = Activity::Idle;
             let connection = model.connection;
             model.last_run = Some(LastRun::from_error(&error));
@@ -935,11 +1033,12 @@ fn result_origin(tab: &TabModel, flow: &ConnectionFlow, result: ResultId) -> Opt
         .statements
         .iter()
         .find(|statement| statement.index == result.statement)?;
-    let script = &flow.execution(result.request)?.script;
-    let sql = script.get(statement.start..statement.end)?;
+    let run = flow.execution(result.request)?;
+    let sql = run.script.get(statement.start..statement.end)?;
     Some(ResultOrigin {
         connection: tab.connection,
         tab: Some(tab.id),
         sql: sql.to_string(),
+        values: run.values.clone(),
     })
 }

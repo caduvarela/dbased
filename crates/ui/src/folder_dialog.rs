@@ -177,7 +177,7 @@ impl Render for FolderNameDialog {
             .outline()
             .small()
             .on_click(|_, window, cx| window.close_dialog(cx));
-        v_flex()
+        modal::answer_from_fields(v_flex())
             .gap_3()
             .child(
                 v_flex()
@@ -190,7 +190,7 @@ impl Render for FolderNameDialog {
                 h_flex()
                     .justify_end()
                     .gap_2()
-                    .child(modal::backing_out(cancel))
+                    .child(cancel)
                     .child(toolbar::tagged("save-folder", save)),
             )
     }
@@ -332,6 +332,7 @@ impl Render for MoveDialog {
             })
             .collect();
         v_flex()
+            .key_context(modal::ANSWERS_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .children(rows)

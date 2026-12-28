@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use dbased_commands::{ColumnMeta, Value};
 use tokio_util::sync::CancellationToken;
 
+use crate::driver::CancelPatience;
 use crate::{
     CancelHandle, Canceller, CloseReason, ControlReport, CoreError, DatabaseErrorInfo, RowSink,
     RowSinkMessage, Session, SessionHealth, SessionId, StatementOutcome, StatementStatus,
@@ -18,6 +19,8 @@ use crate::{
 #[derive(Default)]
 pub(super) struct SessionLog {
     pub(super) executed: Mutex<Vec<String>>,
+    /// How many values each executed statement was sent with.
+    pub(super) values_sent: Mutex<Vec<usize>>,
     pub(super) order: Mutex<Vec<&'static str>>,
     pub(super) opens: AtomicUsize,
     pub(super) exports: AtomicUsize,
@@ -27,6 +30,7 @@ pub(super) struct SessionLog {
     pub(super) search_path_reads: AtomicUsize,
     pub(super) controls: Mutex<Vec<TransactionControl>>,
     pub(super) inside_transaction: AtomicBool,
+    pub(super) patience: Mutex<CancelPatience>,
 }
 
 impl SessionLog {
@@ -101,6 +105,10 @@ impl Session for ScriptedSession {
         CancelHandle::new(SessionId(1), Arc::new(NoCancel))
     }
 
+    fn set_cancel_patience(&mut self, patience: CancelPatience) {
+        *self.log.patience.lock().unwrap() = patience;
+    }
+
     async fn execute(
         &mut self,
         sql: UserSql,
@@ -109,6 +117,8 @@ impl Session for ScriptedSession {
     ) -> Result<StatementOutcome, CoreError> {
         let text = sql.as_str().to_owned();
         self.log.executed.lock().unwrap().push(text.clone());
+        let values = sql.bound().map_or(0, |bound| bound.values.len());
+        self.log.values_sent.lock().unwrap().push(values);
         self.log.started.fetch_add(1, Ordering::SeqCst);
         let mut words = text.split_whitespace();
         let command = words.next().unwrap_or("");
@@ -124,6 +134,14 @@ impl Session for ScriptedSession {
                 let mut truncated = outcome(StatementStatus::Truncated, argument);
                 truncated.partial = true;
                 truncated
+            }
+            // Fails at this position of the text that was sent.
+            "at" => {
+                let mut failed = outcome(StatementStatus::Failed, 0);
+                let mut error = DatabaseErrorInfo::new("42000", "not here");
+                error.position = u32::try_from(argument).ok();
+                failed.server_error = Some(error);
+                failed
             }
             "affect" => {
                 sink.send(RowSinkMessage::Columns(Vec::new()))
@@ -153,6 +171,17 @@ impl Session for ScriptedSession {
                 let mut cancelled = outcome(StatementStatus::Cancelled, 0);
                 cancelled.partial = true;
                 cancelled
+            }
+            // Answers a cancel only by the user giving up on it.
+            "stubborn" => {
+                sink.send(RowSinkMessage::Columns(column())).await.unwrap();
+                token.cancelled().await;
+                let patience = self.log.patience.lock().unwrap().clone();
+                patience.given_up().await;
+                let mut given_up = outcome(StatementStatus::Cancelled, 0);
+                given_up.partial = true;
+                given_up.session = SessionHealth::Closed(CloseReason::HealthCheckFailed);
+                given_up
             }
             "slow" => {
                 sink.send(RowSinkMessage::Columns(column())).await.unwrap();

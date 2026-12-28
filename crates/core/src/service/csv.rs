@@ -1,6 +1,7 @@
 //! CSV writing, by hand: quoting is a few lines and the Core never needs a reader. The export
 //! (docs/PROJECT.md 3.3) and the copy of a selection (22.5) share it.
 
+use dbased_commands::CoreSentence;
 use dbased_commands::{ColumnMeta, CsvOptions, Value};
 
 use crate::CoreError;
@@ -18,12 +19,7 @@ impl CsvEncoder {
         let delimiter = u8::try_from(options.delimiter)
             .ok()
             .filter(|byte| byte.is_ascii() && !matches!(*byte, b'"' | b'\r' | b'\n'))
-            .ok_or_else(|| {
-                CoreError::Configuration(
-                    "the delimiter must be one ASCII character other than a quote or a line break"
-                        .into(),
-                )
-            })?;
+            .ok_or_else(|| CoreError::Configuration(CoreSentence::BadDelimiter.english().into()))?;
         Ok(Self { delimiter })
     }
 

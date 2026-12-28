@@ -1,11 +1,14 @@
 //! The two languages: the locale files agree, the sources use them, and switching works.
 
+use dbased_commands::CoreSentence;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
 
-use dbased_commands::{Command, ErrorInfo, ErrorKind, SettingValue, SettingsTable, fake::FakeCore};
+use dbased_commands::{
+    Command, ErrorInfo, ErrorKind, ParameterRefusal, SettingValue, SettingsTable, fake::FakeCore,
+};
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::{commands, dialog_open, launch, launch_on, settle};
@@ -131,10 +134,13 @@ fn both_languages_have_the_same_keys_and_placeholders() {
 #[test]
 fn every_key_is_used_and_every_used_key_exists() {
     let english = catalog(ENGLISH);
-    let used: BTreeSet<String> = shipped_literals()
+    let mut used: BTreeSet<String> = shipped_literals()
         .into_iter()
         .map(|(_, _, literal)| literal)
         .collect();
+    // @NOTE: these keys are named in `commands`, beside the sentences they translate.
+    let sentences = CoreSentence::ALL.iter();
+    used.extend(sentences.map(|sentence| sentence.text_key().to_string()));
     let groups: BTreeSet<&str> = english
         .keys()
         .filter_map(|key| key.split_once('.'))
@@ -361,6 +367,35 @@ fn an_error_of_the_core_is_translated_and_a_server_message_is_not() {
     assert_eq!(error_message(&server), "syntax error (SQLSTATE 42601)");
     crate::i18n::set_locale(ENGLISH);
     assert_eq!(error_message(&refused), "could not connect: refused");
+}
+
+#[test]
+fn a_refusal_of_parameters_is_told_in_both_languages() {
+    let message = |kind| {
+        error_message(&ErrorInfo {
+            kind,
+            message: "from the Core".to_string(),
+            database: None,
+            identity: None,
+        })
+    };
+    let unseen = ErrorKind::ParametersNotAllowed {
+        statement: 0,
+        reason: ParameterRefusal::ReadsStatementBefore,
+    };
+
+    let fixed = ErrorKind::ParametersNotAllowed {
+        statement: 0,
+        reason: ParameterRefusal::Statement,
+    };
+
+    crate::i18n::set_locale(PORTUGUESE);
+    assert!(message(fixed.clone()).contains("não aceita valores"));
+    assert!(message(unseen.clone()).contains("o comando anterior"));
+    crate::i18n::set_locale(ENGLISH);
+    // @NOTE: in English the Core's own text is shown.
+    assert_eq!(message(fixed), "from the Core");
+    assert_eq!(message(unseen), "from the Core");
 }
 
 #[gpui::test]

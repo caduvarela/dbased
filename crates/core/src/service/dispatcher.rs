@@ -11,6 +11,7 @@ mod transaction;
 mod tunnel;
 mod values;
 
+use dbased_commands::CoreSentence;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -108,7 +109,7 @@ impl ConnectionEntry {
     fn open_driver(&self) -> Result<Arc<dyn Driver>, CoreError> {
         self.driver
             .clone()
-            .ok_or_else(|| CoreError::Connection("the connection is not open".to_owned()))
+            .ok_or_else(|| CoreError::Connection(CoreSentence::NotOpen.english().to_owned()))
     }
 }
 
@@ -464,6 +465,7 @@ impl Dispatcher {
                 self.allow_implicit_commit(tab, statements).await;
             }
             Command::Cancel { tab, request } => self.cancel(tab, request).await,
+            Command::GiveUpCancel { tab, request } => self.give_up_cancel(tab, request),
             Command::Export {
                 request,
                 connection,
@@ -878,7 +880,8 @@ impl Dispatcher {
         let context = RunContext::new(connection, &entry.settings, &script, target, &plan)
             .with_parameters(&parameters, &script, dialect);
         let token = CancellationToken::new();
-        handle.running.begin(request, token.clone())?;
+        let cancel_wait = self.limits.cancel_wait();
+        handle.running.begin(request, token.clone(), cancel_wait)?;
         let allowed_commit = self
             .tabs
             .get_mut(&tab)
@@ -895,6 +898,7 @@ impl Dispatcher {
             dialect,
             token,
             context,
+            parameters: Arc::new(parameters),
         };
         let connected = match (&entry.driver, entry.state) {
             (Some(driver), ConnectionState::Connected) => Some(driver.clone()),
@@ -930,6 +934,12 @@ impl Dispatcher {
         handle.running.finish();
         for event in pending.cancelled_events() {
             self.emit(event).await;
+        }
+    }
+
+    fn give_up_cancel(&self, tab: TabId, request: RequestId) {
+        if let Some(handle) = self.tabs.get(&tab) {
+            handle.running.give_up(request);
         }
     }
 
@@ -1198,6 +1208,7 @@ impl Dispatcher {
             kind,
             dialect,
             context,
+            parameters,
             token,
             events: self.events.clone(),
         };
@@ -1281,7 +1292,7 @@ impl Dispatcher {
             Ok((driver, _)) if replaced => {
                 driver.close().await;
                 Err(CoreError::Connection(
-                    "the connection settings changed while connecting".to_owned(),
+                    CoreSentence::SettingsChanged.english().to_owned(),
                 ))
             }
             Ok((driver, _)) if abandoned => {
@@ -1394,7 +1405,7 @@ impl Dispatcher {
             Ok((driver, _)) if self.shutting_down => {
                 entry.state = ConnectionState::Disconnected;
                 driver.close().await;
-                let error = CoreError::Connection("the core is shutting down".into());
+                let error = CoreError::Connection(CoreSentence::ShuttingDown.english().into());
                 for request in requests {
                     self.fail(request, &error).await;
                 }
@@ -1498,7 +1509,7 @@ fn take_waiting_request(
 }
 
 fn abandoned_attempt() -> CoreError {
-    CoreError::Connection("the connection attempt was cancelled".to_owned())
+    CoreError::Connection(CoreSentence::AttemptCancelled.english().to_owned())
 }
 
 fn refuses_the_login(error: &CoreError) -> bool {

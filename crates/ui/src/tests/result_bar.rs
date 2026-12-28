@@ -83,6 +83,7 @@ fn outcome(status: ResultStatus, rows: u64) -> ResultOutcome {
         partial: false,
         error: None,
         cancel_error: None,
+        failure: None,
         transaction_rolled_back: false,
     }
 }

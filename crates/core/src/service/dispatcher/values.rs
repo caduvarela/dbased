@@ -1,6 +1,7 @@
 //! `FetchValue` and `SaveValue` (docs/PROJECT.md 23.8). The cell is copied under the read
 //! lock and worked on in a blocking thread, so a running query keeps appending.
 
+use dbased_commands::CoreSentence;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -107,5 +108,8 @@ fn write(opened: &OpenedFiles, target: SaveTarget, bytes: &[u8]) -> io::Result<P
 }
 
 fn storage(error: io::Error) -> CoreError {
-    CoreError::Storage(format!("the value could not be written: {error}"))
+    CoreError::Storage(format!(
+        "{}{error}",
+        CoreSentence::ValueNotWritten.english()
+    ))
 }

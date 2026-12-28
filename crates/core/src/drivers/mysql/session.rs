@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -10,6 +11,8 @@ use sqlx::{Column as _, Executor as _, MySqlConnection, Row as _, Statement as _
 use tokio::time::{sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
+mod parameters;
+
 use super::context;
 use super::errors::{
     database_error_info, error_means_session_lost, error_number, is_interruption, map_sqlx_error,
@@ -20,10 +23,12 @@ use super::timeouts;
 use super::transaction::{TransactionState, TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size, result_type_name};
 use super::write_timeout;
+use crate::driver::CancelPatience;
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, Portions, SessionSettings, close_connection,
     finish_without_running, may_still_be_running, send_best_effort, send_or_cancel,
 };
+use crate::drivers::session_support::{drain_over, unless_given_up};
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, ControlReport, CoreError, DatabaseErrorInfo, RowSink,
@@ -146,7 +151,9 @@ impl MysqlSession {
     /// Resolves an unknown transaction state; a failing connection is released.
     async fn refresh_transaction_state(&mut self) -> Option<CloseReason> {
         let connection = self.connection.as_mut()?;
-        let limit = self.settings.health_check_timeout;
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
         match probe_transaction_state(connection, limit).await {
             Ok(state) => {
                 self.transaction.resolve(state);
@@ -202,10 +209,14 @@ impl MysqlSession {
     }
 
     async fn probe(&mut self) -> SessionHealth {
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
+        let patience = self.settings.patience.clone();
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
         };
-        let health = probe_connection(connection, self.settings.health_check_timeout).await;
+        let health = unless_given_up(probe_connection(connection, limit), &patience).await;
         if let SessionHealth::Closed(reason) = health {
             self.release_connection(reason).await;
         }
@@ -215,6 +226,10 @@ impl MysqlSession {
 
 #[async_trait]
 impl Session for MysqlSession {
+    fn set_cancel_patience(&mut self, patience: CancelPatience) {
+        self.settings.patience = patience;
+    }
+
     fn set_limits(&mut self, limits: SessionLimits) {
         self.settings.limits = limits;
     }
@@ -260,7 +275,10 @@ impl Session for MysqlSession {
                 cancel_handle: &self.cancel_handle,
                 in_transaction: self.transaction.protects_user_work(),
                 clearly_read_only: is_clearly_read_only(sql.as_str(), Dialect::MySql),
-                drain_timeout: self.settings.drain_timeout,
+                drain_timeout: self
+                    .settings
+                    .drain_limit(self.transaction.protects_user_work()),
+                patience: &self.settings.patience,
             },
             settings: &self.settings,
         };
@@ -384,7 +402,7 @@ impl Session for MysqlSession {
         self.time_limit = None;
         timeout(limit, context::adopt(connection, context))
             .await
-            .map_err(|_| CoreError::Timeout("preparing the session"))?
+            .map_err(|_| CoreError::Timeout(CoreSentence::PreparingSession.english()))?
             .map_err(map_sqlx_error)
     }
 
@@ -516,14 +534,33 @@ async fn run_statement(
     let mut results_seen = 0u32;
     // @NOTE: only the first result is streamed either way.
     let several_results_expected = may_return_several_results(sql.as_str());
+    let bound = sql.bound();
+    if let Some(bound) = bound {
+        let cancellation = &context.cancellation;
+        parameters::prepare(
+            connection,
+            bound,
+            &token,
+            &mut cancel,
+            cancellation,
+            &mut report,
+        )
+        .await;
+    }
+    let runnable = bound.is_none() || may_execute(&cancel, &report);
 
-    {
-        let mut stream = sqlx::raw_sql(assert_user_sql(sql)).fetch_many(&mut *connection);
+    if runnable {
+        let mut stream = match bound {
+            None => sqlx::raw_sql(assert_user_sql(sql)).fetch_many(&mut *connection),
+            Some(bound) => {
+                sqlx::raw_sql(parameters::execute_text(bound)).fetch_many(&mut *connection)
+            }
+        };
         loop {
             let item = match cancel.drain_deadline {
                 Some(deadline) => tokio::select! {
                     item = stream.next() => item,
-                    () = sleep_until(deadline) => {
+                    () = drain_over(deadline, context.cancellation.patience) => {
                         report.drain_timed_out = true;
                         break;
                     }
@@ -659,7 +696,18 @@ async fn run_statement(
         let sent = send_best_effort(sink, RowSinkMessage::Columns(columns)).await;
         report.headers_known = sent && has_columns;
     }
+    if let Some(bound) = bound {
+        parameters::clear(context, connection, bound, &mut report).await;
+    }
     report
+}
+
+/// Whether nothing stopped the run while its values were being set and prepared.
+fn may_execute(cancel: &CancelState, report: &RunReport) -> bool {
+    cancel.reason.is_none()
+        && report.server_error.is_none()
+        && report.fatal.is_none()
+        && !report.drain_timed_out
 }
 
 fn column_metadata(row: &MySqlRow) -> Vec<ColumnMeta> {

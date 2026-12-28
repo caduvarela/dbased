@@ -2,12 +2,12 @@ use dbased_commands::{BrowseId, ConnectionId, Environment, LimitKey, ResultId, V
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
-    Render, SharedString, Styled as _, Subscription, Window, div, px,
+    Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
-    dock::{BasePanel, Panel, PanelEvent},
+    button::{Button, ButtonVariants as _},
+    dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex,
     input::{Copy, Escape},
     v_flex,
@@ -21,6 +21,7 @@ use crate::{
     grid::{Grid, GridDelegate, GridEvent},
     grid_copy::{self, GridCopy},
     modal,
+    moved_panel::Placed,
     popup::Popup,
     smooth_scroll::SmoothScroll,
     state::{DetailView, UiState},
@@ -47,6 +48,7 @@ use editing::{CellEditor, PendingEdit};
 /// is the one of query results; the browse adds the key marks, the read-only reason and
 /// the load-more handshake.
 pub struct BrowsePanel {
+    placed: Placed,
     browse: BrowseId,
     state: Entity<UiState>,
     sink: CommandSink,
@@ -99,6 +101,7 @@ impl BrowsePanel {
             context_menu: None,
             viewer: ViewerSlot::default(),
             focus_handle: cx.focus_handle(),
+            placed: Placed::default(),
             smooth_scroll: SmoothScroll::new(cx),
             details,
             toolbar_width: px(0.0),
@@ -465,19 +468,15 @@ impl BrowsePanel {
 }
 
 impl BrowsePanel {
-    fn confirm_all_columns_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn confirm_all_columns_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
         let browse = self.browse;
-        modal::alert(window, cx, move |alert, _, _| {
+        let agree = crate::i18n::text("browse.all_columns_ok");
+        modal::question(agree, window, cx, move |alert, _, _| {
             let state = state.clone();
             alert
                 .title(crate::i18n::text("browse.all_columns_title"))
                 .description(crate::i18n::text("browse.all_columns_explanation"))
-                .footer(modal::answer_footer(
-                    crate::i18n::text("common.cancel"),
-                    crate::i18n::text("browse.all_columns_ok"),
-                    ButtonVariant::Danger,
-                ))
                 .on_ok(move |_, _, cx| {
                     state.update(cx, |state, cx| {
                         state.enable_all_columns_key(browse);
@@ -533,6 +532,15 @@ impl BasePanel for BrowsePanel {
     // @NOTE: the close button cannot ask, so it goes away while there is something to lose.
     fn closable(&self, cx: &App) -> bool {
         !self.is_editing() && self.state.read(cx).staged_change_count(self.browse) == 0
+    }
+
+    fn on_added_to(
+        &mut self,
+        _group: WeakEntity<TabGroup>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.placed.arrived(window, cx);
     }
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {

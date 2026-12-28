@@ -138,6 +138,13 @@ impl Workspace {
             ActionId::TransactionOff | ActionId::TransactionSmart | ActionId::TransactionManual => {
                 self.tab_mode_is(id, cx)
             }
+            ActionId::AskParameters => {
+                let state = self.state.read(cx);
+                state
+                    .tabs
+                    .active_id()
+                    .is_some_and(|tab| state.asks_parameters(tab))
+            }
             _ => false,
         };
         EntryState {

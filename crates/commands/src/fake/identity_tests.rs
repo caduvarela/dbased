@@ -2,6 +2,7 @@ use secrecy::SecretString;
 
 use super::identity::*;
 use super::{FakeCore, NO_TLS_HOST};
+use crate::SshSecret;
 use crate::*;
 
 const REQUEST: RequestId = RequestId(1);
@@ -88,22 +89,44 @@ fn a_server_without_tls_refuses_a_verified_connection_too() {
 
 #[test]
 fn each_ssh_host_fails_with_its_kind() {
-    let cases = [
-        (SSH_UNSUPPORTED_HOST, ErrorKind::SshUnsupported),
-        (SSH_UNREACHABLE_HOST, ErrorKind::SshUnreachable),
-        (SSH_UNKNOWN_KEY_HOST, ErrorKind::SshHostKeyUnknown),
-        (SSH_CHANGED_KEY_HOST, ErrorKind::SshHostKeyChanged),
-        (SSH_CHANGED_SYSTEM_KEY_HOST, ErrorKind::SshHostKeyChanged),
-        (SSH_REVOKED_KEY_HOST, ErrorKind::SshHostKeyRevoked),
-        (SSH_SECRET_HOST, ErrorKind::SshSecretRequired),
-        (SSH_LOGIN_REFUSED_HOST, ErrorKind::SshLoginRefused),
-        (SSH_FORWARDING_HOST, ErrorKind::SshForwardingRefused),
-        (SSH_TARGET_HOST, ErrorKind::SshTargetUnreachable),
+    type Expected = fn(&ErrorKind) -> bool;
+    let cases: [(&str, Expected); 10] = [
+        (SSH_UNSUPPORTED_HOST, |kind| {
+            matches!(kind, ErrorKind::SshUnsupported(_))
+        }),
+        (SSH_UNREACHABLE_HOST, |kind| {
+            matches!(kind, ErrorKind::SshUnreachable { .. })
+        }),
+        (SSH_UNKNOWN_KEY_HOST, |kind| {
+            *kind == ErrorKind::SshHostKeyUnknown
+        }),
+        (SSH_CHANGED_KEY_HOST, |kind| {
+            *kind == ErrorKind::SshHostKeyChanged
+        }),
+        (SSH_CHANGED_SYSTEM_KEY_HOST, |kind| {
+            *kind == ErrorKind::SshHostKeyChanged
+        }),
+        (SSH_REVOKED_KEY_HOST, |kind| {
+            *kind == ErrorKind::SshHostKeyRevoked
+        }),
+        (SSH_SECRET_HOST, |kind| {
+            matches!(kind, ErrorKind::SshSecretRequired(SshSecret::Passphrase(_)))
+        }),
+        (SSH_LOGIN_REFUSED_HOST, |kind| {
+            matches!(kind, ErrorKind::SshLoginRefused(_))
+        }),
+        (SSH_FORWARDING_HOST, |kind| {
+            *kind == ErrorKind::SshForwardingRefused
+        }),
+        (SSH_TARGET_HOST, |kind| {
+            matches!(kind, ErrorKind::SshTargetUnreachable { .. })
+        }),
     ];
     let mut core = FakeCore::new();
-    for (host, kind) in cases {
+    for (host, expected) in cases {
         let error = test(&mut core, server("db", TlsMode::Require, Some(host)));
-        assert_eq!(kind_of(error), Some(kind), "{host}");
+        let kind = kind_of(error).expect("a failure");
+        assert!(expected(&kind), "{host}: {kind:?}");
     }
 }
 
@@ -169,7 +192,7 @@ fn a_lost_tunnel_disconnects_and_is_told_once() {
     }));
     assert!(matches!(
         events.last(),
-        Some(Event::RequestFailed { error, .. }) if error.kind == ErrorKind::SshLost
+        Some(Event::RequestFailed { error, .. }) if matches!(error.kind, ErrorKind::SshLost(_))
     ));
 }
 

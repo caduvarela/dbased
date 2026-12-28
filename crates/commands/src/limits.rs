@@ -38,6 +38,7 @@ pub enum LimitKey {
     ViewerImageMegapixels,
     SshKeepaliveSeconds,
     TransactionReminderMinutes,
+    TransactionCancelWaitSeconds,
 }
 
 /// Where the settings page lists a number.
@@ -104,7 +105,7 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (MaxResultMb, "max_result_mb", Results, Megabytes, 512, 16, 8_192),
     (RowsPerQuery, "rows_per_query", Results, Rows, 1_000, 50, 100_000),
     (PauseSeconds, "pause_seconds", Results, Seconds, 120, 5, 3_600),
-    (HistoryDays, "history_days", History, Days, 365, 1, 3_650),
+    (HistoryDays, "history_days", History, Days, 90, 1, 3_650),
     (HistoryEntries, "history_entries", History, Entries, 10_000, 100, 1_000_000),
     (HistoryMb, "history_mb", History, Megabytes, 50, 1, 2_000),
     (HistoryEntryKb, "history_entry_kb", History, Kilobytes, 256, 1, 4_096),
@@ -122,6 +123,7 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (ViewerImageMegapixels, "viewer_image_megapixels", ValueViewer, Megapixels, 50, 1, 100),
     (SshKeepaliveSeconds, "ssh_keepalive_seconds", Connections, Seconds, 15, 0, 600),
     (TransactionReminderMinutes, "transaction_reminder_minutes", Connections, Minutes, 10, 0, 1_440),
+    (TransactionCancelWaitSeconds, "transaction_cancel_wait_seconds", Connections, Seconds, 60, 5, 3_600),
 ];
 
 impl LimitKey {
@@ -277,6 +279,11 @@ impl Limits {
     /// Where a grid's texts are cut: always more than the characters a cell draws.
     pub fn cell_bytes(&self) -> usize {
         self.count(LimitKey::CellCharacters) * 4 + 4
+    }
+
+    /// How long a cancelled statement is waited for while a transaction holds the user's work.
+    pub fn cancel_wait(&self) -> Duration {
+        Duration::from_secs(self.get(LimitKey::TransactionCancelWaitSeconds))
     }
 
     pub fn connect_timeout(&self) -> Duration {

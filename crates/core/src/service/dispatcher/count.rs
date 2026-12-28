@@ -10,7 +10,7 @@ use super::{Completion, Dispatcher, ExportEntry, TaskRole};
 use crate::service::count::{CountJob, StatementCount, countable_statement, run_count};
 use crate::service::parameters::check_parameters;
 use crate::service::tab::dialect_of;
-use crate::{CoreError, Driver};
+use crate::{CoreError, Driver, UserSql};
 
 struct PlannedCount {
     connection: ConnectionId,
@@ -65,7 +65,9 @@ impl Dispatcher {
                     .ok_or(CoreError::UnknownConnection)?;
                 let kind = entry.settings.kind();
                 let statement = countable_statement(&sql, dialect_of(kind))?;
-                check_parameters(&parameters, dialect_of(kind), [sql.as_str()])?;
+                check_parameters(&parameters, dialect_of(kind), [statement.as_str()])?;
+                let statement =
+                    UserSql::for_run(statement.as_str(), dialect_of(kind), &parameters)?;
                 let driver = entry.open_driver()?;
                 let token = CancellationToken::new();
                 let context = tab

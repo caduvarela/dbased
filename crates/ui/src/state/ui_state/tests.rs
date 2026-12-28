@@ -360,7 +360,22 @@ fn an_unprompted_core_error_becomes_a_notice() {
             identity: None,
         },
     });
-    assert_eq!(state.notice.as_deref(), Some("config unreadable"));
+    assert_eq!(state.notice.as_deref(), Some("Config unreadable"));
+}
+
+#[test]
+fn a_tab_without_its_connection_runs_nothing() {
+    let mut harness = Harness::new();
+    let tab = harness.state.tabs.iter().next().map(|tab| tab.id);
+    let tab = tab.expect("a tab is open");
+    let model = harness.state.tabs.get_mut(tab).expect("the tab");
+    model.unbound = Some(crate::state::tabs::Unbound { saved: None });
+
+    let commands = harness
+        .state
+        .execute(tab, "select 1".to_string(), ExecuteTarget::All);
+
+    assert!(commands.is_empty());
 }
 
 mod connections {
@@ -391,6 +406,7 @@ mod connections {
         let mut harness = Harness::new();
         let tab = harness.first_tab();
         let commands = harness.state.start_run(PendingExecute {
+            values: crate::state::RunValues::AS_WRITTEN,
             tab,
             script: "delete from users".to_string(),
             target: ExecuteTarget::All,
@@ -740,6 +756,7 @@ fn export_risks_name_writes_and_replaced_files() {
             connection: ConnectionId(connection),
             tab: None,
             sql: sql.to_string(),
+            values: crate::state::RunValues::AS_WRITTEN,
         };
         harness.state.export_risks(&origin, replaces_file).len()
     };
@@ -780,6 +797,7 @@ fn a_running_export_can_be_cancelled() {
         connection: ConnectionId(1),
         tab: None,
         sql: "sleep".to_string(),
+        values: crate::state::RunValues::AS_WRITTEN,
     };
     let (request, command) = harness.state.start_export(
         origin,
@@ -806,6 +824,7 @@ fn a_refused_export_fails_without_a_status_bar_notice() {
         connection: ConnectionId(1),
         tab: None,
         sql: "select 1".to_string(),
+        values: crate::state::RunValues::AS_WRITTEN,
     };
     let (_, command) = harness.state.start_export(
         origin,
@@ -1410,6 +1429,7 @@ fn exporting_from_an_open_transaction_is_announced_as_a_risk() {
         connection: ConnectionId(1),
         tab: Some(tab),
         sql: "select 1".to_string(),
+        values: crate::state::RunValues::AS_WRITTEN,
     };
 
     let risks = harness.state.export_risks(&origin, false);

@@ -380,7 +380,11 @@ fn a_test_asks_about_the_key_and_runs_again(cx: &mut TestAppContext) {
     let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
     let dialog = tunnelled(&workspace, SSH_UNKNOWN_KEY_HOST, cx);
     test(&dialog, cx);
-    assert!(matches!(status(&workspace, cx), TestStatus::Failed(_)));
+    assert_eq!(
+        status(&workspace, cx),
+        TestStatus::Idle,
+        "only the question"
+    );
 
     click("accept-question", cx);
 

@@ -72,7 +72,7 @@ async fn start(kind: Database, table: &str) -> Cut {
 }
 
 fn is_loss(event: &Event) -> bool {
-    matches!(event, Event::Error { error } if error.kind == ErrorKind::SshLost)
+    matches!(event, Event::Error { error } if matches!(error.kind, ErrorKind::SshLost(_)))
 }
 
 /// Reads until the loss was said and `done` was seen, in either order.
@@ -151,6 +151,21 @@ async fn a_drop_during_a_run_fails_it_and_nothing_runs_again() {
 
         assert_told_once(&events, cut.id);
         assert!(!finished_at_all(&events), "{kind:?}: {events:?}");
+        // @NOTE: the result says why, not what the driver saw of a closed socket.
+        let failures: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::ResultFinished { outcome, .. } => outcome.error.as_ref(),
+                _ => None,
+            })
+            .map(|error| error.message.as_str())
+            .collect();
+        assert!(
+            failures
+                .iter()
+                .all(|message| message.contains("the SSH connection was lost")),
+            "{kind:?}: {failures:?}"
+        );
         assert_reconnects(&mut cut, "drop_run", 0).await;
         cut.rig.close().await;
     }

@@ -2,7 +2,7 @@
 
 use dbased_commands::{
     BrowseId, Command, ConnectionState, RequestId, SavedConnection, SavedEditor, SavedNode,
-    SavedTabId, TabId, TableName,
+    SavedParameter, SavedTabId, TabId, TableName,
 };
 
 use super::UiState;
@@ -19,6 +19,8 @@ pub struct TabClosing {
     pub saved: SavedTabId,
     pub number: u64,
     pub connection: Option<SavedConnection>,
+    pub parameters: Vec<SavedParameter>,
+    pub asks_parameters: bool,
 }
 
 impl UiState {
@@ -30,6 +32,10 @@ impl UiState {
             saved: editor.connection.clone(),
         };
         self.tabs.restore(tab, editor.number, editor.id, unbound);
+        if let Some(model) = self.tabs.get_mut(tab) {
+            let asks = editor.asks_parameters;
+            model.parameters.restore(&editor.parameters, asks);
+        }
         self.first_tab_opened = true;
         tab
     }
@@ -101,9 +107,14 @@ impl UiState {
     }
 
     /// A new tab for SQL of the query history, with the cursor at `cursor`.
-    pub fn history_tab(&mut self, connection: SavedConnection, cursor: usize) -> SavedEditor {
+    pub fn history_tab(
+        &mut self,
+        connection: SavedConnection,
+        cursor: usize,
+        parameters: Vec<SavedParameter>,
+    ) -> SavedEditor {
         SavedEditor {
-            parameters: Vec::new(),
+            parameters,
             asks_parameters: true,
             id: self.ids.saved_tab(),
             connection: Some(connection),
@@ -202,6 +213,8 @@ impl UiState {
             saved: tab.saved,
             number: tab.number,
             connection: self.saved_connection_of(tab),
+            parameters: tab.parameters.saved(),
+            asks_parameters: tab.parameters.asks,
         };
         self.closing.push(closing);
     }

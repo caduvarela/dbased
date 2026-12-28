@@ -1,7 +1,10 @@
 //! What connecting may have to ask before it can carry on (docs/PROJECT.md 28.4, 28.8): a
 //! secret, or whether an SSH server's key is to be trusted. Free of GPUI.
 
-use dbased_commands::{ConnectionId, ErrorInfo, ErrorKind, HostKey, IdentityProblem, KnownKey};
+use dbased_commands::{
+    ConnectionId, ErrorInfo, ErrorKind, HostKey, IdentityProblem, KnownKey, SshLoginProblem,
+    SshSecret,
+};
 use secrecy::{ExposeSecret as _, SecretString};
 
 use super::connection_flow::Resume;
@@ -57,8 +60,11 @@ pub struct PasswordPrompt {
     pub target: Target,
     pub secret: Secret,
     pub typed: Typed,
-    /// What the Core said, which names the key file of a passphrase.
-    pub detail: String,
+    /// Shown under the explanation: the key file the passphrase is for, or what the server
+    /// said of the password it refused.
+    pub detail: Option<String>,
+    /// The secret just used was not accepted.
+    pub wrong: bool,
 }
 
 /// An SSH server's key that was not accepted.
@@ -79,12 +85,54 @@ pub enum Retest {
     WithSecret { typed: Typed, save: bool },
 }
 
-/// Whether the error is answered by asking the user, rather than only told.
-pub fn asks(error: &ErrorInfo) -> bool {
-    matches!(
-        error.kind,
-        ErrorKind::PasswordRequired | ErrorKind::SshSecretRequired
-    ) || host_key_problem(error).is_some()
+/// The secrets a connection has saved, which a connect without a typed one sends.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Saved {
+    pub password: bool,
+    pub ssh: bool,
+}
+
+/// The secret `error` can be answered with. A refused one is asked for again only if one was
+/// sent, so a connection that uses none is told the error and nothing more.
+fn secret_to_ask(
+    error: &ErrorInfo,
+    target: &Target,
+    typed: &Typed,
+    saved: Saved,
+) -> Option<Secret> {
+    // @NOTE: a test has the dialog's own fields, and drops what it was given.
+    let connecting = matches!(target, Target::Connect { .. });
+    let sent_password = saved.password || typed.password.is_some();
+    let sent_ssh = saved.ssh || typed.ssh.is_some();
+    match &error.kind {
+        ErrorKind::PasswordRequired => Some(Secret::Database),
+        ErrorKind::SshSecretRequired(_) => Some(Secret::Ssh),
+        ErrorKind::Authentication if connecting && sent_password => Some(Secret::Database),
+        ErrorKind::SshLoginRefused(SshLoginProblem::PasswordRejected) if connecting => {
+            sent_ssh.then_some(Secret::Ssh)
+        }
+        // @NOTE: a passphrase that opens nothing was sent by definition.
+        ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase(_)) if connecting => {
+            Some(Secret::Ssh)
+        }
+        _ => None,
+    }
+}
+
+fn detail(error: &ErrorInfo) -> Option<String> {
+    match &error.kind {
+        ErrorKind::SshSecretRequired(SshSecret::Passphrase(file))
+        | ErrorKind::SshLoginRefused(SshLoginProblem::WrongPassphrase(file)) => {
+            Some(file.display().to_string())
+        }
+        // @NOTE: a server may refuse for another reason than the password, and says which.
+        ErrorKind::Authentication => {
+            let prefix = "authentication failed: ";
+            let said = error.message.strip_prefix(prefix).unwrap_or(&error.message);
+            Some(said.to_string())
+        }
+        _ => None,
+    }
 }
 
 fn host_key_problem(error: &ErrorInfo) -> Option<(&HostKey, &Option<KnownKey>, bool)> {
@@ -108,18 +156,18 @@ pub struct Questions {
 
 impl Questions {
     /// Asks what `error` needs; false when it needs nothing from the user.
-    pub fn ask(&mut self, error: &ErrorInfo, target: Target, typed: Typed) -> bool {
-        let secret = match error.kind {
-            ErrorKind::PasswordRequired => Some(Secret::Database),
-            ErrorKind::SshSecretRequired => Some(Secret::Ssh),
-            _ => None,
-        };
-        if let Some(secret) = secret {
+    pub fn ask(&mut self, error: &ErrorInfo, target: Target, typed: Typed, saved: Saved) -> bool {
+        if let Some(secret) = secret_to_ask(error, &target, &typed, saved) {
+            let wrong = matches!(
+                error.kind,
+                ErrorKind::Authentication | ErrorKind::SshLoginRefused(_)
+            );
             self.password_prompt = Some(PasswordPrompt {
                 target,
                 secret,
                 typed,
-                detail: error.message.clone(),
+                detail: detail(error),
+                wrong,
             });
             return true;
         }
@@ -135,6 +183,11 @@ impl Questions {
             may_trust,
         });
         true
+    }
+
+    /// Whether a question waits to be shown.
+    pub fn is_asking(&self) -> bool {
+        self.password_prompt.is_some() || self.host_key.is_some()
     }
 
     /// Drops what was asked for a connection dialog that is gone.

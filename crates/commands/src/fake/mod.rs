@@ -280,7 +280,9 @@ impl FakeCore {
             Command::EndTransaction { request, tab, end } => {
                 self.end_transaction(request, tab, end)
             }
-            Command::Cancel { tab, request } => self.cancel(tab, request),
+            Command::Cancel { tab, request } | Command::GiveUpCancel { tab, request } => {
+                self.cancel(tab, request)
+            }
             Command::FetchRows {
                 result,
                 start,
@@ -784,7 +786,8 @@ impl FakeCore {
             return vec![refusal.into_event(request)];
         }
         let texts = statements.iter().map(|statement| statement.text.as_str());
-        if let Some(event) = parameters::refusal(request, &parameters, dialect_of(kind), texts) {
+        let dialect = dialect_of(kind);
+        if let Some(event) = parameters::refusal(request, &parameters, dialect, texts) {
             return vec![event];
         }
         let needs_connect = connection.state != ConnectionState::Connected;
@@ -1052,6 +1055,7 @@ fn run_statements(
                         partial: false,
                         error: None,
                         cancel_error: None,
+                        failure: None,
                         transaction_rolled_back: run.transaction.is_aborted()
                             && is_commit(&statement.text, kind),
                     },
@@ -1078,6 +1082,7 @@ fn run_statements(
                             position: Some(position),
                         }),
                         cancel_error: None,
+                        failure: None,
                         transaction_rolled_back: false,
                     },
                 });
@@ -1138,6 +1143,7 @@ fn cancelled_events(running: Running) -> Vec<Event> {
                 partial: false,
                 error: None,
                 cancel_error: None,
+                failure: None,
                 transaction_rolled_back: false,
             },
         },

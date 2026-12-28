@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use sqlx::error::DatabaseError;
 use sqlx::mysql::MySqlDatabaseError;
 
@@ -64,8 +65,10 @@ pub(super) fn map_sqlx_error(error: sqlx::Error) -> CoreError {
             certificate_failure(&error).unwrap_or_else(|| CoreError::Connection(error.to_string()))
         }
         sqlx::Error::Tls(error) => CoreError::from_tls_failure(error.to_string()),
-        sqlx::Error::PoolTimedOut => CoreError::Timeout("acquiring a pool connection"),
-        sqlx::Error::PoolClosed => CoreError::Connection("the connection pool is closed".into()),
+        sqlx::Error::PoolTimedOut => {
+            CoreError::Timeout(CoreSentence::AcquiringConnection.english())
+        }
+        sqlx::Error::PoolClosed => CoreError::Connection(CoreSentence::PoolClosed.english().into()),
         sqlx::Error::Configuration(error) => configuration_error(error.to_string()),
         other => CoreError::Protocol(other.to_string()),
     }
@@ -76,19 +79,20 @@ pub(super) fn map_sqlx_error(error: sqlx::Error) -> CoreError {
 fn configuration_error(message: String) -> CoreError {
     if message.contains("RSA auth backend disabled") {
         return CoreError::Configuration(
-            "the server takes this password only over an encrypted connection; \
-             set Encryption to Encrypted"
-                .to_owned(),
+            CoreSentence::PasswordNeedsEncryption.english().to_owned(),
         );
     }
     CoreError::Configuration(message)
 }
 
 fn map_database_error(info: DatabaseErrorInfo, number: Option<u16>) -> CoreError {
-    // @NOTE: class 28 and the host-not-allowed error are authentication, class 08 means the
-    // server went away.
-    if info.sqlstate.starts_with("28") || matches!(number, Some(ACCESS_DENIED | HOST_NOT_ALLOWED)) {
+    // @NOTE: only "access denied" may be a wrong password; the rest of class 28 and a host
+    // that is not allowed are not. Class 08 means the server went away.
+    if number == Some(ACCESS_DENIED) {
         return CoreError::Authentication(info.message);
+    }
+    if info.sqlstate.starts_with("28") || number == Some(HOST_NOT_ALLOWED) {
+        return CoreError::LoginRefused(info.message);
     }
     if error_means_session_lost(&info.sqlstate, number) {
         return CoreError::Connection(info.message);
@@ -121,7 +125,7 @@ mod tests {
         ));
         assert!(matches!(
             map_database_error(info("HY000"), Some(1130)),
-            CoreError::Authentication(_)
+            CoreError::LoginRefused(_)
         ));
         assert!(matches!(
             map_database_error(info("08S01"), Some(1152)),

@@ -3,7 +3,7 @@
 use dbased_commands::{Command, fake::FakeCore};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use super::{Sent, click, commands, dialog_open, launch_on, run_script, settle};
+use super::{Sent, click, commands, confirm_alert, dialog_open, launch_on, run_script, settle};
 use crate::{settings::SettingsStore, state::HistoryContent, workspace::Workspace};
 
 fn press(keys: &str, cx: &mut VisualTestContext) {
@@ -48,7 +48,7 @@ fn turning_it_off_deletes_and_stops_recording_and_the_history_says_so(cx: &mut T
     let (workspace, sent, cx) = launch_on(FakeCore::with_history(), cx);
     press("ctrl-,", cx);
     click("settings-keep-history", cx);
-    press("enter", cx);
+    confirm_alert(cx);
     assert_eq!(keeping_requests(&sent), [false]);
     press("escape", cx);
     run_script(&workspace, "select 1", cx);
@@ -70,7 +70,7 @@ fn clearing_from_the_settings_asks_and_empties(cx: &mut TestAppContext) {
     press("ctrl-,", cx);
 
     click("settings-clear-history", cx);
-    press("enter", cx);
+    confirm_alert(cx);
     press("escape", cx);
 
     let cleared = commands(&sent)
@@ -86,7 +86,7 @@ fn a_failed_turn_off_says_the_old_entries_are_still_there(cx: &mut TestAppContex
     press("ctrl-,", cx);
 
     click("settings-keep-history", cx);
-    press("enter", cx);
+    confirm_alert(cx);
 
     assert!(cx.debug_bounds("settings-history-problem").is_some());
     workspace.read_with(cx, |workspace, cx| {
@@ -102,7 +102,7 @@ fn a_failed_clear_is_told_in_the_settings(cx: &mut TestAppContext) {
     press("ctrl-,", cx);
 
     click("settings-clear-history", cx);
-    press("enter", cx);
+    confirm_alert(cx);
 
     assert!(cx.debug_bounds("settings-history-problem").is_some());
 }

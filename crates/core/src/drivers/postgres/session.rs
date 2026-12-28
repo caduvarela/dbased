@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,16 +19,19 @@ use super::errors::{
     QUERY_CANCELED, TRANSACTION_ABORTED, database_error_info, map_sqlx_error,
     sqlstate_means_session_lost,
 };
+use super::parameters;
 use super::search_path;
 use super::source::column_origins;
 use super::sql::looks_row_returning;
 use super::timeouts;
 use super::transaction::{TransactionState, is_commit, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
+use crate::driver::CancelPatience;
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, Portions, SessionSettings, close_connection,
     finish_without_running, may_still_be_running, send_best_effort, send_or_cancel,
 };
+use crate::drivers::session_support::{drain_over, unless_given_up};
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, ControlReport, CoreError, DatabaseErrorInfo, RowSink,
@@ -128,7 +132,9 @@ impl PostgresSession {
     /// Resolves an unknown transaction state; a failing connection is released.
     async fn refresh_transaction_state(&mut self) -> Option<CloseReason> {
         let connection = self.connection.as_mut()?;
-        let limit = self.settings.health_check_timeout;
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
         match probe_transaction_state(connection, limit).await {
             Ok(state) => {
                 self.transaction = state;
@@ -206,10 +212,14 @@ impl PostgresSession {
     }
 
     async fn probe(&mut self) -> SessionHealth {
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
+        let patience = self.settings.patience.clone();
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
         };
-        let health = probe_connection(connection, self.settings.health_check_timeout).await;
+        let health = unless_given_up(probe_connection(connection, limit), &patience).await;
         if let SessionHealth::Closed(reason) = health {
             self.release_connection(reason).await;
         }
@@ -219,6 +229,10 @@ impl PostgresSession {
 
 #[async_trait]
 impl Session for PostgresSession {
+    fn set_cancel_patience(&mut self, patience: CancelPatience) {
+        self.settings.patience = patience;
+    }
+
     fn set_limits(&mut self, limits: SessionLimits) {
         self.settings.limits = limits;
     }
@@ -263,7 +277,10 @@ impl Session for PostgresSession {
                 cancel_handle: &self.cancel_handle,
                 in_transaction: self.transaction.protects_user_work(),
                 clearly_read_only: is_clearly_read_only(sql.as_str(), Dialect::Postgres),
-                drain_timeout: self.settings.drain_timeout,
+                drain_timeout: self
+                    .settings
+                    .drain_limit(self.transaction.protects_user_work()),
+                patience: &self.settings.patience,
             },
             settings: &self.settings,
             type_names: &self.type_names,
@@ -413,7 +430,7 @@ impl Session for PostgresSession {
         self.time_limit = None;
         timeout(limit, context::adopt(connection, context))
             .await
-            .map_err(|_| CoreError::Timeout("preparing the session"))?
+            .map_err(|_| CoreError::Timeout(CoreSentence::PreparingSession.english()))?
             .map_err(map_sqlx_error)
     }
 
@@ -569,12 +586,21 @@ async fn run_statement(
     }
 
     if cancel.reason.is_none() && !report.drain_timed_out {
-        let mut stream = sqlx::raw_sql(assert_user_sql(sql)).fetch_many(&mut *connection);
+        let mut stream = match sql.bound() {
+            None => sqlx::raw_sql(assert_user_sql(sql)).fetch_many(&mut *connection),
+            Some(bound) => match parameters::query(sql, bound) {
+                Ok(query) => (&mut *connection).fetch_many(query),
+                Err(error) => {
+                    report.fatal = Some(error);
+                    futures_util::stream::empty().boxed()
+                }
+            },
+        };
         loop {
             let item = match cancel.drain_deadline {
                 Some(deadline) => tokio::select! {
                     item = stream.next() => item,
-                    () = sleep_until(deadline) => {
+                    () = drain_over(deadline, context.cancellation.patience) => {
                         report.drain_timed_out = true;
                         break;
                     }
@@ -768,7 +794,9 @@ async fn prepare_early(
     cancel: &mut CancelState,
     report: &mut RunReport,
 ) -> Option<Vec<PgColumn>> {
-    let preparing = connection.prepare(sqlx::SqlSafeStr::into_sql_str(assert_user_sql(sql)));
+    let types = parameters::declared_types(sql);
+    let statement = sqlx::SqlSafeStr::into_sql_str(assert_user_sql(sql));
+    let preparing = connection.prepare_with(statement, &types);
     tokio::pin!(preparing);
     loop {
         let draining = cancel.drain_deadline.is_some();
@@ -781,7 +809,7 @@ async fn prepare_early(
             () = context.token.cancelled(), if cancel.reason.is_none() => {
                 cancel.request(&context.cancellation, CancelReason::User).await;
             }
-            () = sleep_until(deadline), if draining => {
+            () = drain_over(deadline, context.cancellation.patience), if draining => {
                 report.drain_timed_out = true;
                 return None;
             }
@@ -797,7 +825,9 @@ async fn describe_columns(
     connection: &mut PgConnection,
     sql: &UserSql,
 ) -> Option<Vec<ColumnMeta>> {
-    let preparing = connection.prepare(sqlx::SqlSafeStr::into_sql_str(assert_user_sql(sql)));
+    let types = parameters::declared_types(sql);
+    let statement = sqlx::SqlSafeStr::into_sql_str(assert_user_sql(sql));
+    let preparing = connection.prepare_with(statement, &types);
     let Ok(prepared) = timeout(context.settings.health_check_timeout, preparing).await else {
         return None;
     };

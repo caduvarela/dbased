@@ -1,5 +1,6 @@
 //! A connection that goes silent or breaks, idle, busy and while paused.
 
+use dbased_commands::NetworkCause;
 use std::sync::Arc;
 
 use tokio::sync::watch;
@@ -103,7 +104,7 @@ async fn tunnel_through_a_wire(keepalive: Duration) -> Cut {
     }
 }
 
-async fn wait_for_the_loss(tunnel: &Tunnel) -> String {
+async fn wait_for_the_loss(tunnel: &Tunnel) -> NetworkCause {
     let lost = async {
         while !tunnel.is_lost() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -127,7 +128,7 @@ async fn a_silent_drop_of_an_idle_tunnel_is_noticed_and_its_reason_kept() {
     cut.wire.set(Network::Silent);
     let reason = wait_for_the_loss(&cut.tunnel).await;
 
-    assert!(reason.to_lowercase().contains("timeout"), "{reason}");
+    assert_eq!(reason, NetworkCause::TimedOut);
     // @NOTE: the driver sees its connection end; asking again gives the same reason.
     let mut byte = [0; 1];
     let read = tokio::time::timeout(GENEROUS, client.read(&mut byte)).await;

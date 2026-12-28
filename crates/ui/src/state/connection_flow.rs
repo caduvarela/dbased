@@ -1,8 +1,9 @@
 use std::{collections::HashMap, path::PathBuf};
 
+use super::parameters::RunValues;
 use super::{
     Retry, WorkAtRisk, is_refusal, retry_for,
-    ssh_flow::{Questions, Retest, Target, Tested, Typed},
+    ssh_flow::{Questions, Retest, Saved, Target, Tested, Typed},
 };
 use dbased_commands::{
     BrowseId, ConnectionId, ErrorInfo, ErrorKind, ExecuteTarget, RequestId, ServerEndpoint,
@@ -61,6 +62,8 @@ pub struct PendingExecute {
     pub confirmed: bool,
     /// The waiting statements the user agreed MySQL may save by itself (Part 27).
     pub allowed_commit: Option<u32>,
+    /// What the parameters in the text are sent as (Part 29).
+    pub values: RunValues,
 }
 
 /// What to carry on with once a connection that needed a password is open.
@@ -301,13 +304,18 @@ impl ConnectionFlow {
     }
 
     /// `None` when the request is not one of ours.
-    pub fn failed(&mut self, request: RequestId, error: &ErrorInfo) -> Option<Outcome> {
+    pub fn failed(
+        &mut self,
+        request: RequestId,
+        error: &ErrorInfo,
+        saved: Saved,
+    ) -> Option<Outcome> {
         let pending = self.pending.remove(&request)?;
         let typed = self.typed.remove(&request).unwrap_or_default();
         let outcome = match pending {
             Pending::Test { name, server } => {
                 self.test = test_failure(error, server.as_deref());
-                self.login_refused = error.kind == ErrorKind::SshLoginRefused;
+                self.login_refused = matches!(error.kind, ErrorKind::SshLoginRefused(_));
                 // @NOTE: a database password the form lacks is only told, as before.
                 if error.kind != ErrorKind::PasswordRequired {
                     let ssh = server.as_ref().and_then(|server| server.ssh.as_ref());
@@ -316,7 +324,14 @@ impl ConnectionFlow {
                         name,
                         password_login,
                     };
-                    self.questions.ask(error, Target::Test(tested), typed);
+                    // @NOTE: the question says what failed; a red line behind it would say it
+                    // twice.
+                    if self
+                        .questions
+                        .ask(error, Target::Test(tested), typed, saved)
+                    {
+                        self.test = TestStatus::Idle;
+                    }
                 }
                 Outcome::None
             }
@@ -334,7 +349,7 @@ impl ConnectionFlow {
             }
             Pending::Connect { connection, resume } => {
                 let target = Target::Connect { connection, resume };
-                if self.questions.ask(error, target, typed) {
+                if self.questions.ask(error, target, typed, saved) {
                     Outcome::None
                 } else if is_refusal(&error.kind) {
                     Outcome::Refused {
@@ -352,6 +367,24 @@ impl ConnectionFlow {
             | Pending::HostKey { .. } => Outcome::Notice(crate::i18n::error_message(error)),
         };
         Some(outcome)
+    }
+
+    /// The tab whose run waits for this connect.
+    pub fn waiting_tab(&self, request: RequestId) -> Option<TabId> {
+        match self.pending.get(&request) {
+            Some(Pending::Connect {
+                resume: Some(Resume::Execute(execute)),
+                ..
+            }) => Some(execute.tab),
+            _ => None,
+        }
+    }
+
+    pub fn connecting(&self, request: RequestId) -> Option<ConnectionId> {
+        match self.pending.get(&request) {
+            Some(Pending::Connect { connection, .. }) => Some(*connection),
+            _ => None,
+        }
     }
 
     /// The connection a still pending request is connecting for an explorer expansion.

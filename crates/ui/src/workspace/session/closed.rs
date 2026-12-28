@@ -29,8 +29,8 @@ impl Workspace {
             return;
         };
         let editor = SavedEditor {
-            parameters: Vec::new(),
-            asks_parameters: true,
+            parameters: closing.parameters,
+            asks_parameters: closing.asks_parameters,
             id: saved,
             connection: closing.connection,
             number: closing.number,

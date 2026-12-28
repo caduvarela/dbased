@@ -18,7 +18,7 @@ pub(super) const TAB: TabId = TabId(1);
 
 pub(super) struct Fixture {
     pub(super) harness: Harness,
-    log: Arc<SessionLog>,
+    pub(super) log: Arc<SessionLog>,
     pub(super) connection: ConnectionId,
 }
 
@@ -81,7 +81,13 @@ impl Fixture {
             .await;
     }
 
-    async fn send_execute(&self, request: u64, tab: TabId, script: &str, target: ExecuteTarget) {
+    pub(super) async fn send_execute(
+        &self,
+        request: u64,
+        tab: TabId,
+        script: &str,
+        target: ExecuteTarget,
+    ) {
         self.harness
             .send(Command::Execute {
                 parameters: dbased_commands::Parameters::AsWritten,

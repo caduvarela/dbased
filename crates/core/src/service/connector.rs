@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,8 +62,12 @@ impl DriverConnector for DefaultConnector {
 }
 
 fn system_environment(options: &ConnectOptions) -> Result<SshEnvironment, CoreError> {
-    let home = home_dir()
-        .map_err(|error| CoreError::Configuration(format!("no home directory: {error}")))?;
+    let home = home_dir().map_err(|error| {
+        CoreError::Configuration(format!(
+            "{}{error}",
+            CoreSentence::NoHomeDirectory.english()
+        ))
+    })?;
     Ok(SshEnvironment::from_system(
         home,
         options.known_hosts.clone(),

@@ -1,6 +1,7 @@
 //! Reading the file's folders and connections. The keys that only arrange or decorate them are
 //! read leniently, so a hand-edited value never blocks loading.
 
+use dbased_commands::CoreSentence;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -135,9 +136,9 @@ fn order_key(position: Option<i64>, id: u64) -> (bool, i64, u64) {
 }
 
 pub(super) fn decode(text: &str) -> Result<Contents, CoreError> {
-    let mut document = text
-        .parse::<toml::Table>()
-        .map_err(|error| CoreError::Storage(format!("invalid config file: {error}")))?;
+    let mut document = text.parse::<toml::Table>().map_err(|error| {
+        CoreError::Storage(format!("{}{error}", CoreSentence::ConfigInvalid.english()))
+    })?;
     let mut contents = Contents::default();
     let recorded = document
         .get(IDS)
@@ -213,9 +214,12 @@ fn add_connection(contents: &mut Contents, table: toml::Table) -> Result<(), Cor
         .get(TRANSACTION_MODE)
         .map_or(TransactionMode::Off, transaction_mode_of);
 
-    let record: ConnectionRecord = toml::Value::Table(table)
-        .try_into()
-        .map_err(|error| CoreError::Storage(format!("invalid [[connections]]: {error}")))?;
+    let record: ConnectionRecord = toml::Value::Table(table).try_into().map_err(|error| {
+        CoreError::Storage(format!(
+            "{}{error}",
+            CoreSentence::ConnectionsInvalid.english()
+        ))
+    })?;
     let mut connection = record.decode()?;
     connection.settings.environment = environment.map(|(environment, _)| environment);
     connection.settings.confirm_writes = confirm_writes;

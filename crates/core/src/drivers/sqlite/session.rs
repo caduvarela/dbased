@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -5,11 +6,14 @@ use async_trait::async_trait;
 use dbased_commands::ColumnMeta;
 use dbased_sql::{Dialect, first_keyword, is_clearly_read_only};
 use futures_util::StreamExt as _;
-use sqlx::sqlite::SqliteRow;
+use secrecy::ExposeSecret as _;
+use sqlx::query::Query;
+use sqlx::sqlite::{SqliteArguments, SqliteRow};
 use sqlx::{
-    Connection as _, Either, Executor as _, SqlSafeStr as _, SqliteConnection, Statement as _,
+    Connection as _, Either, Executor as _, SqlSafeStr as _, Sqlite, SqliteConnection,
+    Statement as _,
 };
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
 use super::context;
@@ -20,10 +24,13 @@ use super::transaction::{
     TransactionState, can_change_state, probe_transaction_state, rolled_back_implicitly,
 };
 use super::values::{column_metadata, column_origins, convert_row, estimated_size};
+use crate::bound_sql::{BoundSql, BoundValue};
+use crate::driver::CancelPatience;
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, Portions, SessionSettings, finish_without_running,
     send_best_effort, send_or_cancel,
 };
+use crate::drivers::session_support::{drain_over, unless_given_up};
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, ColumnSource, ControlReport, CoreError,
@@ -112,7 +119,9 @@ impl SqliteSession {
     async fn refresh_transaction_state(&mut self) -> Option<CloseReason> {
         self.interrupt.clear();
         let connection = self.connection.as_mut()?;
-        let limit = self.settings.health_check_timeout;
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
         match probe_transaction_state(connection, limit).await {
             Ok(state) => {
                 self.transaction = state;
@@ -127,11 +136,15 @@ impl SqliteSession {
     }
 
     async fn probe(&mut self) -> SessionHealth {
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
+        let patience = self.settings.patience.clone();
         self.interrupt.clear();
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
         };
-        let health = probe_connection(connection, self.settings.health_check_timeout).await;
+        let health = unless_given_up(probe_connection(connection, limit), &patience).await;
         if let SessionHealth::Closed(reason) = health {
             self.release_connection(reason).await;
         }
@@ -148,6 +161,10 @@ impl Drop for SqliteSession {
 
 #[async_trait]
 impl Session for SqliteSession {
+    fn set_cancel_patience(&mut self, patience: CancelPatience) {
+        self.settings.patience = patience;
+    }
+
     fn set_limits(&mut self, limits: SessionLimits) {
         self.settings.limits = limits;
     }
@@ -196,7 +213,10 @@ impl Session for SqliteSession {
                 cancel_handle: &self.cancel_handle,
                 in_transaction: before.protects_user_work(),
                 clearly_read_only: is_clearly_read_only(sql.as_str(), Dialect::Sqlite),
-                drain_timeout: self.settings.drain_timeout,
+                drain_timeout: self
+                    .settings
+                    .drain_limit(self.transaction.protects_user_work()),
+                patience: &self.settings.patience,
             },
             settings: &self.settings,
             token: &token,
@@ -305,7 +325,7 @@ impl Session for SqliteSession {
         let limit = self.settings.health_check_timeout;
         timeout(limit, context::adopt(connection, context))
             .await
-            .map_err(|_| CoreError::Timeout("preparing the session"))?
+            .map_err(|_| CoreError::Timeout(CoreSentence::PreparingSession.english()))?
             .map_err(map_sqlx_error)
     }
 
@@ -490,7 +510,7 @@ async fn prepare(
             () = context.token.cancelled(), if cancel.reason.is_none() => {
                 cancel.request(&context.cancellation, CancelReason::User).await;
             }
-            () = sleep_until(deadline), if draining => {
+            () = drain_over(deadline, context.cancellation.patience), if draining => {
                 report.drain_timed_out = true;
                 return Default::default();
             }
@@ -507,7 +527,10 @@ async fn stream_rows(
     cancel: &mut CancelState,
     report: &mut RunReport,
 ) {
-    let mut stream = sqlx::raw_sql(assert_user_sql(sql)).fetch_many(connection);
+    let mut stream = match sql.bound() {
+        None => sqlx::raw_sql(assert_user_sql(sql)).fetch_many(connection),
+        Some(bound) => connection.fetch_many(with_values(sql, bound)),
+    };
     let mut results_seen = 0u32;
     let mut bytes_buffered = 0usize;
     // @NOTE: an open read blocks writers of the file, so SQLite never keeps one open.
@@ -516,7 +539,7 @@ async fn stream_rows(
         let item = match cancel.drain_deadline {
             Some(deadline) => tokio::select! {
                 item = stream.next() => item,
-                () = sleep_until(deadline) => {
+                () = drain_over(deadline, context.cancellation.patience) => {
                     report.drain_timed_out = true;
                     break;
                 }
@@ -550,6 +573,23 @@ async fn stream_rows(
             }
         }
     }
+}
+
+/// The statement with its markers, and the values they take.
+fn with_values<'q>(sql: &UserSql, bound: &'q BoundSql) -> Query<'q, Sqlite, SqliteArguments> {
+    let mut query = sqlx::query(assert_user_sql(sql)).persistent(false);
+    for value in &bound.values {
+        query = match value {
+            BoundValue::Null => query.bind(None::<String>),
+            BoundValue::Text(text) => query.bind(text.expose_secret()),
+            BoundValue::Integer(number) => query.bind(*number),
+            BoundValue::Float(number) => query.bind(*number),
+            // @NOTE: only MySQL binds these two.
+            BoundValue::Unsigned(number) => query.bind(number.to_string()),
+            BoundValue::Decimal { text, .. } => query.bind(text.expose_secret()),
+        };
+    }
+    query
 }
 
 /// Sends one row, applying the two result caps (2.3).

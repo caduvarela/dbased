@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -52,7 +53,7 @@ impl PostgresCanceller {
         let connecting = PgConnection::connect_with(&self.options);
         let mut connection = timeout(ONE_OFF_CONNECT_TIMEOUT, connecting)
             .await
-            .map_err(|_| CoreError::Timeout("opening a cancel connection"))?
+            .map_err(|_| CoreError::Timeout(CoreSentence::OpeningCancelConnection.english()))?
             .map_err(map_sqlx_error)?;
         let result = run_cancel(&mut connection, backend_pid).await;
         timeout(ONE_OFF_CLOSE_TIMEOUT, connection.close())
@@ -68,7 +69,7 @@ async fn run_cancel(connection: &mut PgConnection, backend_pid: i32) -> Result<b
         .fetch_one(connection);
     timeout(CANCEL_QUERY_TIMEOUT, query)
         .await
-        .map_err(|_| CoreError::Timeout("sending the cancel"))?
+        .map_err(|_| CoreError::Timeout(CoreSentence::SendingCancel.english()))?
         .map_err(map_sqlx_error)
 }
 

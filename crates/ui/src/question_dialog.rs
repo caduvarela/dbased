@@ -43,7 +43,6 @@ pub struct Question {
 pub struct QuestionDialog {
     question: Question,
     dismiss_focus: FocusHandle,
-    accept_focus: FocusHandle,
 }
 
 pub fn open(question: Question, window: &mut Window, cx: &mut App) {
@@ -52,27 +51,16 @@ pub fn open(question: Question, window: &mut Window, cx: &mut App) {
     let dialog = cx.new(|cx| QuestionDialog {
         question,
         dismiss_focus: cx.focus_handle().tab_stop(true),
-        accept_focus: cx.focus_handle().tab_stop(true),
     });
     let initial_focus = Cell::new(true);
     modal::open(window, cx, move |shell, window, cx| {
-        if initial_focus.replace(false) {
-            let focus = dialog.read(cx).dismiss_focus.clone();
-            // @NOTE: opening a dialog focuses it after this runs, so the button waits for that.
-            window.defer(cx, move |window, cx| focus.focus(window, cx));
-        }
+        let focus = dialog.read(cx).dismiss_focus.clone();
+        modal::focus_on_open(&initial_focus, &focus, window, cx);
         let dismissed = dismissed.clone();
-        let entered = dialog.clone();
         shell
             .title(title)
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            // @NOTE: the dialog takes Enter before its buttons do, so it is passed on to the
-            // focused one. It closes itself there, so this never does.
-            .on_ok(move |_, window, cx| {
-                entered.update(cx, |dialog, cx| dialog.enter(window, cx));
-                false
-            })
             .on_cancel(move |_, _, cx| {
                 dismissed(cx);
                 true
@@ -85,15 +73,6 @@ impl QuestionDialog {
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.question.dismissed)(cx);
         window.close_dialog(cx);
-    }
-
-    /// Enter accepts only once the focus was moved to the accepting button.
-    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.accept_focus.is_focused(window) {
-            self.accept(window, cx);
-        } else {
-            self.dismiss(window, cx);
-        }
     }
 
     fn accept_clicked(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -128,7 +107,6 @@ impl Render for QuestionDialog {
                     Button::new("accept-question")
                         .label(SharedString::from(answer.label))
                         .with_variant(answer.variant)
-                        .track_focus(&self.accept_focus)
                         .on_click(cx.listener(Self::accept_clicked)),
                     &self.accept_focus,
                     window,

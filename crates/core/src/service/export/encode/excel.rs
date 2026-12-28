@@ -1,6 +1,7 @@
 //! An Excel workbook, written as the rows come (docs/PROJECT.md 25.2). Column widths precede
 //! the rows in the file, so the first rows are held until they are known.
 
+use dbased_commands::CoreSentence;
 use dbased_commands::{ColumnMeta, DatabaseKind, EXCEL_MAX_COLUMNS, ExportNote, Value};
 use rust_xlsxwriter::{Format, Workbook, Worksheet, XlsxError};
 
@@ -69,7 +70,7 @@ impl Styles {
 
 pub(super) fn check_columns(columns: usize) -> Result<(), CoreError> {
     if columns > EXCEL_MAX_COLUMNS as usize {
-        return Err(CoreError::Unsupported("Excel holds at most 16,384 columns"));
+        return Err(CoreError::Unsupported(CoreSentence::ExcelColumns.english()));
     }
     Ok(())
 }

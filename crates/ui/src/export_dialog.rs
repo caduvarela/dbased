@@ -57,7 +57,7 @@ pub struct ExportDialog {
     error: Option<String>,
     /// Non-empty while waiting for the user to accept these.
     risks: Vec<&'static str>,
-    /// Where the focus goes when a connection that confirms writes is asked about.
+    /// Where the focus goes when something must be accepted.
     cancel_focus: FocusHandle,
     _subscriptions: [Subscription; 3],
 }
@@ -293,10 +293,9 @@ impl ExportDialog {
 
     /// Starts the export, or asks for confirmation first. True once the dialog can close.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // @NOTE: a pending confirmation is accepted only by its own button, not by Enter,
-        // which closes the dialog from the focused Cancel.
+        // @NOTE: a pending confirmation is accepted only by its own button.
         if !self.risks.is_empty() {
-            return self.cancel_focus.is_focused(window);
+            return false;
         }
         let form = self.collect(cx);
         if form.table_problem().is_some() {
@@ -325,9 +324,7 @@ impl ExportDialog {
             self.error = None;
             // @NOTE: the button that accepts appears where Export was, so the focus goes to
             // Cancel and a second Enter or Space cannot accept.
-            if self.asks_to_write(cx) {
-                self.cancel_focus.focus(window, cx);
-            }
+            self.cancel_focus.focus(window, cx);
             cx.notify();
             return false;
         }
@@ -479,23 +476,22 @@ impl ExportDialog {
                     })),
             )
         } else {
-            div().debug_selector(|| "confirm-export".to_string()).child(
-                Button::new("confirm-export")
-                    .label(crate::i18n::text("export.anyway"))
-                    .danger()
-                    .small()
-                    .on_click(cx.listener(|dialog, _, window, cx| {
-                        if dialog.confirm(cx) {
-                            window.close_dialog(cx);
-                        }
-                    })),
-            )
+            let anyway = Button::new("confirm-export")
+                .label(crate::i18n::text("export.anyway"))
+                .danger()
+                .small()
+                .on_click(cx.listener(|dialog, _, window, cx| {
+                    if dialog.confirm(cx) {
+                        window.close_dialog(cx);
+                    }
+                }));
+            modal::no_enter(anyway).debug_selector(|| "confirm-export".to_string())
         };
         let buttons = h_flex()
             .justify_end()
             .gap_2()
             .pt_2()
-            .child(modal::backing_out(modal::show_focus(
+            .child(modal::show_focus(
                 Button::new("close-export")
                     .label(crate::i18n::text("common.cancel"))
                     .outline()
@@ -505,7 +501,7 @@ impl ExportDialog {
                 &self.cancel_focus,
                 window,
                 cx,
-            )))
+            ))
             .child(accept);
         let warning = cx.theme().warning;
         let danger = cx.theme().danger;
@@ -535,7 +531,7 @@ impl Render for ExportDialog {
         let destination = self.render_destination(cx);
         let options = self.render_options(&form, cx);
         let statement = self.render_statement(window, cx);
-        v_flex()
+        modal::answer_from_fields(v_flex())
             .gap_2()
             .child(format)
             .child(destination)

@@ -19,6 +19,7 @@ mod ids;
 mod limits;
 mod object_names;
 mod parameters;
+mod sentences;
 mod session;
 mod setting;
 mod transaction;
@@ -51,7 +52,7 @@ pub use dto::{
     ServerEndpoint, ServerKind, SessionResetReason, SessionState, StatementSpan, TlsMode,
 };
 pub use environment::{ENVIRONMENT_NAME_LIMIT, Environment, EnvironmentColor};
-pub use error::{DatabaseError, ErrorInfo, ErrorKind};
+pub use error::{DatabaseError, ErrorInfo, ErrorKind, ParameterRefusal};
 pub use event::Event;
 pub use export::{EXCEL_MAX_COLUMNS, ExportFormat, ExportNote, table_name_parts};
 pub use folder::{FOLDER_NAME_LIMIT, FolderSummary, check_folder_name};
@@ -59,7 +60,10 @@ pub use history::{
     HistoryCursor, HistoryEntry, HistoryId, HistoryNotice, HistoryOutcome, HistoryPage,
     HistoryProblem, HistoryQuery, HistoryRows, LocalTime,
 };
-pub use identity::{HostKey, IdentityProblem, KnownKey, SshLogin, SshTunnel};
+pub use identity::{
+    HostKey, IdentityProblem, KnownKey, NetworkCause, SshLogin, SshLoginProblem, SshRefusal,
+    SshSecret, SshTunnel,
+};
 pub use ids::{ConnectionId, FolderId, RequestId, ResultId, SavedTabId, TabId};
 pub use limits::{
     Correction, FileValue, LIMIT_SPECS, LIMITS_TABLE, LimitGroup, LimitKey, LimitSpec, LimitUnit,
@@ -72,6 +76,7 @@ pub use parameters::{
     Parameter, ParameterKind, ParameterText, ParameterValue, Parameters, SavedParameter,
     SavedParameterText, SavedValue, quotes_a_secret,
 };
+pub use sentences::CoreSentence;
 pub use session::{
     CLOSED_TAB_LIMIT, RestoredSession, SavedConnection, SavedEditor, SavedNode, SavedPanel,
     SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice, StorageProblem,

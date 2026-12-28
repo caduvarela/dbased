@@ -42,7 +42,8 @@ impl Dispatcher {
     ) -> Result<(), CoreError> {
         let handle = self.tabs.get(&tab).ok_or(CoreError::UnknownTab)?;
         let token = CancellationToken::new();
-        handle.running.begin(request, token.clone())?;
+        let cancel_wait = self.limits.cancel_wait();
+        handle.running.begin(request, token.clone(), cancel_wait)?;
         let job = EndJob {
             request,
             end,

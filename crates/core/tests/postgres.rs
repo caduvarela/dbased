@@ -11,6 +11,7 @@ use dbased_core::{
     CancelOutcome, CloseReason, CoreError, Driver, DriverFactory, Routine, RoutineKind, RowSink,
     Session, SessionHealth, SessionLimits, StatementStatus, TableRef, UserSql, error_info,
 };
+
 use secrecy::SecretString;
 use sqlx::Connection as _;
 use support::{TestDatabase, run, run_with};

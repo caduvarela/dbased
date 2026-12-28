@@ -17,7 +17,7 @@ use secrecy::SecretString;
 
 use crate::{
     client::{self, CommandSink},
-    modal, ssh_texts,
+    modal,
     state::{AskTarget, PasswordPrompt, Secret, UiState},
 };
 
@@ -39,7 +39,7 @@ pub struct PasswordDialog {
 struct Texts {
     title: &'static str,
     explanation: String,
-    key_file: Option<String>,
+    detail: Option<String>,
     save: &'static str,
     accept: &'static str,
 }
@@ -64,22 +64,34 @@ fn texts(state: &UiState, prompt: &PasswordPrompt) -> Texts {
     match prompt.secret {
         Secret::Database => Texts {
             title: crate::i18n::text("password.title"),
-            explanation: tr!("password.explanation", connection = name),
-            key_file: None,
+            explanation: if prompt.wrong {
+                tr!("password.wrong", connection = name)
+            } else {
+                tr!("password.explanation", connection = name)
+            },
+            detail: prompt.detail.clone(),
             save: crate::i18n::text("common.save_password"),
             accept,
         },
         Secret::Ssh if password_login => Texts {
             title: crate::i18n::text("password.ssh_title"),
-            explanation: tr!("password.ssh_explanation", connection = name),
-            key_file: None,
+            explanation: if prompt.wrong {
+                tr!("password.ssh_wrong", connection = name)
+            } else {
+                tr!("password.ssh_explanation", connection = name)
+            },
+            detail: None,
             save: crate::i18n::text("common.save_password"),
             accept,
         },
         Secret::Ssh => Texts {
             title: crate::i18n::text("password.passphrase_title"),
-            explanation: tr!("password.passphrase_explanation", connection = name),
-            key_file: ssh_texts::passphrase_file(&prompt.detail).map(str::to_owned),
+            explanation: if prompt.wrong {
+                tr!("password.passphrase_wrong", connection = name)
+            } else {
+                tr!("password.passphrase_explanation", connection = name)
+            },
+            detail: prompt.detail.clone(),
             save: crate::i18n::text("password.save_passphrase"),
             accept,
         },
@@ -187,18 +199,18 @@ impl Render for PasswordDialog {
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_save(*checked, cx);
             }));
-        v_flex()
+        modal::answer_from_fields(v_flex())
             .gap_3()
             .child(
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(SharedString::from(self.texts.explanation.clone()))
-                    .children(self.texts.key_file.clone().map(|file| {
+                    .children(self.texts.detail.clone().map(|detail| {
                         div()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_xs()
-                            .child(file)
+                            .child(detail)
                     })),
             )
             .child(Input::new(&self.password).mask_toggle())
@@ -207,16 +219,14 @@ impl Render for PasswordDialog {
                 h_flex()
                     .justify_end()
                     .gap_2()
-                    .child(modal::backing_out(
-                        Button::new("cancel-password")
+                    .child(Button::new("cancel-password")
                             .label(crate::i18n::text("common.cancel"))
                             .outline()
                             .small()
                             .on_click(cx.listener(|dialog, _, window, cx| {
                                 dialog.cancel(cx);
                                 window.close_dialog(cx);
-                            })),
-                    ))
+                            })))
                     .child(
                         Button::new("connect-password")
                             .label(self.texts.accept)

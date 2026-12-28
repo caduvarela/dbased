@@ -78,7 +78,13 @@ pub fn open_notices(
     window: &mut Window,
     cx: &mut App,
 ) {
-    modal::open(window, cx, move |shell, _, cx| {
+    // @NOTE: opens by itself, maybe while the user types: the button has no focus, or that Enter
+    // would dismiss the news of lost work unread. The text takes the focus, or the library
+    // would give it to a button.
+    let body_focus = cx.focus_handle();
+    let first_build = Cell::new(true);
+    modal::open(window, cx, move |shell, window, cx| {
+        modal::focus_on_open(&first_build, &body_focus, window, cx);
         let (title, content) = body(state.read(cx));
         let seen = workspace.clone();
         let ok = Button::new("notice-ok")
@@ -96,12 +102,10 @@ pub fn open_notices(
             .title(SharedString::from(title))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            // @NOTE: an Enter typed into the editor as this appeared must not dismiss it.
-            .on_ok(|_, _, _| false)
             .on_close(move |_, _, cx| {
                 seen.update(cx, |workspace, cx| workspace.notices_seen(cx));
             })
-            .child(content)
+            .child(div().track_focus(&body_focus).child(content))
             .footer(
                 h_flex()
                     .justify_end()
@@ -120,11 +124,7 @@ pub fn open_implicit(
     let cancel_focus = cx.focus_handle();
     let initial_focus = Cell::new(true);
     modal::open(window, cx, move |shell, window, cx| {
-        if initial_focus.replace(false) {
-            // @NOTE: deferred, or the dialog takes the focus back after its first build.
-            let cancel_focus = cancel_focus.clone();
-            window.defer(cx, move |window, cx| cancel_focus.focus(window, cx));
-        }
+        modal::focus_on_open(&initial_focus, &cancel_focus, window, cx);
         let cancel = Button::new("implicit-cancel")
             .label(crate::i18n::text("common.cancel"))
             .outline()
@@ -143,13 +143,11 @@ pub fn open_implicit(
                     workspace.run_allowing_commit(asked.clone(), cx);
                 });
             });
-        let on_enter = cancel_focus.clone();
         let line = tr_count!("transaction.also_saves", question.statements);
         shell
             .title(crate::i18n::text("transaction.implicit_title"))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            .on_ok(move |_, window, _| on_enter.is_focused(window))
             .child(
                 div()
                     .debug_selector(|| "implicit-commit".to_string())
@@ -162,7 +160,7 @@ pub fn open_implicit(
                     .justify_end()
                     .gap_2()
                     .child(toolbar::tagged("implicit-cancel", cancel))
-                    .child(toolbar::tagged("implicit-run", run)),
+                    .child(modal::no_enter(toolbar::tagged("implicit-run", run))),
             )
     });
 }
