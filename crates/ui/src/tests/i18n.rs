@@ -1,5 +1,6 @@
 //! The two languages: the locale files agree, the sources use them, and switching works.
 
+use dbased_commands::CoreSentence;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -133,10 +134,13 @@ fn both_languages_have_the_same_keys_and_placeholders() {
 #[test]
 fn every_key_is_used_and_every_used_key_exists() {
     let english = catalog(ENGLISH);
-    let used: BTreeSet<String> = shipped_literals()
+    let mut used: BTreeSet<String> = shipped_literals()
         .into_iter()
         .map(|(_, _, literal)| literal)
         .collect();
+    // @NOTE: these keys are named in `commands`, beside the sentences they translate.
+    let sentences = CoreSentence::ALL.iter();
+    used.extend(sentences.map(|sentence| sentence.text_key().to_string()));
     let groups: BTreeSet<&str> = english
         .keys()
         .filter_map(|key| key.split_once('.'))

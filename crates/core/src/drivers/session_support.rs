@@ -1,6 +1,7 @@
 //! Session plumbing shared by every driver: settings, lifecycle, sink delivery and the
 //! explicit cancel of one statement.
 
+use dbased_commands::CoreSentence;
 use std::time::Duration;
 
 use sqlx::Connection;
@@ -76,7 +77,7 @@ pub(super) async fn run_stoppable<T>(
 }
 
 pub(super) fn browse_stopped() -> CoreError {
-    CoreError::Connection("the browse was stopped".to_owned())
+    CoreError::Connection(CoreSentence::BrowseStopped.english().to_owned())
 }
 
 /// How long a goodbye may take. Closing a TLS stream can wait on the server for ever.

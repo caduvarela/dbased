@@ -1,6 +1,7 @@
 //! One actor per open tab. It owns the tab's session, opened lazily on the first run, and runs
 //! one execution at a time (docs/PROJECT.md 9.1, 11.2).
 
+use dbased_commands::CoreSentence;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -443,7 +444,7 @@ impl TabActor {
         // @NOTE: an aborted transaction refuses the queries that would tell.
         if self.state == SessionState::TransactionAborted {
             return Err(CoreError::Unsupported(
-                "the tab's transaction has failed; roll it back first",
+                CoreSentence::TransactionFailed.english(),
             ));
         }
         let Some(mut session) = self.session.take() else {
@@ -899,9 +900,8 @@ pub(super) fn plan_statements(
         ExecuteTarget::Current { cursor } => RunScope::Current { cursor },
         ExecuteTarget::Selection { start, end } => RunScope::Selection { start, end },
     };
-    let spans = statements_in(script, scope, dialect).ok_or_else(|| {
-        CoreError::Configuration("the selection is not a valid range of the script".into())
-    })?;
+    let spans = statements_in(script, scope, dialect)
+        .ok_or_else(|| CoreError::Configuration(CoreSentence::BadSelection.english().into()))?;
     if spans.is_empty() {
         return Err(CoreError::EmptyScript);
     }

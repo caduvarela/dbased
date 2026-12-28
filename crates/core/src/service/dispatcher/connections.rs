@@ -1,5 +1,6 @@
 //! Saving and deleting stored connections (docs/PROJECT.md 11.1), and the checks a save needs.
 
+use dbased_commands::CoreSentence;
 use dbased_commands::{
     ConnectionId, ConnectionSettings, Endpoint, Environment, Event, FileEndpoint, FolderId,
     PasswordUpdate, RequestId, SavedConnection, SshLogin, SshTunnel,
@@ -279,7 +280,7 @@ fn effective_ssh_update(
     let update = match requested {
         PasswordUpdate::Save(_) if !tunnelled => {
             return Err(CoreError::Configuration(
-                "a connection without SSH has no SSH secret to save".into(),
+                CoreSentence::NoSshSecretToSave.english().into(),
             ));
         }
         PasswordUpdate::Save(secret) => PasswordUpdate::Save(secret),
@@ -293,12 +294,12 @@ fn effective_ssh_update(
 fn validate_settings(settings: &ConnectionSettings) -> Result<(), CoreError> {
     if settings.name.trim().is_empty() {
         return Err(CoreError::Configuration(
-            "the connection needs a name".into(),
+            CoreSentence::NeedsName.english().into(),
         ));
     }
     match &settings.endpoint {
         Endpoint::Server(server) if server.host.trim().is_empty() => Err(CoreError::Configuration(
-            "the connection needs a host".into(),
+            CoreSentence::NeedsHost.english().into(),
         )),
         Endpoint::Server(server) => server.ssh.as_ref().map_or(Ok(()), validate_tunnel),
         Endpoint::File(file) => check_file(file),
@@ -337,7 +338,7 @@ fn effective_password_update(
     }
     if matches!(requested, PasswordUpdate::Save(_)) {
         return Err(CoreError::Configuration(
-            "a database file has no password to save".into(),
+            CoreSentence::NoFilePassword.english().into(),
         ));
     }
     if previously_saved {

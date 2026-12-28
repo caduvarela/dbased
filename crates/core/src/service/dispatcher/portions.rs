@@ -1,5 +1,6 @@
 //! `LoadMore` and the release of a result, which may end a pause (docs/PROJECT.md 26.1).
 
+use dbased_commands::CoreSentence;
 use dbased_commands::{ConnectionState, LimitKey, Limits, RequestId, ResultId, TabId};
 use tokio_util::sync::CancellationToken;
 
@@ -52,7 +53,7 @@ impl Dispatcher {
         let driver = entry.open_driver()?;
         if entry.state != ConnectionState::Connected {
             return Err(CoreError::Connection(
-                "the connection is not open".to_owned(),
+                CoreSentence::NotOpen.english().to_owned(),
             ));
         }
         let mode = handle.mode.unwrap_or(entry.settings.transaction_mode);

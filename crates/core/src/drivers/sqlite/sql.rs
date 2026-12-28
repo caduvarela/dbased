@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use dbased_sql::{Dialect, first_keyword, split_statements};
 
 /// Why a text must never reach SQLite.
@@ -13,8 +14,8 @@ pub(super) enum Refusal {
 impl Refusal {
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::SeveralStatements => "only one statement can run at a time; nothing was run",
-            Self::NulByte => "the statement contains a NUL byte; nothing was run",
+            Self::SeveralStatements => CoreSentence::SeveralStatements.english(),
+            Self::NulByte => CoreSentence::NulByte.english(),
         }
     }
 }

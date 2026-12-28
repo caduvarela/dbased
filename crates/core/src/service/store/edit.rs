@@ -1,5 +1,6 @@
 //! Changing single keys and tables with `toml_edit`, keeping the comments around them.
 
+use dbased_commands::CoreSentence;
 use dbased_commands::{
     ConnectionSettings, Endpoint, Environment, ServerKind, TlsMode, TransactionMode,
 };
@@ -229,7 +230,7 @@ fn write_endpoint(table: &mut Table, endpoint: &Endpoint) -> Result<(), CoreErro
                 .as_ref()
                 .map(|file| {
                     file.to_str().ok_or_else(|| {
-                        CoreError::Storage("the certificate path is not valid UTF-8".to_owned())
+                        CoreError::Storage(CoreSentence::NotUtf8Certificate.english().to_owned())
                     })
                 })
                 .transpose()?;
@@ -244,10 +245,9 @@ fn write_endpoint(table: &mut Table, endpoint: &Endpoint) -> Result<(), CoreErro
             table.remove("read_only");
         }
         Endpoint::File(file) => {
-            let path = file
-                .path
-                .to_str()
-                .ok_or_else(|| CoreError::Storage("the path is not valid UTF-8".to_owned()))?;
+            let path = file.path.to_str().ok_or_else(|| {
+                CoreError::Storage(CoreSentence::NotUtf8Path.english().to_owned())
+            })?;
             put(table, "kind", "sqlite".into());
             put(table, "path", path.into());
             put(table, "read_only", file.read_only.into());

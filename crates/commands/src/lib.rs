@@ -19,6 +19,7 @@ mod ids;
 mod limits;
 mod object_names;
 mod parameters;
+mod sentences;
 mod session;
 mod setting;
 mod transaction;
@@ -75,6 +76,7 @@ pub use parameters::{
     Parameter, ParameterKind, ParameterText, ParameterValue, Parameters, SavedParameter,
     SavedParameterText, SavedValue, quotes_a_secret,
 };
+pub use sentences::CoreSentence;
 pub use session::{
     CLOSED_TAB_LIMIT, RestoredSession, SavedConnection, SavedEditor, SavedNode, SavedPanel,
     SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice, StorageProblem,

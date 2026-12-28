@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -432,7 +433,7 @@ impl Session for PostgresSession {
         self.time_limit = None;
         timeout(limit, context::adopt(connection, context))
             .await
-            .map_err(|_| CoreError::Timeout("preparing the session"))?
+            .map_err(|_| CoreError::Timeout(CoreSentence::PreparingSession.english()))?
             .map_err(map_sqlx_error)
     }
 

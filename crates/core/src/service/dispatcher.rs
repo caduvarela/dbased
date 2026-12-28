@@ -11,6 +11,7 @@ mod transaction;
 mod tunnel;
 mod values;
 
+use dbased_commands::CoreSentence;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -108,7 +109,7 @@ impl ConnectionEntry {
     fn open_driver(&self) -> Result<Arc<dyn Driver>, CoreError> {
         self.driver
             .clone()
-            .ok_or_else(|| CoreError::Connection("the connection is not open".to_owned()))
+            .ok_or_else(|| CoreError::Connection(CoreSentence::NotOpen.english().to_owned()))
     }
 }
 
@@ -1291,7 +1292,7 @@ impl Dispatcher {
             Ok((driver, _)) if replaced => {
                 driver.close().await;
                 Err(CoreError::Connection(
-                    "the connection settings changed while connecting".to_owned(),
+                    CoreSentence::SettingsChanged.english().to_owned(),
                 ))
             }
             Ok((driver, _)) if abandoned => {
@@ -1404,7 +1405,7 @@ impl Dispatcher {
             Ok((driver, _)) if self.shutting_down => {
                 entry.state = ConnectionState::Disconnected;
                 driver.close().await;
-                let error = CoreError::Connection("the core is shutting down".into());
+                let error = CoreError::Connection(CoreSentence::ShuttingDown.english().into());
                 for request in requests {
                     self.fail(request, &error).await;
                 }
@@ -1508,7 +1509,7 @@ fn take_waiting_request(
 }
 
 fn abandoned_attempt() -> CoreError {
-    CoreError::Connection("the connection attempt was cancelled".to_owned())
+    CoreError::Connection(CoreSentence::AttemptCancelled.english().to_owned())
 }
 
 fn refuses_the_login(error: &CoreError) -> bool {

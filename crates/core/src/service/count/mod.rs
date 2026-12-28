@@ -7,6 +7,7 @@ mod errors;
 #[cfg(test)]
 mod tests;
 
+use dbased_commands::CoreSentence;
 use std::sync::Arc;
 
 use dbased_commands::{CountOutcome, DatabaseKind, Event, RequestId, RowCount, Value};
@@ -44,9 +45,7 @@ pub(super) fn countable_statement(sql: &str, dialect: Dialect) -> Result<UserSql
         return Err(CoreError::EmptyScript);
     };
     if !is_countable(sql, dialect) {
-        return Err(CoreError::Unsupported(
-            "only one query that reads and changes nothing can be counted",
-        ));
+        return Err(CoreError::Unsupported(CoreSentence::NotCountable.english()));
     }
     Ok(UserSql::new(first.text(sql)))
 }

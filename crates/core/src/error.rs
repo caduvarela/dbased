@@ -125,7 +125,7 @@ pub enum CoreError {
     Database(DatabaseErrorInfo),
     #[error("protocol error: {0}")]
     Protocol(String),
-    #[error("the session is closed ({0:?})")]
+    #[error("the session is closed {}", .0.sentence().english())]
     SessionClosed(CloseReason),
     #[error("cancel failed: {0}")]
     CancelFailed(String),

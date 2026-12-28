@@ -2206,6 +2206,10 @@ Serves UX, Maintainability, and the Constitution's error-handling rules.
 
 ---
 
+*(2026-12, K8)* The fixed English a `CoreError` carries after its kind (what timed out, why a
+selection or a setting is refused, why a session closed) is a `CoreSentence` of `commands`, so the UI
+translates it without copying the words. What the system, a parser or a server says stays as sent.
+
 ## Part 4 — Metadata and Explorer
 
 ### 4.1 Lazy loading

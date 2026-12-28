@@ -20,6 +20,7 @@ mod sql_tests;
 #[cfg(test)]
 mod tests;
 
+use dbased_commands::CoreSentence;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
@@ -217,7 +218,7 @@ fn literals(job: &CopyJob) -> Result<Literals, Stop> {
         .source
         .dialect
         .ok_or(Stop::Failed(CoreError::Unsupported(
-            "this driver has no SQL to copy as",
+            CoreSentence::NoSqlToCopy.english(),
         )))?;
     Ok(Literals {
         kind: job.source.kind,
@@ -333,13 +334,13 @@ fn check_selection(job: &CopyJob, loaded: u64) -> Result<(), CoreError> {
     let outside = |column: u32| column as usize >= columns;
     let refuse = |problem| Err(CoreError::InvalidSelection(problem));
     if selection.columns.is_empty() {
-        return refuse("no column is selected");
+        return refuse(CoreSentence::NoColumnSelected.english());
     }
     if selection.columns.iter().any(|column| outside(*column)) {
-        return refuse("a column is out of range");
+        return refuse(CoreSentence::ColumnOutOfRange.english());
     }
     if job.format == CopyFormat::SqlInList && selection.columns.len() > 1 {
-        return refuse("an IN list takes one column");
+        return refuse(CoreSentence::InListOneColumn.english());
     }
     let mut end = 0;
     for range in &selection.rows {

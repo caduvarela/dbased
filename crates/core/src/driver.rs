@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -168,6 +169,18 @@ pub enum CloseReason {
     FutureDropped,
 }
 
+impl CloseReason {
+    pub(crate) fn sentence(self) -> CoreSentence {
+        match self {
+            Self::ClosedByCaller => CoreSentence::SessionClosedByCaller,
+            Self::DrainTimeout => CoreSentence::SessionDrainTimeout,
+            Self::HealthCheckFailed => CoreSentence::SessionCheckFailed,
+            Self::ConnectionError => CoreSentence::SessionConnectionError,
+            Self::FutureDropped => CoreSentence::SessionInterrupted,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionHealth {
     Healthy,
@@ -330,7 +343,7 @@ impl RowSink {
         self.sender
             .send(message)
             .await
-            .map_err(|_| CoreError::Connection("the result receiver was dropped".to_owned()))
+            .map_err(|_| CoreError::Connection(CoreSentence::ReceiverDropped.english().to_owned()))
     }
 }
 

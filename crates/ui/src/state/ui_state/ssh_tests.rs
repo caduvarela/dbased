@@ -245,8 +245,7 @@ fn a_cancelled_question_leaves_the_reason_on_the_tab() {
     let model = harness.state.tabs.get(tab).expect("the tab");
     let said = model.last_run.as_ref().map(LastRun::label);
     assert!(
-        said.as_deref()
-            .is_some_and(|said| said.contains("refused")),
+        said.as_deref().is_some_and(|said| said.contains("refused")),
         "{said:?}"
     );
 }

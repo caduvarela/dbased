@@ -16,6 +16,7 @@ mod parameter_tests;
 #[cfg(test)]
 mod tests;
 
+use dbased_commands::CoreSentence;
 use std::path::{Path, PathBuf};
 
 use dbased_commands::{RestoredSession, SavedText, SessionLayout, SessionNotice, StorageProblem};
@@ -102,7 +103,7 @@ impl SessionStore {
     pub fn save(&mut self, layout: &SessionLayout, texts: &[SavedText]) -> Result<(), CoreError> {
         if !self.saving {
             return Err(CoreError::Configuration(
-                "saving the session is turned off".to_owned(),
+                CoreSentence::SessionSavingOff.english().to_owned(),
             ));
         }
         let directory = self

@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use sqlx::error::DatabaseError;
 use sqlx::postgres::{PgDatabaseError, PgErrorPosition};
 
@@ -43,8 +44,10 @@ pub(super) fn map_sqlx_error(error: sqlx::Error) -> CoreError {
             certificate_failure(&error).unwrap_or_else(|| CoreError::Connection(error.to_string()))
         }
         sqlx::Error::Tls(error) => CoreError::from_tls_failure(error.to_string()),
-        sqlx::Error::PoolTimedOut => CoreError::Timeout("acquiring a pool connection"),
-        sqlx::Error::PoolClosed => CoreError::Connection("the connection pool is closed".into()),
+        sqlx::Error::PoolTimedOut => {
+            CoreError::Timeout(CoreSentence::AcquiringConnection.english())
+        }
+        sqlx::Error::PoolClosed => CoreError::Connection(CoreSentence::PoolClosed.english().into()),
         sqlx::Error::Configuration(error) => CoreError::Configuration(error.to_string()),
         other => CoreError::Protocol(other.to_string()),
     }

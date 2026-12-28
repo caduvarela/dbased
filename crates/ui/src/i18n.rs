@@ -4,7 +4,8 @@
 use std::borrow::Cow;
 
 use dbased_commands::{
-    ErrorInfo, ErrorKind, HistoryProblem, NetworkCause, ParameterRefusal, StorageProblem,
+    CoreSentence, ErrorInfo, ErrorKind, HistoryProblem, NetworkCause, ParameterRefusal,
+    StorageProblem,
 };
 
 pub const ENGLISH: &str = "en";
@@ -176,15 +177,31 @@ pub fn error_message(error: &ErrorInfo) -> String {
             "the commit failed and the database undid the changes: ",
         ),
         ErrorKind::CommitCancelled => return fixed(error, "error.commit_cancelled"),
-        ErrorKind::Database => return error.message.clone(),
+        // @NOTE: a driver refuses a statement in this shape too, with no SQLSTATE.
+        ErrorKind::Database => return core_detail(&error.message),
     };
     match error.message.strip_prefix(prefix) {
         Some(detail) if error.kind == ErrorKind::Connection => {
-            let detail = system_detail(detail);
+            let detail = system_detail(&core_detail(detail));
             tr!(key, detail = detail)
         }
-        Some(detail) => tr!(key, detail = detail),
+        Some(detail) => {
+            let detail = core_detail(detail);
+            tr!(key, detail = detail)
+        }
         None => error.message.clone(),
+    }
+}
+
+/// The Core's own sentence in the user's language; anything else is shown as sent.
+fn core_detail(detail: &str) -> String {
+    // @NOTE: in English the Core's words are the text.
+    if current() == ENGLISH {
+        return detail.to_string();
+    }
+    match CoreSentence::find(detail) {
+        Some((sentence, rest)) => format!("{}{rest}", text(sentence.text_key())),
+        None => detail.to_string(),
     }
 }
 
@@ -285,5 +302,47 @@ mod tests {
 
         assert!(shown.contains("15 s"), "{shown}");
         assert!(!shown.contains("server"), "{shown}");
+    }
+
+    fn failed(kind: ErrorKind, message: &str) -> ErrorInfo {
+        ErrorInfo {
+            kind,
+            message: message.to_string(),
+            database: None,
+            identity: None,
+        }
+    }
+
+    #[test]
+    fn every_sentence_of_the_core_has_its_text_in_both_languages() {
+        for sentence in CoreSentence::ALL {
+            set_locale(ENGLISH);
+            assert_eq!(text(sentence.text_key()), sentence.english());
+            set_locale(PORTUGUESE);
+            let said = text(sentence.text_key());
+            assert_ne!(said, sentence.english(), "{sentence:?}");
+            assert_ne!(said, sentence.text_key(), "{sentence:?}");
+            set_locale(ENGLISH);
+        }
+    }
+
+    #[test]
+    fn a_sentence_of_the_core_is_said_in_portuguese_with_what_follows_it() {
+        set_locale(PORTUGUESE);
+        let timeout = failed(ErrorKind::Timeout, "timed out: sending the cancel");
+        let storage = failed(
+            ErrorKind::Storage,
+            "storage failure: cannot read config: denied",
+        );
+
+        let timeout = error_message(&timeout);
+        let storage = error_message(&storage);
+        set_locale(ENGLISH);
+
+        assert!(timeout.ends_with("ao enviar o cancelamento"), "{timeout}");
+        assert!(
+            storage.ends_with("não foi possível ler a configuração: denied"),
+            "{storage}"
+        );
     }
 }

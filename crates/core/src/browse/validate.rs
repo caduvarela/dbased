@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::collections::HashSet;
 
 use dbased_commands::{ChangeSet, EditValue, KeyMode, RowChange, Value};
@@ -63,12 +64,12 @@ fn validate_change(
     let loaded_row = match row {
         Some(row) => {
             if row >= loaded_count {
-                return Err(invalid("the row is not loaded"));
+                return Err(invalid(CoreSentence::RowNotLoaded.english()));
             }
             if !named_rows.insert(row) {
                 return Err(invalid("a row is named twice"));
             }
-            Some(loaded(row).ok_or_else(|| invalid("the row is not loaded"))?)
+            Some(loaded(row).ok_or_else(|| invalid(CoreSentence::RowNotLoaded.english()))?)
         }
         None => None,
     };
@@ -81,13 +82,13 @@ fn validate_change(
             return Err(invalid("a column is named twice in one change"));
         }
         let Some(column) = shape.columns.get(cell.column as usize) else {
-            return Err(invalid("the column is not editable"));
+            return Err(invalid(CoreSentence::ColumnNotEditable.english()));
         };
         if column.read_only.is_some() {
-            return Err(invalid("the column is not editable"));
+            return Err(invalid(CoreSentence::ColumnNotEditable.english()));
         }
         if cell.value == EditValue::Default && !is_insert {
-            return Err(invalid("only a new row can take the default"));
+            return Err(invalid(CoreSentence::DefaultOnlyNewRow.english()));
         }
         let holds_blob = loaded_row
             .as_ref()

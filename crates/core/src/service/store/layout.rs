@@ -1,6 +1,7 @@
 //! What each change of connections and folders does to the document (docs/PROJECT.md 17.1).
 //! `position` orders siblings, and a move rewrites those of the destination.
 
+use dbased_commands::CoreSentence;
 use dbased_commands::{ConnectionId, FolderId, check_folder_name};
 use toml_edit::DocumentMut;
 
@@ -133,7 +134,9 @@ pub(super) fn move_connection(
         .iter()
         .any(|connection| connection.value.id == id)
     {
-        return Err(CoreError::Configuration("unknown connection".to_owned()));
+        return Err(CoreError::Configuration(
+            CoreSentence::UnknownConnection.english().to_owned(),
+        ));
     }
     let mut order: Vec<ConnectionId> = siblings(contents, folder)
         .iter()
@@ -154,9 +157,9 @@ fn record_last_id(document: &mut DocumentMut, id: u64) -> Result<(), CoreError> 
 
 fn check_folder(contents: &Contents, folder: Option<FolderId>) -> Result<(), CoreError> {
     match folder {
-        Some(id) if !contents.has_folder(id) => {
-            Err(CoreError::Configuration("unknown folder".to_owned()))
-        }
+        Some(id) if !contents.has_folder(id) => Err(CoreError::Configuration(
+            CoreSentence::UnknownFolder.english().to_owned(),
+        )),
         _ => Ok(()),
     }
 }
@@ -195,7 +198,7 @@ fn moved_before<T: Copy + PartialEq>(
             .iter()
             .position(|other| *other == before)
             .ok_or_else(|| {
-                CoreError::Configuration("what to move before is not there".to_owned())
+                CoreError::Configuration(CoreSentence::MoveTargetMissing.english().to_owned())
             })?,
     };
     order.insert(at, id);
