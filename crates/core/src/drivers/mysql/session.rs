@@ -22,10 +22,12 @@ use super::timeouts;
 use super::transaction::{TransactionState, TransactionTracker, probe_transaction_state};
 use super::values::{convert_row, estimated_size, result_type_name};
 use super::write_timeout;
+use crate::driver::CancelPatience;
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, Portions, SessionSettings, close_connection,
     finish_without_running, may_still_be_running, send_best_effort, send_or_cancel,
 };
+use crate::drivers::session_support::{drain_over, unless_given_up};
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, ControlReport, CoreError, DatabaseErrorInfo, RowSink,
@@ -148,7 +150,9 @@ impl MysqlSession {
     /// Resolves an unknown transaction state; a failing connection is released.
     async fn refresh_transaction_state(&mut self) -> Option<CloseReason> {
         let connection = self.connection.as_mut()?;
-        let limit = self.settings.health_check_timeout;
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
         match probe_transaction_state(connection, limit).await {
             Ok(state) => {
                 self.transaction.resolve(state);
@@ -204,10 +208,14 @@ impl MysqlSession {
     }
 
     async fn probe(&mut self) -> SessionHealth {
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
+        let patience = self.settings.patience.clone();
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
         };
-        let health = probe_connection(connection, self.settings.health_check_timeout).await;
+        let health = unless_given_up(probe_connection(connection, limit), &patience).await;
         if let SessionHealth::Closed(reason) = health {
             self.release_connection(reason).await;
         }
@@ -217,6 +225,10 @@ impl MysqlSession {
 
 #[async_trait]
 impl Session for MysqlSession {
+    fn set_cancel_patience(&mut self, patience: CancelPatience) {
+        self.settings.patience = patience;
+    }
+
     fn set_limits(&mut self, limits: SessionLimits) {
         self.settings.limits = limits;
     }
@@ -262,7 +274,10 @@ impl Session for MysqlSession {
                 cancel_handle: &self.cancel_handle,
                 in_transaction: self.transaction.protects_user_work(),
                 clearly_read_only: is_clearly_read_only(sql.as_str(), Dialect::MySql),
-                drain_timeout: self.settings.drain_timeout,
+                drain_timeout: self
+                    .settings
+                    .drain_limit(self.transaction.protects_user_work()),
+                patience: &self.settings.patience,
             },
             settings: &self.settings,
         };
@@ -544,7 +559,7 @@ async fn run_statement(
             let item = match cancel.drain_deadline {
                 Some(deadline) => tokio::select! {
                     item = stream.next() => item,
-                    () = sleep_until(deadline) => {
+                    () = drain_over(deadline, context.cancellation.patience) => {
                         report.drain_timed_out = true;
                         break;
                     }

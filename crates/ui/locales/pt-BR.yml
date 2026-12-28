@@ -242,6 +242,11 @@ connection:
   none: "Sem conexão"
   tab_tooltip: "Conexão desta aba"
 
+cancel_wait:
+  waiting: "Esperando o servidor responder ao cancelamento."
+  loses_work: "Fechar a sessão desfaz o que a transação não salvou."
+  give_up: "Fechar a sessão"
+
 tab:
   title: "Consulta %{number}"
   untitled: "Consulta"
@@ -1067,6 +1072,7 @@ limits:
     viewer_image_megapixels: "Maior imagem desenhada"
     ssh_keepalive_seconds: "Verificação da conexão SSH (0 desliga)"
     transaction_reminder_minutes: "Avisar de transação aberta após (0 é nunca)"
+    transaction_cancel_wait_seconds: "Esperar por um comando cancelado dentro de uma transação"
   unit:
     rows: "linhas"
     characters: "caracteres"

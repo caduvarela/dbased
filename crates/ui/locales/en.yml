@@ -242,6 +242,11 @@ connection:
   none: "No connection"
   tab_tooltip: "Connection of this tab"
 
+cancel_wait:
+  waiting: "Waiting for the server to answer the cancel."
+  loses_work: "Closing the session undoes what the transaction has not saved."
+  give_up: "Close the session"
+
 tab:
   title: "Query %{number}"
   untitled: "Query"
@@ -1067,6 +1072,7 @@ limits:
     viewer_image_megapixels: "Largest image drawn"
     ssh_keepalive_seconds: "SSH keepalive (0 is off)"
     transaction_reminder_minutes: "Warn about an open transaction after (0 is never)"
+    transaction_cancel_wait_seconds: "Wait for a cancelled statement in a transaction"
   unit:
     rows: "rows"
     characters: "characters"

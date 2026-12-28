@@ -283,7 +283,9 @@ impl FakeCore {
             Command::EndTransaction { request, tab, end } => {
                 self.end_transaction(request, tab, end)
             }
-            Command::Cancel { tab, request } => self.cancel(tab, request),
+            Command::Cancel { tab, request } | Command::GiveUpCancel { tab, request } => {
+                self.cancel(tab, request)
+            }
             Command::FetchRows {
                 result,
                 start,

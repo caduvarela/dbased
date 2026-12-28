@@ -57,7 +57,8 @@ impl Dispatcher {
         }
         let mode = handle.mode.unwrap_or(entry.settings.transaction_mode);
         let token = CancellationToken::new();
-        handle.running.begin(request, token.clone())?;
+        let cancel_wait = self.limits.cancel_wait();
+        handle.running.begin(request, token.clone(), cancel_wait)?;
         let job = MoreJob {
             mode,
             request,

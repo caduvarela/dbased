@@ -491,6 +491,16 @@ impl UiState {
         vec![Command::Cancel { tab, request }]
     }
 
+    /// Stops waiting for the answer to a cancel, at the price of the tab's session.
+    pub fn give_up_cancel(&mut self, tab: TabId) -> Vec<Command> {
+        match self.tabs.get(tab).map(|model| model.activity) {
+            Some(Activity::Cancelling(request)) => {
+                vec![Command::GiveUpCancel { tab, request }]
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Drops results that are going away, stopping what still counts their rows.
     fn forget_results(&mut self, results: Vec<ResultId>) -> Vec<Command> {
         results

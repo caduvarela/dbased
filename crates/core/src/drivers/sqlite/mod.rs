@@ -31,6 +31,7 @@ use self::errors::{map_sqlx_error, open_error};
 use self::session::SqliteSession;
 use super::session_support::SessionSettings;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
+use crate::driver::CancelPatience;
 use crate::{
     Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId, SessionLimits,
     TableRef, ViewRef,
@@ -65,6 +66,7 @@ impl DriverFactory for SqliteDriver {
             options,
             pool,
             settings: SessionSettings {
+                patience: CancelPatience::default(),
                 limits: config.limits,
                 drain_timeout: config.drain_timeout,
                 health_check_timeout: config.health_check_timeout,

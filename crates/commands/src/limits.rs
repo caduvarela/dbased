@@ -38,6 +38,7 @@ pub enum LimitKey {
     ViewerImageMegapixels,
     SshKeepaliveSeconds,
     TransactionReminderMinutes,
+    TransactionCancelWaitSeconds,
 }
 
 /// Where the settings page lists a number.
@@ -122,6 +123,7 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (ViewerImageMegapixels, "viewer_image_megapixels", ValueViewer, Megapixels, 50, 1, 100),
     (SshKeepaliveSeconds, "ssh_keepalive_seconds", Connections, Seconds, 15, 0, 600),
     (TransactionReminderMinutes, "transaction_reminder_minutes", Connections, Minutes, 10, 0, 1_440),
+    (TransactionCancelWaitSeconds, "transaction_cancel_wait_seconds", Connections, Seconds, 60, 5, 3_600),
 ];
 
 impl LimitKey {
@@ -277,6 +279,11 @@ impl Limits {
     /// Where a grid's texts are cut: always more than the characters a cell draws.
     pub fn cell_bytes(&self) -> usize {
         self.count(LimitKey::CellCharacters) * 4 + 4
+    }
+
+    /// How long a cancelled statement is waited for while a transaction holds the user's work.
+    pub fn cancel_wait(&self) -> Duration {
+        Duration::from_secs(self.get(LimitKey::TransactionCancelWaitSeconds))
     }
 
     pub fn connect_timeout(&self) -> Duration {

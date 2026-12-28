@@ -32,6 +32,7 @@ use super::error_info::{database_error, error_info};
 use super::history_task::{Recorder, RunContext, RunTrace};
 use super::results::ResultStore;
 use crate::browse::EditDialect;
+use crate::driver::CancelPatience;
 use crate::{
     CloseReason, CoreError, Driver, Portion, Session, SessionContext, SessionHealth, SessionLimits,
     StatementOutcome, StatementStatus, UserSql,
@@ -47,6 +48,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 #[derive(Clone, Default)]
 pub(super) struct RunningSlot {
     running: Arc<Mutex<Option<(RequestId, CancellationToken)>>>,
+    patience: CancelPatience,
 }
 
 impl RunningSlot {
@@ -61,11 +63,13 @@ impl RunningSlot {
         &self,
         request: RequestId,
         token: CancellationToken,
+        cancel_wait: Duration,
     ) -> Result<(), CoreError> {
         let mut running = self.lock();
         if running.is_some() {
             return Err(CoreError::TabBusy);
         }
+        self.patience.renew(cancel_wait);
         *running = Some((request, token));
         Ok(())
     }
@@ -81,6 +85,20 @@ impl RunningSlot {
         {
             token.cancel();
         }
+    }
+
+    /// A no-op unless `request` is running and was already cancelled.
+    pub(super) fn give_up(&self, request: RequestId) {
+        if let Some((running, token)) = &*self.lock()
+            && *running == request
+            && token.is_cancelled()
+        {
+            self.patience.give_up();
+        }
+    }
+
+    pub(super) fn patience(&self) -> CancelPatience {
+        self.patience.clone()
     }
 
     /// Empties the slot and returns the request it held.
@@ -559,7 +577,9 @@ impl TabActor {
         if self.session.is_some() {
             return Ok(());
         }
-        self.session = Some(driver.open_session().await?);
+        let mut session = driver.open_session().await?;
+        session.set_cancel_patience(self.running.patience());
+        self.session = Some(session);
         self.set_state(SessionState::Open).await;
         Ok(())
     }

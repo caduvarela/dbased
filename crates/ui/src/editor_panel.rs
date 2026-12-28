@@ -32,6 +32,7 @@ use crate::{
     toolbar,
 };
 
+mod cancel_wait;
 mod error_underline;
 mod format_command;
 mod indentation;
@@ -168,6 +169,7 @@ pub struct EditorPanel {
     indentation: indentation::TabIndentation,
     /// Set while the tab shows how long a transaction has been open.
     clock: Option<transaction_bar::Clock>,
+    slow_cancel: Option<cancel_wait::SlowCancel>,
     _subscriptions: [Subscription; 7],
 }
 
@@ -243,6 +245,7 @@ impl EditorPanel {
             seen_revision: 0,
             indentation: Default::default(),
             clock: None,
+            slow_cancel: None,
             _subscriptions: [
                 observe_typing,
                 observe_state,
@@ -621,6 +624,7 @@ impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fill(window, cx);
         self.follow_clock(cx);
+        self.follow_cancel(cx);
         let popup = self.render_suggestions(window, cx);
         let editor = Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx);
         let editor = Self::capture_indentation_actions(editor, cx);
@@ -633,6 +637,7 @@ impl Render for EditorPanel {
                 cx,
             ))
             .child(self.render_toolbar(cx))
+            .children(self.render_cancel_wait(cx))
             .children(self.render_strip(cx))
             .child(
                 self.capture_suggestion_keys(editor, cx)

@@ -2032,6 +2032,15 @@ read by a progress handler (12.4). Items 2 to 5 apply to it unchanged.
    A cancelled statement with parameters follows the same rules
    *(revised 2026-12, 29.2)*. sqlx's `Transaction` API is never used on sessions (user transactions are
    plain SQL), so its transaction-depth cancel bugs cannot apply there.
+   *(Revised 2026-12, K8.)* While a transaction holds the user's work, the drain
+   and the health check wait `transaction_cancel_wait_seconds` (Settings >
+   Limits, 60 s) instead of the drivers' 10 s and 5 s: closing the session there
+   loses that work, waiting loses nothing. Outside a transaction nothing
+   changed. A tab still cancelling after 1 s says it is waiting and offers
+   "Close the session", on a line away from Cancel, which sends
+   `GiveUpCancel`; the drivers then close the session as on a timeout. 60 s
+   covers a server busy undoing a large statement or a stalled link, without
+   leaving the tab stuck for good when nobody is watching.
 4. **Pool policy.** Pool connections hold no user state, so a pool connection
    whose work was cancelled or ended abnormally is detached and closed, never
    returned. Short metadata queries are not cancelled; an unwanted result is

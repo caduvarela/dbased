@@ -4,9 +4,11 @@
 use std::time::Duration;
 
 use sqlx::Connection;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::CancellationToken;
 
+use crate::SessionHealth;
+use crate::driver::CancelPatience;
 use crate::{
     CancelHandle, CancelOutcome, CancelReason, Canceller, CloseReason, CoreError, Resume, RowSink,
     RowSinkMessage, SessionId, SessionLimits, StatementOutcome,
@@ -90,9 +92,29 @@ pub(super) struct SessionSettings {
     pub(super) limits: SessionLimits,
     pub(super) drain_timeout: Duration,
     pub(super) health_check_timeout: Duration,
+    pub(super) patience: CancelPatience,
 }
 
 impl SessionSettings {
+    /// How long the check after a cancel may take. Closing the session inside a transaction
+    /// loses the user's work, so it is given longer there.
+    pub(super) fn probe_limit(&self, protects_work: bool) -> Duration {
+        self.after_cancel(self.health_check_timeout, protects_work)
+    }
+
+    /// How long a cancelled statement may take to end, likewise.
+    pub(super) fn drain_limit(&self, protects_work: bool) -> Duration {
+        self.after_cancel(self.drain_timeout, protects_work)
+    }
+
+    fn after_cancel(&self, usual: Duration, protects_work: bool) -> Duration {
+        if protects_work {
+            usual.max(self.patience.in_transaction())
+        } else {
+            usual
+        }
+    }
+
     /// The same settings without result caps, for exports (docs/PROJECT.md 3.3).
     pub(super) fn unlimited(&self) -> Self {
         Self {
@@ -141,6 +163,26 @@ pub(super) struct CancelContext<'a> {
     /// Only then may a stop the user did not ask for cancel the statement.
     pub(super) clearly_read_only: bool,
     pub(super) drain_timeout: Duration,
+    pub(super) patience: &'a CancelPatience,
+}
+
+/// Returns when a cancelled statement has had its time, or the user gave up on it.
+pub(super) async fn drain_over(deadline: Instant, patience: &CancelPatience) {
+    tokio::select! {
+        () = sleep_until(deadline) => {}
+        () = patience.given_up() => {}
+    }
+}
+
+/// The check of a session after a cancel, which the user may give up on too.
+pub(super) async fn unless_given_up(
+    probe: impl Future<Output = SessionHealth>,
+    patience: &CancelPatience,
+) -> SessionHealth {
+    tokio::select! {
+        health = probe => health,
+        () = patience.given_up() => SessionHealth::Closed(CloseReason::HealthCheckFailed),
+    }
 }
 
 /// Tracks the explicit cancel of one statement (docs/PROJECT.md 3.2, rule 5).
@@ -181,7 +223,11 @@ impl CancelState {
         self.reason = Some(reason);
         self.discarding = false;
         // @NOTE: only called while the statement's connection is still held by this session.
-        match context.cancel_handle.cancel().await {
+        let sent = tokio::select! {
+            sent = context.cancel_handle.cancel() => sent,
+            () = context.patience.given_up() => Err(CoreError::CancelFailed("gave up".to_owned())),
+        };
+        match sent {
             Ok(CancelOutcome::Sent) => self.delivered = true,
             Ok(CancelOutcome::SessionClosed) => {
                 self.error = Some("the session already released its connection".to_owned());
@@ -201,7 +247,12 @@ impl CancelState {
             return;
         };
         let sending = context.cancel_handle.cancel();
-        match tokio::time::timeout_at(deadline, sending).await {
+        let sending = tokio::time::timeout_at(deadline, sending);
+        let sent = tokio::select! {
+            sent = sending => sent,
+            () = context.patience.given_up() => return,
+        };
+        match sent {
             Ok(Ok(CancelOutcome::Sent)) if !self.delivered => {
                 self.delivered = true;
                 self.error = None;
@@ -302,5 +353,36 @@ pub(super) async fn send_or_cancel(
             cancel.request(context, CancelReason::User).await;
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod patience_tests {
+    use super::*;
+
+    fn settings(in_transaction: u64) -> SessionSettings {
+        let patience = CancelPatience::default();
+        patience.renew(Duration::from_secs(in_transaction));
+        SessionSettings {
+            limits: SessionLimits::default(),
+            drain_timeout: Duration::from_secs(10),
+            health_check_timeout: Duration::from_secs(5),
+            patience,
+        }
+    }
+
+    #[test]
+    fn only_a_transaction_is_waited_for_longer() {
+        let settings = settings(60);
+
+        assert_eq!(settings.probe_limit(false), Duration::from_secs(5));
+        assert_eq!(settings.drain_limit(false), Duration::from_secs(10));
+        assert_eq!(settings.probe_limit(true), Duration::from_secs(60));
+        assert_eq!(settings.drain_limit(true), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_setting_below_the_drivers_own_wait_does_not_shorten_it() {
+        assert_eq!(settings(1).drain_limit(true), Duration::from_secs(10));
     }
 }

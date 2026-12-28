@@ -40,6 +40,7 @@ use super::carrier::{self, Carrier};
 use super::certificate;
 use super::session_support::{SessionSettings, close_connection, within};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
+use crate::driver::CancelPatience;
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
     SessionLimits, TableRef, ViewRef,
@@ -93,6 +94,7 @@ impl MysqlDriver {
             connect_timeout: config.connect_timeout,
             carrier: config.carrier,
             settings: SessionSettings {
+                patience: CancelPatience::default(),
                 limits: config.limits,
                 drain_timeout: config.drain_timeout,
                 health_check_timeout: config.health_check_timeout,

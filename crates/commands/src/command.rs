@@ -75,6 +75,12 @@ pub enum Command {
         tab: TabId,
         request: RequestId,
     },
+    /// Stops waiting for the server to answer the `Cancel` of `request`: the tab's session is
+    /// closed, and with it an open transaction. No reply of its own.
+    GiveUpCancel {
+        tab: TabId,
+        request: RequestId,
+    },
     /// What this tab does from the next run on; `None` follows its connection. Not saved, and
     /// an open transaction stays open. No reply.
     SetTransactionMode {
