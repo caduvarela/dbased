@@ -363,6 +363,21 @@ fn an_unprompted_core_error_becomes_a_notice() {
     assert_eq!(state.notice.as_deref(), Some("Config unreadable"));
 }
 
+#[test]
+fn a_tab_without_its_connection_runs_nothing() {
+    let mut harness = Harness::new();
+    let tab = harness.state.tabs.iter().next().map(|tab| tab.id);
+    let tab = tab.expect("a tab is open");
+    let model = harness.state.tabs.get_mut(tab).expect("the tab");
+    model.unbound = Some(crate::state::tabs::Unbound { saved: None });
+
+    let commands = harness
+        .state
+        .execute(tab, "select 1".to_string(), ExecuteTarget::All);
+
+    assert!(commands.is_empty());
+}
+
 mod connections {
     use dbased_commands::{ErrorInfo, ErrorKind, Event, PasswordUpdate, RequestId};
     use secrecy::SecretString;

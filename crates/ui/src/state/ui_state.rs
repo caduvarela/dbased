@@ -449,7 +449,8 @@ impl UiState {
         let Some(model) = self.tabs.get_mut(tab) else {
             return Vec::new();
         };
-        if model.activity.is_busy() {
+        // @NOTE: the Core was never told of an unbound tab, and the keys reach here too.
+        if model.activity.is_busy() || model.unbound.is_some() {
             return Vec::new();
         }
         self.releasing.remove(&tab);
