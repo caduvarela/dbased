@@ -615,6 +615,7 @@ impl Scenario {
                 ExpandPublic,
                 Key("right"),
                 Key("down"),
+                Key("down"),
                 Key("right"),
                 RightClick(TABLE_ROW),
             ],
@@ -788,6 +789,8 @@ fn tree_columns() -> Vec<Step> {
         Connect,
         ExpandPublic,
         Key("right"),
+        // @NOTE: the first Down on a tree with nothing selected only selects its first row.
+        Key("down"),
         Key("down"),
         Key("right"),
         Key("down"),

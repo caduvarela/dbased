@@ -5,8 +5,8 @@
 use std::{cell::Cell, time::Duration};
 
 use gpui::{
-    App, Div, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, SharedString,
-    Styled as _, Window, black, div,
+    App, Div, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
+    SharedString, Styled as _, Window, black, div, prelude::FluentBuilder as _,
 };
 use gpui_base::{
     Easing,
@@ -14,7 +14,7 @@ use gpui_base::{
     motion::{Presence, Transition},
 };
 use gpui_component::{
-    ActiveTheme as _, Theme, WindowExt as _,
+    ActiveTheme as _, Theme, ThemeStyled as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{AlertDialog, Dialog, DialogEntrance, DialogFooter},
 };
@@ -46,6 +46,14 @@ fn take_enter_before_buttons(cx: &mut App) {
 /// here, so Enter on it backs out.
 pub fn backing_out(button: Button) -> Div {
     div().key_context(BACKS_OUT).child(button)
+}
+
+/// Draws the ring on a button the app focused itself, which says what Enter will do.
+///
+/// The library draws it only when the last input was the keyboard.
+pub fn show_focus(button: Button, focus: &FocusHandle, window: &Window, cx: &App) -> Button {
+    let unmarked = focus.is_focused(window) && !window.last_input_was_keyboard();
+    button.when(unmarked, |button| button.focus_ring_style(window, cx))
 }
 
 /// The two buttons of a question. The library's own cannot be given the key context.

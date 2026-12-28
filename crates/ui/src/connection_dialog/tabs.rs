@@ -6,7 +6,7 @@ use gpui::{
     KeyDownEvent, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, h_flex,
+    h_flex,
     tab::{Tab, TabBar},
     v_flex,
 };
@@ -201,6 +201,7 @@ impl ConnectionDialog {
             .flatten();
         let label = h_flex()
             .debug_selector(move || selector.to_string())
+            .px_1()
             .gap_1()
             .items_center()
             .child(text)
@@ -213,7 +214,7 @@ impl ConnectionDialog {
         Tab::new().child(label)
     }
 
-    pub(super) fn render_tab_strip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_tab_strip(&self, cx: &mut Context<Self>) -> AnyElement {
         let bar = TabBar::new("connection-tabs")
             .underline()
             .selected_index(self.position())
@@ -223,23 +224,14 @@ impl ConnectionDialog {
                     dialog.show_tab(*tab, window, cx);
                 }
             }));
-        let ring = cx.theme().ring;
-        let ringed =
-            window.last_input_was_keyboard() && self.tabs_focus.contains_focused(window, cx);
-        let border = if ringed {
-            ring
-        } else {
-            gpui::transparent_black()
-        };
+        // @NOTE: the library rings the focused tab, so the strip draws no ring of its own.
         div()
             .track_focus(&self.tabs_focus)
             .capture_key_down(cx.listener(Self::tab_key))
-            .border_1()
-            .border_color(border)
-            .rounded(cx.theme().radius)
-            // @NOTE: room for the ring without moving the tabs off the fields' edge.
-            .px_1()
-            .mx(px(-5.))
+            .py(px(1.))
+            // @NOTE: the labels' padding keeps that ring off the text; this puts the first
+            // one back on the fields' edge.
+            .mx(px(-4.))
             .child(bar)
             .into_any_element()
     }

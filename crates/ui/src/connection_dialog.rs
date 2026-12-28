@@ -418,7 +418,7 @@ impl ConnectionDialog {
 }
 
 impl Render for ConnectionDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let errors = self.errors.clone().unwrap_or_default();
         let (testing, saving) = {
             let flow = &self.state.read(cx).flow;
@@ -436,7 +436,7 @@ impl Render for ConnectionDialog {
         v_flex()
             .gap_2()
             .on_key_down(cx.listener(Self::cycle_tab))
-            .child(self.render_tab_strip(window, cx))
+            .child(self.render_tab_strip(cx))
             .child(self.render_panels(&errors, cx))
             .child(self.render_test_result(cx))
             .children(save_error.map(|message| {

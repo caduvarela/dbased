@@ -131,6 +131,7 @@ pub fn open_implicit(
             .small()
             .track_focus(&cancel_focus)
             .on_click(|_, window, cx| window.close_dialog(cx));
+        let cancel = modal::show_focus(cancel, &cancel_focus, window, cx);
         let (running, asked) = (workspace.clone(), question.clone());
         let run = Button::new("implicit-run")
             .label(crate::i18n::text("transaction.run_and_save"))

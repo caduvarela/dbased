@@ -155,6 +155,7 @@ pub fn open(
             .small()
             .track_focus(&cancel_focus)
             .on_click(|_, window, cx| window.close_dialog(cx));
+        let cancel = modal::show_focus(cancel, &cancel_focus, window, cx);
         let run = Button::new("write-run")
             .label(run_label.clone())
             .danger()
