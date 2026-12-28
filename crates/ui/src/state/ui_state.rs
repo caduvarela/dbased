@@ -889,6 +889,12 @@ impl UiState {
             self.explorer.forget_connection(connection);
         }
         let connecting = self.flow.connecting(request);
+        // @NOTE: said on the tab, where it stays if the question that follows is cancelled.
+        if let Some(tab) = self.flow.waiting_tab(request)
+            && let Some(model) = self.tabs.get_mut(tab)
+        {
+            model.last_run = Some(LastRun::from_error(&error));
+        }
         let expanding = self.flow.expanding(request).is_some();
         let saved = connecting.map(|connection| self.saved_secrets(connection));
         let outcome = self.flow.failed(request, &error, saved.unwrap_or_default());
@@ -935,7 +941,10 @@ impl UiState {
             return;
         }
         let bound = self.tabs.by_request_mut(request);
-        if let Some(connection) = bound.map(|model| model.connection) {
+        if let Some(connection) = bound.map(|model| {
+            model.last_run = Some(LastRun::from_error(&error));
+            model.connection
+        }) {
             let saved = self.saved_secrets(connection);
             if let Some(execute) = execute {
                 let target = ssh_flow::Target::Connect {

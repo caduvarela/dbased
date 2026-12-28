@@ -14,6 +14,8 @@ pub enum ParameterRefusal {
 pub enum ErrorKind {
     Connection,
     Authentication,
+    /// Refused for another reason than the password, so none is asked for.
+    LoginRefused,
     Tls,
     /// The server has no TLS at all; the UI offers an explicit unencrypted retry (docs/PROJECT.md 5.3).
     TlsUnsupported,

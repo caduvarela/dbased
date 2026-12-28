@@ -124,6 +124,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
     match error {
         CoreError::Connection(_) => ErrorKind::Connection,
         CoreError::Authentication(_) => ErrorKind::Authentication,
+        CoreError::LoginRefused(_) => ErrorKind::LoginRefused,
         CoreError::Tls(_) => ErrorKind::Tls,
         CoreError::TlsUnsupported => ErrorKind::TlsUnsupported,
         CoreError::Certificate(problem) => match problem.failure {

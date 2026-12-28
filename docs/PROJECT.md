@@ -9426,8 +9426,10 @@ secret_saved = true
 *(2026-12, K8)* What the UI says about an SSH failure comes as data in the `ErrorKind` (server and
 cause, login problem, secret asked, what is unsupported), never parsed out of the Core's sentences;
 the common network causes are a `NetworkCause`, translated by the UI. A wrong passphrase on a connect
-is asked for again; a wrong SSH or database password is only told. A test that ends in a question shows
-no error behind it. A running statement that loses its tunnel fails with the tunnel's reason.
+is asked for again, as is a saved or typed SSH or database password the server refuses, once per
+attempt. A login the server refuses for another reason (Postgres class 28 other than 28P01, a MySQL
+host that is not allowed) is `LoginRefused`, which asks for nothing. A run whose question is cancelled
+leaves the reason on its tab. A test that ends in a question shows no error behind it. A running statement that loses its tunnel fails with the tunnel's reason.
 
 ### 28.9 Tests, steps
 

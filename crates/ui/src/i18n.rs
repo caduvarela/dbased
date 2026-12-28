@@ -99,6 +99,7 @@ pub fn error_message(error: &ErrorInfo) -> String {
     let (key, prefix) = match error.kind {
         ErrorKind::Connection => ("error.connection", "could not connect: "),
         ErrorKind::Authentication => ("error.authentication", "authentication failed: "),
+        ErrorKind::LoginRefused => ("error.login_refused", "the server refused the login: "),
         ErrorKind::Tls => ("error.tls", "TLS failure: "),
         ErrorKind::Timeout => ("error.timeout", "timed out: "),
         ErrorKind::Configuration => ("error.configuration", "invalid configuration: "),

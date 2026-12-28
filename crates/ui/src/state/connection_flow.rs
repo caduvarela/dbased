@@ -369,6 +369,17 @@ impl ConnectionFlow {
         Some(outcome)
     }
 
+    /// The tab whose run waits for this connect.
+    pub fn waiting_tab(&self, request: RequestId) -> Option<TabId> {
+        match self.pending.get(&request) {
+            Some(Pending::Connect {
+                resume: Some(Resume::Execute(execute)),
+                ..
+            }) => Some(execute.tab),
+            _ => None,
+        }
+    }
+
     pub fn connecting(&self, request: RequestId) -> Option<ConnectionId> {
         match self.pending.get(&request) {
             Some(Pending::Connect { connection, .. }) => Some(*connection),

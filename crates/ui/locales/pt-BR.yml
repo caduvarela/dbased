@@ -714,6 +714,7 @@ browse:
 error:
   connection: "não foi possível conectar: %{detail}"
   authentication: "falha na autenticação: %{detail}"
+  login_refused: "o servidor recusou o login: %{detail}"
   tls: "falha de TLS: %{detail}"
   tls_unsupported: "O servidor não tem suporte a TLS, então não foi possível criar uma conexão criptografada."
   tls_missing_here: "O servidor não tem TLS, então nada foi enviado."

@@ -34,6 +34,7 @@ pub(super) fn is_about_reaching(kind: &ErrorKind) -> bool {
             kind,
             ErrorKind::Connection
                 | ErrorKind::Authentication
+                | ErrorKind::LoginRefused
                 | ErrorKind::Tls
                 | ErrorKind::TlsUnsupported
                 | ErrorKind::ConnectTimeout { .. }

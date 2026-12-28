@@ -85,10 +85,13 @@ fn configuration_error(message: String) -> CoreError {
 }
 
 fn map_database_error(info: DatabaseErrorInfo, number: Option<u16>) -> CoreError {
-    // @NOTE: class 28 and the host-not-allowed error are authentication, class 08 means the
-    // server went away.
-    if info.sqlstate.starts_with("28") || matches!(number, Some(ACCESS_DENIED | HOST_NOT_ALLOWED)) {
+    // @NOTE: only "access denied" may be a wrong password; the rest of class 28 and a host
+    // that is not allowed are not. Class 08 means the server went away.
+    if number == Some(ACCESS_DENIED) {
         return CoreError::Authentication(info.message);
+    }
+    if info.sqlstate.starts_with("28") || number == Some(HOST_NOT_ALLOWED) {
+        return CoreError::LoginRefused(info.message);
     }
     if error_means_session_lost(&info.sqlstate, number) {
         return CoreError::Connection(info.message);
@@ -121,7 +124,7 @@ mod tests {
         ));
         assert!(matches!(
             map_database_error(info("HY000"), Some(1130)),
-            CoreError::Authentication(_)
+            CoreError::LoginRefused(_)
         ));
         assert!(matches!(
             map_database_error(info("08S01"), Some(1152)),

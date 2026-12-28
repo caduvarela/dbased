@@ -8,7 +8,7 @@ use dbased_commands::{
 use secrecy::SecretString;
 
 use super::tests::Harness;
-use crate::state::ssh_flow::Secret;
+use crate::state::{ssh_flow::Secret, tabs::LastRun};
 
 const KEY_FINGERPRINT: &str = "SHA256:shown";
 
@@ -232,4 +232,31 @@ fn a_refusal_without_a_password_sent_is_only_told() {
 
         assert!(!harness.state.flow.questions.is_asking());
     }
+}
+
+#[test]
+fn a_cancelled_question_leaves_the_reason_on_the_tab() {
+    let mut harness = Harness::new();
+    let tab = refused(&mut harness, ssh_error(ErrorKind::PasswordRequired, None));
+    assert!(harness.state.flow.questions.password_prompt.is_some());
+
+    harness.state.cancel_password();
+
+    let model = harness.state.tabs.get(tab).expect("the tab");
+    let said = model.last_run.as_ref().map(LastRun::label);
+    assert!(
+        said.as_deref()
+            .is_some_and(|said| said.contains("refused")),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_login_refused_for_another_reason_asks_for_no_password() {
+    let mut harness = Harness::new();
+    secrets_saved(&mut harness, true);
+
+    refused(&mut harness, ssh_error(ErrorKind::LoginRefused, None));
+
+    assert!(harness.state.flow.questions.password_prompt.is_none());
 }

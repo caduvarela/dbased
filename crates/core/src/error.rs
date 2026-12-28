@@ -95,6 +95,9 @@ pub enum CoreError {
     Connection(String),
     #[error("authentication failed: {0}")]
     Authentication(String),
+    /// The server would not let this login in, and says it is not the password.
+    #[error("the server refused the login: {0}")]
+    LoginRefused(String),
     #[error("TLS failure: {0}")]
     Tls(String),
     /// The certificate failed the check of `VerifyFull`; nothing was sent to the server.

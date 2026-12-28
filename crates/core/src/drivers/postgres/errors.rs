@@ -51,9 +51,13 @@ pub(super) fn map_sqlx_error(error: sqlx::Error) -> CoreError {
 }
 
 fn map_database_error(info: DatabaseErrorInfo) -> CoreError {
-    // @NOTE: class 28 is authentication, class 08 and 57P0x mean the server went away.
-    if info.sqlstate.starts_with("28") {
+    // @NOTE: class 28 is the login, of which only 28P01 is about the password (28000 is a
+    // `pg_hba.conf` entry, a role that may not log in). 08 and 57P0x mean the server went away.
+    if info.sqlstate == "28P01" {
         return CoreError::Authentication(info.message);
+    }
+    if info.sqlstate.starts_with("28") {
+        return CoreError::LoginRefused(info.message);
     }
     if info.sqlstate.starts_with("08") || info.sqlstate.starts_with("57P0") {
         return CoreError::Connection(info.message);
@@ -83,6 +87,10 @@ mod tests {
         assert!(matches!(
             map_database_error(info("28P01")),
             CoreError::Authentication(_)
+        ));
+        assert!(matches!(
+            map_database_error(info("28000")),
+            CoreError::LoginRefused(_)
         ));
         assert!(matches!(
             map_database_error(info("08006")),
