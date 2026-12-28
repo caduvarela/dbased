@@ -78,17 +78,15 @@ pub fn open_notices(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let ok_focus = cx.focus_handle();
-    let first_build = Cell::new(true);
-    modal::open(window, cx, move |shell, window, cx| {
-        modal::focus_on_open(&first_build, &ok_focus, window, cx);
+    // @NOTE: opens by itself, maybe while the user types: the button has no focus, or that Enter
+    // would dismiss the news of lost work unread.
+    modal::open(window, cx, move |shell, _, cx| {
         let (title, content) = body(state.read(cx));
         let seen = workspace.clone();
         let ok = Button::new("notice-ok")
             .label(crate::i18n::text("common.ok"))
             .primary()
             .small()
-            .track_focus(&ok_focus)
             .on_click({
                 let workspace = workspace.clone();
                 move |_, window, cx| {

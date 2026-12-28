@@ -300,6 +300,8 @@ fn lost_changes_stay_until_seen(cx: &mut TestAppContext) {
 
     assert!(shown("transaction-notice", cx));
     press("enter", cx);
+    assert!(shown("transaction-notice", cx));
+    press("escape", cx);
     assert!(!dialog_open(cx));
 }
 

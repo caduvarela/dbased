@@ -6421,7 +6421,8 @@ binding takes the key before the focused button sees it, so `Enter` on Cancel
 confirmed. `crates/ui/src/modal.rs` unbinds it, for every dialog of the app *(2026-12)*:
 
 - `Enter` presses the focused button. A text field still answers its dialog.
-- A question opens on Cancel (or Close), visibly; a dialog with one button opens on it.
+- A question opens on Cancel (or Close), visibly; a dialog with one button opens on it,
+  except the news of lost changes, which opens by itself and must not vanish under an Enter being typed.
   Settings closes with `Escape`.
 - Run, Run and save, Commit, Roll back, Apply on a confirming connection (13.5) and
   "Export anyway" ignore `Enter`: they take a click or `Space`.
