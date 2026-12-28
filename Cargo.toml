@@ -73,10 +73,10 @@ gpui-base = "=0.9.1"
 gpui-kit-assets = "=0.9.1"
 gpui-platform = { version = "=0.3.12", package = "gpui-pre-platform" }
 
-# @NOTE: stops sqlx from forcing `DateStyle` and `TimeZone` on every session. Upgrading sqlx
-# needs that repository updated first: see its README.
+# @NOTE: stops sqlx from forcing `DateStyle` and `TimeZone` on every session, and lets values
+# go and rows come in text. Upgrading sqlx needs that repository first: see its README.
 [patch.crates-io]
-sqlx-postgres = { git = "https://github.com/caduvarela/sqlx-postgres-dbased", rev = "abf99294f1a0d14c82ef6e28119acfedc0ffe3b9" }
+sqlx-postgres = { git = "https://github.com/caduvarela/sqlx-postgres-dbased", rev = "24ea1c7df678ab5ca5a18461ac579af53de9dbb9" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
