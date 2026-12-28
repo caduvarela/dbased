@@ -166,9 +166,9 @@ fn press_key(typed: &'static str, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-/// Says yes to the open alert from the keyboard: past its Cancel to its button.
+/// Says yes to the open alert from the keyboard: from its Cancel to the other button.
 fn confirm_alert(cx: &mut VisualTestContext) {
-    for typed in ["tab", "tab", "enter"] {
+    for typed in ["tab", "enter"] {
         press_key(typed, cx);
     }
 }

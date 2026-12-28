@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use dbased_commands::{ConnectionId, Event, RequestId};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use super::{click, dialog_open, launch, run_script, settle};
+use super::{click, dialog_open, launch, press_key, run_script, settle};
 use crate::{
     export_dialog::{self, ExportDialog},
     registry::ActionId,
@@ -165,10 +165,13 @@ fn a_statement_that_may_write_needs_its_own_confirmation(cx: &mut TestAppContext
     click("start-export", cx);
     assert_eq!(dialog.read_with(cx, |dialog, _| dialog.risks().len()), 1);
 
-    cx.simulate_keystrokes("enter");
-    settle(cx);
-    assert!(dialog_open(cx), "Enter does not accept the risk");
+    press_key("enter", cx);
+    assert!(!dialog_open(cx), "the focus is on Cancel");
     assert!(jobs(&workspace, cx).is_empty());
+
+    let dialog = open_for(&workspace, "sleep", cx);
+    type_path(&dialog, TARGET, cx);
+    click("start-export", cx);
 
     click("confirm-export", cx);
     assert!(!dialog_open(cx));

@@ -100,11 +100,7 @@ pub fn open(
     let cancel_focus = cx.focus_handle();
     let initial_focus = Cell::new(true);
     modal::open(window, cx, move |shell, window, cx| {
-        if initial_focus.replace(false) {
-            // @NOTE: deferred, or the dialog takes the focus back after its first build.
-            let cancel_focus = cancel_focus.clone();
-            window.defer(cx, move |window, cx| cancel_focus.focus(window, cx));
-        }
+        modal::focus_on_open(&initial_focus, &cancel_focus, window, cx);
         let current = state.read(cx);
         let waiting = current.leaving.is_some();
         let tabs = current.tabs_at_stake(&departure);

@@ -84,11 +84,14 @@ fn enter_on_the_cancel_of_an_alert_cancels(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn enter_on_a_new_alert_confirms_nothing(cx: &mut TestAppContext) {
-    for (which, _) in ALERTS {
+fn a_new_alert_is_on_cancel(cx: &mut TestAppContext) {
+    for (which, command) in ALERTS {
         let mut app = cx.new_app();
-        let (names, open) = fresh(alert(&mut app, which));
-        assert_eq!((names, open), (Vec::new(), true), "{which}");
+        let (_workspace, sent, cx) = alert(&mut app, which);
+        assert!(has_focus("cancel", cx), "{which}");
+        let names = pressed("enter", &sent, cx);
+        assert!(!sends(&names, command), "{which}: {names:?}");
+        assert_eq!(open_still(cx), under(which), "{which}");
     }
 }
 
@@ -110,11 +113,7 @@ fn enter_on_the_button_of_an_alert_confirms(cx: &mut TestAppContext) {
 /// The key that uses every column: it weakens how an edit finds its row.
 #[gpui::test]
 fn the_all_columns_alert_answers_only_from_its_buttons(cx: &mut TestAppContext) {
-    for (button, turned_on, closes) in [
-        (Some("cancel"), false, true),
-        (None, false, false),
-        (Some("ok"), true, true),
-    ] {
+    for (button, turned_on) in [(Some("cancel"), false), (None, false), (Some("ok"), true)] {
         let mut app = cx.new_app();
         let (workspace, _sent, cx) = launch_on(FakeCore::new(), &mut app);
         let tree = workspace.read_with(cx, |workspace, cx| {
@@ -138,10 +137,8 @@ fn the_all_columns_alert_answers_only_from_its_buttons(cx: &mut TestAppContext) 
             tab_to(button, cx);
         }
         press_key("enter", cx);
-        assert_eq!(dialog_open(cx), !closes, "{button:?}");
-        if closes {
-            let offered = cx.debug_bounds("browse-all-columns").is_some();
-            assert_eq!(offered, !turned_on, "{button:?}");
-        }
+        assert!(!dialog_open(cx), "{button:?}");
+        let offered = cx.debug_bounds("browse-all-columns").is_some();
+        assert_eq!(offered, !turned_on, "{button:?}");
     }
 }

@@ -57,7 +57,7 @@ pub struct ExportDialog {
     error: Option<String>,
     /// Non-empty while waiting for the user to accept these.
     risks: Vec<&'static str>,
-    /// Where the focus goes when a connection that confirms writes is asked about.
+    /// Where the focus goes when something must be accepted.
     cancel_focus: FocusHandle,
     _subscriptions: [Subscription; 3],
 }
@@ -324,9 +324,7 @@ impl ExportDialog {
             self.error = None;
             // @NOTE: the button that accepts appears where Export was, so the focus goes to
             // Cancel and a second Enter or Space cannot accept.
-            if self.asks_to_write(cx) {
-                self.cancel_focus.focus(window, cx);
-            }
+            self.cancel_focus.focus(window, cx);
             cx.notify();
             return false;
         }

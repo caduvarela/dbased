@@ -32,15 +32,13 @@ impl BrowsePanel {
         let panel = cx.entity();
         let state = self.state.clone();
         let browse = self.browse;
-        // @NOTE: on a connection that confirms writes this dialog is the question, so it
-        // starts on Close and no Enter applies.
+        // @NOTE: on a connection that confirms writes this dialog is the question, and no
+        // Enter applies.
         let confirms = self.confirms_writes(cx);
         let close_focus = cx.focus_handle();
-        let initial_focus = Cell::new(confirms);
+        let initial_focus = Cell::new(true);
         modal::open(window, cx, move |shell, window, cx| {
-            if initial_focus.replace(false) {
-                close_focus.focus(window, cx);
-            }
+            modal::focus_on_open(&initial_focus, &close_focus, window, cx);
             let applying = panel.clone();
             let on_close = panel.clone();
             let copied = sql.clone();

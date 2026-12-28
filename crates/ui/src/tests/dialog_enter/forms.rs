@@ -192,6 +192,17 @@ fn the_question_of_an_export_outlives_the_enter_that_asked_it(cx: &mut TestAppCo
     let (_workspace, sent, cx) = exporting(cx, "delete from users returning *");
     assert_eq!(pressed("enter", &sent, cx), Vec::<String>::new());
     assert!(cx.debug_bounds("confirm-export").is_some(), "still asking");
+    assert!(has_focus("close-export", cx));
+}
+
+#[gpui::test]
+fn the_settings_close_with_escape_only(cx: &mut TestAppContext) {
+    let (_workspace, sent, cx) = launch_on(FakeCore::new(), cx);
+    press_key("ctrl-,", cx);
+    pressed("enter", &sent, cx);
+    assert!(dialog_open(cx));
+    press_key("escape", cx);
+    assert!(!dialog_open(cx));
 }
 
 #[gpui::test]
@@ -199,8 +210,7 @@ fn the_about_box_closes_from_its_button(cx: &mut TestAppContext) {
     let mut app = cx.new_app();
     let (workspace, sent, cx) = launch_on(FakeCore::new(), &mut app);
     run_action(&workspace, crate::i18n::text("action.about"), cx);
-    assert!(dialog_open(cx));
-    tab_to("ok", cx);
+    assert!(has_focus("ok", cx));
     pressed("enter", &sent, cx);
     assert!(!dialog_open(cx));
 }

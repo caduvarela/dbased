@@ -185,10 +185,8 @@ fn a_failed_commit_keeps_everything_open_and_says_why(cx: &mut TestAppContext) {
         assert!(cx.debug_bounds("transaction-notice").is_some(), "{leave:?}");
         assert!(!leave.happened(&workspace, &sent, cx), "{leave:?}");
         assert_eq!(status(&workspace, cx), Some(TabStatus::InTransaction));
-        // Enter does not dismiss what the user may not have read.
+        // Its one button has the focus.
         press("enter", cx);
-        assert!(cx.debug_bounds("transaction-notice").is_some(), "{leave:?}");
-        click("notice-ok", cx);
         assert!(cx.debug_bounds("transaction-notice").is_none(), "{leave:?}");
     }
 }

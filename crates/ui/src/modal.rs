@@ -2,20 +2,21 @@
 //! behind it fading along. Open dialogs through here, never with `open_dialog` directly (a
 //! test checks it).
 
-use std::time::Duration;
+use std::{cell::Cell, time::Duration};
 
 use gpui::{
-    App, Div, InteractiveElement, IntoElement, KeyBinding, NoAction, ParentElement as _,
-    Styled as _, Window, actions, black, div,
+    Action, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyBinding, NoAction,
+    ParentElement as _, SharedString, Styled as _, Window, actions, black, div,
 };
 use gpui_base::{
     Easing,
-    actions::Confirm,
+    actions::{Cancel, Confirm},
     motion::{Presence, Transition},
 };
 use gpui_component::{
     ActiveTheme as _, Theme, WindowExt as _,
-    dialog::{AlertDialog, Dialog, DialogEntrance},
+    button::{Button, ButtonVariant, ButtonVariants as _},
+    dialog::{AlertDialog, Dialog, DialogEntrance, DialogFooter},
     input::Enter,
 };
 
@@ -63,6 +64,69 @@ pub fn no_enter(button: impl IntoElement) -> Div {
         .child(button)
 }
 
+/// Gives `handle` the focus as the dialog opens, which is what `Enter` then presses: Cancel
+/// in a question, the one button of a message.
+pub fn focus_on_open(
+    first_build: &Cell<bool>,
+    handle: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if first_build.replace(false) {
+        // @NOTE: deferred, or the dialog takes the focus back after its first build.
+        let handle = handle.clone();
+        window.defer(cx, move |window, cx| handle.focus(window, cx));
+    }
+}
+
+/// An alert that asks before a yes: Cancel, with the focus, and the button that agrees.
+pub fn question(
+    ok_label: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static,
+) {
+    let ok_label = ok_label.into();
+    let cancel_focus = cx.focus_handle();
+    let first_build = Cell::new(true);
+    alert(window, cx, move |alert, window, cx| {
+        focus_on_open(&first_build, &cancel_focus, window, cx);
+        // @NOTE: the library's own buttons cannot be given the focus.
+        let cancel = Button::new("cancel")
+            .label(crate::i18n::text("common.cancel"))
+            .track_focus(&cancel_focus)
+            .on_click(|_, window, cx| answer(&Cancel, window, cx));
+        let ok = Button::new("ok")
+            .label(ok_label.clone())
+            .with_variant(ButtonVariant::Danger)
+            .on_click(|_, window, cx| answer(&Confirm { secondary: false }, window, cx));
+        build(alert, window, cx).footer(DialogFooter::new().child(cancel).child(ok))
+    });
+}
+
+/// An alert with nothing to decide: its one button has the focus.
+pub fn message(
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static,
+) {
+    let ok_focus = cx.focus_handle();
+    let first_build = Cell::new(true);
+    alert(window, cx, move |alert, window, cx| {
+        focus_on_open(&first_build, &ok_focus, window, cx);
+        let ok = Button::new("ok")
+            .label(crate::i18n::text("common.ok"))
+            .primary()
+            .track_focus(&ok_focus)
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        build(alert, window, cx).footer(DialogFooter::new().child(ok))
+    });
+}
+
+fn answer(action: &dyn Action, window: &mut Window, cx: &mut App) {
+    window.dispatch_action(action.boxed_clone(), cx);
+}
+
 /// Sets how dialogs take `Enter`, and the time and curve of their motion.
 pub fn install(cx: &mut App) {
     leave_enter_to_the_focused_control(cx);
@@ -93,7 +157,7 @@ pub fn open_instant(
     open_with(DialogEntrance::None, window, cx, build);
 }
 
-pub fn alert(
+fn alert(
     window: &mut Window,
     cx: &mut App,
     build: impl Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static,

@@ -158,10 +158,10 @@ fn lowering_a_history_limit_under_the_entries_asks_first(cx: &mut TestAppContext
     type_in("limit-history_entries", "100", cx);
     press("enter", cx);
     press("enter", cx);
-    assert!(
-        changes(&sent).is_empty(),
-        "an unaimed Enter deletes nothing"
-    );
+    assert!(changes(&sent).is_empty(), "an unaimed Enter cancels");
+
+    type_in("limit-history_entries", "100", cx);
+    press("enter", cx);
     confirm_alert(cx);
 
     assert_eq!(changes(&sent), [(LimitKey::HistoryEntries, 100)]);

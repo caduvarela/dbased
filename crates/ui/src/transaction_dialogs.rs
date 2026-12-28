@@ -78,13 +78,17 @@ pub fn open_notices(
     window: &mut Window,
     cx: &mut App,
 ) {
-    modal::open(window, cx, move |shell, _, cx| {
+    let ok_focus = cx.focus_handle();
+    let first_build = Cell::new(true);
+    modal::open(window, cx, move |shell, window, cx| {
+        modal::focus_on_open(&first_build, &ok_focus, window, cx);
         let (title, content) = body(state.read(cx));
         let seen = workspace.clone();
         let ok = Button::new("notice-ok")
             .label(crate::i18n::text("common.ok"))
             .primary()
             .small()
+            .track_focus(&ok_focus)
             .on_click({
                 let workspace = workspace.clone();
                 move |_, window, cx| {
@@ -118,11 +122,7 @@ pub fn open_implicit(
     let cancel_focus = cx.focus_handle();
     let initial_focus = Cell::new(true);
     modal::open(window, cx, move |shell, window, cx| {
-        if initial_focus.replace(false) {
-            // @NOTE: deferred, or the dialog takes the focus back after its first build.
-            let cancel_focus = cancel_focus.clone();
-            window.defer(cx, move |window, cx| cancel_focus.focus(window, cx));
-        }
+        modal::focus_on_open(&initial_focus, &cancel_focus, window, cx);
         let cancel = Button::new("implicit-cancel")
             .label(crate::i18n::text("common.cancel"))
             .outline()
