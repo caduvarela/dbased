@@ -9946,6 +9946,9 @@ M1 runs beside U1. M2 with M3 is what ships; M4 can wait. U1 touches what K6 and
   ran the deletion. A test per dialog presses Enter on each button (`tests/dialog_enter`).
 - Its tab bar is a tab stop of its own and gets a menu button when the tabs overflow. Its scrollbar asks for
   frames to fade in. Keyboard now reaches the choices of the settings (`ButtonGroup`).
+- It rings a button only after a key press, so one the app focuses goes through `modal::show_focus`. It
+  draws dialogs above a fixed popup priority, so ours use `layer_priority`, and it caps a long menu at half
+  the window, so `popup` raises the cap.
 - For M2: `InputBaseState::selections`, `set_selections`, `add_selection`, `begin_undo_group`,
   `end_undo_group`, `set_folding`.
 
