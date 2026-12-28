@@ -193,7 +193,7 @@ impl<H: Handler> Authentication<'_, H> {
         files: &[KeyFile],
         tries: &mut Tries,
     ) -> Result<Option<UsedLogin>, SshError> {
-        let mut wrong_passphrase = false;
+        let mut wrong_passphrase = None;
         for file in files.iter().filter(|file| file.is_encrypted()) {
             let already = file.public.as_ref().is_some_and(|key| tries.tried(key));
             if tries.spent() || already {
@@ -204,15 +204,15 @@ impl<H: Handler> Authentication<'_, H> {
                 return Err(SshError::SecretRequired(needed));
             };
             let Some(key) = keys::decrypt(file, secret).await else {
-                wrong_passphrase = true;
+                wrong_passphrase = Some(file.path.clone());
                 continue;
             };
             if self.try_key(key, tries).await? {
                 return Ok(Some(UsedLogin::KeyFile(file.path.clone())));
             }
         }
-        if wrong_passphrase {
-            return Err(SshError::LoginRefused(LoginProblem::WrongPassphrase));
+        if let Some(file) = wrong_passphrase {
+            return Err(SshError::LoginRefused(LoginProblem::WrongPassphrase(file)));
         }
         Ok(None)
     }
@@ -244,9 +244,9 @@ impl<H: Handler> Authentication<'_, H> {
         }
         let key = match (&file.ready, file.is_encrypted(), self.secret) {
             (Some(key), ..) => key.clone(),
-            (None, true, Some(secret)) => keys::decrypt(&file, secret)
-                .await
-                .ok_or(SshError::LoginRefused(LoginProblem::WrongPassphrase))?,
+            (None, true, Some(secret)) => keys::decrypt(&file, secret).await.ok_or_else(|| {
+                SshError::LoginRefused(LoginProblem::WrongPassphrase(path.clone()))
+            })?,
             (None, true, None) => {
                 let needed = SecretKind::Passphrase(path.clone());
                 return Err(SshError::SecretRequired(needed));

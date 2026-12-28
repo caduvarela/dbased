@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -60,7 +61,7 @@ impl MysqlCanceller {
         let connecting = MySqlConnection::connect_with(&self.options);
         let mut connection = timeout(ONE_OFF_CONNECT_TIMEOUT, connecting)
             .await
-            .map_err(|_| CoreError::Timeout("opening a cancel connection"))?
+            .map_err(|_| CoreError::Timeout(CoreSentence::OpeningCancelConnection.english()))?
             .map_err(map_sqlx_error)?;
         let result = run_cancel(&mut connection, connection_id).await;
         timeout(ONE_OFF_CLOSE_TIMEOUT, connection.close())
@@ -95,7 +96,7 @@ async fn run_cancel(
     };
     match timeout(CANCEL_QUERY_TIMEOUT, killing)
         .await
-        .map_err(|_| CoreError::Timeout("sending the cancel"))?
+        .map_err(|_| CoreError::Timeout(CoreSentence::SendingCancel.english()))?
     {
         Ok(_) => Ok(true),
         Err(sqlx::Error::Database(error))

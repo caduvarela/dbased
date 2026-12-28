@@ -164,6 +164,10 @@ fn loaded_of(loaded: u64, total: u64) -> String {
 
 fn failed_line(outcome: &ResultOutcome) -> Option<String> {
     let error = outcome.error.as_ref()?;
+    if let Some(failure) = &outcome.failure {
+        let message = crate::i18n::error_message(failure);
+        return Some(tr!("result.failed_plain", message = message));
+    }
     let line = match error.position {
         Some(position) => tr!(
             "result.failed_at",
@@ -182,7 +186,9 @@ fn failed_line(outcome: &ResultOutcome) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use dbased_commands::{ConnectionId, DatabaseError, RequestId};
+    use dbased_commands::{
+        ConnectionId, DatabaseError, ErrorInfo, ErrorKind, NetworkCause, RequestId,
+    };
 
     use super::*;
 
@@ -212,6 +218,7 @@ mod tests {
             partial: false,
             error: None,
             cancel_error: None,
+            failure: None,
             transaction_rolled_back: false,
         }
     }
@@ -280,6 +287,34 @@ mod tests {
         result.outcome = Some(done);
         assert!(!result.has_grid());
         assert_eq!(result.status_line(), "OK, 3 rows affected");
+    }
+
+    #[test]
+    fn a_failure_of_the_connection_is_said_from_its_kind_without_a_sqlstate() {
+        let lost = ErrorKind::SshLost(NetworkCause::TimedOut);
+        let mut failed = outcome(ResultStatus::Failed, 0);
+        failed.error = Some(DatabaseError {
+            sqlstate: String::new(),
+            message: "SSH: the SSH connection was lost: connection timed out".to_string(),
+            detail: None,
+            hint: None,
+            position: None,
+        });
+        failed.failure = Some(Box::new(ErrorInfo {
+            kind: lost,
+            message: "SSH: the SSH connection was lost".to_string(),
+            database: None,
+            identity: None,
+        }));
+
+        crate::i18n::set_locale(crate::i18n::PORTUGUESE);
+        let line = failed_line(&failed);
+        crate::i18n::set_locale(crate::i18n::ENGLISH);
+
+        assert_eq!(
+            line.as_deref(),
+            Some("Falhou: A conexão SSH foi perdida: o tempo de conexão esgotou")
+        );
     }
 
     #[test]

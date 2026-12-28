@@ -20,6 +20,8 @@ mod tab;
 mod write_check;
 
 #[cfg(test)]
+mod cancel_wait_tests;
+#[cfg(test)]
 mod details_tests;
 #[cfg(test)]
 mod execution_tests;

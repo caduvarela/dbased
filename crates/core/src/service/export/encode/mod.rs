@@ -10,6 +10,7 @@ mod excel_tests;
 #[cfg(test)]
 mod text_tests;
 
+use dbased_commands::CoreSentence;
 use std::io::Write;
 
 use dbased_commands::{
@@ -80,9 +81,9 @@ pub(super) fn check_format(format: &ExportFormat, forms: SqlForms) -> Result<(),
             if forms.dialect.is_none() {
                 return Err(no_dialect());
             }
-            table_name_parts(table)
-                .map(drop)
-                .ok_or_else(|| CoreError::Configuration("the table name is empty".into()))
+            table_name_parts(table).map(drop).ok_or_else(|| {
+                CoreError::Configuration(CoreSentence::EmptyTableName.english().into())
+            })
         }
         ExportFormat::Excel { columns: None, .. }
         | ExportFormat::Json
@@ -91,9 +92,12 @@ pub(super) fn check_format(format: &ExportFormat, forms: SqlForms) -> Result<(),
 }
 
 fn no_dialect() -> CoreError {
-    CoreError::Unsupported("this driver has no SQL to export as")
+    CoreError::Unsupported(CoreSentence::NoSqlToExport.english())
 }
 
 fn write_failure(error: impl std::fmt::Display) -> CoreError {
-    CoreError::Storage(format!("could not write the export file: {error}"))
+    CoreError::Storage(format!(
+        "{}{error}",
+        CoreSentence::WriteExportFile.english()
+    ))
 }

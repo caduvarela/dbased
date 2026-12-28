@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use sqlx::{
     Connection as _, Either, Executor as _, SqlSafeStr as _, Sqlite, SqliteConnection,
     Statement as _,
 };
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
 use super::context;
@@ -24,10 +25,12 @@ use super::transaction::{
 };
 use super::values::{column_metadata, column_origins, convert_row, estimated_size};
 use crate::bound_sql::{BoundSql, BoundValue};
+use crate::driver::CancelPatience;
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, Portions, SessionSettings, finish_without_running,
     send_best_effort, send_or_cancel,
 };
+use crate::drivers::session_support::{drain_over, unless_given_up};
 use crate::user_sql::assert_user_sql;
 use crate::{
     CancelHandle, CancelReason, CloseReason, ColumnSource, ControlReport, CoreError,
@@ -116,7 +119,9 @@ impl SqliteSession {
     async fn refresh_transaction_state(&mut self) -> Option<CloseReason> {
         self.interrupt.clear();
         let connection = self.connection.as_mut()?;
-        let limit = self.settings.health_check_timeout;
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
         match probe_transaction_state(connection, limit).await {
             Ok(state) => {
                 self.transaction = state;
@@ -131,11 +136,15 @@ impl SqliteSession {
     }
 
     async fn probe(&mut self) -> SessionHealth {
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
+        let patience = self.settings.patience.clone();
         self.interrupt.clear();
         let Some(connection) = self.connection.as_mut() else {
             return SessionHealth::Closed(CloseReason::ConnectionError);
         };
-        let health = probe_connection(connection, self.settings.health_check_timeout).await;
+        let health = unless_given_up(probe_connection(connection, limit), &patience).await;
         if let SessionHealth::Closed(reason) = health {
             self.release_connection(reason).await;
         }
@@ -152,6 +161,10 @@ impl Drop for SqliteSession {
 
 #[async_trait]
 impl Session for SqliteSession {
+    fn set_cancel_patience(&mut self, patience: CancelPatience) {
+        self.settings.patience = patience;
+    }
+
     fn set_limits(&mut self, limits: SessionLimits) {
         self.settings.limits = limits;
     }
@@ -200,7 +213,10 @@ impl Session for SqliteSession {
                 cancel_handle: &self.cancel_handle,
                 in_transaction: before.protects_user_work(),
                 clearly_read_only: is_clearly_read_only(sql.as_str(), Dialect::Sqlite),
-                drain_timeout: self.settings.drain_timeout,
+                drain_timeout: self
+                    .settings
+                    .drain_limit(self.transaction.protects_user_work()),
+                patience: &self.settings.patience,
             },
             settings: &self.settings,
             token: &token,
@@ -309,7 +325,7 @@ impl Session for SqliteSession {
         let limit = self.settings.health_check_timeout;
         timeout(limit, context::adopt(connection, context))
             .await
-            .map_err(|_| CoreError::Timeout("preparing the session"))?
+            .map_err(|_| CoreError::Timeout(CoreSentence::PreparingSession.english()))?
             .map_err(map_sqlx_error)
     }
 
@@ -494,7 +510,7 @@ async fn prepare(
             () = context.token.cancelled(), if cancel.reason.is_none() => {
                 cancel.request(&context.cancellation, CancelReason::User).await;
             }
-            () = sleep_until(deadline), if draining => {
+            () = drain_over(deadline, context.cancellation.patience), if draining => {
                 report.drain_timed_out = true;
                 return Default::default();
             }
@@ -523,7 +539,7 @@ async fn stream_rows(
         let item = match cancel.drain_deadline {
             Some(deadline) => tokio::select! {
                 item = stream.next() => item,
-                () = sleep_until(deadline) => {
+                () = drain_over(deadline, context.cancellation.patience) => {
                     report.drain_timed_out = true;
                     break;
                 }

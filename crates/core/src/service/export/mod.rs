@@ -13,6 +13,7 @@ mod encoder_tests;
 #[cfg(test)]
 mod write_failure_tests;
 
+use dbased_commands::CoreSentence;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -108,7 +109,7 @@ async fn export(
     let temporary = temporary_path(&job.path, job.request)?;
 
     // @NOTE: the file is created before the query starts, so a bad path fails fast.
-    let file = blocking(storage_context("create", {
+    let file = blocking(storage_context(CoreSentence::CreateExportFile, {
         let temporary = temporary.clone();
         move || std::fs::File::create(temporary)
     }))
@@ -130,7 +131,7 @@ async fn export(
         remove_file(&temporary).await;
         return Ok(finished);
     }
-    let renamed = blocking(storage_context("finalize", {
+    let renamed = blocking(storage_context(CoreSentence::FinishExportFile, {
         let (temporary, target) = (temporary.clone(), job.path.clone());
         move || std::fs::rename(temporary, target)
     }))
@@ -155,7 +156,7 @@ impl Finished {
 
 fn finished_from((status, counts): (ExportStatus, Counts)) -> Result<Finished, CoreError> {
     if status == ExportStatus::Completed && !counts.has_columns {
-        return Err(CoreError::Unsupported("the statement returns no rows"));
+        return Err(CoreError::Unsupported(CoreSentence::ExportNoRows.english()));
     }
     Ok(Finished {
         status,
@@ -207,7 +208,7 @@ pub(super) fn check_temporary_objects(
     });
     if named {
         return Err(CoreError::Unsupported(
-            "the statement reads a temporary table, which only the tab's own session can see",
+            CoreSentence::ExportTemporaryTable.english(),
         ));
     }
     Ok(())
@@ -234,7 +235,7 @@ fn single_statement(sql: &str, dialect: Dialect) -> Result<UserSql, CoreError> {
         return Err(if statements.is_empty() {
             CoreError::EmptyScript
         } else {
-            CoreError::Unsupported("an export runs exactly one statement")
+            CoreError::Unsupported(CoreSentence::ExportSeveral.english())
         });
     };
     let text = sql
@@ -246,7 +247,7 @@ fn single_statement(sql: &str, dialect: Dialect) -> Result<UserSql, CoreError> {
 fn temporary_path(target: &Path, request: RequestId) -> Result<PathBuf, CoreError> {
     let name = target
         .file_name()
-        .ok_or_else(|| CoreError::Configuration("the export path has no file name".into()))?;
+        .ok_or_else(|| CoreError::Configuration(CoreSentence::NoFileName.english().into()))?;
     let mut temporary_name = std::ffi::OsString::from(".");
     temporary_name.push(name);
     temporary_name.push(format!(".{}.part", request.0));
@@ -323,14 +324,10 @@ fn export_status(outcome: StatementOutcome) -> Result<ExportStatus, CoreError> {
 }
 
 fn storage_context<T: Send + 'static>(
-    action: &'static str,
+    failure: CoreSentence,
     work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> impl FnOnce() -> Result<T, CoreError> + Send + 'static {
-    move || {
-        work().map_err(|error| {
-            CoreError::Storage(format!("could not {action} the export file: {error}"))
-        })
-    }
+    move || work().map_err(|error| CoreError::Storage(format!("{}{error}", failure.english())))
 }
 
 async fn blocking<T: Send + 'static>(

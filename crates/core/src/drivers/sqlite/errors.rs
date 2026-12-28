@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::path::Path;
 
 use sqlx::error::DatabaseError;
@@ -82,10 +83,12 @@ pub(super) fn map_sqlx_error(error: sqlx::Error) -> CoreError {
             }
         }
         sqlx::Error::Io(error) => CoreError::Connection(error.to_string()),
-        sqlx::Error::PoolTimedOut => CoreError::Timeout("acquiring a pool connection"),
-        sqlx::Error::PoolClosed => CoreError::Connection("the connection pool is closed".into()),
+        sqlx::Error::PoolTimedOut => {
+            CoreError::Timeout(CoreSentence::AcquiringConnection.english())
+        }
+        sqlx::Error::PoolClosed => CoreError::Connection(CoreSentence::PoolClosed.english().into()),
         sqlx::Error::WorkerCrashed => {
-            CoreError::Connection("the SQLite worker thread stopped".into())
+            CoreError::Connection(CoreSentence::WorkerStopped.english().into())
         }
         sqlx::Error::Configuration(error) => CoreError::Configuration(error.to_string()),
         other => CoreError::Protocol(other.to_string()),
@@ -104,7 +107,11 @@ pub(super) fn open_error(path: &Path, error: sqlx::Error) -> CoreError {
         }
         other => other.to_string(),
     };
-    CoreError::Connection(format!("cannot open {}: {reason}", path.display()))
+    CoreError::Connection(format!(
+        "{}{}: {reason}",
+        CoreSentence::CannotOpen.english(),
+        path.display()
+    ))
 }
 
 #[cfg(test)]

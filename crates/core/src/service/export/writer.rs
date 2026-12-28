@@ -1,6 +1,7 @@
 //! The blocking task that encodes rows and appends them to the file, so disk latency and
 //! compression never stall the runtime.
 
+use dbased_commands::CoreSentence;
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,7 +40,10 @@ impl FileWriter {
         let bytes = Arc::new(AtomicU64::new(0));
         // @NOTE: a second handle, because the encoder owns the one it writes to.
         let synced = file.try_clone().map_err(|error| {
-            CoreError::Storage(format!("could not create the export file: {error}"))
+            CoreError::Storage(format!(
+                "{}{error}",
+                CoreSentence::CreateExportFile.english()
+            ))
         })?;
         let output = Box::new(Counted {
             file,
@@ -65,7 +69,10 @@ impl FileWriter {
                     ToWriter::Finish => {
                         let notes = encoder.finish()?;
                         synced.sync_all().map_err(|error| {
-                            CoreError::Storage(format!("could not write the export file: {error}"))
+                            CoreError::Storage(format!(
+                                "{}{error}",
+                                CoreSentence::WriteExportFile.english()
+                            ))
                         })?;
                         return Ok(notes);
                     }

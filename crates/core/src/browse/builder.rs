@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use dbased_commands::{
     ChangeCounts, ChangeKind, ChangeRejection, ChangeSet, EditValue, KeyMode, RowChange, Value,
 };
@@ -109,7 +110,9 @@ fn row_match(
     loaded: &dyn Fn(u64) -> Option<LoadedRow>,
     compared: &[u32],
 ) -> Result<Template, CoreError> {
-    let row = loaded(row).ok_or(CoreError::InvalidChange("the row is not loaded"))?;
+    let row = loaded(row).ok_or(CoreError::InvalidChange(
+        CoreSentence::RowNotLoaded.english(),
+    ))?;
     let mut out = Template::default();
     let mut conjunction = Conjunction::default();
     match (&shape.identity, key) {
@@ -247,7 +250,9 @@ fn column_of(shape: &TableShape, index: u32) -> Result<&ShapeColumn, CoreError> 
     shape
         .columns
         .get(index as usize)
-        .ok_or(CoreError::InvalidChange("the column is not editable"))
+        .ok_or(CoreError::InvalidChange(
+            CoreSentence::ColumnNotEditable.english(),
+        ))
 }
 
 fn push_assigned(
@@ -263,7 +268,7 @@ fn push_assigned(
         }
         EditValue::Default => {
             return Err(CoreError::InvalidChange(
-                "only a new row can take the default",
+                CoreSentence::DefaultOnlyNewRow.english(),
             ));
         }
     }

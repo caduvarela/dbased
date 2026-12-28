@@ -1,6 +1,7 @@
 //! The read-only copies handed to the system's application (docs/PROJECT.md 23.5): each in a
 //! directory of its own, deleted at quit, and what a crash left a day later at the next start.
 
+use dbased_commands::CoreSentence;
 use std::collections::hash_map::RandomState;
 
 use etcetera::BaseStrategy as _;
@@ -23,8 +24,12 @@ const NAME_ATTEMPTS: u32 = 4;
 
 /// `<cache dir>/dbased/opened`; on Windows under `%LOCALAPPDATA%`.
 pub fn default_directory() -> Result<PathBuf, CoreError> {
-    let strategy = etcetera::choose_base_strategy()
-        .map_err(|error| CoreError::Storage(format!("no cache directory: {error}")))?;
+    let strategy = etcetera::choose_base_strategy().map_err(|error| {
+        CoreError::Storage(format!(
+            "{}{error}",
+            CoreSentence::NoCacheDirectory.english()
+        ))
+    })?;
     Ok(strategy.cache_dir().join("dbased").join("opened"))
 }
 

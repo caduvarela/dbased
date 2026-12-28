@@ -47,6 +47,7 @@ pub(super) fn finished(result: ResultId, status: ResultStatus, rows: u64) -> Eve
             partial: status != ResultStatus::Completed,
             error: None,
             cancel_error: None,
+            failure: None,
             transaction_rolled_back: false,
         },
     }

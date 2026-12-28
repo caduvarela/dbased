@@ -1,3 +1,4 @@
+use dbased_commands::CoreSentence;
 use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -17,7 +18,8 @@ pub(crate) fn create_database_file(path: &Path) -> Result<(), CoreError> {
         _ => error.to_string(),
     };
     Err(CoreError::Storage(format!(
-        "could not create {}: {reason}",
+        "{}{}: {reason}",
+        CoreSentence::CannotCreate.english(),
         path.display()
     )))
 }

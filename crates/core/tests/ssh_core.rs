@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use dbased_commands::{
     Command, ConnectionSettings, Endpoint, ErrorInfo, ErrorKind, Event, PasswordSource,
-    ServerEndpoint, ServerKind, SshLogin, SshTunnel, TlsMode,
+    ServerEndpoint, ServerKind, SshLogin, SshLoginProblem, SshRefusal, SshSecret, SshTunnel,
+    TlsMode,
 };
 use rig::Rig;
 use russh::MethodKind;
@@ -80,7 +81,8 @@ async fn each_part_that_fails_is_told_apart() {
 
     let gone = tunnel_to(closed_port(), SshLogin::Password);
     let events = test(&mut rig, gone, Some(PASSWORD)).await;
-    assert_eq!(failure(&events).kind, ErrorKind::SshUnreachable);
+    let kind = &failure(&events).kind;
+    assert!(matches!(kind, ErrorKind::SshUnreachable { .. }), "{kind:?}");
 
     let unknown = test(&mut rig, tunnel(), Some(PASSWORD)).await;
     assert_eq!(failure(&unknown).kind, ErrorKind::SshHostKeyUnknown);
@@ -89,14 +91,24 @@ async fn each_part_that_fails_is_told_apart() {
     trust(&mut rig, &unknown).await;
 
     let events = test(&mut rig, tunnel(), None).await;
-    assert_eq!(failure(&events).kind, ErrorKind::SshSecretRequired);
+    let kind = &failure(&events).kind;
+    assert!(
+        matches!(kind, ErrorKind::SshSecretRequired(SshSecret::Password)),
+        "{kind:?}"
+    );
     let events = test(&mut rig, tunnel(), Some("wrong")).await;
-    assert_eq!(failure(&events).kind, ErrorKind::SshLoginRefused);
+    let kind = &failure(&events).kind;
+    assert!(
+        matches!(
+            kind,
+            ErrorKind::SshLoginRefused(SshLoginProblem::PasswordRejected)
+        ),
+        "{kind:?}"
+    );
     let events = test(&mut rig, tunnel(), Some(PASSWORD)).await;
     let error = failure(&events);
-    assert_eq!(
-        error.kind,
-        ErrorKind::SshTargetUnreachable,
+    assert!(
+        matches!(error.kind, ErrorKind::SshTargetUnreachable { .. }),
         "{}",
         error.message
     );
@@ -162,8 +174,8 @@ async fn a_strict_configuration_offers_no_trust_and_proxy_jump_is_named() {
 
     let jumping = test(&mut rig, named("jumping"), Some(PASSWORD)).await;
     let error = failure(&jumping);
-    assert_eq!(error.kind, ErrorKind::SshUnsupported);
-    assert!(error.message.contains("ProxyJump"), "{}", error.message);
+    let jump = SshRefusal::Option("ProxyJump".into());
+    assert_eq!(error.kind, ErrorKind::SshUnsupported(jump));
     rig.close().await;
 }
 
@@ -192,6 +204,10 @@ async fn a_key_file_under_the_home_is_found_by_its_tilde() {
     let events = test(&mut rig, tunnel(), None).await;
 
     // @NOTE: logged in, and only then failed: nothing listens where the database should.
-    assert_eq!(failure(&events).kind, ErrorKind::SshTargetUnreachable);
+    let kind = &failure(&events).kind;
+    assert!(
+        matches!(kind, ErrorKind::SshTargetUnreachable { .. }),
+        "{kind:?}"
+    );
     rig.close().await;
 }

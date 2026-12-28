@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use dbased_commands::NetworkCause;
 use russh::client::{self, Config, DisconnectReason, Handle, Handler};
 use russh::keys::{PublicKey, PublicKeyOrCertificate};
 use russh::{ChannelOpenFailure, Disconnect};
@@ -60,7 +61,7 @@ pub struct Tunnel {
 /// Why the tunnel or its last channel failed.
 #[derive(Debug, Default)]
 struct State {
-    lost: watch::Sender<Option<String>>,
+    lost: watch::Sender<Option<NetworkCause>>,
     channel: Mutex<Option<SshError>>,
 }
 
@@ -129,7 +130,7 @@ impl Tunnel {
             return Some(SshError::Lost(reason));
         }
         if self.session.is_closed() {
-            return Some(SshError::Lost("the connection was closed".to_string()));
+            return Some(SshError::Lost(NetworkCause::Closed));
         }
         lock(&self.state.channel).clone()
     }
@@ -185,18 +186,18 @@ async fn establish(
         &server.known_hosts,
         &environment.own_known_hosts,
     )?;
-    let unreachable = |detail: String| SshError::Unreachable {
+    let unreachable = |cause: NetworkCause| SshError::Unreachable {
         host: server.host.clone(),
         port: server.port,
-        detail,
+        cause,
     };
-    let late = |_| unreachable("it did not answer in time".to_string());
+    let late = |_| unreachable(NetworkCause::TimedOut);
     let limit = environment.connect_timeout;
 
     let stream = tokio::time::timeout(limit, connect_tcp(server))
         .await
         .map_err(late)?
-        .map_err(|error| unreachable(error.to_string()))?;
+        .map_err(unreachable)?;
     let config = config(environment, &known);
     let client = Client {
         known,
@@ -217,24 +218,27 @@ async fn establish(
     tokio::time::timeout(limit, logged_in).await.map_err(late)?
 }
 
-async fn connect_tcp(server: &ResolvedServer) -> std::io::Result<TcpStream> {
-    let addresses = lookup_host((server.host.as_str(), server.port)).await?;
+async fn connect_tcp(server: &ResolvedServer) -> Result<TcpStream, NetworkCause> {
+    // @NOTE: the system gives a failed lookup no error kind of its own.
+    let addresses = lookup_host((server.host.as_str(), server.port))
+        .await
+        .map_err(|_| NetworkCause::NameNotFound)?;
     let wanted = |address: &SocketAddr| match server.address_family {
         AddressFamily::Any => true,
         AddressFamily::Ipv4 => address.is_ipv4(),
         AddressFamily::Ipv6 => address.is_ipv6(),
     };
-    let mut last_error = std::io::Error::other("the name has no address");
+    let mut last_cause = NetworkCause::NameNotFound;
     for address in addresses.filter(wanted) {
         match TcpStream::connect(address).await {
             Ok(stream) => {
                 stream.set_nodelay(true).ok();
                 return Ok(stream);
             }
-            Err(error) => last_error = error,
+            Err(error) => last_cause = error.kind().into(),
         }
     }
-    Err(last_error)
+    Err(last_cause)
 }
 
 fn config(environment: &SshEnvironment, known: &KnownHosts) -> Config {
@@ -291,17 +295,21 @@ impl Handler for Client {
     async fn disconnected(&mut self, reason: DisconnectReason<SshError>) -> Result<(), SshError> {
         match reason {
             DisconnectReason::ReceivedDisconnect(info) => {
-                let said = format!(
-                    "the server closed it ({:?}) {}",
-                    info.reason_code, info.message
-                );
-                self.state
-                    .lost
-                    .send_replace(Some(said.trim_end().to_string()));
+                let said = info.message.trim();
+                let cause = if said.is_empty() {
+                    NetworkCause::Closed
+                } else {
+                    NetworkCause::Other(said.to_string())
+                };
+                self.state.lost.send_replace(Some(cause));
                 Ok(())
             }
             DisconnectReason::Error(error) => {
-                self.state.lost.send_replace(Some(error.to_string()));
+                let cause = match &error {
+                    SshError::Lost(cause) => cause.clone(),
+                    other => NetworkCause::Other(other.to_string()),
+                };
+                self.state.lost.send_replace(Some(cause));
                 Err(error)
             }
         }
@@ -375,6 +383,6 @@ fn channel_error(error: russh::Error, target: &Target) -> SshError {
             }
         }
         russh::Error::ChannelOpenFailure(reason) => SshError::Protocol(format!("{reason:?}")),
-        error => SshError::Lost(error.to_string()),
+        error => SshError::from(error),
     }
 }

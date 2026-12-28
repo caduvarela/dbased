@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use dbased_commands::CoreSentence;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use dbased_commands::{
@@ -6,7 +8,7 @@ use dbased_commands::{
 };
 use futures_util::future::BoxFuture;
 use tokio::sync::{RwLock, mpsc};
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::portion::PortionGate;
@@ -104,6 +106,46 @@ impl SessionLimits {
     }
 }
 
+/// How long a tab's session waits for a server to answer a cancel, and how the user ends the
+/// wait. Shared, so it reaches a statement that already holds the session.
+#[derive(Debug, Clone, Default)]
+pub struct CancelPatience(Arc<Mutex<Patience>>);
+
+#[derive(Debug, Default)]
+struct Patience {
+    in_transaction: Duration,
+    give_up: CancellationToken,
+}
+
+impl CancelPatience {
+    // @NOTE: two plain values, so a poisoned lock holds no broken invariant.
+    fn lock(&self) -> MutexGuard<'_, Patience> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts the patience of a new request. `in_transaction` counts while a transaction holds
+    /// the user's work; outside one the driver's own waits apply.
+    pub fn renew(&self, in_transaction: Duration) {
+        *self.lock() = Patience {
+            in_transaction,
+            give_up: CancellationToken::new(),
+        };
+    }
+
+    pub fn give_up(&self) {
+        self.lock().give_up.cancel();
+    }
+
+    pub fn in_transaction(&self) -> Duration {
+        self.lock().in_transaction
+    }
+
+    /// Ends when the user gives up on the current request.
+    pub fn given_up(&self) -> WaitForCancellationFutureOwned {
+        self.lock().give_up.clone().cancelled_owned()
+    }
+}
+
 /// Why the Core asked the server to stop a statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelReason {
@@ -125,6 +167,18 @@ pub enum CloseReason {
     ConnectionError,
     /// An `execute` future was dropped mid-operation, so protocol state is unknown.
     FutureDropped,
+}
+
+impl CloseReason {
+    pub(crate) fn sentence(self) -> CoreSentence {
+        match self {
+            Self::ClosedByCaller => CoreSentence::SessionClosedByCaller,
+            Self::DrainTimeout => CoreSentence::SessionDrainTimeout,
+            Self::HealthCheckFailed => CoreSentence::SessionCheckFailed,
+            Self::ConnectionError => CoreSentence::SessionConnectionError,
+            Self::FutureDropped => CoreSentence::SessionInterrupted,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,7 +343,7 @@ impl RowSink {
         self.sender
             .send(message)
             .await
-            .map_err(|_| CoreError::Connection("the result receiver was dropped".to_owned()))
+            .map_err(|_| CoreError::Connection(CoreSentence::ReceiverDropped.english().to_owned()))
     }
 }
 
@@ -437,6 +491,8 @@ pub trait Session: Send {
 
     /// The caps of the statements run from now on.
     fn set_limits(&mut self, _limits: SessionLimits) {}
+
+    fn set_cancel_patience(&mut self, _patience: CancelPatience) {}
 
     /// A cloneable handle that cancels this session's running statement from a separate
     /// connection. It stops working once the session releases its connection (3.2).

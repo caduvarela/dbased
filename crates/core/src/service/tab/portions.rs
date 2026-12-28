@@ -11,7 +11,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::statement::{Driven, OpenStatement};
 use super::{
-    Collector, MoreJob, ResultKind, TabActor, TabMessage, emit, failure_detail, result_outcome,
+    Collector, MoreJob, ResultKind, TabActor, TabMessage, emit, failure_detail, failure_of,
+    result_outcome,
 };
 use crate::drivers::is_time_limit;
 use crate::{
@@ -60,6 +61,7 @@ impl TabActor {
             partial: true,
             error: None,
             cancel_error: None,
+            failure: None,
             transaction_rolled_back: false,
         };
         emit(&self.events, Event::ResultFinished { result, outcome }).await;
@@ -244,6 +246,7 @@ impl TabActor {
                 self.keep_or_close(session, outcome.session).await;
             }
             Err(error) => {
+                let error = self.explain_loss(error);
                 self.continuable.remove(&result);
                 let outcome = ResultOutcome {
                     status: ResultStatus::Failed,
@@ -251,6 +254,7 @@ impl TabActor {
                     rows_affected: None,
                     partial: true,
                     error: Some(failure_detail(&error)),
+                    failure: failure_of(&error),
                     cancel_error: None,
                     transaction_rolled_back: false,
                 };

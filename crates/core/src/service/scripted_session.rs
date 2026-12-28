@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use dbased_commands::{ColumnMeta, Value};
 use tokio_util::sync::CancellationToken;
 
+use crate::driver::CancelPatience;
 use crate::{
     CancelHandle, Canceller, CloseReason, ControlReport, CoreError, DatabaseErrorInfo, RowSink,
     RowSinkMessage, Session, SessionHealth, SessionId, StatementOutcome, StatementStatus,
@@ -29,6 +30,7 @@ pub(super) struct SessionLog {
     pub(super) search_path_reads: AtomicUsize,
     pub(super) controls: Mutex<Vec<TransactionControl>>,
     pub(super) inside_transaction: AtomicBool,
+    pub(super) patience: Mutex<CancelPatience>,
 }
 
 impl SessionLog {
@@ -103,6 +105,10 @@ impl Session for ScriptedSession {
         CancelHandle::new(SessionId(1), Arc::new(NoCancel))
     }
 
+    fn set_cancel_patience(&mut self, patience: CancelPatience) {
+        *self.log.patience.lock().unwrap() = patience;
+    }
+
     async fn execute(
         &mut self,
         sql: UserSql,
@@ -165,6 +171,17 @@ impl Session for ScriptedSession {
                 let mut cancelled = outcome(StatementStatus::Cancelled, 0);
                 cancelled.partial = true;
                 cancelled
+            }
+            // Answers a cancel only by the user giving up on it.
+            "stubborn" => {
+                sink.send(RowSinkMessage::Columns(column())).await.unwrap();
+                token.cancelled().await;
+                let patience = self.log.patience.lock().unwrap().clone();
+                patience.given_up().await;
+                let mut given_up = outcome(StatementStatus::Cancelled, 0);
+                given_up.partial = true;
+                given_up.session = SessionHealth::Closed(CloseReason::HealthCheckFailed);
+                given_up
             }
             "slow" => {
                 sink.send(RowSinkMessage::Columns(column())).await.unwrap();

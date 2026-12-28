@@ -4,6 +4,7 @@
 mod bars;
 mod browse;
 mod browse_edit;
+mod cancel_wait;
 mod confirm_write;
 mod connection;
 mod connection_tabs;

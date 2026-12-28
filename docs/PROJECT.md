@@ -2032,6 +2032,15 @@ read by a progress handler (12.4). Items 2 to 5 apply to it unchanged.
    A cancelled statement with parameters follows the same rules
    *(revised 2026-12, 29.2)*. sqlx's `Transaction` API is never used on sessions (user transactions are
    plain SQL), so its transaction-depth cancel bugs cannot apply there.
+   *(Revised 2026-12, K8.)* While a transaction holds the user's work, the drain
+   and the health check wait `transaction_cancel_wait_seconds` (Settings >
+   Limits, 60 s) instead of the drivers' 10 s and 5 s: closing the session there
+   loses that work, waiting loses nothing. Outside a transaction nothing
+   changed. A tab still cancelling after 1 s says it is waiting and offers
+   "Close the session", on a line away from Cancel, which sends
+   `GiveUpCancel`; the drivers then close the session as on a timeout. 60 s
+   covers a server busy undoing a large statement or a stalled link, without
+   leaving the tab stuck for good when nobody is watching.
 4. **Pool policy.** Pool connections hold no user state, so a pool connection
    whose work was cancelled or ended abnormally is detached and closed, never
    returned. Short metadata queries are not cancelled; an unwanted result is
@@ -2196,6 +2205,10 @@ Serves UX, Maintainability, and the Constitution's error-handling rules.
 **Trade-off.** Maintaining the enum as new error sources appear. Expected cost.
 
 ---
+
+*(2026-12, K8)* The fixed English a `CoreError` carries after its kind (what timed out, why a
+selection or a setting is refused, why a session closed) is a `CoreSentence` of `commands`, so the UI
+translates it without copying the words. What the system, a parser or a server says stays as sent.
 
 ## Part 4 — Metadata and Explorer
 
@@ -9414,6 +9427,14 @@ secret_saved = true
 - On Windows the tunnel is a loopback port, and sqlx-mysql cannot name the server apart from the address
   it dials: Verified MySQL through SSH is refused there unless the host is `127.0.0.1`.
 
+*(2026-12, K8)* What the UI says about an SSH failure comes as data in the `ErrorKind` (server and
+cause, login problem, secret asked, what is unsupported), never parsed out of the Core's sentences;
+the common network causes are a `NetworkCause`, translated by the UI. A wrong passphrase on a connect
+is asked for again, as is a saved or typed SSH or database password the server refuses, once per
+attempt. A login the server refuses for another reason (Postgres class 28 other than 28P01, a MySQL
+host that is not allowed) is `LoginRefused`, which asks for nothing. A run whose question is cancelled
+leaves the reason on its tab. A test that ends in a question shows no error behind it. A running statement that loses its tunnel fails with the tunnel's reason.
+
 ### 28.9 Tests, steps
 
 - **Most SSH tests need no container:** russh is also a server, so one runs inside the test, on Linux and
@@ -9759,7 +9780,8 @@ Until upstream takes them, each change is a file in `sqlx-postgres-dbased/patche
   (all, or the current statement or selection), with the focus on that name.
 - On a connection that confirms writes, the fields hold the values, secrets as dots, so the statements are
   not followed by a second list of them. "Run as written" there is a click, never `Enter`.
-- A secret is left out of the strip. In the history's details its name is followed by dots.
+- In the strip and in the history's details a secret's name is followed by dots *(2026-12, K8; it was
+  left out of the strip, which read as a value missing)*.
 - The values of a history entry take one of the eight lines of its SQL preview.
 
 ### 29.8 Acceptance and risks

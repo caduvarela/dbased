@@ -1,5 +1,6 @@
 //! Two running instances take turns writing the config file.
 
+use dbased_commands::CoreSentence;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -23,7 +24,7 @@ impl ConfigLock {
             .create(true)
             .truncate(false)
             .open(path)
-            .map_err(|error| storage_error("cannot open the config lock", &error))?;
+            .map_err(|error| storage_error(CoreSentence::ConfigLockOpen, &error))?;
         let deadline = Instant::now() + WAIT;
         loop {
             match file.try_lock() {
@@ -33,13 +34,13 @@ impl ConfigLock {
                 }
                 Err(TryLockError::WouldBlock) => {
                     return Err(CoreError::Storage(
-                        "another instance is holding the config file".to_owned(),
+                        CoreSentence::ConfigHeld.english().to_owned(),
                     ));
                 }
                 // @NOTE: a file system without locks must not make the config unwritable.
                 Err(TryLockError::Error(error)) if error.kind() == ErrorKind::Unsupported => break,
                 Err(TryLockError::Error(error)) => {
-                    return Err(storage_error("cannot lock the config file", &error));
+                    return Err(storage_error(CoreSentence::ConfigLock, &error));
                 }
             }
         }

@@ -1,6 +1,7 @@
 //! Next, previous and close tab through the real keymap (docs/PROJECT.md 9.4).
 
 use dbased_commands::{BrowseId, EditValue, TabId};
+use gpui::Focusable as _;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 use gpui_component::{
     Placement,
@@ -370,4 +371,26 @@ fn the_tab_reached_is_scrolled_into_the_strip(cx: &mut TestAppContext) {
         last.left() >= px(0.0) && last.right() <= window_width,
         "{last:?}"
     );
+}
+
+#[gpui::test]
+fn a_tab_dragged_into_a_split_takes_the_keyboard(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let tabs = queries(&workspace, 3, cx);
+
+    split_off(&workspace, 2, cx);
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+
+    let Shown::Query(dragged) = tabs[2] else {
+        panic!("a query tab");
+    };
+    let editor = workspace
+        .read_with(cx, |workspace, cx| workspace.editor_for(dragged, cx))
+        .expect("an editor");
+    let typing = editor.update_in(cx, |editor, window, cx| {
+        editor.editor().read(cx).focus_handle(cx).is_focused(window)
+    });
+    assert!(typing, "typing goes to the dragged tab");
+    assert_eq!(shown(&workspace, cx), Some(tabs[2]));
 }

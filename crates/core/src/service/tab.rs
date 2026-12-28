@@ -1,15 +1,16 @@
 //! One actor per open tab. It owns the tab's session, opened lazily on the first run, and runs
 //! one execution at a time (docs/PROJECT.md 9.1, 11.2).
 
+use dbased_commands::CoreSentence;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_channel::Sender;
 use dbased_commands::{
-    ConnectionId, DatabaseError, DatabaseKind, Event, ExecuteTarget, ExecutionStatus, HistoryRows,
-    Parameters, RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason, SessionState,
-    StatementSpan, TabId, TransactionInfo, TransactionMode,
+    ConnectionId, DatabaseError, DatabaseKind, ErrorInfo, Event, ExecuteTarget, ExecutionStatus,
+    HistoryRows, Parameters, RequestId, ResultId, ResultOutcome, ResultStatus, SessionResetReason,
+    SessionState, StatementSpan, TabId, TransactionInfo, TransactionMode,
 };
 use dbased_sql::{
     Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker,
@@ -32,6 +33,7 @@ use super::error_info::{database_error, error_info};
 use super::history_task::{Recorder, RunContext, RunTrace};
 use super::results::ResultStore;
 use crate::browse::EditDialect;
+use crate::driver::CancelPatience;
 use crate::{
     CloseReason, CoreError, Driver, Portion, Session, SessionContext, SessionHealth, SessionLimits,
     StatementOutcome, StatementStatus, UserSql,
@@ -47,6 +49,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 #[derive(Clone, Default)]
 pub(super) struct RunningSlot {
     running: Arc<Mutex<Option<(RequestId, CancellationToken)>>>,
+    patience: CancelPatience,
 }
 
 impl RunningSlot {
@@ -61,11 +64,13 @@ impl RunningSlot {
         &self,
         request: RequestId,
         token: CancellationToken,
+        cancel_wait: Duration,
     ) -> Result<(), CoreError> {
         let mut running = self.lock();
         if running.is_some() {
             return Err(CoreError::TabBusy);
         }
+        self.patience.renew(cancel_wait);
         *running = Some((request, token));
         Ok(())
     }
@@ -81,6 +86,20 @@ impl RunningSlot {
         {
             token.cancel();
         }
+    }
+
+    /// A no-op unless `request` is running and was already cancelled.
+    pub(super) fn give_up(&self, request: RequestId) {
+        if let Some((running, token)) = &*self.lock()
+            && *running == request
+            && token.is_cancelled()
+        {
+            self.patience.give_up();
+        }
+    }
+
+    pub(super) fn patience(&self) -> CancelPatience {
+        self.patience.clone()
     }
 
     /// Empties the slot and returns the request it held.
@@ -425,7 +444,7 @@ impl TabActor {
         // @NOTE: an aborted transaction refuses the queries that would tell.
         if self.state == SessionState::TransactionAborted {
             return Err(CoreError::Unsupported(
-                "the tab's transaction has failed; roll it back first",
+                CoreSentence::TransactionFailed.english(),
             ));
         }
         let Some(mut session) = self.session.take() else {
@@ -441,6 +460,23 @@ impl TabActor {
                 answer
             }
         }
+    }
+
+    /// A statement whose way to the server is gone fails for that reason, not for what the
+    /// driver saw of it: its socket closing (docs/PROJECT.md 28.6).
+    fn explain_loss(&self, error: CoreError) -> CoreError {
+        let by_the_way = matches!(
+            error,
+            CoreError::Connection(_)
+                | CoreError::Protocol(_)
+                | CoreError::Tls(_)
+                | CoreError::SessionClosed(_)
+        );
+        let driver = self.driver.as_ref().and_then(Weak::upgrade);
+        let lost = driver
+            .filter(|_| by_the_way)
+            .and_then(|driver| driver.lost());
+        lost.unwrap_or(error)
     }
 
     /// After a session-level error the protocol state is unknown, so it is not reused.
@@ -542,7 +578,9 @@ impl TabActor {
         if self.session.is_some() {
             return Ok(());
         }
-        self.session = Some(driver.open_session().await?);
+        let mut session = driver.open_session().await?;
+        session.set_cancel_patience(self.running.patience());
+        self.session = Some(session);
         self.set_state(SessionState::Open).await;
         Ok(())
     }
@@ -651,6 +689,7 @@ impl TabActor {
                     .await
             }
             Err(error) => {
+                let error = self.explain_loss(error);
                 self.abort_statement(session, collector, &error).await;
                 Err(error)
             }
@@ -775,6 +814,7 @@ impl TabActor {
             rows_affected: None,
             partial: true,
             error: Some(failure_detail(error)),
+            failure: failure_of(error),
             cancel_error: None,
             transaction_rolled_back: false,
         };
@@ -802,6 +842,12 @@ fn failure_detail(error: &CoreError) -> DatabaseError {
             position: None,
         },
     }
+}
+
+/// What the UI translates; the server's own errors are shown as sent.
+fn failure_of(error: &CoreError) -> Option<Box<ErrorInfo>> {
+    let from_server = matches!(error, CoreError::Database(_));
+    (!from_server).then(|| Box::new(error_info(error)))
 }
 
 fn aborted(statement: u32, error: &CoreError) -> ExecutionStatus {
@@ -837,6 +883,7 @@ fn result_outcome(outcome: &StatementOutcome) -> ResultOutcome {
         partial: outcome.partial,
         error: outcome.server_error.as_ref().map(database_error),
         cancel_error: outcome.cancel_error.clone(),
+        failure: None,
         transaction_rolled_back: outcome.transaction_rolled_back,
     }
 }
@@ -853,9 +900,8 @@ pub(super) fn plan_statements(
         ExecuteTarget::Current { cursor } => RunScope::Current { cursor },
         ExecuteTarget::Selection { start, end } => RunScope::Selection { start, end },
     };
-    let spans = statements_in(script, scope, dialect).ok_or_else(|| {
-        CoreError::Configuration("the selection is not a valid range of the script".into())
-    })?;
+    let spans = statements_in(script, scope, dialect)
+        .ok_or_else(|| CoreError::Configuration(CoreSentence::BadSelection.english().into()))?;
     if spans.is_empty() {
         return Err(CoreError::EmptyScript);
     }
