@@ -226,13 +226,12 @@ fn where_writes_are_confirmed_enter_never_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_database_that_takes_no_values_says_so_without_asking(cx: &mut TestAppContext) {
-    let core = FakeCore::new().refusing_postgres_values();
-    let (workspace, sent, cx) = launch_on(core, cx);
+fn a_statement_that_takes_no_values_says_so_without_asking(cx: &mut TestAppContext) {
+    let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
     run_script(&workspace, "select 3", cx);
     let results = result_count(&workspace, cx);
 
-    run_script(&workspace, READ, cx);
+    run_script(&workspace, "set work_mem = :size", cx);
 
     assert!(!dialog_open(cx));
     assert!(cx.debug_bounds("notice").is_some());

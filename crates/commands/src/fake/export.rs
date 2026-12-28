@@ -45,8 +45,7 @@ impl FakeCore {
             return vec![refusal.into_event(request)];
         }
         let texts = statements.iter().map(|statement| statement.text(sql));
-        let refused = self.refuses_postgres_values;
-        if let Some(event) = parameters::refusal(request, parameters, dialect, refused, texts) {
+        if let Some(event) = parameters::refusal(request, parameters, dialect, texts) {
             return vec![event];
         }
         if known.state != ConnectionState::Connected {

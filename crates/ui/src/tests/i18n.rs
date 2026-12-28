@@ -380,12 +380,17 @@ fn a_refusal_of_parameters_is_told_in_both_languages() {
         reason: ParameterRefusal::ReadsStatementBefore,
     };
 
+    let fixed = ErrorKind::ParametersNotAllowed {
+        statement: 0,
+        reason: ParameterRefusal::Statement,
+    };
+
     crate::i18n::set_locale(PORTUGUESE);
-    assert!(message(ErrorKind::ParametersUnsupported).contains("ainda não estão disponíveis"));
+    assert!(message(fixed.clone()).contains("não aceita valores"));
     assert!(message(unseen.clone()).contains("o comando anterior"));
     crate::i18n::set_locale(ENGLISH);
     // @NOTE: in English the Core's own text is shown.
-    assert_eq!(message(ErrorKind::ParametersUnsupported), "from the Core");
+    assert_eq!(message(fixed), "from the Core");
     assert_eq!(message(unseen), "from the Core");
 }
 

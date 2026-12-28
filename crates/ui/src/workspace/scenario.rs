@@ -485,11 +485,6 @@ impl Scenario {
         matches!(self, Self::Parameters(shot) if shot.history())
     }
 
-    /// Whether the Core takes no parameter values on Postgres.
-    pub fn refuses_parameter_values(self) -> bool {
-        matches!(self, Self::Parameters(shot) if shot.refused())
-    }
-
     /// Whether the history says that its file was damaged.
     pub fn history_was_damaged(self) -> bool {
         self == Self::HistoryDamaged

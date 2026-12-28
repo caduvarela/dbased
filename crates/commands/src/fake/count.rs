@@ -106,8 +106,7 @@ impl FakeCore {
         }
         let dialect = dialect_of(known.settings.kind());
         let statement = [sql].into_iter();
-        let refused = self.refuses_postgres_values;
-        let refusal = super::parameters::refusal(request, parameters, dialect, refused, statement);
+        let refusal = super::parameters::refusal(request, parameters, dialect, statement);
         if let Some(event) = refusal {
             return vec![event];
         }

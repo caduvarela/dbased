@@ -85,8 +85,6 @@ pub enum ErrorKind {
     HistoryStorage(crate::HistoryProblem),
     SecretStore,
     Internal,
-    /// Values for a database DBased cannot send them to yet. Nothing ran.
-    ParametersUnsupported,
     /// Markers with no value, each name once, in the order they appear. Nothing ran (29.6).
     ParametersMissing {
         names: Vec<String>,

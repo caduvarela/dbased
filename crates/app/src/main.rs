@@ -50,7 +50,6 @@ fn main() -> ExitCode {
         damaged_history: scenario.history_was_damaged(),
         portions: scenario.loads_in_portions(),
         parameter_history: scenario.has_parameter_history(),
-        refuses_values: scenario.refuses_parameter_values(),
     });
     #[cfg(not(feature = "fake-core"))]
     let fixture = Fixture::default();
@@ -120,7 +119,6 @@ struct Fixture {
     damaged_history: bool,
     portions: bool,
     parameter_history: bool,
-    refuses_values: bool,
 }
 
 #[cfg(feature = "fake-core")]
@@ -145,9 +143,6 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, fixture: Fixture) -> Start
     }
     if fixture.production {
         core = core.marked_production();
-    }
-    if fixture.refuses_values {
-        core = core.refusing_postgres_values();
     }
     if fixture.damaged_history {
         let broken = "~/.local/state/dbased/history/history.broken-20261226.db".into();

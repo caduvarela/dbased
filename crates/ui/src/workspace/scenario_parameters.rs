@@ -21,7 +21,6 @@ pub enum ParameterShot {
     Name,
     Strip,
     Confirm,
-    Refused,
     History,
     Narrow,
     ConfirmNarrow,
@@ -37,7 +36,6 @@ pub(super) fn parse(name: &str) -> Option<ParameterShot> {
         "parameters-name" => ParameterShot::Name,
         "parameters-strip" => ParameterShot::Strip,
         "parameters-confirm" => ParameterShot::Confirm,
-        "parameters-refused" => ParameterShot::Refused,
         "parameters-history" => ParameterShot::History,
         "parameters-narrow" => ParameterShot::Narrow,
         "parameters-confirm-narrow" => ParameterShot::ConfirmNarrow,
@@ -65,10 +63,6 @@ impl ParameterShot {
         matches!(self, Self::Confirm | Self::ConfirmNarrow)
     }
 
-    pub(super) fn refused(self) -> bool {
-        self == Self::Refused
-    }
-
     pub(super) fn history(self) -> bool {
         self == Self::History
     }
@@ -76,7 +70,7 @@ impl ParameterShot {
     pub(super) fn steps(self) -> Vec<Step> {
         match self {
             Self::Text => vec![Step::Connect, Step::Sql(READ)],
-            Self::Ask | Self::Refused => run(READ),
+            Self::Ask => run(READ),
             Self::Filled => filled(),
             Self::Empty => {
                 let mut steps = run("select 40 where a = :first and b = :second");
