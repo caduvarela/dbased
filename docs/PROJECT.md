@@ -7685,7 +7685,7 @@ nothing typed is lost. The log gets the reason, never the SQL.
   *Honest limit:* `insert into users (password) values ('…')` is kept. It prevents
   accidents, it does not find secrets.
 - SQL and error text have no `Debug` output but their length, and are never logged.
-- **Limits, fixed** (OPEN-31): 365 days since the last run, 10,000 entries, 50 MB of SQL.
+- **Limits, fixed** (OPEN-31): 90 days since the last run (365 until 2026-12-27, product owner), 10,000 entries, 50 MB of SQL.
   The oldest go first, at the first write after a start and then every 100 writes.
 
 **Why no setting for the limits.** Nobody should have to think about them. Simplicity.
@@ -8748,7 +8748,7 @@ rows_per_load = 200         # 50 to 5,000      rows a table tab loads at a time
 cell_characters = 512       # 64 to 4,096      drawn per cell
 copy_mb = 10                # 1 to 100         one copy; over 15, X11 may not paste it
 delete_rows = 1000          # 1 to 100,000     rows one Delete Row marks
-history_days = 365          # 1 to 3,650
+history_days = 90           # 1 to 3,650
 history_entries = 10000     # 100 to 1,000,000
 history_mb = 50             # 1 to 2,000
 history_entry_kb = 256      # 1 to 4,096       a longer text is not kept
