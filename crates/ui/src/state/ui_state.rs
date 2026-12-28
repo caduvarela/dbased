@@ -18,6 +18,15 @@ mod suggest_intents;
 mod transaction_intents;
 mod write_intents;
 
+/// The status bar says whole sentences; the errors of the contract start in lower case.
+fn sentence(message: String) -> String {
+    let mut characters = message.chars();
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => message,
+    }
+}
+
 #[cfg(test)]
 mod browse_edit_tests;
 #[cfg(test)]
@@ -264,11 +273,12 @@ impl UiState {
 
     /// Replaces the notice; any retry offer belonged to the old one.
     pub(super) fn show_notice(&mut self, message: String) {
-        self.notice = Some(message);
+        self.notice = Some(sentence(message));
         self.notice_offer = None;
     }
 
     fn show_trouble(&mut self, connection: Option<ConnectionId>, message: String) {
+        let message = sentence(message);
         self.notice_trouble = Some(Trouble::new(connection, &message));
         self.show_notice(message);
     }

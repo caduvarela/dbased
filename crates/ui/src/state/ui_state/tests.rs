@@ -360,7 +360,7 @@ fn an_unprompted_core_error_becomes_a_notice() {
             identity: None,
         },
     });
-    assert_eq!(state.notice.as_deref(), Some("config unreadable"));
+    assert_eq!(state.notice.as_deref(), Some("Config unreadable"));
 }
 
 mod connections {
