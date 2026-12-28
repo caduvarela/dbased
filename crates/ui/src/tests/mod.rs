@@ -10,6 +10,7 @@ mod connection_tabs;
 mod connection_target;
 mod data_loss;
 mod details;
+mod dialog_enter;
 mod dialogs;
 mod edit_menu;
 mod editor_keys;
@@ -60,7 +61,9 @@ use dbased_commands::{
     BrowseId, COMMAND_CAPACITY, Command, ConnectionId, ConnectionState, CoreLink, EVENT_CAPACITY,
     UiLink, bridge, fake::FakeCore,
 };
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext as _, Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
+};
 use gpui_component::{Root, WindowExt as _};
 
 use crate::{
@@ -148,6 +151,26 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
         .unwrap_or_else(|| panic!("{selector} is not on screen"));
     cx.simulate_click(bounds.center(), Modifiers::none());
     settle(cx);
+}
+
+/// A key pressed and released: a focused button is clicked on the release.
+fn press_key(typed: &'static str, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes(typed);
+    // @NOTE: Enter can close the last window.
+    if cx.cx.windows().is_empty() {
+        return;
+    }
+    if let Ok(keystroke) = Keystroke::parse(typed) {
+        cx.simulate_event(KeyUpEvent { keystroke });
+    }
+    settle(cx);
+}
+
+/// Says yes to the open alert from the keyboard: past its Cancel to its button.
+fn confirm_alert(cx: &mut VisualTestContext) {
+    for typed in ["tab", "tab", "enter"] {
+        press_key(typed, cx);
+    }
 }
 
 fn dialog_open(cx: &mut VisualTestContext) -> bool {

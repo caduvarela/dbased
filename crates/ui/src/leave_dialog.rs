@@ -147,13 +147,11 @@ pub fn open(
                 .on_click(choose(TransactionEnd::Commit));
             toolbar::tagged("leave-commit", button)
         });
-        let on_enter = cancel_focus.clone();
         let (escaping, closed) = (workspace.clone(), workspace.clone());
         shell
             .title(title(&departure))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            .on_ok(move |_, window, _| !waiting && on_enter.is_focused(window))
             // @NOTE: while ending, Esc cancels that and the dialog waits for the answer.
             .on_cancel(move |_, _, cx| {
                 escaping.update(cx, |workspace, cx| workspace.cancel_leave(cx))
@@ -167,8 +165,8 @@ pub fn open(
                     .justify_end()
                     .gap_2()
                     .child(toolbar::tagged("leave-cancel", cancel))
-                    .child(toolbar::tagged("leave-rollback", rollback))
-                    .children(commit),
+                    .child(modal::no_enter(toolbar::tagged("leave-rollback", rollback)))
+                    .children(commit.map(modal::no_enter)),
             )
     });
 }

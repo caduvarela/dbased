@@ -16,7 +16,8 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use gpui_component::Root;
 
 use super::{
-    active_editor, browse_ids, click, dialog_open, open_dialog, panel, set_text, settle, tab_count,
+    active_editor, browse_ids, click, confirm_alert, dialog_open, open_dialog, panel, set_text,
+    settle, tab_count,
 };
 use crate::{connection_dialog::Field, init, workspace::Workspace};
 
@@ -584,8 +585,7 @@ fn quitting_while_saving_fails_asks_first(cx: &mut TestAppContext) {
     settle(cx);
 
     assert!(dialog_open(cx));
-    cx.simulate_keystrokes("enter");
-    cx.cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(windows_open(cx), 0);
 }
 
@@ -634,8 +634,7 @@ fn turning_saving_off_asks_and_then_quitting_with_text_asks(cx: &mut TestAppCont
         core.sent(|command| matches!(command, Command::SetSessionSaving { .. })),
         0
     );
-    cx.simulate_keystrokes("enter");
-    settle(cx);
+    confirm_alert(cx);
 
     assert!(!workspace.read_with(cx, |workspace, _| workspace.session_saving()));
     assert!(core.next_start().texts.is_empty());

@@ -96,8 +96,6 @@ pub fn open_notices(
             .title(SharedString::from(title))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            // @NOTE: an Enter typed into the editor as this appeared must not dismiss it.
-            .on_ok(|_, _, _| false)
             .on_close(move |_, _, cx| {
                 seen.update(cx, |workspace, cx| workspace.notices_seen(cx));
             })
@@ -142,13 +140,11 @@ pub fn open_implicit(
                     workspace.run_allowing_commit(asked.clone(), cx);
                 });
             });
-        let on_enter = cancel_focus.clone();
         let line = tr_count!("transaction.also_saves", question.statements);
         shell
             .title(crate::i18n::text("transaction.implicit_title"))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            .on_ok(move |_, window, _| on_enter.is_focused(window))
             .child(
                 div()
                     .debug_selector(|| "implicit-commit".to_string())
@@ -161,7 +157,7 @@ pub fn open_implicit(
                     .justify_end()
                     .gap_2()
                     .child(toolbar::tagged("implicit-cancel", cancel))
-                    .child(toolbar::tagged("implicit-run", run)),
+                    .child(modal::no_enter(toolbar::tagged("implicit-run", run))),
             )
     });
 }

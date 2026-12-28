@@ -452,7 +452,7 @@ impl Render for ConnectionDialog {
         };
         let danger = cx.theme().danger;
 
-        v_flex()
+        modal::answer_from_fields(v_flex())
             .gap_2()
             .on_key_down(cx.listener(Self::cycle_tab))
             .child(self.render_tab_strip(cx))

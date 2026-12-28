@@ -1,6 +1,5 @@
 //! The question before a possible write (docs/PROJECT.md 16.4). `Enter` never runs: the focus
-//! starts on Cancel, and running takes a click, or `Tab` to the button and `Space`. `Enter` on
-//! the focused Cancel closes.
+//! starts on Cancel, and running takes a click, or `Tab` to the button and `Space`.
 
 use std::cell::Cell;
 
@@ -148,7 +147,6 @@ pub fn open(
             window.defer(cx, move |window, cx| cancel_focus.focus(window, cx));
         }
         let on_run = on_run.clone();
-        let on_enter = cancel_focus.clone();
         let cancel = Button::new("write-cancel")
             .label(crate::i18n::text("common.cancel"))
             .outline()
@@ -167,16 +165,13 @@ pub fn open(
             .title(title.clone())
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
-            // @NOTE: the dialog takes Enter before the focused button sees it. It answers
-            // for Cancel only, so no Enter ever runs.
-            .on_ok(move |_, window, _| on_enter.is_focused(window))
             .child(body(&state, &question, cx))
             .footer(
                 h_flex()
                     .justify_end()
                     .gap_2()
                     .child(toolbar::tagged("write-cancel", cancel))
-                    .child(toolbar::tagged("write-run", run)),
+                    .child(modal::no_enter(toolbar::tagged("write-run", run))),
             )
     });
 }

@@ -11,8 +11,8 @@ use gpui::{
 };
 
 use super::{
-    Sent, active_editor, click, commands, dialog_open, launch_on, open_dialog, open_with_enter,
-    run_script, set_text, settle, tab_count,
+    Sent, active_editor, click, commands, confirm_alert, dialog_open, launch_on, open_dialog,
+    open_with_enter, run_script, set_text, settle, tab_count,
 };
 use crate::{
     connection_dialog::Field,
@@ -514,7 +514,7 @@ fn clearing_asks_first(cx: &mut TestAppContext) {
     assert_eq!(listed(&workspace, cx).len(), 8);
 
     click("history-clear", cx);
-    press("enter", cx);
+    confirm_alert(cx);
 
     assert!(dialog_open(cx), "the history stays open");
     assert_eq!(content(&workspace, cx), "Empty");

@@ -6,7 +6,7 @@ use dbased_commands::{
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use super::{dialog_open, launch, open_dialog, set_text};
+use super::{confirm_alert, dialog_open, launch, open_dialog, set_text};
 use crate::{
     connection_dialog::{ConnectionDialog, Field},
     explorer_panel::ExplorerEvent,
@@ -256,8 +256,7 @@ fn deleting_asks_first_then_closes_the_open_tabs(cx: &mut TestAppContext) {
     let tabs = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len());
     assert_eq!(tabs, 1);
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(connection_count(&workspace, cx), 2);
     let tabs = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len());
     assert_eq!(tabs, 0, "its tabs closed with it");
@@ -400,8 +399,7 @@ fn a_test_against_a_server_without_tls_offers_the_unencrypted_retry(cx: &mut Tes
         "nothing changes before the user confirms"
     );
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(tls_of_form(&dialog, cx), TlsMode::Disable);
     assert_eq!(test_status(&workspace, cx), TestStatus::Success);
     assert_eq!(
@@ -463,8 +461,7 @@ fn a_connect_failure_notice_offers_the_retry_and_confirming_connects(cx: &mut Te
     };
     assert_eq!(tls(&workspace, cx), TlsMode::Require, "still asking");
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(tls(&workspace, cx), TlsMode::Disable);
     let connected = workspace.read_with(cx, |workspace, cx| {
         workspace

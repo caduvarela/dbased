@@ -199,21 +199,20 @@ fn a_commit_shows_progress_and_can_be_cancelled(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_close_dialog_waits_and_cancelling_keeps_the_tab(cx: &mut TestAppContext) {
     let (workspace, sent, cx) = holding(cx);
-    for cancel in ["leave-cancel", "escape"] {
+    // @NOTE: the focus is on Cancel, so Enter is Cancel.
+    for cancel in ["leave-cancel", "escape", "enter"] {
         press("ctrl-w", cx);
         click("leave-commit", cx);
         assert!(shown("leave-dialog", cx), "it stays while committing");
-        press("enter", cx);
-        assert!(shown("leave-dialog", cx));
 
         match cancel {
-            "escape" => press(cancel, cx),
-            button => click(button, cx),
+            "leave-cancel" => click(cancel, cx),
+            key => press(key, cx),
         }
 
         assert!(!shown("leave-dialog", cx), "{cancel}");
     }
-    assert_eq!(cancels(&sent), 2);
+    assert_eq!(cancels(&sent), 3);
     assert_eq!(crate::tests::tab_count(&workspace, cx), 1);
 }
 
