@@ -23,7 +23,7 @@ pub(super) struct SessionDirectory {
     /// The ids whose text file this instance knows about, and so may delete.
     pub(super) known: BTreeSet<u64>,
     /// `None` only when viewing a directory that never had a lock file.
-    _lock: Option<File>,
+    lock: Option<File>,
 }
 
 /// One write of a save. A crash may come between any two.
@@ -56,7 +56,7 @@ impl SessionDirectory {
         Ok(Some(Self {
             path: path.to_path_buf(),
             known: BTreeSet::new(),
-            _lock: Some(lock),
+            lock: Some(lock),
         }))
     }
 
@@ -73,8 +73,13 @@ impl SessionDirectory {
         Some(Self {
             path: path.to_path_buf(),
             known: BTreeSet::new(),
-            _lock: lock,
+            lock,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn lock_copy(&self) -> File {
+        self.lock.as_ref().unwrap().try_clone().unwrap()
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -187,6 +192,16 @@ impl SessionDirectory {
             .map_err(|error| storage_error("cannot delete the saved session", &error))?;
         self.known.clear();
         Ok(())
+    }
+}
+
+impl Drop for SessionDirectory {
+    fn drop(&mut self) {
+        // @NOTE: a program being started at this moment has a copy of the open file, which would
+        // keep the lock past the close and lose this session for the next start.
+        if let Some(lock) = &self.lock {
+            lock.unlock().ok();
+        }
     }
 }
 

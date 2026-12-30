@@ -7,6 +7,7 @@ use dbased_commands::{
     StorageProblem, TableName,
 };
 
+use super::directory::SessionDirectory;
 use super::{SessionStore, open};
 use crate::CoreError;
 
@@ -304,6 +305,19 @@ fn two_instances_take_two_directories_and_a_quit_one_is_taken_over() {
     store.save(&session.layout, &[]).unwrap();
     drop(store);
     assert_eq!(shown(&start(root.path()).1), shown(&session));
+}
+
+/// A child process has a copy of every open file from its fork until its exec.
+#[test]
+fn a_copy_of_the_lock_in_a_child_process_does_not_keep_the_session() {
+    let root = root();
+    let held = SessionDirectory::claim(root.path()).unwrap().unwrap();
+    let copy = held.lock_copy();
+
+    drop(held);
+
+    assert!(SessionDirectory::claim(root.path()).unwrap().is_some());
+    drop(copy);
 }
 
 #[test]
