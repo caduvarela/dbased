@@ -13,14 +13,18 @@ pub mod details_corpus;
 pub mod details_corpus_18;
 pub mod details_corpus_more;
 pub mod details_server;
+pub mod footprint;
 pub mod mysql;
 pub mod mysql_details;
 pub mod names;
+pub mod network;
 pub mod parameters;
 pub mod portions;
 pub mod proxy;
+pub mod restart;
 pub mod rig;
 pub mod sqlite;
+pub mod subject;
 pub mod transactions;
 
 use std::sync::atomic::{AtomicU32, Ordering};

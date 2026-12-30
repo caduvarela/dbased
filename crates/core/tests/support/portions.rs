@@ -217,6 +217,18 @@ pub fn server_settings(
 }
 
 pub async fn postgres_tab(pause: u64) -> (super::TestDatabase, Tab) {
+    let database = postgres_with_big().await;
+    let tab = postgres_tab_at(&database, database.server.port, pause).await;
+    (database, tab)
+}
+
+/// A tab that reaches the server through `port`.
+pub async fn postgres_tab_at(database: &super::TestDatabase, port: u16, pause: u64) -> Tab {
+    let settings = server_settings(ServerKind::Postgres, port, "postgres", &database.name);
+    Tab::open(settings, Some(PASSWORD), pause).await
+}
+
+pub async fn postgres_with_big() -> super::TestDatabase {
     let database = super::TestDatabase::create().await;
     let mut admin = database.connection().await;
     sqlx::raw_sql(
@@ -227,13 +239,22 @@ pub async fn postgres_tab(pause: u64) -> (super::TestDatabase, Tab) {
     .await
     .unwrap();
     admin.close().await.unwrap();
-    let port = database.server.port;
-    let settings = server_settings(ServerKind::Postgres, port, "postgres", &database.name);
-    let tab = Tab::open(settings, Some(PASSWORD), pause).await;
-    (database, tab)
+    database
 }
 
 pub async fn mysql_tab(pause: u64) -> (mysql::TestDatabase, Tab) {
+    let database = mysql_with_big().await;
+    let tab = mysql_tab_at(&database, database.server.port, pause).await;
+    (database, tab)
+}
+
+/// A tab that reaches the server through `port`.
+pub async fn mysql_tab_at(database: &mysql::TestDatabase, port: u16, pause: u64) -> Tab {
+    let settings = server_settings(ServerKind::MySql, port, "root", &database.name);
+    Tab::open(settings, Some(mysql::PASSWORD), pause).await
+}
+
+pub async fn mysql_with_big() -> mysql::TestDatabase {
     let database = mysql::TestDatabase::create().await;
     database.create_numbers(40_000).await;
     database
@@ -242,10 +263,7 @@ pub async fn mysql_tab(pause: u64) -> (mysql::TestDatabase, Tab) {
             "INSERT INTO big SELECT n, REPEAT('x', 1000) FROM nums",
         ])
         .await;
-    let port = database.server.port;
-    let settings = server_settings(ServerKind::MySql, port, "root", &database.name);
-    let tab = Tab::open(settings, Some(mysql::PASSWORD), pause).await;
-    (database, tab)
+    database
 }
 
 pub const BIG: &str = "SELECT n, filler FROM big ORDER BY n";
