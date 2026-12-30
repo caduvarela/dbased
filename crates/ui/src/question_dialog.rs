@@ -103,15 +103,12 @@ impl Render for QuestionDialog {
         let accept = self.question.answer.as_ref().map(|answer| {
             div()
                 .debug_selector(|| "accept-question".to_string())
-                .child(modal::show_focus(
+                .child(
                     Button::new("accept-question")
                         .label(SharedString::from(answer.label))
                         .with_variant(answer.variant)
                         .on_click(cx.listener(Self::accept_clicked)),
-                    &self.accept_focus,
-                    window,
-                    cx,
-                ))
+                )
         });
         v_flex().gap_3().child(body).child(
             h_flex()

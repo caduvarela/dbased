@@ -459,10 +459,12 @@ impl Render for ConnectionDialog {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(Button::new("cancel-connection")
+                            .child(
+                                Button::new("cancel-connection")
                                     .label(crate::i18n::text("common.cancel"))
                                     .outline()
-                                    .on_click(|_, window, cx| window.close_dialog(cx)))
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            )
                             .child(toolbar::tagged(
                                 "save-connection",
                                 Button::new("save-connection")

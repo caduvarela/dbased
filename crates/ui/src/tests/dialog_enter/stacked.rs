@@ -63,7 +63,10 @@ fn the_release_of_enter_does_not_answer_a_question_it_opened(cx: &mut TestAppCon
     press_key("enter", cx);
 
     assert_eq!(agreed.get(), 0);
-    assert!(has_focus("cancel", cx), "the new question is still up, on Cancel");
+    assert!(
+        has_focus("cancel", cx),
+        "the new question is still up, on Cancel"
+    );
 }
 
 #[gpui::test]

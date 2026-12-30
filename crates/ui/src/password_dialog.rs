@@ -219,14 +219,16 @@ impl Render for PasswordDialog {
                 h_flex()
                     .justify_end()
                     .gap_2()
-                    .child(Button::new("cancel-password")
+                    .child(
+                        Button::new("cancel-password")
                             .label(crate::i18n::text("common.cancel"))
                             .outline()
                             .small()
                             .on_click(cx.listener(|dialog, _, window, cx| {
                                 dialog.cancel(cx);
                                 window.close_dialog(cx);
-                            })))
+                            })),
+                    )
                     .child(
                         Button::new("connect-password")
                             .label(self.texts.accept)
