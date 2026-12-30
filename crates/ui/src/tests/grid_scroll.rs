@@ -159,3 +159,17 @@ fn the_last_cell_is_clear_of_the_scrollbars(cx: &mut TestAppContext) {
     assert!(end.x <= outer.right() - px(BAR), "{end:?} in {outer:?}");
     assert!(end.y <= outer.bottom() - px(BAR), "{end:?} in {outer:?}");
 }
+
+#[gpui::test]
+fn a_result_starts_where_the_empty_results_did(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = launch_on(FakeCore::new(), cx);
+    let empty = cx.debug_bounds("results-placeholder").expect("no result");
+
+    run_script(&workspace, "select 2 2", cx);
+    let _ = super::grid::result_grid(&workspace, cx);
+    rest(cx);
+
+    let result = cx.debug_bounds("grid-table").expect("the grid");
+    assert_eq!(empty.top(), result.top());
+    assert_eq!(empty.bottom(), result.bottom());
+}

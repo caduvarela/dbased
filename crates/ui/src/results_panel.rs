@@ -499,11 +499,17 @@ impl Panel for ResultsPlaceholder {
     ) -> Option<impl IntoElement> {
         Some(result_bar::empty_bar())
     }
+
+    // @NOTE: the library pads a lone tab's panel too, which would put it below a result's.
+    fn inner_padding(&self, _cx: &App) -> bool {
+        false
+    }
 }
 
 impl Render for ResultsPlaceholder {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
+            .debug_selector(|| "results-placeholder".to_string())
             .size_full()
             .items_center()
             .justify_center()
