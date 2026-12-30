@@ -93,6 +93,9 @@ impl DriverFactory for PostgresDriver {
     }
 }
 
+/// Every digit a float has, also where the server is set to round what it shows.
+const EXACT_FLOATS: &str = "SET extra_float_digits = 2";
+
 impl PostgresDriver {
     async fn connect_now(config: PostgresConfig) -> Result<Box<dyn Driver>, CoreError> {
         let authorities = certificate::authorities(config.tls, config.ca_file.as_deref()).await?;
@@ -112,6 +115,9 @@ impl PostgresDriver {
             .after_connect(move |connection, _| {
                 Box::pin(async move {
                     sqlx::raw_sql("SET datestyle = 'ISO'")
+                        .execute(&mut *connection)
+                        .await?;
+                    sqlx::raw_sql(EXACT_FLOATS)
                         .execute(&mut *connection)
                         .await?;
                     keepalive::ask(connection, server_keepalive).await
@@ -155,6 +161,10 @@ impl PostgresDriver {
         let session_id = SessionId(u64::try_from(backend_pid).map_err(|_| {
             CoreError::Protocol("the server returned a negative backend pid".into())
         })?);
+        sqlx::raw_sql(EXACT_FLOATS)
+            .execute(&mut connection)
+            .await
+            .map_err(map_sqlx_error)?;
         keepalive::ask(&mut connection, self.server_keepalive)
             .await
             .map_err(map_sqlx_error)?;

@@ -78,6 +78,8 @@ impl PostgresConfig {
             .password(self.password.expose_secret())
             .database(&self.database)
             .application_name("dbased")
+            // @NOTE: PgBouncer refuses a connect that brings it; `EXACT_FLOATS` sets it after.
+            .extra_float_digits(None)
             .ssl_mode(ssl_mode(self.tls));
         let options = self.through_carrier(options);
         match authorities {
