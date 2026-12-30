@@ -195,6 +195,9 @@ reasoning kept, rather than deleted.
 - **2026-12 — Several cursors.** For version 0.3. New Part 30 **(new 2026-12)**: `Ctrl+D` and three
   companions over the selections the library already holds, after updating it, because undo with several
   cursors is slow in the pinned version. Four product calls are listed as OPEN-61 to OPEN-64.
+- **2026-12 — What DBased leaves on a server.** Product owner. New Part 31 **(new 2026-12)**: measured on
+  the server; idle connections are given back, a dead session is replaced before a run, and nothing that
+  was sent runs again. 2.2, 26.1, 26.3 and 28.6 point to it; `pause_seconds` goes from 120 to 30.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -1699,7 +1702,7 @@ never held hostage by a result grid: results are copied into the Core buffer
 so the server sees up to pool size plus open tabs; sessions get none of the
 pool's lifetime management, so idle timeout and reconnect are ours. The idle
 timeout and a clear "session released" indicator keep this bounded and
-visible (No Magic). Table-browse pagination (2.4) re-queries per portion on the
+visible (No Magic). *(2026-12)* Built as Part 31 says. Table-browse pagination (2.4) re-queries per portion on the
 pool, an extra round trip per page versus a held cursor; cheap, and it frees
 connections.
 
@@ -8926,7 +8929,7 @@ statements typed by the user. Serves Performance and No Magic.
 - No `LIMIT` is ever added to the user's SQL.
 
 **A pause ends** when the tab runs something else, disconnects or closes, or after `pause_seconds`
-(default 120). Outside a transaction the statement is then cancelled. Inside one it is drained, as in
+(default 30; 120 before Part 31). Outside a transaction the statement is then cancelled. Inside one it is drained, as in
 3.2.4, because a cancel would abort the user's transaction; that wait can be cancelled by hand.
 
 **After a pause ended**, "Load 1,000 more" runs the statement again and reads what was loaded plus one
@@ -9017,7 +9020,7 @@ runs.
 
 ### 26.3 Settings and steps
 
-`[limits]` (Part 24): `rows_per_query = 1000` (50 to 100,000), `pause_seconds = 120` (5 to 3,600),
+`[limits]` (Part 24): `rows_per_query = 1000` (50 to 100,000), `pause_seconds = 30` (0 to 3,600),
 `max_rows = 200000` (1,000 to 5,000,000), `max_result_mb = 512` (16 to 8,192).
 
 | Step | Needs | Not parallel with |
@@ -9331,6 +9334,9 @@ tunnel) removes the directories whose lock is free.
 
 *(2026-12, K4)* A write that a silent network never takes is not covered by the keepalives, so russh
 also gets an inactivity limit of five keepalive intervals. With keepalives off there is neither.
+
+*(2026-12)* "The next thing the user does" includes a click in the explorer, a table tab, a count, an
+export and "Load more", not only a run (31.3).
 
 ### 28.7 The connection dialog
 
@@ -10050,6 +10056,92 @@ Enter, and Windows opens. If one cannot be met, the update waits and so does thi
 - **Cursors out of sight** change text nobody is looking at. The count in the status bar and one undo are
   the answer.
 - *Not checked:* Windows, macOS, Wayland, real frames with a GPU, a real input method.
+
+---
+
+## Part 31 — What DBased Leaves on a Server *(new 2026-12)*
+
+Asked for by the product owner, who uses DBased on their company's databases: sessions and
+transactions must be trustworthy and hold nothing without need, and a query after a long idle time
+must reconnect instead of failing. Extends 2.2, 26.1 and 28.6. Serves Performance (of others too),
+UX and No Magic.
+
+### 31.1 The table
+
+Asked of the server (`pg_stat_activity`, `pg_locks`, `backend_xmin`, `innodb_trx`, `metadata_locks`,
+the process list) on PostgreSQL 14, 17 and 18 and MySQL 8.4. "Nothing" means a connection may be there, with no
+transaction, snapshot or lock.
+
+| State | What the server holds | What ends it |
+|---|---|---|
+| Connected, or a tab that never ran | no connection | |
+| After a read, an error or a cancel | the tab's connection, idle; after a cancel one of the pool too | `idle_minutes` (5) |
+| The same with a `SET`, temporary table, prepared statement or lock in it | the tab's connection, and what the user made | the user: closing the tab or the connection |
+| **Result paused**, more rows to load | connection, transaction, snapshot and a lock on the table: `VACUUM` keeps dead rows, and `ALTER TABLE` waits | the next run in the tab, or `pause_seconds` (30) |
+| Transaction open | connection, transaction and its locks; on MySQL the snapshot too | **only the user** |
+| Browse, metadata, names, count | pool connections, idle: at most 5 | `idle_minutes` |
+| Export | one connection, transaction, snapshot and lock, while it runs | its end or cancel |
+| Tab closed | nothing of the tab; an open transaction is undone, after the question of Part 27 | |
+| Connection closed, or quit | no connection | |
+| Killed | no connection: the system closes the sockets. A running statement ends within about 10 s | |
+| Network cut without a word | everything the connection held, a running statement and an open transaction included | Postgres: about 5 min (measured, 60 s plus 8 questions 30 s apart). **MySQL: not DBased**: still there after 8 min, until the server's own TCP keepalive (2 h by default on Linux) or `wait_timeout` (8 h) |
+
+**Connections of one window**, for each saved connection: up to 5 of the pool, one per tab that ran, one
+per running export, and for a moment one for a cancel that finds the pool full. Eight tabs that ran have
+eight.
+
+### 31.2 Rules
+
+- **An open transaction is never ended for being idle.** Part 27 warns about it.
+- **An idle session is closed only when it holds nothing the user made**: no transaction, and every
+  statement it ran is one known to leave nothing (`dbased_sql::session_trace`). A statement that is not
+  known, a function call included, keeps the session. Nothing is said, because nothing was lost: the
+  next run opens another.
+- **A session unused for 5 s is asked whether it is alive** before a run, by the protocol's own ping, not
+  by a statement. It costs one round trip. A script that starts by asking about the statement before
+  (`ROW_COUNT()`) is sent without the question, which would change the answer on MySQL.
+- **The server is asked to notice a client that vanished.** On Postgres each connection sets
+  `tcp_keepalives_*` from `server_keepalive_seconds`, and `client_connection_check_interval` to 10 s.
+  They are set after the connect, because PgBouncer refuses them in it. MySQL has no such setting for
+  a session.
+- **Nothing is sent with the connect that PgBouncer refuses.** sqlx sent `extra_float_digits`, so no
+  connection through a PgBouncer with its default settings worked. It is a `SET` afterwards now.
+- Closing a pool waits at most 10 s: on a silent network quitting would never end.
+
+### 31.3 A connection found dead
+
+| When | What happens |
+|---|---|
+| Before anything was sent, no transaction | a new session, the statement runs once, and a notice says that `SET`, `USE` and temporary tables started over |
+| The same, but the user had set something, and the script is not clearly read-only | nothing runs: `SessionSettingsLost`. The next run uses a new session |
+| Before anything was sent, transaction open | nothing runs: `ChangesLost` and `TransactionLost` |
+| After it was sent | never run again, reads included: `LostWhileRunning` says that it may or may not have finished |
+| Browse, metadata, count | the pool tests a connection before use (2 s) and opens another |
+| The tunnel dropped | the next thing the user does connects once and is then served. What the app asks for by itself, such as the names for the search, does not |
+
+- *Why a write waits when settings are gone:* after `SET search_path = b` or `USE b`, `DELETE FROM
+  orders` on a new session would reach another table. *Trade-off:* one more click, only there.
+- **"Load more" after a lost pause** runs the read again. That is what the button says it does (26.1), and
+  only a plain read pauses.
+- A server that ends the statement itself and says so (`57P01`) is reported in its own words.
+
+### 31.4 "Does not accept encryption"
+
+The drivers say it only when what answered said so: `N` to Postgres' `SSLRequest`, or a MySQL greeting
+without the TLS flag. A server that accepts TLS is therefore never reported as not accepting it. But
+**what answers may not be the database**: PgBouncer has TLS towards clients off by default, whatever the
+database behind it has. The text now says "what answers at `<host>:<port>`", names a pooler or proxy as
+the usual reason, and says what to ask for and where Encryption is turned off. A Verified connection to
+another machine is still offered no button for that (28.7).
+
+### 31.5 Settings
+
+`[limits]` (Part 24): `idle_minutes = 5` (0 to 1,440; 0 never closes one), `server_keepalive_seconds = 60`
+(0 to 3,600; 0 is off), and `pause_seconds` is now 30 (0 to 3,600; 0 never pauses). A change of the
+first two reaches the pool at the next connect.
+
+*Trade-off of a shorter pause:* "Load more" after 30 s runs the statement again. The snapshot and lock of a
+forgotten result matter more on a shared database.
 
 ---
 
