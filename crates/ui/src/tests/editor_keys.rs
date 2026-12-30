@@ -328,3 +328,22 @@ fn the_view_follows_the_moved_lines(cx: &mut TestAppContext) {
     let at = cursor(&editor, cx);
     assert!(shows(at, cx), "after moving a selection up");
 }
+
+#[gpui::test]
+fn enter_after_a_finished_statement_starts_at_column_zero(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let query = "select * \n  from app.logs \n where user_id is not null;";
+    let editor = write(&workspace, query, cx);
+
+    press("enter", cx);
+    assert_eq!(text(&editor, cx), format!("{query}\n"));
+    press("enter", cx);
+    assert_eq!(text(&editor, cx), format!("{query}\n\n"));
+    press("ctrl-z", cx);
+    assert_eq!(text(&editor, cx), format!("{query}\n"));
+
+    let unfinished = "select * \n  from app.logs";
+    let editor = write(&workspace, unfinished, cx);
+    press("enter", cx);
+    assert_eq!(text(&editor, cx), format!("{unfinished}\n  "));
+}
