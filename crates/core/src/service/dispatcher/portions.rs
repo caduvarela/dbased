@@ -68,6 +68,7 @@ impl Dispatcher {
             token,
             limits: SessionLimits::from(&self.limits),
             pause: self.limits.pause_time(),
+            idle: self.limits.idle_time(),
         };
         let message = TabMessage::LoadMore { job, driver };
         if handle.messages.send(message).is_err() {

@@ -224,13 +224,13 @@ async fn the_connector_gets_the_saved_or_typed_secret_and_the_keepalive() {
 
 /// A tunnelled connection opened with secrets typed for this time only, a tab inside a
 /// transaction, and the switch that pulls the cable.
-struct Dropped {
-    harness: Harness,
-    id: ConnectionId,
-    cable: watch::Sender<bool>,
+pub(super) struct Dropped {
+    pub(super) harness: Harness,
+    pub(super) id: ConnectionId,
+    pub(super) cable: watch::Sender<bool>,
 }
 
-async fn open_with_a_transaction() -> Dropped {
+pub(super) async fn open_with_a_transaction() -> Dropped {
     open_with_a_transaction_on(ServerKind::Postgres).await
 }
 
@@ -300,7 +300,7 @@ async fn run_with(
     }
 }
 
-fn losses(events: &[Event]) -> usize {
+pub(super) fn losses(events: &[Event]) -> usize {
     let lost = |event: &&Event| matches!(event, Event::Error { error } if matches!(error.kind, ErrorKind::SshLost(_)));
     events.iter().filter(lost).count()
 }
@@ -449,6 +449,7 @@ fn the_secret_stays_out_of_debug_output() {
         ssh_secret: Some(text("hunter2")),
         keepalive: None,
         known_hosts: PathBuf::from("known_hosts"),
+        server: Default::default(),
     };
     assert!(!format!("{options:?}").contains("hunter2"));
 }

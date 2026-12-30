@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use dbased_commands::{
     ConnectionId, ConnectionState, ConnectionSummary, DatabaseKind, FolderId, FolderSummary,
 };
@@ -7,6 +9,10 @@ use dbased_commands::{
 pub struct ConnectionsModel {
     items: Vec<ConnectionSummary>,
     folders: Vec<FolderSummary>,
+    /// The user asked to disconnect these, or is about to see it.
+    leaving: HashSet<ConnectionId>,
+    /// Lost without the user asking: the Core connects again for what they do next.
+    dropped: HashSet<ConnectionId>,
 }
 
 impl ConnectionsModel {
@@ -44,7 +50,28 @@ impl ConnectionsModel {
         self.items.iter().filter(inside).map(|item| item.id)
     }
 
+    /// The next disconnect of `id` is what the user asked for.
+    pub fn leave(&mut self, id: ConnectionId) {
+        self.dropped.remove(&id);
+        if self.state_of(Some(id)) == Some(ConnectionState::Connected) {
+            self.leaving.insert(id);
+        }
+    }
+
+    /// Whether a click on `id` can be served: it is connected, or only dropped (docs/PROJECT.md
+    /// Part 31).
+    pub fn answers_clicks(&self, id: Option<ConnectionId>) -> bool {
+        self.state_of(id) == Some(ConnectionState::Connected)
+            || id.is_some_and(|id| self.dropped.contains(&id))
+    }
+
     pub fn set_state(&mut self, id: ConnectionId, state: ConnectionState) {
+        let was_connected = self.state_of(Some(id)) == Some(ConnectionState::Connected);
+        let asked = self.leaving.remove(&id);
+        self.dropped.remove(&id);
+        if state == ConnectionState::Disconnected && was_connected && !asked {
+            self.dropped.insert(id);
+        }
         if let Some(connection) = self.items.iter_mut().find(|item| item.id == id) {
             connection.state = state;
         }

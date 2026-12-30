@@ -105,7 +105,7 @@ impl Fixture {
         self.harness.until_terminal(RequestId(request)).await
     }
 
-    async fn run_all(&self, request: u64, script: &str) -> Vec<Event> {
+    pub(super) async fn run_all(&self, request: u64, script: &str) -> Vec<Event> {
         self.run(request, script, ExecuteTarget::All).await
     }
 
@@ -135,7 +135,7 @@ impl Fixture {
         }
     }
 
-    fn executed(&self) -> Vec<String> {
+    pub(super) fn executed(&self) -> Vec<String> {
         self.log.executed.lock().unwrap().clone()
     }
 
@@ -737,7 +737,7 @@ async fn a_session_level_failure_aborts_closes_and_resets() {
     let ExecutionStatus::Aborted { statement, error } = finished_status(&events) else {
         panic!("expected Aborted");
     };
-    assert_eq!((statement, error.kind), (1, ErrorKind::SessionClosed));
+    assert_eq!((statement, error.kind), (1, ErrorKind::LostWhileRunning));
     assert!(shape(&events).contains(&"session Reset { reason: ConnectionError }".to_owned()));
     assert_eq!(fixture.log.closes.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.executed(), ["rows 1", "dead"]);
@@ -868,7 +868,7 @@ async fn a_failed_statement_error_reaches_the_result_even_when_execute_errors() 
     let started = lines.iter().position(|l| l == "result_started 0").unwrap();
     assert_eq!(lines[started + 1], "result_finished 0 Failed");
     let outcome = result_outcome(&events, 0);
-    assert!(outcome.error.unwrap().message.contains("closed"));
+    assert!(outcome.error.unwrap().message.contains("may or may not"));
 }
 
 #[tokio::test]

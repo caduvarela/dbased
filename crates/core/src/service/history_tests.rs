@@ -207,7 +207,7 @@ async fn failures_and_cancels_say_where_they_stopped() {
     assert_eq!(*cancelled, HistoryOutcome::Cancelled { statement: 1 });
     assert!(matches!(
         aborted,
-        HistoryOutcome::Failed { statement: 2, message } if message.contains("closed")
+        HistoryOutcome::Failed { statement: 2, message } if message.contains("may or may not")
     ));
     let syntax = HistoryOutcome::Failed {
         statement: 2,

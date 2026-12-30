@@ -52,6 +52,11 @@ pub enum Event {
         tab: TabId,
         statements: u32,
     },
+    /// The tab's session was found gone before anything was sent, and what was asked for runs on
+    /// a new one: settings and temporary tables started over.
+    SessionReplaced {
+        tab: TabId,
+    },
     ExecutionStarted {
         request: RequestId,
         tab: TabId,

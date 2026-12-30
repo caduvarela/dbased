@@ -33,6 +33,10 @@ pub struct PostgresConfig {
     /// Short on purpose: a cancel must not queue behind busy pool users.
     pub cancel_acquire_timeout: Duration,
     pub pool_max_connections: u32,
+    /// How long a pool connection may sit unused; `None` keeps it.
+    pub pool_idle: Option<Duration>,
+    /// Asks the server to notice a client that vanished; `None` leaves its own settings.
+    pub server_keepalive: Option<Duration>,
 }
 
 impl PostgresConfig {
@@ -58,6 +62,8 @@ impl PostgresConfig {
             health_check_timeout: Duration::from_secs(5),
             cancel_acquire_timeout: Duration::from_secs(2),
             pool_max_connections: 5,
+            pool_idle: Some(Duration::from_secs(5 * 60)),
+            server_keepalive: Some(Duration::from_secs(60)),
         }
     }
 

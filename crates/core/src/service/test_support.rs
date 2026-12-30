@@ -1,7 +1,7 @@
 //! The harness the service tests share: a scripted driver and connector, and a running Core.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -167,6 +167,7 @@ pub(super) struct ScriptedConnector {
     pub(super) closes: Arc<AtomicUsize>,
     pub(super) sessions: Arc<SessionLog>,
     pub(super) required_password: Option<&'static str>,
+    pub(super) refuse: AtomicBool,
     pub(super) connect_delay: Duration,
     pub(super) session_delay: Duration,
     pub(super) panic_on_connect: bool,
@@ -200,6 +201,9 @@ impl DriverConnector for ScriptedConnector {
         self.connects.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(self.connect_delay).await;
         assert!(!self.panic_on_connect, "scripted panic on connect");
+        if self.refuse.load(Ordering::SeqCst) {
+            return Err(CoreError::Connection("refused".into()));
+        }
         if let Some(required) = self.required_password
             && password.as_ref().map(ExposeSecret::expose_secret) != Some(required)
         {

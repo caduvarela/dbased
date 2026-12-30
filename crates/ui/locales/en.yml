@@ -324,6 +324,7 @@ cancel_wait:
   give_up: "Close the session"
 
 tab:
+  session_replaced: "The connection had dropped. \"%{tab}\" is on a new session: SET, USE and temporary tables started over."
   title: "Query %{number}"
   untitled: "Query"
   close: "Close tab"
@@ -845,6 +846,9 @@ error:
   transaction_aborted: "the transaction has failed; it can only be rolled back"
   transaction_lost: "the connection was lost before the commit: the changes are lost"
   commit_unknown: "the connection was lost during the commit: the database may or may not have saved the changes; check before running them again"
+  may_have_run: "The server may or may not have finished what was running, so it was not run again. Check before running it again."
+  lost_while_running: "the connection was lost while this was running. The server may or may not have finished it, so it was not run again. Check before running it again"
+  session_settings_lost: "the connection had dropped, and what you had set in it is gone (SET, USE, temporary tables). Nothing was run: run it again to use a new session"
   commit_rolled_back: "the commit failed and the database undid the changes: %{detail}"
   commit_cancelled: "the commit was cancelled; nothing was saved"
   invalid_change: "invalid change set: %{detail}"
@@ -1129,7 +1133,7 @@ limits:
     max_rows: "Most rows kept in a result"
     max_result_mb: "Most memory for one result"
     rows_per_query: "Rows a query loads at a time"
-    pause_seconds: "Time a partly loaded query stays open"
+    pause_seconds: "Time a partly loaded query stays open (0 is not at all)"
     history_days: "Keep history for"
     history_entries: "Most history entries"
     history_mb: "Most history text"
@@ -1149,6 +1153,8 @@ limits:
     ssh_keepalive_seconds: "SSH keepalive (0 is off)"
     transaction_reminder_minutes: "Warn about an open transaction after (0 is never)"
     transaction_cancel_wait_seconds: "Wait for a cancelled statement in a transaction"
+    idle_minutes: "Close an unused connection after (0 is never)"
+    server_keepalive_seconds: "The server checks for a vanished client after (0 is off)"
   unit:
     rows: "rows"
     characters: "characters"

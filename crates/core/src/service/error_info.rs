@@ -168,6 +168,8 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::TransactionAborted => ErrorKind::TransactionAborted,
         CoreError::TransactionLost => ErrorKind::TransactionLost,
         CoreError::CommitUnknown => ErrorKind::CommitUnknown,
+        CoreError::LostWhileRunning => ErrorKind::LostWhileRunning,
+        CoreError::SessionSettingsLost => ErrorKind::SessionSettingsLost,
         CoreError::CommitRolledBack(_) => ErrorKind::CommitRolledBack,
         CoreError::CommitCancelled => ErrorKind::CommitCancelled,
         CoreError::UnknownBrowse => ErrorKind::UnknownBrowse,

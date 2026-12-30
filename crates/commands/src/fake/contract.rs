@@ -144,6 +144,7 @@ pub fn event_shape(event: &Event) -> String {
         Event::ExecutionStarted { statements, .. } => {
             format!("ExecutionStarted({})", statements.len())
         }
+        Event::SessionReplaced { .. } => "SessionReplaced".to_string(),
         Event::ResultStarted { .. } => "ResultStarted".to_string(),
         Event::ResultProgress { .. } => "ResultProgress".to_string(),
         Event::PauseEnded { .. } => "PauseEnded".to_string(),

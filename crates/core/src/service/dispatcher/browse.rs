@@ -22,7 +22,7 @@ use crate::service::results::ResultRows;
 use crate::{CoreError, Driver, SessionLimits, TableRef};
 
 pub(super) struct BrowseEntry {
-    connection: ConnectionId,
+    pub(super) connection: ConnectionId,
     generation: u64,
     shape: Arc<TableShape>,
     dialect: &'static dyn EditDialect,

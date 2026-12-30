@@ -1,8 +1,8 @@
 //! Loading more of a result and counting rows (docs/PROJECT.md 26).
 
 use dbased_commands::{
-    BrowseId, Command, ConnectionState, CountOutcome, CountTarget, LimitKey, RequestId, ResultId,
-    ResultStatus, TabId,
+    BrowseId, Command, CountOutcome, CountTarget, LimitKey, RequestId, ResultId, ResultStatus,
+    TabId,
 };
 use dbased_sql::is_countable;
 
@@ -35,11 +35,8 @@ impl UiState {
         let Some(tab) = self.tabs.get(model.tab) else {
             return false;
         };
-        let connected = self.connections.state_of(Some(tab.connection));
-        model.has_more_rows()
-            && model.loading.is_none()
-            && !tab.activity.is_busy()
-            && connected == Some(ConnectionState::Connected)
+        let connected = self.connections.answers_clicks(Some(tab.connection));
+        model.has_more_rows() && model.loading.is_none() && !tab.activity.is_busy() && connected
     }
 
     /// Whether reaching the end of the grid loads: only while the statement is open, since
@@ -129,9 +126,9 @@ impl UiState {
         let Some(origin) = model.origin.clone() else {
             return Vec::new();
         };
-        let connected = self.connections.state_of(Some(origin.connection));
+        let connected = self.connections.answers_clicks(Some(origin.connection));
         let busy = model.total.counting().is_some();
-        if busy || !model.can_be_counted() || connected != Some(ConnectionState::Connected) {
+        if busy || !model.can_be_counted() || !connected {
             return Vec::new();
         }
         model.total = Total::Counting(request);
@@ -150,7 +147,7 @@ impl UiState {
     }
 
     pub fn count_table(&mut self, browse: BrowseId) -> Vec<Command> {
-        if !self.browse_connected(browse) {
+        if !self.browse_answers_clicks(browse) {
             return Vec::new();
         }
         let request = self.ids.request();

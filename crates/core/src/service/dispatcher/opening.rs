@@ -12,8 +12,9 @@ use secrecy::SecretString;
 
 use super::connections::check_file;
 use super::{Dispatcher, blocking};
+
 use crate::service::error_info::error_info;
-use crate::service::{ConnectOptions, DriverConnector, SecretStore};
+use crate::service::{ConnectOptions, DriverConnector, SecretStore, ServerCare};
 use crate::{CoreError, Driver};
 
 /// The secrets a connection was opened with. Kept for a tunnelled one, to reconnect after a
@@ -151,6 +152,10 @@ impl Dispatcher {
             ssh_secret: None,
             keepalive,
             known_hosts: self.store.known_hosts_path(),
+            server: ServerCare {
+                idle: self.limits.idle_time(),
+                keepalive: self.limits.server_keepalive(),
+            },
         };
         Opening {
             secrets: self.secrets.clone(),

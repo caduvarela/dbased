@@ -27,6 +27,7 @@ use super::timeouts;
 use super::transaction::{TransactionState, is_commit, probe_transaction_state};
 use super::values::{convert_row, estimated_size};
 use crate::driver::CancelPatience;
+use crate::drivers::session_support::answers;
 use crate::drivers::session_support::{
     CancelContext, CancelState, Lifecycle, Portions, SessionSettings, close_connection,
     finish_without_running, may_still_be_running, send_best_effort, send_or_cancel,
@@ -446,6 +447,26 @@ impl Session for PostgresSession {
         let health = self.probe().await;
         self.finish_operation();
         Ok(self.reported_health(health))
+    }
+
+    async fn is_alive(&mut self) -> bool {
+        if self.ensure_open().await.is_err() {
+            return false;
+        }
+        let limit = self
+            .settings
+            .probe_limit(self.transaction.protects_user_work());
+        let patience = self.settings.patience.clone();
+        let Some(connection) = self.connection.as_mut() else {
+            return false;
+        };
+        self.lifecycle = Lifecycle::Busy;
+        let answered = answers(connection, limit, &patience).await;
+        self.finish_operation();
+        if !answered {
+            self.release_connection(CloseReason::ConnectionError).await;
+        }
+        answered
     }
 
     async fn close(mut self: Box<Self>) {

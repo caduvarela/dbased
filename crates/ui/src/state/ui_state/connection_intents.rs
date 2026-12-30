@@ -167,6 +167,7 @@ impl UiState {
         }
         self.explorer.end_reveal();
         self.released_connection(connection);
+        self.connections.leave(connection);
         let request = self.ids.request();
         self.flow.track(request, Pending::Disconnect);
         vec![Command::Disconnect {

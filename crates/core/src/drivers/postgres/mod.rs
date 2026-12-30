@@ -13,6 +13,7 @@ mod details_keys;
 mod details_triggers;
 mod dialect;
 mod errors;
+mod keepalive;
 mod metadata;
 mod parameters;
 mod search_path;
@@ -40,6 +41,7 @@ use self::errors::map_sqlx_error;
 use self::session::PostgresSession;
 use super::carrier::{self, Carrier};
 use super::certificate;
+use super::pool::{self, release_idle};
 use super::session_support::{SessionSettings, close_connection, within};
 use crate::NamedSource;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
@@ -76,6 +78,7 @@ pub struct PostgresDriver {
     pool: PgPool,
     canceller: Arc<PostgresCanceller>,
     connect_timeout: Duration,
+    server_keepalive: Option<Duration>,
     settings: SessionSettings,
     carrier: Option<Arc<dyn Carrier>>,
     type_names: Arc<TypeNameCache>,
@@ -99,18 +102,19 @@ impl PostgresDriver {
             .await
             .map_err(map_sqlx_error)?;
         close_connection(probe).await;
-        let pool = PgPoolOptions::new()
+        let server_keepalive = config.server_keepalive;
+        let pool = release_idle(PgPoolOptions::new(), config.pool_idle)
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))
             // @NOTE: browsed values are read back as input and put into SQL the user may run.
             // Only ISO output means the same under every `DateStyle` and names no zone by an
             // abbreviation. The field order is kept, so typed dates still follow the server.
-            .after_connect(|connection, _| {
+            .after_connect(move |connection, _| {
                 Box::pin(async move {
                     sqlx::raw_sql("SET datestyle = 'ISO'")
-                        .execute(connection)
+                        .execute(&mut *connection)
                         .await?;
-                    Ok(())
+                    keepalive::ask(connection, server_keepalive).await
                 })
             })
             .connect_lazy_with(options.clone());
@@ -124,6 +128,7 @@ impl PostgresDriver {
             pool,
             canceller,
             connect_timeout: config.connect_timeout,
+            server_keepalive,
             carrier: config.carrier,
             settings: SessionSettings {
                 patience: CancelPatience::default(),
@@ -150,7 +155,9 @@ impl PostgresDriver {
         let session_id = SessionId(u64::try_from(backend_pid).map_err(|_| {
             CoreError::Protocol("the server returned a negative backend pid".into())
         })?);
-        // @TODO: idle timeout and automatic reconnect for sessions (docs/PROJECT.md 2.2).
+        keepalive::ask(&mut connection, self.server_keepalive)
+            .await
+            .map_err(map_sqlx_error)?;
         Ok(Box::new(PostgresSession::new(
             session_id,
             connection,
@@ -276,7 +283,7 @@ impl Driver for PostgresDriver {
     }
 
     async fn close(&self) {
-        self.pool.close().await;
+        pool::close(&self.pool).await;
         carrier::close(&self.carrier).await;
     }
 }

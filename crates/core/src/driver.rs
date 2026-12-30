@@ -536,6 +536,13 @@ pub trait Session: Send {
     /// Cheap liveness probe (`SELECT 1`) used after a cancel (3.2).
     async fn health_check(&mut self) -> Result<SessionHealth, CoreError>;
 
+    /// Whether the server still answers, asked without running a statement, so that nothing the
+    /// user may still ask about changes (`ROW_COUNT()`, warnings). `false` means the session is
+    /// closed.
+    async fn is_alive(&mut self) -> bool {
+        true
+    }
+
     /// Closes the physical connection.
     async fn close(self: Box<Self>);
 }

@@ -169,6 +169,8 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::TransactionAborted => return fixed(error, "error.transaction_aborted"),
         ErrorKind::TransactionLost => return fixed(error, "error.transaction_lost"),
         ErrorKind::CommitUnknown => return fixed(error, "error.commit_unknown"),
+        ErrorKind::LostWhileRunning => return fixed(error, "error.lost_while_running"),
+        ErrorKind::SessionSettingsLost => return fixed(error, "error.session_settings_lost"),
         ErrorKind::CommitRolledBack => (
             "error.commit_rolled_back",
             "the commit failed and the database undid the changes: ",

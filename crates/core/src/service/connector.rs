@@ -31,6 +31,16 @@ pub struct ConnectOptions {
     pub keepalive: Option<Duration>,
     /// DBased's own `known_hosts`.
     pub known_hosts: PathBuf,
+    pub server: ServerCare,
+}
+
+/// What a server is spared from (docs/PROJECT.md Part 31).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ServerCare {
+    /// How long an unused connection stays open; `None` keeps it.
+    pub idle: Option<Duration>,
+    /// When the server asks whether a silent client is still there; `None` never tells it to.
+    pub keepalive: Option<Duration>,
 }
 
 /// Builds a driver from stored settings. Injected so tests can script the database side.
@@ -90,12 +100,13 @@ pub async fn connect_in(
         }
     };
     let Some(ssh) = &server.ssh else {
-        return connect_server(server, password, options.timeout, None).await;
+        return connect_server(server, password, &options, None).await;
     };
-    let request = tunnel_request(&environment, server, ssh, options.ssh_secret);
+    let secret = options.ssh_secret.clone();
+    let request = tunnel_request(&environment, server, ssh, secret);
     let tunnel: Arc<dyn Carrier> = Arc::new(Tunnel::open(&environment, request).await?);
     let carried = Some(tunnel.clone());
-    let connected = connect_server(server, password, options.timeout, carried.clone()).await;
+    let connected = connect_server(server, password, &options, carried.clone()).await;
     let connected = carrier::explain(&carried, connected);
     if connected.is_err() {
         tunnel.close().await;
@@ -138,7 +149,7 @@ fn in_home(path: PathBuf, home: &std::path::Path) -> PathBuf {
 async fn connect_server(
     server: &ServerEndpoint,
     password: Option<SecretString>,
-    timeout: Duration,
+    options: &ConnectOptions,
     carrier: Option<Arc<dyn Carrier>>,
 ) -> Result<Arc<dyn Driver>, CoreError> {
     // @NOTE: a server may accept an empty password (trust authentication).
@@ -146,13 +157,16 @@ async fn connect_server(
     let driver = match server.kind {
         ServerKind::Postgres => {
             let mut config = postgres_config(server, password);
-            config.connect_timeout = timeout;
+            config.connect_timeout = options.timeout;
+            config.pool_idle = options.server.idle;
+            config.server_keepalive = options.server.keepalive;
             config.carrier = carrier;
             PostgresDriver::connect(config).await?
         }
         ServerKind::MySql => {
             let mut config = mysql_config(server, password);
-            config.connect_timeout = timeout;
+            config.connect_timeout = options.timeout;
+            config.pool_idle = options.server.idle;
             config.carrier = carrier;
             MysqlDriver::connect(config).await?
         }

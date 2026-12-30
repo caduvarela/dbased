@@ -31,6 +31,9 @@ pub(super) struct SessionLog {
     pub(super) controls: Mutex<Vec<TransactionControl>>,
     pub(super) inside_transaction: AtomicBool,
     pub(super) patience: Mutex<CancelPatience>,
+    /// The next question whether the session is alive finds it gone.
+    pub(super) gone: AtomicBool,
+    pub(super) questions: AtomicUsize,
 }
 
 impl SessionLog {
@@ -107,6 +110,15 @@ impl Session for ScriptedSession {
 
     fn set_cancel_patience(&mut self, patience: CancelPatience) {
         *self.log.patience.lock().unwrap() = patience;
+    }
+
+    async fn is_alive(&mut self) -> bool {
+        self.log.questions.fetch_add(1, Ordering::SeqCst);
+        let gone = self.log.gone.swap(false, Ordering::SeqCst);
+        if gone {
+            self.log.inside_transaction.store(false, Ordering::SeqCst);
+        }
+        !gone
     }
 
     async fn execute(

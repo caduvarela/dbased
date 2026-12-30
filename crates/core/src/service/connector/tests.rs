@@ -25,6 +25,7 @@ async fn a_tunnelled_connection_never_goes_direct() {
             ssh_secret: None,
             keepalive: None,
             known_hosts: home.path().join("known_hosts"),
+            server: Default::default(),
         };
         let mut environment = SshEnvironment::from_system(
             home.path().to_path_buf(),

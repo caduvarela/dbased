@@ -21,6 +21,12 @@ impl UiState {
         self.connections.state_of(Some(browse.connection)) == Some(ConnectionState::Connected)
     }
 
+    /// Whether a click may ask for something of the browse, which connects again after a drop.
+    pub fn browse_answers_clicks(&self, id: BrowseId) -> bool {
+        let connection = self.browses.get(id).map(|browse| browse.connection);
+        self.connections.answers_clicks(connection)
+    }
+
     /// Whether the grid should ask for the next portion now.
     pub fn browse_wants_more(&self, id: BrowseId) -> bool {
         let connected = self.browse_connected(id);
@@ -70,7 +76,7 @@ impl UiState {
             }
             return Some((existing, self.reopen(existing)));
         }
-        if self.connections.state_of(Some(connection)) != Some(ConnectionState::Connected) {
+        if !self.connections.answers_clicks(Some(connection)) {
             self.notice = Some(tr!("browse.connect_first"));
             return None;
         }
@@ -96,7 +102,7 @@ impl UiState {
     /// Loads the browse again from the start. The Core replaces the browse that has this id.
     pub fn refresh_browse(&mut self, id: BrowseId) -> Vec<Command> {
         let busy = self.browses.get(id).is_none_or(BrowseModel::is_busy);
-        if busy || !self.browse_connected(id) {
+        if busy || !self.browse_answers_clicks(id) {
             return Vec::new();
         }
         self.reopen(id)

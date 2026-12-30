@@ -38,6 +38,7 @@ use self::errors::map_sqlx_error;
 use self::session::MysqlSession;
 use super::carrier::{self, Carrier};
 use super::certificate;
+use super::pool::{self, release_idle};
 use super::session_support::{SessionSettings, close_connection, within};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::driver::CancelPatience;
@@ -77,7 +78,7 @@ impl MysqlDriver {
             .await
             .map_err(map_sqlx_error)?;
         close_connection(probe).await;
-        let pool = MySqlPoolOptions::new()
+        let pool = release_idle(MySqlPoolOptions::new(), config.pool_idle)
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))
             .after_connect(|connection, _| Box::pin(prepare_pooled(connection)))
@@ -140,7 +141,6 @@ impl MysqlDriver {
                 .await
                 .map_err(map_sqlx_error)?;
         let session_id = SessionId(connection_id);
-        // @TODO: idle timeout and automatic reconnect for sessions (docs/PROJECT.md 2.2).
         Ok(Box::new(MysqlSession::new(
             session_id,
             connection,
@@ -258,7 +258,7 @@ impl Driver for MysqlDriver {
     }
 
     async fn close(&self) {
-        self.pool.close().await;
+        pool::close(&self.pool).await;
         carrier::close(&self.carrier).await;
     }
 }

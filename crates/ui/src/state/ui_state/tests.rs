@@ -548,6 +548,36 @@ mod connections {
     }
 
     #[test]
+    fn a_click_is_served_after_a_drop_but_not_after_a_disconnect() {
+        let mut harness = Harness::new();
+        let id = ConnectionId(1);
+        let commands = harness.state.connect(id);
+        harness.run(commands);
+        harness.state.apply(Event::ConnectionStateChanged {
+            id,
+            state: ConnectionState::Disconnected,
+        });
+        assert!(harness.state.connections.answers_clicks(Some(id)));
+
+        let commands = harness.state.connect(id);
+        harness.run(commands);
+        let commands = harness.state.disconnect(id);
+        harness.run(commands);
+        assert!(!harness.state.connections.answers_clicks(Some(id)));
+    }
+
+    #[test]
+    fn a_replaced_session_is_told_in_a_notice() {
+        let mut harness = Harness::new();
+        let tab = harness.first_tab();
+
+        harness.state.apply(Event::SessionReplaced { tab });
+
+        let notice = harness.state.notice.clone().expect("a notice");
+        assert!(notice.contains("temporary tables started over"), "{notice}");
+    }
+
+    #[test]
     fn connect_and_disconnect_follow_the_core() {
         let mut harness = Harness::new();
         let commands = harness.state.connect(ConnectionId(1));

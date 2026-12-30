@@ -13,8 +13,8 @@ use dbased_commands::{
     SessionState, StatementSpan, TabId, TransactionInfo, TransactionMode,
 };
 use dbased_sql::{
-    Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker,
-    is_clearly_read_only, statements_in,
+    Dialect, RunScope, SchemaChangeTracker, SearchPathChange, SearchPathTracker, SessionTrace,
+    ValueRefusal, is_clearly_read_only, statements_in, value_refusal,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -23,12 +23,14 @@ mod collector;
 mod portions;
 mod statement;
 mod transaction;
+mod upkeep;
 
 use self::collector::Collector;
 use self::portions::Paused;
 use self::statement::{Driven, OpenStatement};
 pub(super) use self::transaction::EndJob;
 use self::transaction::Waiting;
+use self::upkeep::{LastUse, Next, after_sending};
 use super::error_info::{database_error, error_info};
 use super::history_task::{Recorder, RunContext, RunTrace};
 use super::results::ResultStore;
@@ -131,6 +133,8 @@ pub(super) struct PendingExecute {
     /// The portion of each statement; the last one of the script may stay open (26.1).
     pub(super) portion: Portion,
     pub(super) mode: TransactionMode,
+    /// How long the session may stay open unused after this.
+    pub(super) idle: Option<Duration>,
     /// How many waiting statements the user agreed this run may save by itself.
     pub(super) allowed_commit: Option<u32>,
 }
@@ -143,10 +147,25 @@ pub(super) struct MoreJob {
     pub(super) token: CancellationToken,
     pub(super) limits: SessionLimits,
     pub(super) pause: Duration,
+    pub(super) idle: Option<Duration>,
     pub(super) mode: TransactionMode,
 }
 
 impl PendingExecute {
+    fn next(&self) -> Next {
+        let mut texts = self
+            .plan
+            .iter()
+            .filter_map(|span| self.script.get(span.start..span.end));
+        let reads_the_one_before = texts.clone().next().is_some_and(|first| {
+            value_refusal(first, self.dialect) == Some(ValueRefusal::ReadsStatementBefore)
+        });
+        Next {
+            only_reads: texts.all(|text| is_clearly_read_only(text, self.dialect)),
+            reads_the_one_before,
+        }
+    }
+
     /// A request cancelled before its first statement ran ends like one cancelled at
     /// statement 0: `ExecutionStarted`, then `ExecutionFinished(Cancelled)` with no results.
     // @NOTE: the ordering guarantee of 11.1 stays intact and the UI needs no extra case.
@@ -184,6 +203,8 @@ pub(super) enum TabMessage {
     },
     /// Raised by the actor itself.
     PauseExpired,
+    /// Likewise: the session holds nothing and was not used for a while.
+    IdleExpired,
     /// Answers what the tab's session holds, once the running statement is over.
     ReadContext {
         /// The asker's cancel, which cancels the drain of a paused statement too.
@@ -248,6 +269,9 @@ pub(super) fn new_tab(
         waiting: None,
         reported_transaction: None,
         dialect: Dialect::Postgres,
+        trace_left: SessionTrace::Nothing,
+        last_use: LastUse::now(),
+        idle_limit: None,
     };
     let handle = TabHandle {
         connection,
@@ -303,6 +327,10 @@ struct TabActor {
     reported_transaction: Option<TransactionInfo>,
     /// Of the session, set by each run.
     dialect: Dialect,
+    /// The most any statement left in the session.
+    trace_left: SessionTrace,
+    last_use: LastUse,
+    idle_limit: Option<Duration>,
 }
 
 impl TabActor {
@@ -333,6 +361,7 @@ impl TabActor {
                     self.end_pause_listening(never, &mut mailbox, &mut backlog)
                         .await;
                 }
+                TabMessage::IdleExpired => self.release_session().await,
                 TabMessage::ReadContext { stop, done } => {
                     // @NOTE: whoever gave up before this was reached ends no pause.
                     if stop.is_cancelled() {
@@ -354,6 +383,7 @@ impl TabActor {
                     return;
                 }
             }
+            self.last_use = LastUse::now();
         }
         // @NOTE: the dispatcher is gone without a Close; the session is still closed.
         self.release_session().await;
@@ -402,6 +432,7 @@ impl TabActor {
         // @NOTE: a new session is on the connection's default path, so nothing is left to read.
         self.search_path_change = None;
         self.current_database = None;
+        self.trace_left = SessionTrace::Nothing;
     }
 
     /// Sends the path a session is on once its statements may have moved it.
@@ -447,6 +478,9 @@ impl TabActor {
                 CoreSentence::TransactionFailed.english(),
             ));
         }
+        // @NOTE: a session with nothing set reads like a new one.
+        self.check_session(&CancellationToken::new(), Next::CONTEXT)
+            .await?;
         let Some(mut session) = self.session.take() else {
             return Ok(SessionContext::default());
         };
@@ -492,11 +526,12 @@ impl TabActor {
 
     async fn execute(&mut self, job: PendingExecute, driver: Arc<dyn Driver>) {
         let request = job.request;
-        self.end_pause(job.token.clone()).await;
+        self.idle_limit = job.idle;
+        let checked = self.check_session(&job.token, job.next()).await;
         self.edit_dialect = driver.edit_dialect();
         self.driver = Some(Arc::downgrade(&driver));
         self.dialect = job.dialect;
-        let terminal = match self.prepare(&job, driver.as_ref()).await {
+        let terminal = match self.prepare(&job, driver.as_ref(), checked).await {
             Ok(()) => {
                 self.trace = RunTrace::start(self.current_database.as_deref());
                 let status = self.run_plan(&job).await;
@@ -549,7 +584,9 @@ impl TabActor {
         &mut self,
         job: &PendingExecute,
         driver: &dyn Driver,
+        checked: Result<bool, CoreError>,
     ) -> Result<(), CoreError> {
+        let replaced = checked?;
         self.check_unasked_commit(job)?;
         // @NOTE: a cancelled request opens no session (it may sit behind a ReleaseSession);
         // `run_plan` then reports it cancelled before statement 0.
@@ -558,6 +595,9 @@ impl TabActor {
                 () = job.token.cancelled() => {}
                 opened = self.ensure_session(driver) => opened?,
             }
+        }
+        if replaced && self.session.is_some() {
+            self.report_replaced().await;
         }
         emit(
             &self.events,
@@ -621,8 +661,10 @@ impl TabActor {
         })?;
         let dialect = job.dialect;
         let sql = UserSql::for_run(text, dialect, &job.parameters)?;
-        let may_pause =
-            !more_follow && dialect != Dialect::Sqlite && is_clearly_read_only(text, dialect);
+        let may_pause = !more_follow
+            && !job.portion.pause.is_zero()
+            && dialect != Dialect::Sqlite
+            && is_clearly_read_only(text, dialect);
         if may_pause {
             // @NOTE: read while the session is still free.
             self.report_search_path().await;
@@ -689,7 +731,7 @@ impl TabActor {
                     .await
             }
             Err(error) => {
-                let error = self.explain_loss(error);
+                let error = after_sending(self.explain_loss(error));
                 self.abort_statement(session, collector, &error).await;
                 Err(error)
             }
@@ -697,6 +739,7 @@ impl TabActor {
     }
 
     fn observe(&mut self, text: &str, dialect: Dialect, succeeded: bool) {
+        self.leave_trace(text, dialect);
         if self.schema_changes.observe(text, dialect, succeeded) {
             self.schema_may_have_changed = true;
         }

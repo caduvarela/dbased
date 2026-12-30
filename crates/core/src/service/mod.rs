@@ -46,6 +46,8 @@ mod metadata_tests;
 #[cfg(test)]
 mod object_names_tests;
 #[cfg(test)]
+mod reconnect_tests;
+#[cfg(test)]
 mod scripted_session;
 #[cfg(test)]
 mod search_path_tests;
@@ -59,6 +61,8 @@ mod tests;
 mod transaction_tests;
 #[cfg(test)]
 mod tunnel_tests;
+#[cfg(test)]
+mod upkeep_tests;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -67,7 +71,9 @@ use dbased_commands::{CoreLink, Limits};
 
 use crate::session::SessionStore;
 
-pub use self::connector::{ConnectOptions, DefaultConnector, DriverConnector, connect_in};
+pub use self::connector::{
+    ConnectOptions, DefaultConnector, DriverConnector, ServerCare, connect_in,
+};
 pub(crate) use self::error_info::database_error;
 pub use self::error_info::error_info;
 pub use self::keychain::KeychainSecretStore;

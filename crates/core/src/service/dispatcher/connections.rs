@@ -208,6 +208,7 @@ impl Dispatcher {
             waiting_executes: waiting,
             joined_connects: joined,
             waiting_children: children,
+            waiting_commands: commands,
             attempt,
             abandoning,
             ..
@@ -220,6 +221,8 @@ impl Dispatcher {
             self.fail(pending.request, &CoreError::UnknownConnection)
                 .await;
         }
+        self.fail_commands(commands, &CoreError::UnknownConnection)
+            .await;
         for request in joined {
             self.fail(request, &CoreError::UnknownConnection).await;
         }

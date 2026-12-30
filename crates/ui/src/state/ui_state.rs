@@ -685,6 +685,7 @@ impl UiState {
                 self.transaction_changed(tab, transaction);
             }
             Event::ChangesLost { tab, statements } => self.changes_lost(tab, statements),
+            Event::SessionReplaced { tab } => self.session_replaced(tab),
             Event::ExportProgress {
                 request,
                 rows_written,
@@ -764,6 +765,12 @@ impl UiState {
         );
         commands.extend(self.explorer.continue_reveal(&mut self.ids));
         commands
+    }
+
+    fn session_replaced(&mut self, tab: TabId) {
+        if let Some(model) = self.tabs.get(tab) {
+            self.show_notice(tr!("tab.session_replaced", tab = model.title));
+        }
     }
 
     fn session_state_changed(&mut self, tab: TabId, state: SessionState) {

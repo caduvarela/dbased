@@ -35,7 +35,7 @@ impl BrowsePanel {
         if model.total.counting().is_some() {
             return Some(self.render_counting(cx));
         }
-        let connected = state.browse_connected(self.browse);
+        let connected = state.browse_answers_clicks(self.browse);
         let complete = loaded.end == BrowseEnd::EndOfTable;
         let offer = match &model.total {
             Total::Counted(count) => Offer {

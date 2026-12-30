@@ -324,6 +324,7 @@ cancel_wait:
   give_up: "Fechar a sessão"
 
 tab:
+  session_replaced: "A conexão tinha caído. \"%{tab}\" está em uma sessão nova: SET, USE e tabelas temporárias começaram do zero."
   title: "Consulta %{number}"
   untitled: "Consulta"
   close: "Fechar aba"
@@ -845,6 +846,9 @@ error:
   transaction_aborted: "a transação falhou; só é possível fazer rollback"
   transaction_lost: "a conexão caiu antes do commit: as alterações foram perdidas"
   commit_unknown: "a conexão caiu durante o commit: o banco pode ou não ter salvado as alterações; confira antes de executar de novo"
+  may_have_run: "O servidor pode ou não ter terminado o que estava em execução, então nada foi executado de novo. Confira antes de executar outra vez."
+  lost_while_running: "a conexão caiu durante a execução. O servidor pode ou não ter terminado, então nada foi executado de novo. Confira antes de executar outra vez"
+  session_settings_lost: "a conexão tinha caído, e o que você definiu nela se perdeu (SET, USE, tabelas temporárias). Nada foi executado: execute de novo para usar uma sessão nova"
   commit_rolled_back: "o commit falhou e o banco desfez as alterações: %{detail}"
   commit_cancelled: "o commit foi cancelado; nada foi salvo"
   invalid_change: "conjunto de alterações inválido: %{detail}"
@@ -1129,7 +1133,7 @@ limits:
     max_rows: "Máximo de linhas num resultado"
     max_result_mb: "Máximo de memória de um resultado"
     rows_per_query: "Linhas que uma consulta carrega por vez"
-    pause_seconds: "Tempo que uma consulta parcial fica aberta"
+    pause_seconds: "Tempo que uma consulta parcial fica aberta (0 não deixa aberta)"
     history_days: "Guardar o histórico por"
     history_entries: "Máximo de entradas no histórico"
     history_mb: "Máximo de texto no histórico"
@@ -1149,6 +1153,8 @@ limits:
     ssh_keepalive_seconds: "Verificação da conexão SSH (0 desliga)"
     transaction_reminder_minutes: "Avisar de transação aberta após (0 é nunca)"
     transaction_cancel_wait_seconds: "Esperar por um comando cancelado dentro de uma transação"
+    idle_minutes: "Fechar uma conexão sem uso após (0 é nunca)"
+    server_keepalive_seconds: "O servidor verifica se o cliente sumiu após (0 desliga)"
   unit:
     rows: "linhas"
     characters: "caracteres"

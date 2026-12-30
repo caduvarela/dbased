@@ -7,6 +7,7 @@ mod limits;
 mod metadata;
 mod opening;
 mod portions;
+mod reconnect;
 mod transaction;
 mod tunnel;
 mod values;
@@ -79,6 +80,9 @@ struct ConnectionEntry {
     // @NOTE: metadata asked for while an attempt was running, so expanding a disconnected
     // connection works; it loads once connected or fails with the attempt's error.
     waiting_children: Vec<PendingChildren>,
+    /// The tunnel dropped and the user has not disconnected: what they ask for next reconnects.
+    dropped: bool,
+    waiting_commands: Vec<Command>,
     /// What a tunnelled connection was opened with, for the reconnect after a drop. Cleared
     /// by a disconnect, a save and a refused login.
     kept: Option<Secrets>,
@@ -100,6 +104,8 @@ impl ConnectionEntry {
             waiting_executes: Vec::new(),
             joined_connects: Vec::new(),
             waiting_children: Vec::new(),
+            dropped: false,
+            waiting_commands: Vec::new(),
             kept: None,
             attempt: CancellationToken::new(),
             abandoning: Vec::new(),
@@ -376,6 +382,10 @@ impl Dispatcher {
 
     async fn handle(&mut self, command: Command) {
         self.drop_lost_connections().await;
+        self.drop_waiting(&command).await;
+        let Some(command) = self.hold_for_reconnect(command).await else {
+            return;
+        };
         match command {
             Command::SaveConnection {
                 request,
@@ -890,6 +900,7 @@ impl Dispatcher {
             mode,
             allowed_commit,
             limits: SessionLimits::from(&self.limits),
+            idle: self.limits.idle_time(),
             portion,
             request,
             tab,
@@ -1075,6 +1086,7 @@ impl Dispatcher {
             return;
         };
         entry.kept = None;
+        entry.dropped = false;
         if entry.state == ConnectionState::Connecting {
             entry.attempt.cancel();
             entry.abandoning.push(request);
@@ -1104,6 +1116,9 @@ impl Dispatcher {
     async fn release_lost_connection(&mut self, id: ConnectionId) {
         let released = self.ask_to_release(id);
         self.drop_driver(id, None, released).await;
+        if let Some(entry) = self.connections.get_mut(&id) {
+            entry.dropped = true;
+        }
     }
 
     async fn drop_driver(
@@ -1396,6 +1411,8 @@ impl Dispatcher {
         };
         let waiting = std::mem::take(&mut entry.waiting_executes);
         let children = std::mem::take(&mut entry.waiting_children);
+        let commands = std::mem::take(&mut entry.waiting_commands);
+        entry.dropped = false;
         let abandoning = std::mem::take(&mut entry.abandoning);
         let requests: Vec<RequestId> = request
             .into_iter()
@@ -1409,6 +1426,7 @@ impl Dispatcher {
                 for request in requests {
                     self.fail(request, &error).await;
                 }
+                self.fail_commands(commands, &error).await;
                 self.fail_children(children, &error_info(&error)).await;
                 self.fail_waiting(waiting, &error_info(&error)).await;
             }
@@ -1431,6 +1449,9 @@ impl Dispatcher {
                     self.forward(pending, driver.clone()).await;
                 }
                 self.watch_loss(id, driver.as_ref());
+                for command in commands {
+                    self.handle(command).await;
+                }
             }
             Err(error) => {
                 // @NOTE: a server that blocks after failed logins must not be tried again
@@ -1447,6 +1468,7 @@ impl Dispatcher {
                 for request in requests {
                     self.fail(request, &error).await;
                 }
+                self.fail_commands(commands, &error).await;
                 self.fail_children(children, &error_info(&error)).await;
                 self.fail_waiting(waiting, &error_info(&error)).await;
             }

@@ -1,7 +1,7 @@
 //! User intents and Core answers of the structure views (docs/PROJECT.md 19.3).
 
 use dbased_commands::{
-    BrowseId, Command, ConnectionId, ConnectionState, DetailObject, Details, ErrorInfo, RequestId,
+    BrowseId, Command, ConnectionId, DetailObject, Details, ErrorInfo, RequestId,
 };
 
 use super::UiState;
@@ -35,7 +35,7 @@ impl UiState {
 
     pub fn details_connected(&self, id: BrowseId) -> bool {
         let connection = self.details(id).map(|(connection, _)| connection);
-        self.connections.state_of(connection) == Some(ConnectionState::Connected)
+        self.connections.answers_clicks(connection)
     }
 
     /// Switches the view of a tab and asks for what it has never shown.
@@ -172,7 +172,7 @@ impl UiState {
             self.browses.set_active(id);
             return Some((id, self.load_shown_view(id)));
         }
-        if self.connections.state_of(Some(connection)) != Some(ConnectionState::Connected) {
+        if !self.connections.answers_clicks(Some(connection)) {
             self.notice = Some(tr!("browse.connect_first"));
             return None;
         }

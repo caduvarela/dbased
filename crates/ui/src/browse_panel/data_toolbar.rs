@@ -117,7 +117,7 @@ impl BrowsePanel {
         let pending = model.staging.counts().total();
         let can_send = can_edit && pending > 0;
         let can_discard = pending > 0 && !busy;
-        let connected = state.browse_connected(self.browse);
+        let connected = state.browse_answers_clicks(self.browse);
         let panel = cx.entity();
         let reload = if connected {
             let panel = panel.clone();

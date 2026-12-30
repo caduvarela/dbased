@@ -39,6 +39,8 @@ pub enum LimitKey {
     SshKeepaliveSeconds,
     TransactionReminderMinutes,
     TransactionCancelWaitSeconds,
+    IdleMinutes,
+    ServerKeepaliveSeconds,
 }
 
 /// Where the settings page lists a number.
@@ -104,7 +106,7 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (MaxRows, "max_rows", Results, Rows, 200_000, 1_000, 5_000_000),
     (MaxResultMb, "max_result_mb", Results, Megabytes, 512, 16, 8_192),
     (RowsPerQuery, "rows_per_query", Results, Rows, 1_000, 50, 100_000),
-    (PauseSeconds, "pause_seconds", Results, Seconds, 120, 5, 3_600),
+    (PauseSeconds, "pause_seconds", Results, Seconds, 30, 0, 3_600),
     (HistoryDays, "history_days", History, Days, 90, 1, 3_650),
     (HistoryEntries, "history_entries", History, Entries, 10_000, 100, 1_000_000),
     (HistoryMb, "history_mb", History, Megabytes, 50, 1, 2_000),
@@ -124,6 +126,8 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (SshKeepaliveSeconds, "ssh_keepalive_seconds", Connections, Seconds, 15, 0, 600),
     (TransactionReminderMinutes, "transaction_reminder_minutes", Connections, Minutes, 10, 0, 1_440),
     (TransactionCancelWaitSeconds, "transaction_cancel_wait_seconds", Connections, Seconds, 60, 5, 3_600),
+    (IdleMinutes, "idle_minutes", Connections, Minutes, 5, 0, 1_440),
+    (ServerKeepaliveSeconds, "server_keepalive_seconds", Connections, Seconds, 60, 0, 3_600),
 ];
 
 impl LimitKey {
@@ -240,7 +244,7 @@ impl Limits {
         usize::try_from(self.get(LimitKey::MaxResultMb) * MEGABYTE).unwrap_or(usize::MAX)
     }
 
-    /// How long a paused statement stays open (docs/PROJECT.md 26.1).
+    /// How long a paused statement stays open (docs/PROJECT.md 26.1); zero never pauses one.
     pub fn pause_time(&self) -> Duration {
         Duration::from_secs(self.get(LimitKey::PauseSeconds))
     }
@@ -284,6 +288,18 @@ impl Limits {
     /// How long a cancelled statement is waited for while a transaction holds the user's work.
     pub fn cancel_wait(&self) -> Duration {
         Duration::from_secs(self.get(LimitKey::TransactionCancelWaitSeconds))
+    }
+
+    /// How long a connection nobody uses stays open (docs/PROJECT.md Part 31).
+    pub fn idle_time(&self) -> Option<Duration> {
+        let minutes = self.get(LimitKey::IdleMinutes);
+        (minutes > 0).then(|| Duration::from_secs(minutes * 60))
+    }
+
+    /// How long a server waits before it asks whether a silent client is still there.
+    pub fn server_keepalive(&self) -> Option<Duration> {
+        let seconds = self.get(LimitKey::ServerKeepaliveSeconds);
+        (seconds > 0).then(|| Duration::from_secs(seconds))
     }
 
     pub fn connect_timeout(&self) -> Duration {

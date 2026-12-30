@@ -175,6 +175,18 @@ pub(super) async fn drain_over(deadline: Instant, patience: &CancelPatience) {
     }
 }
 
+/// Whether an idle connection still reaches its server. The user may give up on the wait.
+pub(super) async fn answers(
+    connection: &mut impl Connection,
+    limit: Duration,
+    patience: &CancelPatience,
+) -> bool {
+    tokio::select! {
+        answer = timeout(limit, connection.ping()) => matches!(answer, Ok(Ok(()))),
+        () = patience.given_up() => false,
+    }
+}
+
 /// The check of a session after a cancel, which the user may give up on too.
 pub(super) async fn unless_given_up(
     probe: impl Future<Output = SessionHealth>,

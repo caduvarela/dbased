@@ -79,6 +79,11 @@ pub enum ErrorKind {
     TransactionLost,
     /// The connection was lost during the commit: the database may or may not have saved.
     CommitUnknown,
+    /// The connection was lost after the statement was sent. It is never run again by itself.
+    LostWhileRunning,
+    /// The session was found gone before anything was sent, with settings of the user in it, so
+    /// a script that writes was not run on a new one. The next run is.
+    SessionSettingsLost,
     /// The commit failed and the database undid the changes itself.
     CommitRolledBack,
     /// Stopped before the commit was sent; nothing was saved.

@@ -171,6 +171,16 @@ pub enum CoreError {
          the changes; check before running them again"
     )]
     CommitUnknown,
+    #[error(
+        "the connection was lost while this was running: the server may or may not have \
+         finished it, so it was not run again; check before running it again"
+    )]
+    LostWhileRunning,
+    #[error(
+        "the connection had dropped, and what was set in it is gone (SET, USE, temporary \
+         tables): nothing was run; run it again to use a new session"
+    )]
+    SessionSettingsLost,
     #[error("the commit failed and the database undid the changes: {}", .0.message)]
     CommitRolledBack(DatabaseErrorInfo),
     #[error("the commit was cancelled; nothing was saved")]

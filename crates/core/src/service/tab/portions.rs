@@ -10,6 +10,7 @@ use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use super::statement::{Driven, OpenStatement};
+use super::upkeep::{Next, after_sending};
 use super::{
     Collector, MoreJob, ResultKind, TabActor, TabMessage, emit, failure_detail, failure_of,
     result_outcome,
@@ -33,18 +34,23 @@ impl Paused {
 }
 
 impl TabActor {
-    /// The next thing to do; a pause that lasted too long is one. `None` when the dispatcher
-    /// is gone.
+    /// The next thing to do; the end of a pause or of a session nobody uses is one. `None` when
+    /// the dispatcher is gone.
     pub(super) async fn next_message(
         &mut self,
         mailbox: &mut mpsc::UnboundedReceiver<TabMessage>,
     ) -> Option<TabMessage> {
-        let Some(until) = self.paused.as_ref().map(|paused| paused.until) else {
+        let wake = match &self.paused {
+            Some(paused) => Some((paused.until, TabMessage::PauseExpired)),
+            None => self.idle_until().map(|at| (at, TabMessage::IdleExpired)),
+        };
+        let Some((at, wake)) = wake else {
             return mailbox.recv().await;
         };
         tokio::select! {
+            biased;
             message = mailbox.recv() => message,
-            () = sleep_until(until) => Some(TabMessage::PauseExpired),
+            () = sleep_until(at) => Some(wake),
         }
     }
 
@@ -161,6 +167,7 @@ impl TabActor {
     ) -> Result<(), CoreError> {
         let kind = self.continuable.get(&job.result).cloned();
         let kind = kind.ok_or(CoreError::UnknownResult)?;
+        self.idle_limit = job.idle;
         let loaded = self.results.row_count(job.result);
         let loaded = loaded.ok_or(CoreError::UnknownResult)?;
         let wanted = loaded.saturating_add(job.rows);
@@ -273,12 +280,16 @@ impl TabActor {
         kind: ResultKind,
         wanted: u64,
     ) -> Result<(), CoreError> {
-        self.end_pause(job.token.clone()).await;
+        let replaced = self.check_session(&job.token, Next::PLAIN_READ).await?;
         if job.token.is_cancelled() {
             return Ok(());
         }
         let sql = UserSql::for_run(&kind.statement, self.dialect, &kind.parameters)?;
         self.ensure_session(driver).await?;
+        if replaced {
+            self.report_replaced().await;
+        }
+        self.leave_trace(&kind.statement, self.dialect);
         let Some(session) = self.session.take() else {
             return Err(CoreError::Internal("the tab has no session".to_owned()));
         };
@@ -289,7 +300,7 @@ impl TabActor {
         session.set_limits(job.limits.within(driver.session_limits()));
         let portion = Portion {
             rows: wanted,
-            keep_open: true,
+            keep_open: !job.pause.is_zero(),
             pause: job.pause,
         };
         let collector = Collector::staged(
@@ -316,6 +327,7 @@ impl TabActor {
                 let outcome = match executed {
                     Ok(outcome) => outcome,
                     Err(error) => {
+                        let error = after_sending(self.explain_loss(error));
                         self.discard_session(session, &error).await;
                         return Err(error);
                     }

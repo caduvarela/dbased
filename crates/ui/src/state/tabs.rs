@@ -50,6 +50,16 @@ pub enum LastRun {
     NothingToRun,
 }
 
+/// A lost tunnel says why it was lost, not what became of the statement.
+fn aborted_message(error: &ErrorInfo) -> String {
+    let message = crate::i18n::error_message(error);
+    if !matches!(error.kind, ErrorKind::SshLost(_)) {
+        return message;
+    }
+    let message = message.trim_end_matches('.');
+    format!("{message}. {}", crate::i18n::text("error.may_have_run"))
+}
+
 impl LastRun {
     pub fn from_error(error: &ErrorInfo) -> Self {
         if error.kind == ErrorKind::EmptyScript {
@@ -69,7 +79,9 @@ impl LastRun {
             ExecutionStatus::Cancelled { statement } => LastRun::Cancelled {
                 statement: *statement,
             },
-            ExecutionStatus::Aborted { error, .. } => LastRun::from_error(error),
+            ExecutionStatus::Aborted { error, .. } => LastRun::Failed {
+                message: aborted_message(error),
+            },
         }
     }
 

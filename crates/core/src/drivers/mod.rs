@@ -4,6 +4,7 @@ mod certificate;
 mod column_rows;
 pub mod mysql;
 mod object_names;
+mod pool;
 pub mod postgres;
 mod session_support;
 pub mod sqlite;
