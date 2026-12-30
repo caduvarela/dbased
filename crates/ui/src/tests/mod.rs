@@ -23,6 +23,8 @@ mod folders;
 mod format;
 mod grid;
 mod grid_copy;
+#[cfg(not(feature = "table-grid"))]
+mod grid_scroll;
 mod hints;
 mod history;
 mod history_settings;
