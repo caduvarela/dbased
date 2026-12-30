@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use certificates::{DATABASES, Database, PASSWORD, Server, server};
 use dbased_commands::{
-    Command, ConnectionId, ConnectionState, ErrorKind, Event, TabId, TlsMode, TransactionEnd,
-    TransactionMode,
+    Command, ConnectionId, ConnectionState, CountTarget, ErrorKind, Event, MetadataNode,
+    Parameters, TabId, TlsMode, TransactionEnd, TransactionMode,
 };
 use rig::Rig;
 use ssh::server::{Rules, TestServer};
@@ -306,6 +306,56 @@ async fn a_drop_while_paused_is_told_once_and_a_changed_key_is_refused_at_the_re
             "{kind:?}: {refused:?}"
         );
         assert_eq!(cut.ssh.attempts().len(), attempts, "a secret was sent");
+        cut.rig.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_after_a_drop_reconnects_once_and_is_served() {
+    for kind in DATABASES {
+        let mut cut = start(kind, "drop_click").await;
+        cut.wire.set(Network::Silent);
+        let gone = |event: &Event| {
+            matches!(event, Event::ConnectionStateChanged { state, .. }
+                if *state == ConnectionState::Disconnected)
+        };
+        let events = until_lost_and(&cut.rig, gone).await;
+        assert_told_once(&events, cut.id);
+        cut.wire.set(Network::Works);
+
+        let connection = cut.id;
+        let mut events = cut
+            .rig
+            .ask(|request| Command::LoadChildren {
+                request,
+                connection,
+                node: MetadataNode::Connection,
+            })
+            .await;
+        assert!(
+            matches!(events.last(), Some(Event::ChildrenLoaded { .. })),
+            "{kind:?}: {events:?}"
+        );
+        let target = CountTarget::Statement {
+            parameters: Parameters::AsWritten,
+            connection,
+            tab: None,
+            sql: "SELECT * FROM drop_click".into(),
+        };
+        let count = cut
+            .rig
+            .ask(|request| Command::CountRows { request, target })
+            .await;
+        assert!(
+            matches!(count.last(), Some(Event::RowsCounted { .. })),
+            "{kind:?}: {count:?}"
+        );
+        events.extend(count);
+        let connects = events.iter().filter(|event| {
+            matches!(event, Event::ConnectionStateChanged { state, .. }
+                if *state == ConnectionState::Connecting)
+        });
+        assert_eq!(connects.count(), 1);
         cut.rig.close().await;
     }
 }

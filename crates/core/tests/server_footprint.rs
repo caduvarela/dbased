@@ -255,12 +255,13 @@ async fn hold_a_transaction_and_a_running_statement() {
         Some("Postgres") => Kind::Postgres,
         _ => Kind::MySql,
     };
+    let host = parts.next().unwrap();
     let port = parts.next().unwrap().parse().unwrap();
-    let mut tab = kind.join(port, parts.next().unwrap()).await;
+    let mut tab = kind.join_at(host, port, parts.next().unwrap()).await;
     set_mode(&tab, TransactionMode::Smart).await;
     tab.run("INSERT INTO target VALUES (1)").await;
     println!("\nHOLDING");
-    execute(&mut tab, &kind.sleep(300)).await;
+    execute(&mut tab, &kind.sleep(3_000)).await;
 }
 
 /// The operating system closes the sockets of a killed program, so this is not a cut network.
@@ -269,7 +270,10 @@ async fn a_killed_app_leaves_nothing_behind() {
     for kind in KINDS {
         let mut subject = kind.open(LONG_PAUSE).await;
         let name = "hold_a_transaction_and_a_running_statement";
-        let held = format!("{kind:?} {} {}", subject.network.port, subject.name);
+        let held = format!(
+            "{kind:?} 127.0.0.1 {} {}",
+            subject.network.port, subject.name
+        );
         let mut app = Process::new(std::env::current_exe().unwrap())
             .args([name, "--exact", "--ignored", "--nocapture"])
             .env(HELD_BY, held)

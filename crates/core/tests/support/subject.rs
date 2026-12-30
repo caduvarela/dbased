@@ -3,7 +3,7 @@
 
 use std::any::Any;
 
-use dbased_commands::ServerKind;
+use dbased_commands::{Endpoint, ServerKind};
 
 use super::footprint::Watcher;
 use super::network::Network;
@@ -81,11 +81,18 @@ impl Kind {
 
     /// Another Core on a database that is there already.
     pub async fn join(self, port: u16, database: &str) -> Tab {
+        self.join_at("127.0.0.1", port, database).await
+    }
+
+    pub async fn join_at(self, host: &str, port: u16, database: &str) -> Tab {
         let (kind, user) = match self {
             Self::Postgres => (ServerKind::Postgres, "postgres"),
             Self::MySql => (ServerKind::MySql, "root"),
         };
-        let settings = server_settings(kind, port, user, database);
+        let mut settings = server_settings(kind, port, user, database);
+        if let Endpoint::Server(server) = &mut settings.endpoint {
+            server.host = host.to_owned();
+        }
         Tab::open(settings, Some(super::PASSWORD), 600).await
     }
 
