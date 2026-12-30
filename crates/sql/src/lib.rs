@@ -18,6 +18,7 @@ mod run_scope;
 mod scanner;
 mod schema_effect;
 mod search_path;
+mod session_trace;
 mod source_table;
 mod split;
 mod token;
@@ -48,6 +49,7 @@ pub use run_scope::{RunScope, statements_in};
 pub use scanner::{Scanner, tokenize};
 pub use schema_effect::{SchemaChangeTracker, SchemaEffect, schema_effect};
 pub use search_path::{SearchPathChange, SearchPathTracker};
+pub use session_trace::{SessionTrace, session_trace};
 pub use source_table::names_table_once;
 pub use split::{Statement, split_statements, statement_at, statement_from};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
@@ -77,6 +79,8 @@ mod read_only_tests;
 mod schema_effect_tests;
 #[cfg(test)]
 mod search_path_tests;
+#[cfg(test)]
+mod session_trace_tests;
 #[cfg(test)]
 mod source_table_tests;
 #[cfg(test)]
