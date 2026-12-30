@@ -386,3 +386,26 @@ fn ctrl_backspace_acts_at_every_cursor_and_undoes_in_one_step(cx: &mut TestAppCo
     press("ctrl-z", cx);
     assert_eq!(text(&editor, cx), script);
 }
+
+#[gpui::test]
+fn ctrl_slash_and_ctrl_semicolon_comment_lines_and_back(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let script = "select *\n  from a;";
+    let commented = "-- select *\n--   from a;";
+    let editor = write(&workspace, script, cx);
+
+    for keys in ["ctrl-/", "ctrl-;"] {
+        editor.update(cx, |editor, cx| {
+            editor.set_selected_range(0..script.len(), cx)
+        });
+        press(keys, cx);
+        assert_eq!(text(&editor, cx), commented, "{keys}");
+        assert_eq!(selected(&editor, cx), commented, "{keys}");
+        press(keys, cx);
+        assert_eq!(text(&editor, cx), script, "{keys}");
+        press("ctrl-z", cx);
+        assert_eq!(text(&editor, cx), commented, "{keys}");
+        press("ctrl-z", cx);
+        assert_eq!(text(&editor, cx), script, "{keys}");
+    }
+}
