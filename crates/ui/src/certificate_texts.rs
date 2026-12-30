@@ -18,7 +18,8 @@ pub fn refusal(error: &ErrorInfo, server: &ServerEndpoint) -> String {
         if is_this_computer(&server.host, server.ssh.is_some()) {
             return tr!("error.tls_missing_here");
         }
-        return tr!("error.tls_missing_verified");
+        let address = format!("{}:{}", server.host.trim(), server.port);
+        return tr!("error.tls_missing_verified", address = address);
     }
     certificate(error, Some(&server.host)).unwrap_or_else(|| crate::i18n::error_message(error))
 }

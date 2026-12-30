@@ -1300,7 +1300,9 @@ mod unencrypted_fallback {
 
         assert_eq!(harness.state.notice_offer, None);
         let notice = harness.state.notice.clone().expect("a notice");
-        assert!(notice.contains("has no TLS"), "{notice}");
+        assert!(notice.contains("does not accept encryption"), "{notice}");
+        assert!(notice.contains("PgBouncer"), "{notice}");
+        assert!(notice.contains("set Encryption to Off"), "{notice}");
         assert!(notice.contains("impostor"), "{notice}");
         for retry in [Retry::Unencrypted, Retry::Unchecked] {
             let commands = harness.state.connect_with(connection, retry);

@@ -88,7 +88,7 @@ fn a_verified_connection_to_a_server_without_tls_offers_nothing(cx: &mut TestApp
     let dialog = tested(&workspace, NO_TLS_HOST, cx);
 
     let (message, retry, choose_file) = refusal(&workspace, cx);
-    assert!(message.contains("has no TLS"), "{message}");
+    assert!(message.contains("does not accept encryption"), "{message}");
     assert!(message.contains("impostor"), "{message}");
     assert_eq!((retry, choose_file), (None, false));
     assert!(cx.debug_bounds("test-refusal").is_some());

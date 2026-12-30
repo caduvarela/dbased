@@ -593,7 +593,7 @@ tls:
   title: "Conectar sem criptografia?"
   confirm: "Conectar sem criptografia"
   this_connection: "esta conexão"
-  description: "O servidor não tem suporte a TLS. Sem criptografia, a senha e todos os dados trafegam abertos, legíveis por qualquer um no caminho da rede. Somente %{target} deixa de usar TLS; novas conexões continuam exigindo TLS."
+  description: "O que responde neste endereço não aceita criptografia (TLS). Sem criptografia, a senha e todos os dados trafegam abertos, legíveis por qualquer um no caminho da rede. Somente %{target} deixa de usar TLS; novas conexões continuam exigindo TLS."
 
 cause:
   timed_out: "o tempo de conexão esgotou"
@@ -793,9 +793,9 @@ error:
   authentication: "falha na autenticação: %{detail}"
   login_refused: "o servidor recusou o login: %{detail}"
   tls: "falha de TLS: %{detail}"
-  tls_unsupported: "O servidor não tem suporte a TLS, então não foi possível criar uma conexão criptografada."
+  tls_unsupported: "O que responde neste endereço não aceita criptografia (TLS), então não foi possível criar uma conexão criptografada. Pode ser um pooler ou proxy na frente do banco."
   tls_missing_here: "O servidor não tem TLS, então nada foi enviado."
-  tls_missing_verified: "O servidor diz não ter TLS, então nada foi enviado. Um impostor poderia responder assim."
+  tls_missing_verified: "O que responde em %{address} diz não aceitar criptografia (TLS), então nada foi enviado, nem a senha. Muitas vezes é um pooler ou proxy (como o PgBouncer) na frente do banco: peça ao administrador para ligar o TLS nele, ou um endereço que tenha TLS. Se você confia em todo o caminho da rede, uma VPN por exemplo, edite a conexão e deixe Criptografia em Desligada. Um impostor também poderia responder assim."
   tls_unknown_authority: "Este computador não sabe quem assinou o certificado do servidor."
   tls_wrong_name: "O certificado é para %{names}, não para este endereço."
   tls_wrong_name_host: "O certificado é para %{names}, não para %{host}."
