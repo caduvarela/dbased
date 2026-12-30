@@ -3084,6 +3084,19 @@ autocommits on its own).
 statement, but only the first result set is shown, and only the first is
 exported (3.3). The others are read and dropped with no warning.
 
+**Writing statements** *(new 2026-12, product owner)*. Many write "river" SQL, the
+clause words pushed right to end where `select` ends, so:
+
+- Enter after a statement's terminator (or on the blank lines below it) starts at
+  column 0, whatever the line above is indented by.
+- Such lines are alignment: they say nothing about the indentation of a text (9.6).
+- The editor draws no indent guides. The library draws one for any indented line
+  and carries it onto the empty lines below, so a finished statement looked open.
+- `Ctrl+Backspace` and `Ctrl+Delete` over a line break remove only the blanks, up
+  to the word. With several cursors the library's word rules act at every one.
+- `Ctrl+/` and `Ctrl+;` (the ABNT2 key for `;` sits where others have `/`) toggle
+  `-- ` at the smallest indentation of the selected lines, blank lines skipped.
+
 **Why.** DBeaver-parity for the core editing loop, without taking on parallel
 execution complexity in v1. Serves UX and Simplicity.
 
