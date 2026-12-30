@@ -6438,9 +6438,11 @@ connection's own checkbox, a deliberate act away from the moment of running.
 - Cancel changes nothing: the previous results, the cursor and the focus stay.
 
 *Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, so `Enter` on
-a button of the footer confirmed; and since 1.1.0 it also confirms an `Enter` that nothing in the
-dialog took *(2026-12, U1)*. `crates/ui/src/modal.rs` unbinds the first and marks every plain
-`Enter` in a dialog as taken against the second, for every dialog of the app:
+a button of the footer confirmed. Since 1.1.0 it unbinds `Enter` around a dialog's body and then
+confirms any `Enter` no binding took, even with a button focused *(2026-12, U1)*.
+`crates/ui/src/modal.rs` binds `Enter` in both contexts to an action of its own, so the library
+never sees it, and presses the focused button with the `Space` a button also answers to; the
+click still comes as `Enter` is released. For every dialog of the app:
 
 - `Enter` presses the focused button. A text field still answers its dialog.
 - A question opens on Cancel (or Close), visibly; a dialog with one button opens on it,
@@ -10030,7 +10032,7 @@ M1 runs beside U1. M2 with M3 is what ships; M4 can wait. U1 touches what K6 and
 **Done in U1** *(2026-12, U1)*, gpui-component 1.1.0 on `gpui` 0.3.0:
 
 - Its dialogs focus their first control and confirm an Enter nothing took. The rule of 16.4 holds through
-  `modal`; a dialog that must open with no button chosen (Settings, the news of lost changes) puts the focus
+  `modal`, which takes the key before the dialog does; a dialog that must open with no button chosen (Settings, the news of lost changes) puts the focus
   on its own text. A button clicks as the key is released, and one Enter still answers one dialog
   (`tests/dialog_enter/stacked.rs`).
 - Its tab bar is a tab stop of its own and gets a menu button when the tabs overflow. Its scrollbar asks for
@@ -10038,6 +10040,7 @@ M1 runs beside U1. M2 with M3 is what ships; M4 can wait. U1 touches what K6 and
 - It rings a button only after a key press, so one the app focuses goes through `modal::show_focus`. It
   draws dialogs above a fixed popup priority, so ours use `layer_priority`, and it caps a long menu at half
   the window, so `popup` raises the cap.
+- It pads the panel of a lone tab under a tab bar, so every panel of ours declines the padding.
 - For M2: `InputBaseState::selections`, `set_selections`, `add_selection`, `begin_undo_group`,
   `end_undo_group`, `set_folding`.
 
