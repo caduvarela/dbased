@@ -6,6 +6,7 @@ use std::ops::Range;
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
 };
+use gpui_base::input::AddCursorAbove;
 use gpui_component::input::EditorState;
 
 use super::{active_editor, launch};
@@ -346,4 +347,42 @@ fn enter_after_a_finished_statement_starts_at_column_zero(cx: &mut TestAppContex
     let editor = write(&workspace, unfinished, cx);
     press("enter", cx);
     assert_eq!(text(&editor, cx), format!("{unfinished}\n  "));
+}
+
+#[gpui::test]
+fn ctrl_backspace_over_a_line_break_keeps_the_word(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let script = "select * \n  from \n  app.users;";
+    let editor = write(&workspace, script, cx);
+    let line = script.find("app").unwrap_or_default();
+    editor.update(cx, |editor, cx| editor.set_selected_range(line..line, cx));
+
+    press("ctrl-backspace", cx);
+    assert_eq!(text(&editor, cx), "select * \n  fromapp.users;");
+    press("ctrl-z", cx);
+    assert_eq!(text(&editor, cx), script);
+
+    let from_end = script.find(" \n  app").unwrap_or_default();
+    editor.update(cx, |editor, cx| {
+        editor.set_selected_range(from_end..from_end, cx)
+    });
+    press("ctrl-delete", cx);
+    assert_eq!(text(&editor, cx), "select * \n  fromapp.users;");
+}
+
+#[gpui::test]
+fn ctrl_backspace_acts_at_every_cursor_and_undoes_in_one_step(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let script = "select a.id\nselect b.id";
+    let editor = write(&workspace, script, cx);
+    put_cursor(&editor, script.len(), cx);
+
+    // @NOTE: dispatched, as not every platform has keys for it.
+    cx.dispatch_action(AddCursorAbove);
+    cx.run_until_parked();
+    press("ctrl-backspace", cx);
+    // @NOTE: the input's word rules take `a.id` whole.
+    assert_eq!(text(&editor, cx), "select \nselect ");
+    press("ctrl-z", cx);
+    assert_eq!(text(&editor, cx), script);
 }
