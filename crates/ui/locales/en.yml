@@ -12,6 +12,7 @@ menu:
   help: "Help"
 
 action:
+  background_tasks: "Background tasks"
   new_query_here: "New query on this connection"
   save_query: "Save query"
   rename_query: "Rename query…"
@@ -1384,3 +1385,30 @@ update:
   storage: "The new version could not be saved or started"
   cancelled: "The download was cancelled"
   nothing_to_install: "There is no downloaded version to install"
+
+background:
+  title: "Background tasks"
+  running:
+    one: "%{count} in the background"
+    other: "%{count} in the background"
+  failed:
+    one: "%{count} failed"
+    other: "%{count} failed"
+  finished:
+    one: "%{count} finished"
+    other: "%{count} finished"
+  export_finished: "Export finished"
+  query: "Query"
+  load_all: "Load all"
+  count: "Row count"
+  export: "Export"
+  copy: "Copy"
+  connect: "Connecting"
+  names: "Reading names"
+  cancelled: "Cancelled"
+  cancelling: "Cancelling..."
+  cancel_tooltip: "Stop this task"
+  open_folder: "Open folder"
+  clear: "Clear"
+  empty: "Nothing in the background"
+  too_large: "The selection is too large to copy"

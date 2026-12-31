@@ -228,6 +228,7 @@ fn the_end_message_says_what_was_left_out(cx: &mut TestAppContext) {
         job.note_lines(),
         ["1 value was cut: Excel holds 32,767 characters per cell"]
     );
+    click("background-text", cx);
     assert!(cx.debug_bounds("export-note").is_some());
 }
 

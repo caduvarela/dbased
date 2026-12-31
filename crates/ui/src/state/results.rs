@@ -62,6 +62,8 @@ pub struct ResultModel {
     pub total: Total,
     pub order: ResultOrder,
     pub load_all: Option<LoadAll>,
+    /// Set while the load on its way is one of "Load all", not a single page.
+    pub loading_all: bool,
 }
 
 impl ResultModel {
@@ -84,6 +86,7 @@ impl ResultModel {
             total: Total::NotCounted,
             order: ResultOrder::default(),
             load_all: None,
+            loading_all: false,
         }
     }
 

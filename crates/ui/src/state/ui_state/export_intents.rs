@@ -59,6 +59,7 @@ impl UiState {
     ) -> (RequestId, Command) {
         let request = self.ids.request();
         self.exports.start(request, path.clone());
+        self.exports.ran_on(request, origin.connection, origin.tab);
         let command = Command::Export {
             parameters: origin.values.to_parameters(),
             request,

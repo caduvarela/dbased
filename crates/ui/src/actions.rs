@@ -121,7 +121,15 @@ actions!(
         // Query history (docs/PROJECT.md Part 20).
         OpenHistory,
         CopyHistoryEntry,
-        RemoveHistoryEntry
+        RemoveHistoryEntry,
+        // What runs in the background (docs/PROJECT.md 33.4).
+        ShowBackgroundTasks,
+        NextTask,
+        PreviousTask,
+        GoToTask,
+        CancelTask,
+        OpenTaskFolder,
+        CloseBackgroundTasks
     ]
 );
 
@@ -133,6 +141,8 @@ pub const SEARCH_CONTEXT: &str = "SearchBox";
 pub const HISTORY_CONTEXT: &str = "HistoryDialog";
 pub const EXPLORER_CONTEXT: &str = "Explorer";
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
+/// Around the list of background tasks.
+pub const BACKGROUND_CONTEXT: &str = "BackgroundTasks";
 /// Key context of the menu bar, around the menus it has open.
 pub const MENU_BAR_CONTEXT: &str = "MenuBar";
 /// Key context of the lists of a structure view.
@@ -197,6 +207,21 @@ pub fn bind_keys(cx: &mut App) {
     )]);
     bind_history_keys(cx);
     bind_cursor_keys(cx);
+    bind_background_keys(cx);
+}
+
+/// The keys of the list of background tasks, while it has the keyboard.
+fn bind_background_keys(cx: &mut App) {
+    let list = Some(BACKGROUND_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("up", PreviousTask, list),
+        KeyBinding::new("down", NextTask, list),
+        KeyBinding::new("enter", GoToTask, list),
+        KeyBinding::new(crate::registry::OPEN_TASK_FOLDER_KEYS, OpenTaskFolder, list),
+        KeyBinding::new("delete", CancelTask, list),
+        KeyBinding::new("backspace", CancelTask, list),
+        KeyBinding::new("escape", CloseBackgroundTasks, list),
+    ]);
 }
 
 /// The library adds a cursor above or below with these keys on Windows only.

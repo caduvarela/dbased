@@ -49,6 +49,7 @@ const RESULT_CELL_BELOW: (f32, f32) = (640.0, 796.0);
 const THIRD_ROW_NUMBER: (f32, f32) = (292.0, 268.0);
 const SIXTH_ROW_NUMBER: (f32, f32) = (292.0, 364.0);
 
+use super::scenario_background::{BackgroundShot, BackgroundStep};
 use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
 use super::scenario_export::ExportShot;
@@ -90,6 +91,7 @@ pub enum Scenario {
     SearchReveal,
     ErrorUnderline,
     SeveralCursors,
+    Background(BackgroundShot),
     Export(ExportShot),
     Transaction(TransactionShot),
     Portions(PortionShot),
@@ -461,6 +463,7 @@ impl Scenario {
             _ if name.starts_with("transaction-") => {
                 Self::Transaction(TransactionShot::parse(name)?)
             }
+            _ if let Some(shot) = BackgroundShot::parse(name) => Self::Background(shot),
             _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
             _ if let Some(shot) = GridShot::parse(name) => Self::Grid(shot),
             _ if let Some(shot) = scenario_tls::parse(name) => Self::Tls(shot),
@@ -664,6 +667,7 @@ impl Scenario {
                 Sql("select 1;\nselect 2;\nfail nonexistent_column"),
                 RunAll,
             ],
+            Self::Background(shot) => shot.steps(),
             Self::Export(shot) => shot.steps(),
             Self::Transaction(shot) => shot.steps(),
             Self::ConnectedIdle => vec![Connect, ExpandPublic, Sql("select * from users")],
@@ -965,6 +969,7 @@ pub(super) enum Step {
     UseConnection(ConnectionId),
     Resize(f32),
     Portion(PortionStep),
+    Background(BackgroundStep),
     Grid(GridStep),
     /// What no key or action reaches.
     Workspace(fn(&mut super::Workspace, &mut Window, &mut Context<super::Workspace>)),
@@ -1116,6 +1121,7 @@ impl Workspace {
             Step::Resize(width) => window.resize(size(px(*width), px(900.0))),
             Step::Grid(step) => self.apply_grid_step(*step, window, cx),
             Step::Portion(step) => self.apply_portion_step(*step, window, cx),
+            Step::Background(step) => self.apply_background_step(*step, window, cx),
             Step::Workspace(run) => run(self, window, cx),
             Step::Do(_)
             | Step::Click(_)

@@ -154,6 +154,12 @@ impl CopyModel {
         (report.result == result && report.selection == *selection).then_some(&report.status)
     }
 
+    /// The latest copy: its request, the result it reads and where it stands.
+    pub fn latest(&self) -> Option<(RequestId, ResultId, &CopyStatus)> {
+        let report = self.latest.as_ref()?;
+        Some((report.request, report.result, &report.status))
+    }
+
     /// The result the request copies from, if it is the one still waited for.
     pub fn waited_result(&self, request: RequestId) -> Option<ResultId> {
         let report = self.latest.as_ref()?;
