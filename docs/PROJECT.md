@@ -198,6 +198,9 @@ reasoning kept, rather than deleted.
 - **2026-12 — What DBased leaves on a server.** Product owner. New Part 31 **(new 2026-12)**: measured on
   the server; idle connections are given back, a dead session is replaced before a run, and nothing that
   was sent runs again. 2.2, 26.1, 26.3 and 28.6 point to it; `pause_seconds` goes from 120 to 30.
+- **2026-12 — Finding your way and sharing.** For version 0.4. New Part 33 **(new 2026-12)**: foreign keys
+  as links, the rest of the tree, connections in a file, background tasks, signed updates, river style and
+  what 0.3 left over. Ten product calls are listed as OPEN-65 to OPEN-74.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -251,7 +254,11 @@ Part 25, Export Formats and the Result Bar ·
 Part 26, Loading a Result in Portions, and Totals ·
 Part 27, Transaction Modes ·
 Part 28, Verified Servers and SSH Tunnels ·
-Part 29, Query Parameters · Open Decisions · Part 8, Constitution and Philosophy Alignment
+Part 29, Query Parameters ·
+Part 30, Several Cursors ·
+Part 31, What DBased Leaves on a Server ·
+Part 32, Daily Use ·
+Part 33, Finding Your Way and Sharing · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -2913,7 +2920,8 @@ maintenance fee for its binaries.
 3. Try the files on a real Windows machine and a real Linux desktop (window,
    icon, menu entry, connecting, a saved password after a restart, upgrade from
    the previous release).
-4. Edit the notes and publish the draft. Nothing is published automatically.
+4. From 0.4, sign `SHA256SUMS` before publishing (33.5).
+5. Edit the notes and publish the draft. Nothing is published automatically.
 
 **Unsigned builds.** Windows SmartScreen warns about the installer and the exe,
 and the warning returns with each new file until it gains reputation. Signing
@@ -3370,6 +3378,8 @@ non-reads, the read-only transaction and always-visible SQL; deferred until the
 core loop is solid.
 
 ### 9.6 SQL formatting with portable styles (Later) *(new 2026-11)*
+
+A second fixed style and the case of keywords come first, as settings (33.6).
 
 **Decision (future).** There is no shared standard for SQL formatting. DBased
 treats formatting as a **specification problem**: a portable style format plus
@@ -6696,7 +6706,7 @@ after a crash or a power cut.
 |---|---|
 | Editor tabs: text, title, connection, cursor, selection, scroll | Results, messages, undo history |
 | Browse tabs: connection and table | Loaded rows and staged edits (13.4) |
-| Tab order and the active tab | Splits of the tab area: tabs return in one group |
+| Tab order and the active tab | Splits of the tab area: tabs return in one group (until 33.7) |
 | Explorer width, results height, whether each is open | Sessions and open transactions |
 | Closed folders, expanded explorer nodes | Metadata, search index |
 | Window size, position and maximized state | Passwords, ever |
@@ -10442,6 +10452,25 @@ fallback paths (a wrapped or custom editor element) remain available.
     folding cost of 30.6. *Recommendation:* yes, both, once the product owner agrees to post them.
   - **OPEN-64, smart cursors (9.4.1).** *Recommendation:* wait for real use of `Ctrl+D`.
 
+- **Finding your way and sharing (Part 33), product calls** *(new 2026-12)*:
+  - **OPEN-65, where a reference opens.** Same tab with a way back, or always a new tab. *Recommendation:* same tab;
+    `Shift` opens a new one, and staged edits always do.
+  - **OPEN-66, passwords in an export.** *Recommendation:* not in 0.4. Later as a separate encrypted file (33.3).
+  - **OPEN-67, the export strip.** Its lines move to the background list, so an export is less in sight.
+    *Recommendation:* yes; its end is still said in the status bar.
+  - **OPEN-68, a minisign key.** The product owner creates two, keeps the spare offline and runs one command at each
+    release. *Recommendation:* yes; without it the app only tells about a version and links to the page.
+  - **OPEN-69, a Windows signature.** *Recommendation:* buy nothing for 0.4; apply to SignPath when the project has
+    users to show. The paid choice for a person in Brazil today is a certificate such as Certum's.
+  - **OPEN-70, checking for versions.** On from the start, or asked once. *Recommendation:* ask once, and send nothing
+    before the answer.
+  - **OPEN-71, an APT repository.** *Recommendation:* later; in 0.4 the app hands over the verified file and the command.
+  - **OPEN-72, the default format.** *Recommendation:* today's style stays the default; river and small letters are two
+    settings.
+  - **OPEN-73, asking the library for a ring width.** *Recommendation:* yes, once the product owner agrees to post it.
+  - **OPEN-74, roles in the tree.** They are of use to few and seen by all. *Recommendation:* show them, closed and
+    last.
+
 - **Query parameters (Part 29), product calls** *(new 2026-12)*:
   - **OPEN-56, asking again.** DBeaver asks at each run. We could too, or run a read at once with the values
     it had, which are in the strip. *Recommendation:* reads at once, writes always ask (29.3); other values
@@ -10555,7 +10584,7 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 - The value viewer offers "Read as JSON" for text that holds JSON, also JSON written inside a JSON string, level by level.
 - *(0.4)* A foreign key shows its value and is selected and copied as any other cell. An arrow at its right end,
   on hover or selection, goes to the row it points to; so do F12 and Ctrl+click. Alt+Left goes back, with the
-  selection and scroll as they were.
+  selection and scroll as they were (33.1).
 
 ### 32.6 Menus, dialogs and texts
 
@@ -10568,7 +10597,7 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 - Focus ring: the library's outer band (`Theme::focus_ring`) is off, as it leaves a dark gap and is cut by dialog
   bodies. The button a dialog focuses has a 2 px border of its own. Elsewhere a bordered control tints its 1 px border
   and a filled button draws the library's line inside its edge: 2 px there needs a wrapper at every control, or an
-  option upstream, and is open.
+  option upstream, and is open (33.7).
 - Texts are read again in both languages: short, natural, naming the thing. "Guardar histórico de execução".
 - The error in the status bar leaves on the next run of that tab, on the next success, with Escape or its own X.
 - Transaction modes have the description of each in the menu. There is no isolation option to describe.
@@ -10615,7 +10644,7 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 | V6 | Keys and saving (32.7) | |
 
 0.4: foreign keys, functions, triggers and roles in the tree, export and import of connections, background tasks,
-update from the app, river style in the formatter.
+update from the app, river style in the formatter. Designed in Part 33.
 
 0.5 *(order set by the product owner, 2026-12-31)*: first the visual execution plan (why a query is slow), then changing
 tables from the screen, always showing the SQL before it is applied. More items are open; notes from using 0.3 at work come first.
@@ -11102,6 +11131,34 @@ width to choose.
 
 Inputs keep the tinted 1 px border until the option exists: they also have a caret. *Acceptance:* Tab through the
 main window and each dialog, in both themes: focus is always visible, no control changes size, no ring is cut.
+
+### 33.8 Steps
+
+F0 comes first and alone, so that the others do not meet in the same enums. R1 needs nothing and can start with it.
+
+| Step | Content | Needs | Shares files with |
+|---|---|---|---|
+| F0 | All new commands, events, limits and empty fake answers in `commands` | | everyone, so it is short |
+| K1 | Row filter and keys in the browse, count, copy, export (Core) | F0 | T1 (drivers) |
+| K2 | Arrow, keys, steps back, filter strip (UI) | K1 | |
+| K3 | Results and "Referenced by" | K2 | |
+| T1 | Queries and DDL of the new groups, measured | F0 | K1 (different files of each driver) |
+| T2 | Groups in the tree and their tabs | T1 | C2 (explorer menu) |
+| C1 | Export, plan and import in the store | F0 | |
+| C2 | Dialogs | C1 | T2 |
+| B1 | Background list; the strip goes away | F0 | U2, S1 (`chrome.rs`, `workspace`) |
+| U1 | Check, verify, download, signing script | F0, the public keys | |
+| U2 | Strip, install, `dbased.iss`, CI upgrade | U1, B1 | S1 (`quit.rs`) |
+| R1 | River and case in `sql` | | nobody |
+| R2 | Settings of the format | R1 | U2 (`settings_dialog.rs`) |
+| S1 | Splits restored | | B1, U2 |
+| O1 | Focus ring at our buttons | | last: touches many panels |
+
+Order for one person: R1, F0, K1-K3, T1-T2, B1, C1-C2, S1, U1-U2, R2, O1. With several: R1, K1, T1, C1, B1 and U1 at
+once after F0; then K2, T2 and S1; then C2, U2, R2; O1 last. `registry.rs`, `menus.rs` and the two locale files are
+touched by all: each step adds its own block.
+
+K1 and U1 get a security review before joining: one builds SQL from data, the other runs a downloaded program.
 
 ---
 
