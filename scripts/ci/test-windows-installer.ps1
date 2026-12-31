@@ -66,6 +66,45 @@ foreach ($file in 'dbased.exe', 'LICENSE.txt', 'THIRD-PARTY-LICENSES.txt') {
 Add-Type -AssemblyName System.Drawing
 [System.Drawing.Icon]::ExtractAssociatedIcon("$install\dbased.exe").ToBitmap().Save("$Output\exe-icon.png")
 
+# The update from the app (docs/PROJECT.md 33.5): the setup as DBased starts it before quitting.
+$update = '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/UPDATE=1'
+# The text of the tabs lives here and must still be there afterwards.
+$session = "$env:LOCALAPPDATA\dbased"
+New-Item -ItemType Directory -Force $session | Out-Null
+Set-Content "$session\update-sentinel.txt" 'kept across an update'
+
+function Get-Installed { Get-Process dbased -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$install\dbased.exe" } }
+
+function Stop-Installed {
+    Get-Installed | Stop-Process -Force
+    for ($i = 0; $i -lt 30 -and (Get-Installed); $i++) { Start-Sleep -Seconds 1 }
+}
+
+# Waits for the setup alone: `Start-Process -Wait` would also wait for the DBased it opens.
+function Invoke-Update([string]$Log) {
+    $process = Start-Process $setup.FullName -ArgumentList ($update + "/LOG=$Output\$Log") -PassThru
+    $null = $process.Handle
+    Assert ($process.WaitForExit(180000)) "the update ($Log) finished"
+    return $process.ExitCode
+}
+
+Install "$old\dbased-0.0.1-windows-x64-setup.exe" 'reinstall-old.log'
+
+# A DBased that does not close stops the update with nothing changed.
+Start-Process "$install\dbased.exe"
+Start-Sleep -Seconds 5
+Assert ((Invoke-Update 'update-locked.log') -ne 0) 'the update of a running exe failed'
+Assert ((Get-ItemProperty "HKCU:\$keyName").DisplayVersion -eq '0.0.1') 'the old version is still installed'
+Stop-Installed
+
+Assert ((Invoke-Update 'update.log') -eq 0) 'the update succeeded'
+Assert ((Get-ItemProperty "HKCU:\$keyName").DisplayVersion -eq $version) "updated to $version"
+Assert (Test-Path "$install\previous\dbased.exe") 'the replaced version was kept'
+Start-Sleep -Seconds 5
+Assert ([bool](Get-Installed)) 'DBased was opened again'
+Stop-Installed
+Assert (Test-Path "$session\update-sentinel.txt") 'the session folder survived'
+
 $uninstaller = Start-Process "$install\unins000.exe" -ArgumentList $silent -Wait -PassThru
 Assert ($uninstaller.ExitCode -eq 0) "uninstaller exited with $($uninstaller.ExitCode)"
 Wait-Removed $install
