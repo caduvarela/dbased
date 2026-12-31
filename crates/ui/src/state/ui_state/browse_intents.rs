@@ -121,7 +121,7 @@ impl UiState {
             browse: id,
             connection: browse.connection,
             table: browse.table.clone(),
-            filter: None,
+            filter: browse.filtered.as_ref().map(|f| f.filter.clone()),
         });
         commands
     }
@@ -143,15 +143,17 @@ impl UiState {
         }]
     }
 
-    /// The browse tab was closed; the Core frees its buffer.
+    /// The browse tab was closed; the Core frees the buffers of all its steps.
     pub fn close_browse(&mut self, id: BrowseId) -> Vec<Command> {
-        let mut commands = self.drop_table_count(id);
         // @NOTE: the Core was never told about a routine tab.
-        if self.browses.close_routine(id) || self.browses.close(id).is_none() {
-            return commands;
+        if self.browses.close_routine(id) {
+            return self.drop_table_count(id);
         }
-        commands.push(Command::CloseBrowse { browse: id });
-        commands
+        let steps = self.browses.steps_of(id);
+        steps
+            .into_iter()
+            .flat_map(|step| self.drop_step(step))
+            .collect()
     }
 
     pub(super) fn close_browses_of(&mut self, connection: ConnectionId) -> Vec<Command> {
@@ -173,15 +175,16 @@ impl UiState {
         id: BrowseId,
         info: BrowseInfo,
         rows: LoadedRows,
-    ) {
+    ) -> Vec<Command> {
         self.dismiss_notice_after(request);
         let Some(browse) = self.browses.get_mut(id) else {
-            return;
+            return Vec::new();
         };
         if browse.request != Some(BrowseRequest::Opening(request)) {
-            return;
+            return Vec::new();
         }
         browse.opened(info, rows);
+        self.wanted_keys(id)
     }
 
     pub(super) fn browse_rows(&mut self, request: RequestId, id: BrowseId, rows: LoadedRows) {
@@ -218,6 +221,10 @@ impl UiState {
         // @NOTE: an apply that did not answer well may still have changed the table.
         if matches!(browse.request, Some(BrowseRequest::Applying(_))) {
             browse.total = Default::default();
+        }
+        if error.kind == ErrorKind::BrowseCancelled {
+            browse.stopped();
+            return true;
         }
         if error.kind == ErrorKind::BrowseBusy {
             browse.found_busy();

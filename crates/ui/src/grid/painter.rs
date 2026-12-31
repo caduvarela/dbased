@@ -13,7 +13,7 @@ use gpui_component::{ActiveTheme as _, Size, StyleSized as _, input::Textarea};
 
 use super::{
     body::Frame,
-    delegate::{CellView, GridDelegate, RowChange},
+    delegate::{ARROW_WIDTH, CellView, GridDelegate, RowChange},
     view::GridView,
 };
 use crate::{
@@ -276,9 +276,51 @@ impl<'a> Painter<'a> {
         }
         let numeric = self.delegate.column(column).numeric;
         let text_top = bounds.top() + self.geometry.text_offset(window.line_height());
-        let mut line = shape(value.text, bounds, numeric, deleted, font, color, window);
+        let linked = self.delegate.column(column).linked;
+        let arrow = linked && self.shows_arrow(row, column, cx);
+        // @NOTE: numbers of a key column keep the room free always, or they would move as
+        // the pointer passes.
+        let mut room = bounds;
+        if arrow || (linked && numeric) {
+            room.size.width -= px(ARROW_WIDTH);
+        }
+        let mut line = shape(
+            value.text,
+            room,
+            numeric,
+            deleted,
+            font.clone(),
+            color,
+            window,
+        );
         line.origin.y = text_top;
         frame.lines.push(line);
+        if arrow {
+            let on_it = self.view.over_arrow && self.view.hovered_cell == Some((row, column));
+            let color = if on_it {
+                theme.primary
+            } else {
+                theme.muted_foreground
+            };
+            let area = Bounds::new(
+                point(bounds.right() - px(ARROW_WIDTH), bounds.top()),
+                size(px(ARROW_WIDTH), bounds.size.height),
+            );
+            let mut glyph = shape("→".into(), area, false, false, font, color, window);
+            glyph.origin = point(
+                area.left() + ((area.size.width - glyph.shaped.width) / 2.).floor(),
+                text_top,
+            );
+            glyph.clip = None;
+            frame.lines.push(glyph);
+        }
+    }
+
+    /// Only the cell under the pointer and the active one are ever asked.
+    fn shows_arrow(&self, row: usize, column: usize, cx: &App) -> bool {
+        let hovered = self.hovered.is_some() && self.view.hovered_cell == Some((row, column));
+        let active = self.view.selection.active() == Some((row, column));
+        (hovered || active) && self.delegate.has_arrow(row, column, cx)
     }
 
     /// One fill per range in view and the outline of the active cell, over the row colors.

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use dbased_commands::{
-    Command, ExportFormat, RequestId, ResultId, SessionState, SettingValue, SettingsTable,
+    BrowseId, Command, ExportFormat, RequestId, ResultId, SessionState, SettingValue, SettingsTable,
 };
 use dbased_sql::is_clearly_read_only;
 
@@ -68,6 +68,24 @@ impl UiState {
             path,
             format,
             confirmed,
+        };
+        (request, command)
+    }
+
+    /// Writes every row of a table tab, with its filter, to a file.
+    pub fn start_table_export(
+        &mut self,
+        browse: BrowseId,
+        path: PathBuf,
+        format: ExportFormat,
+    ) -> (RequestId, Command) {
+        let request = self.ids.request();
+        self.exports.start(request, path.clone());
+        let command = Command::ExportBrowse {
+            request,
+            browse,
+            path,
+            format,
         };
         (request, command)
     }

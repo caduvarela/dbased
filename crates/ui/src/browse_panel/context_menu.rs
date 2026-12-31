@@ -3,6 +3,7 @@
 use gpui::{Context, Focusable as _, Window};
 
 use super::BrowsePanel;
+use crate::key_menu::add_key_entries;
 use crate::{
     grid_copy::copy_as_entries,
     menus::{self, EntryState},
@@ -22,11 +23,17 @@ impl BrowsePanel {
         let focus = table.focus_handle(cx);
         let groups = self.context_entries(cx);
         let target = focus.clone();
+        let keys = self.key_entries(cx);
+        let panel = cx.weak_entity();
         let grid = table.read(cx);
         let formats = copy_as_entries(&grid.selection(cx), grid.delegate(cx).extent(cx));
         let popup = Popup::open_with(
             focus,
             move |menu, window, cx| {
+                let menu = match &keys {
+                    Some(keys) => add_key_entries(menu, keys, panel, &target, window, cx),
+                    None => menu,
+                };
                 groups
                     .iter()
                     .enumerate()
@@ -61,6 +68,7 @@ impl BrowsePanel {
         let view = vec![
             entry(ActionId::Copy, true),
             entry(ActionId::AutosizeColumns, true),
+            entry(ActionId::ExportResult, self.can_export(cx)),
             entry(ActionId::ShowValue, true),
             entry(ActionId::SaveValueAs, true),
         ];

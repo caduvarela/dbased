@@ -36,6 +36,7 @@ impl ResultPanel {
                 table.update_delegate(cx, |delegate, cx| delegate.set_total_rows(total, cx));
             });
         }
+        self.sync_keys(cx);
         cx.notify();
     }
 
@@ -75,6 +76,7 @@ impl ResultPanel {
         let same = columns.is_some_and(|columns| table.read(cx).delegate(cx).shows(&columns));
         if !same {
             self.table = grid_for(self.result, &self.state, &self.sink, window, cx);
+            self.keys = Default::default();
             self._observe_table = self
                 .table
                 .as_ref()
@@ -95,13 +97,26 @@ pub(super) fn listen_to(
     window: &mut Window,
     cx: &mut Context<ResultPanel>,
 ) -> Subscription {
-    cx.subscribe_in(table, window, |panel, _, event: &GridEvent, window, cx| {
+    // @NOTE: the keyboard reaches a column without the pointer doing so.
+    let selected = cx.observe(table, |panel, table, cx| {
+        if let Some((_, column)) = table.read(cx).selection(cx).active() {
+            panel.reach_column(column, cx);
+        }
+    });
+    let events = cx.subscribe_in(table, window, |panel, _, event: &GridEvent, window, cx| {
         match *event {
             GridEvent::RightClickedCell(..) => panel.open_context_menu(window, cx),
             // @NOTE: nothing in a result can be edited, so the value is shown whole.
             GridEvent::DoubleClickedCell(..) => panel
                 .state
                 .update(cx, |state, cx| state.open_value_viewer(cx)),
+            GridEvent::FollowCell {
+                row,
+                column,
+                new_tab: _,
+            } => panel.follow_cell(row, column, window, cx),
+            GridEvent::ReachedColumn(column) => panel.reach_column(column, cx),
         }
-    })
+    });
+    Subscription::join(events, selected)
 }

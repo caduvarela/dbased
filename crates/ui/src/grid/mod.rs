@@ -42,6 +42,14 @@ pub use delegate::GridDelegate;
 pub enum GridEvent {
     DoubleClickedCell(usize, usize),
     RightClickedCell(usize, usize),
+    /// Go where the key of this cell leads.
+    FollowCell {
+        row: usize,
+        column: usize,
+        new_tab: bool,
+    },
+    /// The pointer came to another column.
+    ReachedColumn(usize),
 }
 
 pub struct Grid {

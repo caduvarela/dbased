@@ -16,6 +16,10 @@ action:
   save_query: "Salvar consulta"
   rename_query: "Renomear consulta…"
   run_into_new_tab: "Executar em nova aba de resultado"
+  go_to_key: "Ir para a linha referenciada"
+  open_key_in_new_tab: "Abrir a linha referenciada em uma nova aba"
+  step_back: "Voltar"
+  step_forward: "Avançar"
   show_value: "Mostrar valor"
   go_to_value: "Ir para o valor"
   save_value_as: "Salvar valor como…"
@@ -842,6 +846,16 @@ browse:
     one: "%{count} excluída"
     other: "%{count} excluídas"
 
+keys:
+  go_to: "Ir para %{table}"
+  open_new: "Abrir %{table} em uma nova aba"
+  referenced_by: "Referenciado por"
+  show_all: "Mostrar todas as linhas"
+  no_row: "Nenhuma linha encontrada, ou você não tem permissão para vê-la"
+  no_row_with: "Nenhuma linha em %{table} com %{condition}"
+  visible_only: "Somente as tabelas que você pode acessar são listadas"
+  cancelled: "A leitura foi cancelada."
+  apply_first: "Aplique ou descarte as alterações pendentes antes."
 error:
   connection: "não foi possível conectar: %{detail}"
   authentication: "falha na autenticação: %{detail}"

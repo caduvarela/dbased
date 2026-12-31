@@ -17,6 +17,7 @@ use crate::{
     export_dialog::{self, ExportDialog},
     grid::{Grid, GridDelegate},
     grid_copy::{self, GridCopy, StripTexts, copy_as_entries},
+    key_menu::add_key_entries,
     menus::{self, EntryState},
     popup::Popup,
     registry::{self, ActionId},
@@ -24,6 +25,7 @@ use crate::{
     state::{ResultModel, UiState},
 };
 
+mod following;
 mod result_bar;
 mod rows;
 
@@ -48,6 +50,7 @@ pub struct ResultPanel {
     copy: GridCopy,
     context_menu: Option<Popup>,
     viewer: ViewerSlot,
+    keys: following::ResultLinks,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
 }
@@ -79,6 +82,7 @@ impl ResultPanel {
             copy: GridCopy::default(),
             context_menu: None,
             viewer: ViewerSlot::default(),
+            keys: Default::default(),
             _observe_state: observe_state,
             _observe_table: observe_table,
         };
@@ -160,13 +164,14 @@ impl ResultPanel {
         whole: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(table) = &self.table else {
+        let Some(table) = self.table.clone() else {
             return;
         };
         // @NOTE: a copy asks for the whole row; the grid's windows come cut.
         let copied = whole && self.copy.take(start, &rows, cx);
+        let jumped = !copied && whole && self.take_jump_row(start, &rows, cx);
         // @NOTE: a one-row fetch of a window's first row would shrink that window in the cache.
-        if copied && table.read(cx).delegate(cx).total_rows() > 1 {
+        if (copied || jumped) && table.read(cx).delegate(cx).total_rows() > 1 {
             return;
         }
         table.update(cx, |table, cx| {
@@ -227,9 +232,15 @@ impl ResultPanel {
         let grid = table.read(cx);
         let formats = copy_as_entries(&grid.selection(cx), grid.delegate(cx).extent(cx));
         let target = focus.clone();
+        let keys = self.key_entries(cx);
+        let panel = cx.weak_entity();
         let popup = Popup::open_with(
             focus,
             move |menu, window, cx| {
+                let menu = match &keys {
+                    Some(keys) => add_key_entries(menu, keys, panel, &target, window, cx),
+                    None => menu,
+                };
                 let copy = EntryState::new(ActionId::Copy, true);
                 let menu = menus::entry(menu, copy, &target);
                 let opener = EntryState::new(ActionId::CopyAs, true);

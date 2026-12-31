@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use dbased_commands::{
     BrowseId, ColumnMeta, Command, CopySelection, EditValue, LimitKey, ResultId, SortKey, Value,
@@ -9,9 +9,9 @@ use gpui_component::{ActiveTheme as _, input::TextareaState};
 use crate::{
     client::{self, CommandSink},
     state::{
-        CellLookup, CopyStatus, Extent, FetchRequest, GridSelection, MEASURED_CELLS, RowRef,
-        UiState, ValueKind, WindowCache, copy_selection, display_edit_value, fit_content_width,
-        is_numeric_type, longest_texts, value_kind,
+        CellLookup, CopyStatus, Extent, FetchRequest, GridLinks, GridSelection, KeyLink,
+        MEASURED_CELLS, RowRef, UiState, ValueKind, WindowCache, copy_selection,
+        display_edit_value, fit_content_width, is_numeric_type, longest_texts, value_kind,
     },
 };
 
@@ -26,6 +26,10 @@ pub struct GridDelegate {
     /// Set for a table browse: scrolling near the end loads the next portion.
     browse: Option<BrowseId>,
     key_columns: Vec<usize>,
+    /// Where the foreign keys of the columns lead.
+    links: Arc<GridLinks>,
+    /// What an empty grid says instead of "No rows".
+    empty_text: Option<SharedString>,
     /// The cell being edited: the grid row, the column and its text field.
     editor: Option<(usize, usize, Entity<TextareaState>)>,
     /// An edit is in progress, from the fetch of its row until its field closes.
@@ -53,6 +57,8 @@ pub struct GridColumn {
     pub key: bool,
     /// Left out of the grid and of what is copied from it.
     pub hidden: bool,
+    /// Part of a foreign key, so its cells can have an arrow.
+    pub linked: bool,
 }
 
 /// One cell as it is to be drawn.
@@ -79,6 +85,9 @@ pub struct ShownValue {
     pub muted: bool,
 }
 
+/// The room at the right end of a cell for the arrow of a foreign key.
+pub(super) const ARROW_WIDTH: f32 = 20.0;
+
 /// The room a header's icon and the gap after it take.
 pub(super) const HEADER_ICON_ROOM: f32 = 20.0;
 
@@ -97,6 +106,8 @@ impl GridDelegate {
             state,
             browse: None,
             key_columns: Vec::new(),
+            links: Arc::default(),
+            empty_text: None,
             editor: None,
             editing: false,
             #[cfg(test)]
@@ -115,6 +126,62 @@ impl GridDelegate {
             }
         }
         self
+    }
+
+    pub fn set_links(&mut self, links: Arc<GridLinks>) {
+        for (index, column) in self.columns.iter_mut().enumerate() {
+            column.linked = links.has_keys(index);
+        }
+        self.links = links;
+    }
+
+    pub fn links(&self) -> &Arc<GridLinks> {
+        &self.links
+    }
+
+    pub fn set_empty_text(&mut self, text: Option<SharedString>) {
+        self.empty_text = text;
+    }
+
+    pub fn empty_text(&self) -> Option<SharedString> {
+        self.empty_text.clone()
+    }
+
+    /// The keys a cell leads along: those whose columns all hold a whole value in its row.
+    pub fn followable<'a>(
+        &'a self,
+        row_index: usize,
+        column_index: usize,
+        cx: &'a App,
+    ) -> impl Iterator<Item = &'a KeyLink> {
+        let keys = self.links.keys_of(column_index);
+        keys.filter(move |key| {
+            key.columns
+                .iter()
+                .all(|column| self.has_value(row_index, *column, true, cx))
+        })
+    }
+
+    pub fn has_arrow(&self, row_index: usize, column_index: usize, cx: &App) -> bool {
+        self.followable(row_index, column_index, cx)
+            .next()
+            .is_some()
+    }
+
+    /// Whether the cell holds a value that can pick rows; `whole` also asks that the grid has
+    /// all of it.
+    pub fn has_value(&self, row_index: usize, column_index: usize, whole: bool, cx: &App) -> bool {
+        let row = self.row_ref(row_index, cx);
+        match (self.staged_value(row, column_index, cx), row) {
+            (Some(EditValue::Text(text)), _) => {
+                !whole || text.chars().nth(self.cell_characters(cx)).is_none()
+            }
+            (Some(_), _) | (None, RowRef::New(_)) => false,
+            (None, RowRef::Loaded(index)) => matches!(
+                self.cache.cell(index, column_index),
+                CellLookup::Ready(cell) if !cell.is_null && !(whole && cell.cut)
+            ),
+        }
     }
 
     pub fn extent(&self, cx: &App) -> Extent {
@@ -390,7 +457,12 @@ impl GridDelegate {
         let cell_widths = candidates
             .into_iter()
             .map(|text| self.text_width(text, window, cx));
-        Some(fit_content_width(header_width, cell_widths))
+        let linked = self
+            .columns
+            .get(column_index)
+            .is_some_and(|column| column.linked);
+        let arrow = if linked { ARROW_WIDTH } else { 0.0 };
+        Some(fit_content_width(header_width, cell_widths) + arrow)
     }
 
     pub fn has_more(&self, cx: &App) -> bool {
@@ -470,6 +542,7 @@ fn grid_column(meta: &ColumnMeta) -> GridColumn {
         kind: value_kind(&meta.type_name),
         key: false,
         hidden: false,
+        linked: false,
     }
 }
 

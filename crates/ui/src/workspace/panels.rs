@@ -45,7 +45,7 @@ impl Workspace {
     ) -> Option<Entity<BrowsePanel>> {
         self.browses
             .iter()
-            .find(|panel| panel.read(cx).result() == Some(result))
+            .find(|panel| panel.read(cx).holds_result(result))
             .cloned()
     }
 
@@ -198,8 +198,24 @@ impl Workspace {
         });
     }
 
+    /// Shows in each tab the step the state has on screen.
+    fn follow_steps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for panel in self.browses.clone() {
+            let shown = panel.read(cx).browse();
+            let current = self.state.read(cx).browses.current_of(shown);
+            if current == shown {
+                continue;
+            }
+            let made = panel.update(cx, |panel, cx| panel.switch_to(current, window, cx));
+            if let Some(details) = made {
+                self.follow_details(&details, current, window, cx);
+            }
+        }
+    }
+
     pub(super) fn sync_browses(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open: Vec<BrowseId> = self.state.read(cx).browses.iter().map(|b| b.id).collect();
+        self.follow_steps(window, cx);
+        let open: Vec<BrowseId> = self.state.read(cx).browses.tabs().map(|b| b.id).collect();
         let stale: Vec<Entity<BrowsePanel>> = self
             .browses
             .iter()
@@ -233,7 +249,8 @@ impl Workspace {
         cx.subscribe_in(
             &panel,
             window,
-            move |workspace, _, _: &CloseAsked, window, cx| {
+            move |workspace, panel, _: &CloseAsked, window, cx| {
+                let browse = panel.read(cx).browse();
                 workspace.close_browse_asking(browse, window, cx);
             },
         )

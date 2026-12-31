@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use dbased_commands::{RequestId, ResultId};
+use dbased_commands::{BrowseId, ConnectionId, RequestId, ResultId};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription,
@@ -37,10 +37,31 @@ const MIN_OPEN_ROWS: usize = 3;
 /// What the dialog takes besides the statement, so its buttons stay on screen.
 const HEIGHT_AROUND_STATEMENT: f32 = 500.0;
 
+/// What the dialog exports.
+enum Source {
+    /// The statement of a result, which runs again.
+    Statement(ResultOrigin),
+    /// The rows of a table tab, with its filter. Only reads.
+    Table {
+        browse: BrowseId,
+        connection: ConnectionId,
+        columns: u32,
+    },
+}
+
+impl Source {
+    fn connection(&self) -> ConnectionId {
+        match self {
+            Self::Statement(origin) => origin.connection,
+            Self::Table { connection, .. } => *connection,
+        }
+    }
+}
+
 pub struct ExportDialog {
     state: Entity<UiState>,
     sink: CommandSink,
-    origin: ResultOrigin,
+    source: Source,
     /// The result being exported, when it is one the Core holds.
     result: Option<ResultId>,
     form: ExportForm,
@@ -49,7 +70,7 @@ pub struct ExportDialog {
     /// A name the user typed is never replaced by the looked up one.
     table_typed: bool,
     lookup: Option<RequestId>,
-    statement: Statement,
+    statement: Option<Statement>,
     statement_open: bool,
     statement_scroll: UniformListScrollHandle,
     /// The last path the native prompt returned; it already asked about replacing it.
@@ -70,7 +91,48 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ExportDialog> {
-    let dialog = cx.new(|cx| ExportDialog::new(state, sink, origin, result, window, cx));
+    let source = Source::Statement(origin);
+    show(state, sink, source, result, window, cx)
+}
+
+/// The same dialog for the rows of a table tab.
+pub fn open_table(
+    state: Entity<UiState>,
+    sink: CommandSink,
+    browse: BrowseId,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Entity<ExportDialog>> {
+    let model = state.read(cx).browse(browse)?;
+    let columns = u32::try_from(model.info.as_ref()?.columns.len()).ok()?;
+    let source = Source::Table {
+        browse,
+        connection: model.connection,
+        columns,
+    };
+    let dialog = show(state.clone(), sink, source, None, window, cx);
+    let table = &state.read(cx).browse(browse)?.table;
+    let typable = !table.schema.contains('.') && !table.name.contains('.');
+    if typable {
+        let name = format!("{}.{}", table.schema, table.name);
+        dialog.update(cx, |dialog, cx| {
+            dialog
+                .table
+                .update(cx, |input, cx| input.set_value(name, window, cx));
+        });
+    }
+    Some(dialog)
+}
+
+fn show(
+    state: Entity<UiState>,
+    sink: CommandSink,
+    source: Source,
+    result: Option<ResultId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ExportDialog> {
+    let dialog = cx.new(|cx| ExportDialog::new(state, sink, source, result, window, cx));
     let content = dialog.clone();
     let on_ok = dialog.clone();
     let initial_focus = Cell::new(true);
@@ -104,7 +166,7 @@ impl ExportDialog {
     fn new(
         state: Entity<UiState>,
         sink: CommandSink,
-        origin: ResultOrigin,
+        source: Source,
         result: Option<ResultId>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -133,15 +195,21 @@ impl ExportDialog {
             }),
         ];
         let columns = statement::columns_that_fit(window, cx);
-        let statement = Statement::new(origin.sql.clone(), columns);
-        // @NOTE: where this is the question before a write, the whole text starts open.
-        let statement_open = state
-            .read(cx)
-            .write_needs_confirmation(origin.connection, &origin.sql);
+        let (statement, statement_open) = match &source {
+            Source::Statement(origin) => {
+                // @NOTE: where this is the question before a write, the whole text starts
+                // open.
+                let asks = state
+                    .read(cx)
+                    .write_needs_confirmation(origin.connection, &origin.sql);
+                (Some(Statement::new(origin.sql.clone(), columns)), asks)
+            }
+            Source::Table { .. } => (None, false),
+        };
         let mut dialog = Self {
             state,
             sink,
-            origin,
+            source,
             result,
             form,
             path,
@@ -165,8 +233,8 @@ impl ExportDialog {
         self.path.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    fn statement(&self) -> &Statement {
-        &self.statement
+    fn statement(&self) -> Option<&Statement> {
+        self.statement.as_ref()
     }
 
     /// A change makes an earlier error or pending confirmation stale.
@@ -316,10 +384,11 @@ impl ExportDialog {
             return false;
         }
         let replaces_file = target.exists() && self.picked.as_ref() != Some(&target);
-        self.risks = self
-            .state
-            .read(cx)
-            .export_risks(&self.origin, replaces_file);
+        self.risks = match &self.source {
+            Source::Statement(origin) => self.state.read(cx).export_risks(origin, replaces_file),
+            Source::Table { .. } if replaces_file => vec![crate::i18n::text("export.replaces")],
+            Source::Table { .. } => Vec::new(),
+        };
         if !self.risks.is_empty() {
             self.error = None;
             // @NOTE: the button that accepts appears where Export was, so the focus goes to
@@ -348,9 +417,13 @@ impl ExportDialog {
 
     /// Whether running the statement again needs the user's agreement to write.
     fn asks_to_write(&self, cx: &App) -> bool {
-        self.state
-            .read(cx)
-            .write_needs_confirmation(self.origin.connection, &self.origin.sql)
+        match &self.source {
+            Source::Statement(origin) => self
+                .state
+                .read(cx)
+                .write_needs_confirmation(origin.connection, &origin.sql),
+            Source::Table { .. } => false,
+        }
     }
 
     fn start(
@@ -360,7 +433,12 @@ impl ExportDialog {
         confirmed: bool,
         cx: &mut Context<Self>,
     ) {
-        let origin = self.origin.clone();
+        let source = match &self.source {
+            Source::Statement(origin) => Ok(origin.clone()),
+            Source::Table {
+                browse, columns, ..
+            } => Err((*browse, *columns)),
+        };
         let sink = self.sink.clone();
         let result = self.result;
         self.state.update(cx, |state, cx| {
@@ -371,8 +449,16 @@ impl ExportDialog {
             let columns = result
                 .and_then(|result| state.result(result))
                 .and_then(|result| u32::try_from(result.columns.len()).ok());
-            let format = form.format(columns);
-            let (request, command) = state.start_export(origin, target, format, confirmed);
+            let (request, command) = match source {
+                Ok(origin) => {
+                    let format = form.format(columns);
+                    state.start_export(origin, target, format, confirmed)
+                }
+                Err((browse, columns)) => {
+                    let format = form.format(Some(columns));
+                    state.start_table_export(browse, target, format)
+                }
+            };
             if let Err(failure) = sink.send(command) {
                 state
                     .exports
@@ -403,27 +489,28 @@ impl ExportDialog {
         &self.risks
     }
 
-    fn render_statement(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_statement(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let statement = self.statement()?;
         let connections = &self.state.read(cx).connections;
         let heading = connections
-            .get(self.origin.connection)
+            .get(self.source.connection())
             .map(|connection| environment::connection_heading(connection, cx));
-        let connection = connections.name(self.origin.connection);
-        let long = self.statement.rows() > PREVIEW_ROWS;
+        let connection = connections.name(self.source.connection());
+        let long = statement.rows() > PREVIEW_ROWS;
         let text = if self.statement_open {
             let spare = window.viewport_size().height - px(HEIGHT_AROUND_STATEMENT);
             let fitting = (spare / statement::row_height(window)).max(0.0) as usize;
             statement::scrolling(
-                &self.statement,
+                statement,
                 fitting.clamp(MIN_OPEN_ROWS, OPEN_ROWS),
                 &self.statement_scroll,
                 window,
                 cx,
             )
         } else {
-            statement::preview(&self.statement, window, cx)
+            statement::preview(statement, window, cx)
         };
-        v_flex()
+        let block = v_flex()
             .gap_1()
             .text_sm()
             .text_color(cx.theme().muted_foreground)
@@ -434,12 +521,13 @@ impl ExportDialog {
             )))
             .child(text.debug_selector(|| "statement-text".to_string()))
             .children(long.then(|| self.render_line_count(cx)))
-            .into_any_element()
+            .into_any_element();
+        Some(block)
     }
 
     /// "3,214 lines", with the way to see them all while they are not.
     fn render_line_count(&self, cx: &mut Context<Self>) -> AnyElement {
-        let lines = self.statement.lines() as u64;
+        let lines = self.statement().map_or(0, Statement::lines) as u64;
         let count = tr_count!("export.lines", lines);
         let show = (!self.statement_open).then(|| {
             div().debug_selector(|| "show-statement".to_string()).child(
@@ -536,6 +624,6 @@ impl Render for ExportDialog {
             .child(format)
             .child(destination)
             .child(options)
-            .child(statement)
+            .children(statement)
     }
 }

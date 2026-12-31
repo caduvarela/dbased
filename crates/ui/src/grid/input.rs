@@ -2,8 +2,8 @@
 
 use gpui::{
     AppContext as _, ClickEvent, Context, DragMoveEvent, Empty, EntityId, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, px,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, px,
 };
 use gpui_base::actions::{
     Cancel, SelectDown, SelectFirst, SelectLast, SelectNextColumn, SelectPageDown, SelectPageUp,
@@ -11,7 +11,7 @@ use gpui_base::actions::{
 };
 use gpui_component::{h_flex, input::SelectAll};
 
-use super::{GridEvent, view::GridView};
+use super::{GridEvent, delegate::ARROW_WIDTH, view::GridView};
 use crate::{
     actions::{SelectColumns, SelectRows},
     grid_keys::{
@@ -32,6 +32,14 @@ impl Render for ResizeColumn {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
     }
+}
+
+/// A press on a cell that may follow its key when let go.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PressedLink {
+    pub(super) cell: (usize, usize),
+    /// It was on the arrow, so it must be let go there too.
+    pub(super) on_arrow: bool,
 }
 
 #[derive(Debug, Default)]
@@ -69,18 +77,84 @@ impl GridView {
         if pressed != self.hit(mouse.up.position, cx) {
             return;
         }
-        if let GridHit::Cell(row, column) = pressed {
+        if let GridHit::Cell(row, column) = pressed
+            && !self.on_arrow(row, column, mouse.down.position, cx)
+        {
             cx.emit(GridEvent::DoubleClickedCell(row, column));
         }
     }
 
-    /// Redraws only when the pointer reaches another row.
+    /// Whether `position` is in the arrow area of a cell that has an arrow.
+    pub(super) fn on_arrow(
+        &self,
+        row: usize,
+        column: usize,
+        position: Point<Pixels>,
+        cx: &Context<Self>,
+    ) -> bool {
+        if !self.delegate.column(column).linked {
+            return false;
+        }
+        let layout = self.layout();
+        let edge = layout.column_left(column) + layout.column_width(column);
+        let right = self.scroll.bounds().left() + self.scroll.offset().x + px(edge);
+        let inside = position.x < right && position.x >= right - px(ARROW_WIDTH);
+        inside && self.delegate.has_arrow(row, column, cx)
+    }
+
+    pub(super) fn release(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(pressed) = self.pressed_link.take() else {
+            return;
+        };
+        let (row, column) = pressed.cell;
+        if self.hit(event.position, cx) != GridHit::Cell(row, column) {
+            return;
+        }
+        if pressed.on_arrow && !self.on_arrow(row, column, event.position, cx) {
+            return;
+        }
+        cx.emit(GridEvent::FollowCell {
+            row,
+            column,
+            new_tab: event.modifiers.shift,
+        });
+    }
+
+    /// Redraws only when the pointer reaches another row, or an arrow comes or goes.
     fn hover(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let row = match self.hit(event.position, cx) {
+        let hit = self.hit(event.position, cx);
+        let row = match hit {
             GridHit::Cell(row, _) | GridHit::Row(row) => Some(row),
             GridHit::Outside => None,
         };
+        let cell = match hit {
+            GridHit::Cell(row, column) => Some((row, column)),
+            _ => None,
+        };
+        self.set_hovered_cell(cell, cx);
+        let over_arrow = cell.is_some_and(|(r, c)| self.on_arrow(r, c, event.position, cx));
+        if self.over_arrow != over_arrow {
+            self.over_arrow = over_arrow;
+            cx.notify();
+        }
         self.set_hovered_row(row, cx);
+    }
+
+    fn set_hovered_cell(&mut self, cell: Option<(usize, usize)>, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.hovered_cell, cell);
+        if before == cell {
+            return;
+        }
+        let column = cell.map(|(_, column)| column);
+        if let Some(column) = column.filter(|_| column != before.map(|(_, column)| column)) {
+            cx.emit(GridEvent::ReachedColumn(column));
+        }
+        let linked = |cell: Option<(usize, usize)>| {
+            cell.is_some_and(|(_, column)| self.delegate.column(column).linked)
+        };
+        if linked(before) || linked(cell) {
+            cx.notify();
+        }
     }
 
     fn set_hovered_row(&mut self, row: Option<usize>, cx: &mut Context<Self>) {
@@ -97,9 +171,16 @@ impl GridView {
         body.on_click(cx.listener(Self::click))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_body))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_press_body))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|view, _, _, _| view.pressed_link = None),
+            )
             .on_mouse_move(cx.listener(Self::hover))
             .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
                 if !hovered {
+                    view.set_hovered_cell(None, cx);
+                    view.over_arrow = false;
                     view.set_hovered_row(None, cx);
                 }
             }))

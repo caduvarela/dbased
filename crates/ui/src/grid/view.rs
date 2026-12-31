@@ -5,8 +5,9 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{
     App, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, div, point, px,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Size, h_flex,
@@ -70,6 +71,10 @@ pub(super) struct GridView {
     /// How wide the row numbers are, as measured last.
     gutter: f32,
     pub(super) hovered_row: Option<usize>,
+    pub(super) hovered_cell: Option<(usize, usize)>,
+    /// Whether the pointer is on the arrow of a key.
+    pub(super) over_arrow: bool,
+    pub(super) pressed_link: Option<super::input::PressedLink>,
     pub(super) scroll: ScrollHandle,
     // @NOTE: applied by the next frame, when the rows and the viewport are the new ones.
     pending_row: Option<(usize, RowAlign)>,
@@ -101,6 +106,9 @@ impl GridView {
             dragging: None,
             gutter: 0.0,
             hovered_row: None,
+            hovered_cell: None,
+            over_arrow: false,
+            pressed_link: None,
             scroll: ScrollHandle::new(),
             pending_row: None,
             pending_column: None,
@@ -372,6 +380,7 @@ impl GridView {
             .track_scroll(&self.scroll)
             .text_sm()
             .whitespace_nowrap()
+            .when(self.over_arrow, |cells| cells.cursor_pointer())
             .child(GridBody::new(view, width, height));
         let empty = (rows == 0).then(|| {
             h_flex()
@@ -381,7 +390,11 @@ impl GridView {
                 .size_full()
                 .justify_center()
                 .text_color(cx.theme().muted_foreground)
-                .child(crate::i18n::text("result.no_rows"))
+                .child(
+                    self.delegate
+                        .empty_text()
+                        .unwrap_or_else(|| SharedString::from(crate::i18n::text("result.no_rows"))),
+                )
         });
         div()
             .relative()

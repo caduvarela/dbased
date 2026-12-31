@@ -58,6 +58,32 @@ impl Workspace {
         self.shown_result(cx).map(GridHost::Result)
     }
 
+    /// `F12` and `Shift+F12` on whichever grid is on screen. A result always opens a tab.
+    pub(super) fn follow_key(
+        &mut self,
+        new_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.grid_host(cx) {
+            Some(GridHost::Result(panel)) => {
+                panel.update(cx, |panel, cx| panel.follow_selected(window, cx));
+            }
+            Some(GridHost::Browse(panel)) => {
+                panel.update(cx, |panel, cx| panel.follow_selected(new_tab, window, cx));
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn can_follow_key(&self, new_tab: bool, cx: &App) -> bool {
+        match self.grid_host(cx) {
+            Some(GridHost::Result(panel)) => new_tab && panel.read(cx).can_follow(cx),
+            Some(GridHost::Browse(panel)) => panel.read(cx).can_follow(cx),
+            None => false,
+        }
+    }
+
     fn focus_value_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_value_viewer(cx);
         match self.grid_host(cx) {

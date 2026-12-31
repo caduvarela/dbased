@@ -6,6 +6,7 @@ mod detail_intents;
 mod export_intents;
 mod folder_intents;
 mod history_intents;
+mod key_intents;
 mod name_intents;
 mod parameter_intents;
 mod portion_intents;
@@ -117,6 +118,8 @@ pub struct UiState {
     /// The latest copy of a grid selection.
     pub copy: CopyModel,
     pub browses: BrowsesModel,
+    /// Where the columns of results come from, and the keys of those tables.
+    keys: key_intents::ResultKeys,
     pub names: NameIndexes,
     pub history: HistoryModel,
     suggest: suggest_intents::SuggestData,
@@ -567,6 +570,7 @@ impl UiState {
 
     /// Drops results that are going away, stopping what still counts their rows.
     fn forget_results(&mut self, results: Vec<ResultId>) -> Vec<Command> {
+        self.forget_origins(&results);
         results
             .into_iter()
             .filter_map(|result| self.results.remove(&result))
@@ -669,10 +673,12 @@ impl UiState {
                 }
                 return self.children_loaded(request, connection, &node, items);
             }
-            // @TODO: answers of commands nothing sends yet: steps K3, C2 and U2 (docs/PROJECT.md
+            // @TODO: answers of commands nothing sends yet: steps C2 and U2 (docs/PROJECT.md
             // 33.8).
-            Event::ColumnOriginsLoaded { .. }
-            | Event::ConnectionsFileRead { .. }
+            Event::ColumnOriginsLoaded { request, origins } => {
+                self.origins_loaded(request, origins);
+            }
+            Event::ConnectionsFileRead { .. }
             | Event::ConnectionsImported { .. }
             | Event::UpdateChecked { .. }
             | Event::UpdateProgress { .. }
@@ -689,6 +695,9 @@ impl UiState {
                 }
                 if let Some(commands) = self.history_failed(request, &error) {
                     return commands;
+                }
+                if self.key_request_failed(request, &error) {
+                    return Vec::new();
                 }
                 if self.viewer.failed(request, &error) {
                     return Vec::new();
@@ -721,7 +730,7 @@ impl UiState {
                 browse,
                 info,
                 rows,
-            } => self.browse_opened(request, browse, info, rows),
+            } => return self.browse_opened(request, browse, info, rows),
             Event::BrowseRows {
                 request,
                 browse,
