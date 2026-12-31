@@ -9,19 +9,23 @@ to use every day.
 
 ## What it does today
 
-- Connections to PostgreSQL, MySQL and SQLite files, with passwords in the OS keychain and
-  TLS required by default (encrypts; does not yet verify the server).
+- Connections to PostgreSQL, MySQL and SQLite files, with passwords in the OS keychain.
+  New connections are encrypted and check the server's certificate, unless you choose less.
+- SSH tunnels, with a password, a key file or your SSH agent.
+- Read only connections, enforced by the database.
 - A lazy schema explorer: tables, views, columns, functions and procedures.
 - Folders for connections, and an environment on each one. Production is always marked, and
   asks before a statement that may change data.
 - The columns, indexes, keys, triggers and DDL of a table, and the source of a routine.
 - A SQL editor with tabs, suggestions as you type, a formatter, zoom, run current statement,
-  run all, and real server-side cancel.
+  run all, real server-side cancel, several cursors (Ctrl+D), and queries saved to files.
+- Parameters such as `:name`, asked for before running.
 - Transactions when you want them: off by default, or opened by the first write, or always
   yours to commit.
 - A history of what you ran, kept on your machine, that can be searched or turned off.
 - Open tabs and their text come back after closing the app, or after a crash.
-- Large results in a virtualized grid, loaded in portions, with the total on request.
+- Large results in a virtualized grid, loaded in portions, with the total on request,
+  sorting from the header and columns you can hide.
 - Selecting cells, rows and columns, and copying them as text, CSV, JSON, Markdown, `INSERT`
   or an `IN` list.
 - A panel for long values: JSON, XML, images and binary data.
@@ -29,7 +33,7 @@ to use every day.
 - Table browsing and row editing, with a SQL preview and conflict checks before anything is
   written.
 - One search box for tables, connections and actions (Ctrl+K), keyboard shortcuts, light and
-  dark themes, and English and Brazilian Portuguese.
+  dark themes, compact and comfortable sizes, and English and Brazilian Portuguese.
 - The numbers it works with, such as rows per portion and time limits, are in the settings.
 
 ## Install
