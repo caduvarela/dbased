@@ -187,6 +187,11 @@ impl ImportShareDialog {
             && changes.is_some_and(ImportChoices::changes_something)
     }
 
+    /// Nothing is left to choose: it was imported, or the file cannot be read.
+    fn is_finished(&self) -> bool {
+        self.done.is_some() || (self.choices.is_none() && self.error.is_some())
+    }
+
     pub fn import(&mut self, cx: &mut Context<Self>) {
         if !self.can_import() {
             return;
@@ -538,7 +543,12 @@ impl ShareContent for ImportShareDialog {
     }
 
     fn first_focus(&self) -> FocusHandle {
-        self.list_focus.clone()
+        // @NOTE: the Core can answer before the dialog is first drawn.
+        if self.is_finished() {
+            self.close_focus.clone()
+        } else {
+            self.list_focus.clone()
+        }
     }
 
     fn submit(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -550,8 +560,7 @@ impl ShareContent for ImportShareDialog {
     }
 
     fn render_footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let finished = self.done.is_some() || (self.choices.is_none() && self.error.is_some());
-        let buttons = if finished {
+        let buttons = if self.is_finished() {
             let close = crate::i18n::text("share.close");
             vec![close_button(close, &self.close_focus, window, cx)]
         } else {

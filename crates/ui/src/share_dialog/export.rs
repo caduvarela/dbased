@@ -10,7 +10,8 @@ use gpui::{
     div, px, uniform_list,
 };
 use gpui_component::{
-    ActiveTheme as _, checkbox::Checkbox, h_flex, scroll::ScrollableElement as _, v_flex,
+    ActiveTheme as _, Sizable as _, button::Button, checkbox::Checkbox, h_flex,
+    scroll::ScrollableElement as _, v_flex,
 };
 
 use super::{
@@ -305,7 +306,8 @@ impl ShareContent for ExportShareDialog {
     }
 
     fn first_focus(&self) -> FocusHandle {
-        if self.selection.is_empty() {
+        // @NOTE: the Core can answer before the dialog is first drawn.
+        if self.selection.is_empty() || matches!(self.phase, Phase::Done { .. }) {
             self.close_focus.clone()
         } else {
             self.list_focus.clone()
@@ -324,13 +326,11 @@ impl ShareContent for ExportShareDialog {
         let buttons = match &self.phase {
             Phase::Done { path, .. } => {
                 let path = path.clone();
-                let open = primary_button(
-                    "share-open-folder",
-                    crate::i18n::text("share.open_folder"),
-                    false,
-                )
-                .outline()
-                .on_click(move |_, _, cx| cx.reveal_path(&path));
+                let open = Button::new("share-open-folder")
+                    .label(crate::i18n::text("share.open_folder"))
+                    .outline()
+                    .small()
+                    .on_click(move |_, _, cx| cx.reveal_path(&path));
                 let close = crate::i18n::text("share.close");
                 vec![
                     toolbar::tagged("share-open-folder", open).into_any_element(),
