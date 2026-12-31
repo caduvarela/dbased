@@ -40,12 +40,17 @@ pub(super) async fn read(
     Ok(context)
 }
 
+/// Sets only what differs: an export of a tab that changed nothing changes nothing, which matters
+/// where a pooler shares the server connection with other programs.
+const ADOPT: &str =
+    "SELECT set_config($1, $2, false) WHERE current_setting($1) IS DISTINCT FROM $2";
+
 pub(super) async fn adopt(
     connection: &mut PgConnection,
     context: &SessionContext,
 ) -> Result<(), sqlx::Error> {
     for (name, value) in &context.settings {
-        sqlx::query("SELECT set_config($1, $2, false)")
+        sqlx::query(ADOPT)
             .bind(name)
             .bind(value)
             .execute(&mut *connection)
