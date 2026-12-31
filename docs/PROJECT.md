@@ -11081,9 +11081,10 @@ starts at the edge (`returning`, `intersect`, `natural`), and its content follow
 | `and`, `or` at the level of the clause | one a line, in the river. The `and` of `between` is not one |
 | `and`, `or` in parentheses | stay on the line; over 100 columns, one a line aligned after the parenthesis |
 | List | on one line if it fits; else one item a line at column 8 |
+| List in parentheses | on one line if it fits; else one item a line aligned after the parenthesis. Past column 50 it starts on the next line, 4 spaces further in |
 | Subquery | a river of its own that starts after its parenthesis. Past column 50 it starts on the next line, 4 spaces in from the clause |
 | `case` | on one line if it fits; else `when` and `else` one a line, aligned under the first `when`, and `end` under `case` |
-| `with` | at the edge; each body is 4 spaces in, with its own river, and `)` at the edge |
+| `with` | at the edge; each body is 4 spaces in, with its own river, and `)` at the edge, as is each further name |
 | `union`, `except`, `intersect` | a line of its own in the river; each side starts again |
 | `update`, `delete`, `insert`, `values`, `set`, `returning` | clauses like the others |
 | `create`, `merge` and what has no river | the standard layout, with the chosen case |
@@ -11095,11 +11096,14 @@ starts at the edge (`returning`, `intersect`, `natural`), and its content follow
   look like a keyword. A line break between two strings side by side is kept, because it is part of the SQL.
 - Formatting twice gives the same text.
 
-**How.** The tree and clause finder are shared. `layout.rs` stays as it is; `river.rs` (new) builds the same `Doc`
-with one new element, "align to this column", in `render.rs`. `format_sql_with` takes a `FormatStyle` in place of
-`Indentation` alone.
+- Neither style breaks the condition of a `when` outside parentheses, so such a line may pass 100 columns.
+- Lower case also leaves alone a word of a `create` that may be the name being made (`create view Temp`).
 
-**Files.** `sql/src/formatter/{mod,casing,render,river}.rs`; `ui/src/editor_panel/format_command.rs`,
+**How.** The tree and clause finder are shared. The standard layout stays as it is; `river.rs` (new) builds the same
+`Doc` with a few elements for alignment in `render.rs`. `format_sql_with` takes a `FormatStyle`, which an
+`Indentation` converts into.
+
+**Files.** `sql/src/formatter/{mod,casing,render,river,statement}.rs`; `ui/src/editor_panel/format_command.rs`,
 `settings_dialog.rs`; the settings of `core`.
 
 Texts: "Format style" / "Estilo de formatação" · "Standard" / "Padrão" · "River (aligned)" / "Rio (alinhado)" ·
