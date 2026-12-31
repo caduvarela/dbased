@@ -422,3 +422,20 @@ fn a_block_comment_ending_a_list_formats_the_same_twice() {
         "SELECT\n    a, /* c */\n    b\nFROM t",
     );
 }
+
+#[test]
+fn an_alias_named_filter_or_over_keeps_its_case() {
+    mysql(
+        "select max(a) Filter from t",
+        "SELECT max(a) Filter\nFROM t",
+    );
+    mysql(
+        "select (1) Over, (2) Filter from t",
+        "SELECT (1) Over, (2) Filter\nFROM t",
+    );
+    mysql("select sum(a) Over from t", "SELECT sum(a) Over\nFROM t");
+    postgres(
+        "select count(*) filter (where a), sum(a) over w, sum(b) over (order by c) from t",
+        "SELECT count(*) FILTER (WHERE a), sum(a) OVER w, sum(b) OVER (ORDER BY c)\nFROM t",
+    );
+}
