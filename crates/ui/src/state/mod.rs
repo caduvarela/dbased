@@ -58,7 +58,10 @@ pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind, RevealTarget};
 pub use export::{
     Delimiter, ExportForm, ExportJob, ExportKind, ExportPhase, ResultOrigin, with_extension,
 };
-pub use format::{copy_text, display_edit_value, format_bytes, format_count, is_numeric_type};
+pub use format::{
+    ValueKind, copy_text, display_edit_value, format_bytes, format_count, is_numeric_type,
+    value_kind,
+};
 pub use glide::Glide;
 #[cfg(not(feature = "table-grid"))]
 pub use grid_layout::edge_speed;

@@ -18,6 +18,7 @@ use super::{
     GridEvent, body::GridBody, delegate::GridDelegate, gutter, header, selecting::Dragging,
 };
 use crate::{
+    look,
     smooth_scroll::Scrolled,
     state::{Extent, GridLayout, GridMove, GridSelection, RowAlign, fitted_width},
 };
@@ -32,8 +33,21 @@ const LOAD_MORE_THRESHOLD: usize = 20;
 /// The key context the grid keys are bound in, shared with the library's table.
 const KEY_CONTEXT: &str = "DataTable";
 
-pub(super) fn row_height() -> Pixels {
-    Size::default().table_row_height()
+/// The heights of the rows and of the header under the density and font size in effect.
+#[derive(Clone, Copy)]
+pub(super) struct Heights {
+    pub(super) row: Pixels,
+    pub(super) header: Pixels,
+}
+
+impl Heights {
+    fn new(rem: Pixels, cx: &App) -> Self {
+        let sizes = look::sizes(cx);
+        Self {
+            row: sizes.grid_row(rem),
+            header: sizes.grid_header.max(sizes.grid_row(rem)),
+        }
+    }
 }
 
 /// Room added past the content, in pixels.
@@ -47,6 +61,8 @@ pub(super) struct GridView {
     pub(super) delegate: GridDelegate,
     pub(super) widths: Vec<f32>,
     pub(super) selection: GridSelection,
+    /// As of the last frame.
+    pub(super) heights: Heights,
     /// The new rows there were when `selection` was made.
     seen_new_rows: usize,
     pub(super) dragging: Option<Dragging>,
@@ -77,6 +93,7 @@ impl GridView {
             delegate,
             widths,
             selection: GridSelection::None,
+            heights: Heights::new(cx.theme().font_size, cx),
             seen_new_rows: 0,
             dragging: None,
             gutter: 0.0,
@@ -95,7 +112,7 @@ impl GridView {
 
     /// Where the columns are now.
     pub(super) fn layout(&self) -> GridLayout {
-        GridLayout::new(f32::from(row_height()), self.gutter, &self.widths)
+        GridLayout::new(f32::from(self.heights.row), self.gutter, &self.widths)
     }
 
     pub(super) fn scrolled(&self) -> Scrolled {
@@ -318,7 +335,7 @@ impl GridView {
         let view = cx.entity();
         // @NOTE: an empty grid scrolls only sideways.
         let below = if rows == 0 { 0.0 } else { below };
-        let height = row_height() * rows as f32 + px(below);
+        let height = self.heights.row * rows as f32 + px(below);
         let cells = div()
             .id("table-body")
             .size_full()
@@ -350,7 +367,7 @@ impl GridView {
         let vertical = (rows > 0).then(|| {
             div()
                 .absolute()
-                .top(row_height())
+                .top(self.heights.header)
                 .right_0()
                 .bottom_0()
                 .w(Scrollbar::width())
@@ -385,6 +402,7 @@ impl Render for GridView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.delegate.rows_count(cx);
         let columns = self.delegate.columns_count();
+        self.heights = Heights::new(window.rem_size(), cx);
         self.follow_new_rows(cx);
         self.gutter = if rows == 0 {
             0.0
@@ -412,7 +430,7 @@ impl Render for GridView {
                     .relative()
                     .size_full()
                     .overflow_hidden()
-                    .pt(row_height())
+                    .pt(self.heights.header)
                     .child(body)
                     .child(header),
             )

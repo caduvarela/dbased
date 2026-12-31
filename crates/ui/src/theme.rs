@@ -7,7 +7,7 @@ use gpui::{App, WindowAppearance, px};
 use gpui_base::input::CursorBlink;
 use gpui_component::{Theme, ThemeMode, ThemeRegistry};
 
-use crate::settings::Settings;
+use crate::{look::Look, settings::Settings};
 
 const AYU: &str = include_str!("../themes/ayu.json");
 const NAMES: [&str; 2] = ["Ayu Light", "Ayu Dark"];
@@ -38,10 +38,16 @@ pub fn show(mode: ThemeMode, cx: &mut App) {
 
 /// Shows the theme and text sizes of `settings`; `system` is what the OS reports.
 pub fn apply(settings: Settings, system: WindowAppearance, cx: &mut App) {
+    let look = Look {
+        density: settings.density,
+        value_colors: settings.value_colors,
+    };
+    cx.set_global(look);
     show(settings.theme.mode(system), cx);
     // @NOTE: changing the mode reloads the theme file, so sizes go on top afterwards.
     Theme::update(cx, |theme| {
-        theme.font_size = px(settings.interface_size.font_size());
+        let interface_size = settings.interface_size.font_size();
+        theme.font_size = px(interface_size * look.density.sizes().text_scale);
         theme.mono_font_size = px(f32::from(settings.editor_font_size));
     });
     cx.refresh_windows();

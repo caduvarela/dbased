@@ -10,7 +10,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex,
@@ -24,8 +24,10 @@ use crate::{
     actions::SQL_EDITOR_CONTEXT,
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::{self, CommandSink},
+    colors::Palette,
     environment,
     icons::with_hint,
+    look,
     moved_panel::Placed,
     registry::ActionId,
     state::{TabStatus, UiState, kind_label, state_label},
@@ -90,6 +92,15 @@ impl ConnectionRow {
                     .child(self.engine),
             )
     }
+}
+
+/// Green while it can run; a button that cannot keeps the dimmed color of the toolkit.
+fn run_icon(icon: IconName, enabled: bool, cx: &App) -> Icon {
+    let icon = Icon::new(icon);
+    if !enabled {
+        return icon;
+    }
+    icon.text_color(Palette::of(cx).run())
 }
 
 fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
@@ -472,24 +483,31 @@ impl EditorPanel {
         // @NOTE: a second line rather than controls cut off in a narrow tab.
         toolbar::bar(cx)
             .h_auto()
-            .min_h(px(36.0))
+            .min_h(look::sizes(cx).toolbar)
             .flex_wrap()
             .py_0p5()
             .child(toolbar::tagged(
                 "run-current",
-                toolbar::icon_button("run-current", IconName::Play, ActionId::RunCurrent)
-                    .primary()
-                    .disabled(!can_run)
-                    .on_click(cx.listener(|panel, _, window, cx| {
-                        panel.act(RunCurrent.boxed_clone(), window, cx);
-                    })),
+                toolbar::icon_button(
+                    "run-current",
+                    run_icon(IconName::Play, can_run, cx),
+                    ActionId::RunCurrent,
+                )
+                .disabled(!can_run)
+                .on_click(cx.listener(|panel, _, window, cx| {
+                    panel.act(RunCurrent.boxed_clone(), window, cx);
+                })),
             ))
             .child(
-                toolbar::icon_button("run-all", IconName::FastForward, ActionId::RunAll)
-                    .disabled(!can_run)
-                    .on_click(cx.listener(|panel, _, window, cx| {
-                        panel.act(RunAll.boxed_clone(), window, cx);
-                    })),
+                toolbar::icon_button(
+                    "run-all",
+                    run_icon(IconName::FastForward, can_run, cx),
+                    ActionId::RunAll,
+                )
+                .disabled(!can_run)
+                .on_click(cx.listener(|panel, _, window, cx| {
+                    panel.act(RunAll.boxed_clone(), window, cx);
+                })),
             )
             .child(
                 toolbar::icon_button("cancel", IconName::Square, ActionId::Cancel)

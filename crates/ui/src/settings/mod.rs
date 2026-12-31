@@ -8,7 +8,11 @@ pub use store::SettingsStore;
 use dbased_commands::{SettingValue, SettingsTable};
 use dbased_sql::MAX_INDENT;
 
-use crate::{i18n, theme::ThemeChoice};
+use crate::{
+    i18n,
+    look::{Density, ValueColors},
+    theme::ThemeChoice,
+};
 
 pub const EDITOR_FONT_SIZES: std::ops::RangeInclusive<u16> = 8..=40;
 pub const DEFAULT_EDITOR_FONT_SIZE: u16 = 13;
@@ -20,6 +24,8 @@ const EDITOR_FONT_SIZE: &str = "editor_font_size";
 const INTERFACE_SIZE: &str = "interface_size";
 const TAB_SIZE: &str = "tab_size";
 const ADAPT_INDENTATION: &str = "adapt_indentation";
+const DENSITY: &str = "density";
+const VALUE_COLORS: &str = "value_colors";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -29,6 +35,8 @@ pub struct Settings {
     pub interface_size: InterfaceSize,
     pub tab_size: u8,
     pub adapt_indentation: bool,
+    pub density: Density,
+    pub value_colors: ValueColors,
 }
 
 impl Default for Settings {
@@ -40,6 +48,8 @@ impl Default for Settings {
             interface_size: InterfaceSize::default(),
             tab_size: DEFAULT_TAB_SIZE,
             adapt_indentation: true,
+            density: Density::default(),
+            value_colors: ValueColors::default(),
         }
     }
 }
@@ -53,6 +63,8 @@ pub enum Setting {
     InterfaceSize(InterfaceSize),
     TabSize(u8),
     AdaptIndentation(bool),
+    Density(Density),
+    ValueColors(ValueColors),
 }
 
 /// What the settings say about indenting, as the editor tabs need it.
@@ -94,6 +106,10 @@ impl Setting {
                 ADAPT_INDENTATION,
                 SettingValue::Boolean(adapt),
             ),
+            Self::Density(density) => (SettingsTable::Appearance, DENSITY, text(density.name())),
+            Self::ValueColors(colors) => {
+                (SettingsTable::Appearance, VALUE_COLORS, text(colors.name()))
+            }
         }
     }
 }
@@ -107,6 +123,8 @@ impl Settings {
             Setting::InterfaceSize(size) => self.interface_size = size,
             Setting::TabSize(size) => self.tab_size = clamp_tab_size(size),
             Setting::AdaptIndentation(adapt) => self.adapt_indentation = adapt,
+            Setting::Density(density) => self.density = density,
+            Setting::ValueColors(colors) => self.value_colors = colors,
         }
     }
 

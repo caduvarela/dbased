@@ -27,11 +27,11 @@ use crate::{
     },
     client,
     icons::with_hint,
+    look,
     state::suggest::{Cursor, RowKind, SuggestionRow, Suggestions},
 };
 
 const WIDTH: f32 = 420.0;
-const ROW_HEIGHT: f32 = 24.0;
 const MARGIN: f32 = 4.0;
 
 /// The popup while it is open.
@@ -458,7 +458,7 @@ impl EditorPanel {
         let window_size = window.viewport_size();
         if !self.side_is_chosen {
             let visible = self.state.read(cx).limits.count(LimitKey::SuggestionRows);
-            let tallest = px(ROW_HEIGHT) * (visible + 1) as f32;
+            let tallest = look::sizes(cx).suggestion_row * (visible + 1) as f32;
             popup.above = window_size.height - word.bottom() < tallest && word.top() > tallest;
             self.side_is_chosen = true;
         }
@@ -513,7 +513,7 @@ impl EditorPanel {
         let popup = self.popup.as_ref()?;
         let count = popup.suggestions.rows.len();
         let visible = self.state.read(cx).limits.count(LimitKey::SuggestionRows);
-        let height = px(ROW_HEIGHT) * count.min(visible) as f32;
+        let height = look::sizes(cx).suggestion_row * count.min(visible) as f32;
         let list = uniform_list(
             "suggestion-rows",
             count,
@@ -536,7 +536,7 @@ impl EditorPanel {
         let element = h_flex()
             .id(("suggestion", index))
             .debug_selector(move || format!("suggestion-{index}"))
-            .h(px(ROW_HEIGHT))
+            .h(look::sizes(cx).suggestion_row)
             .w_full()
             .px_2()
             .gap_2()

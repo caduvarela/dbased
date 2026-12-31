@@ -14,9 +14,13 @@ use gpui_component::{ActiveTheme as _, Size, StyleSized as _, input::Textarea};
 use super::{
     body::Frame,
     delegate::{CellView, GridDelegate, RowChange},
-    view::{GridView, row_height},
+    view::GridView,
 };
-use crate::state::{GridLayout, GridSelection};
+use crate::{
+    colors::Palette,
+    look::{self, ValueColors},
+    state::{GridLayout, GridSelection},
+};
 
 /// Where the rows and columns are in the window during one frame.
 pub(super) struct Geometry {
@@ -28,12 +32,18 @@ pub(super) struct Geometry {
     pub(super) rows: usize,
     /// Rows drawn below the last one so the stripes reach the bottom.
     pub(super) filler: usize,
+    pub(super) row_height: Pixels,
 }
 
 impl Geometry {
     fn is_filled(&self) -> bool {
         let height = self.viewport.size.height;
-        height > px(0.) && height <= row_height() * self.rows as f32
+        height > px(0.) && height <= self.row_height * self.rows as f32
+    }
+
+    /// Where a line of text starts so that it sits in the middle of its row.
+    pub(super) fn text_offset(&self, line_height: Pixels) -> Pixels {
+        ((self.row_height - line_height) / 2.).floor()
     }
 
     pub(super) fn row_top(&self, row: usize) -> Pixels {
@@ -44,7 +54,7 @@ impl Geometry {
     fn row_bounds(&self, row: usize) -> Bounds<Pixels> {
         Bounds::new(
             point(self.viewport.left(), self.row_top(row)),
-            size(self.viewport.size.width, row_height()),
+            size(self.viewport.size.width, self.row_height),
         )
     }
 
@@ -60,7 +70,7 @@ impl Geometry {
                 self.origin.x + px(self.layout.column_left(column)),
                 self.row_top(row),
             ),
-            size(px(self.layout.column_width(column)), row_height() - line),
+            size(px(self.layout.column_width(column)), self.row_height - line),
         )
     }
 }
@@ -105,10 +115,17 @@ pub(super) struct Painter<'a> {
     delegate: &'a GridDelegate,
     geometry: &'a Geometry,
     hovered: Option<usize>,
+    palette: Palette,
+    value_colors: ValueColors,
 }
 
 impl<'a> Painter<'a> {
-    pub(super) fn new(view: &'a GridView, geometry: &'a Geometry, window: &Window) -> Self {
+    pub(super) fn new(
+        view: &'a GridView,
+        geometry: &'a Geometry,
+        window: &Window,
+        cx: &App,
+    ) -> Self {
         // @NOTE: as for any element, hovering ends when the keyboard is used.
         let hovered = view
             .hovered_row
@@ -118,6 +135,8 @@ impl<'a> Painter<'a> {
             delegate: &view.delegate,
             geometry,
             hovered,
+            palette: Palette::of(cx),
+            value_colors: look::current(cx).value_colors,
         }
     }
 
@@ -196,11 +215,10 @@ impl<'a> Painter<'a> {
         } = self.delegate.cell_view(row, column, cx);
         let padding = Size::default().table_cell_padding();
         let Some(value) = value else {
-            let content = bounds.size.height - padding.top - padding.bottom;
             let bar = Bounds::new(
                 point(
                     bounds.left() + padding.left,
-                    (bounds.top() + padding.top + (content - px(8.)) / 2.).round(),
+                    (bounds.top() + (bounds.size.height - px(8.)) / 2.).round(),
                 ),
                 size(px(48.), px(8.)),
             );
@@ -223,16 +241,24 @@ impl<'a> Painter<'a> {
         let mut color = text_style.color;
         if value.muted {
             font.style = FontStyle::Italic;
-            color = theme.muted_foreground;
+            // @NOTE: muted text is too faint over the mark of a staged value.
+            if !edited {
+                color = theme.muted_foreground;
+            }
+        } else if !edited && change.is_none() {
+            // @NOTE: a staged row or cell has a tint of its own to say so.
+            let kind = self.delegate.column(column).kind;
+            color = self.palette.value(kind, self.value_colors).unwrap_or(color);
         }
         let deleted = change == Some(RowChange::Deleted);
         if deleted {
             color = theme.danger;
         }
         let numeric = self.delegate.column(column).numeric;
-        frame.lines.push(shape(
-            value.text, bounds, numeric, deleted, font, color, window,
-        ));
+        let text_top = bounds.top() + self.geometry.text_offset(window.line_height());
+        let mut line = shape(value.text, bounds, numeric, deleted, font, color, window);
+        line.origin.y = text_top;
+        frame.lines.push(line);
     }
 
     /// One fill per range in view and the outline of the active cell, over the row colors.
@@ -272,6 +298,7 @@ impl<'a> Painter<'a> {
     pub(super) fn editor(
         &self,
         columns: Range<usize>,
+        line_height: Pixels,
         cx: &App,
     ) -> Option<(AnyElement, Bounds<Pixels>)> {
         let (row, column) = self.delegate.editing_cell()?;
@@ -294,6 +321,8 @@ impl<'a> Painter<'a> {
             .overflow_hidden()
             .whitespace_nowrap()
             .table_cell_size(Size::default())
+            .pt(self.geometry.text_offset(line_height))
+            .pb_0()
             .when(numeric, |this| this.text_right())
             .text_color(cx.theme().foreground)
             .child(
@@ -396,7 +425,7 @@ fn shape(
     };
     let fits = start >= cell.left() && start + shaped.width <= cell.right();
     Line {
-        origin: point(start, cell.top() + padding.top),
+        origin: point(start, cell.top()),
         height: window.line_height(),
         clip: (!fits).then_some(cell),
         shaped,

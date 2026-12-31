@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, Context, Div, Entity, InteractiveElement as _, ParentElement as _, Pixels, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     Disableable as _, ElementExt as _, Sizable as _,
@@ -15,7 +15,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use crate::toolbar;
+use crate::{look, toolbar};
 
 // @NOTE: estimates of the small buttons in the interface font; they only pick a layout.
 const CHARACTER_WIDTH: f32 = 7.4;
@@ -129,7 +129,7 @@ pub fn bar<P: 'static>(
 ) -> Div {
     toolbar::bar(cx)
         .h_auto()
-        .min_h(px(36.0))
+        .min_h(look::sizes(cx).toolbar)
         .flex_wrap()
         .py_0p5()
         .on_prepaint(move |bounds, _, cx| {
@@ -198,6 +198,8 @@ pub fn menu(actions: Vec<ToolbarAction>) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use gpui::px;
+
     use super::*;
 
     fn action(label: Option<&'static str>) -> ToolbarAction {

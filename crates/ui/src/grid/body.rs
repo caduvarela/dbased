@@ -12,7 +12,7 @@ use gpui::{
 use super::{
     gutter,
     painter::{Geometry, Line, Painter},
-    view::{GridView, row_height},
+    view::GridView,
 };
 
 pub(super) struct GridBody {
@@ -97,9 +97,10 @@ impl GridBody {
         let view = self.view.read(cx);
         let viewport = view.scroll.bounds();
         let rows = view.delegate.rows_count(cx);
-        let spare = viewport.size.height - row_height() * rows as f32;
+        let row_height = view.heights.row;
+        let spare = viewport.size.height - row_height * rows as f32;
         let filler = if rows > 0 && spare > px(0.) {
-            (spare / row_height()).floor() as usize
+            (spare / row_height).floor() as usize
         } else {
             0
         };
@@ -109,6 +110,7 @@ impl GridBody {
             origin: bounds.origin,
             rows,
             filler,
+            row_height,
         }
     }
 
@@ -204,7 +206,7 @@ impl Element for GridBody {
             return frame;
         }
         let view = self.view.read(cx);
-        let painter = Painter::new(view, &geometry, window);
+        let painter = Painter::new(view, &geometry, window, cx);
         for row in rows.clone() {
             painter.row(row, columns.clone(), &mut frame, window, cx);
         }
@@ -217,7 +219,7 @@ impl Element for GridBody {
             frame.cells.extend(gutter::accessible_rows(view, cx));
             place(&mut frame.cells, &geometry, window.scale_factor());
         }
-        let editor = painter.editor(columns, cx);
+        let editor = painter.editor(columns, window.line_height(), cx);
         frame.editor = editor.map(|(mut element, cell)| {
             let available = size(
                 AvailableSpace::Definite(cell.size.width),

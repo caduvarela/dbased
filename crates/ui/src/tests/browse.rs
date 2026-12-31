@@ -286,7 +286,7 @@ fn key_columns_are_marked_in_the_header(cx: &mut TestAppContext) {
             .map(|index| delegate.column(index).name.to_string())
             .collect::<Vec<_>>()
     });
-    assert_eq!(names, vec!["◆ id", "email", "nickname"]);
+    assert_eq!(names, vec!["id", "email", "nickname"]);
 }
 
 #[gpui::test]

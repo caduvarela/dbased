@@ -19,10 +19,10 @@ use super::{HistoryDialog, texts};
 use crate::{
     environment,
     icons::with_hint,
+    look,
     state::{HistoryRow, Line, UiState},
 };
 
-const ROW_HEIGHT: f32 = 28.0;
 const MARK_WIDTH: f32 = 16.0;
 const CONNECTION_WIDTH: f32 = 230.0;
 const TIME_WIDTH: f32 = 128.0;
@@ -165,7 +165,12 @@ impl ListDelegate for HistoryList {
                     .update(cx, |dialog, cx| dialog.open_row_menu(index, window, cx))
                     .ok();
             });
-        Some(ListItem::new(index).h(px(ROW_HEIGHT)).py_0().child(content))
+        Some(
+            ListItem::new(index)
+                .h(look::sizes(cx).history_row)
+                .py_0()
+                .child(content),
+        )
     }
 
     fn set_selected_index(

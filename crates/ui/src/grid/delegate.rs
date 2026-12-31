@@ -10,8 +10,8 @@ use crate::{
     client::{self, CommandSink},
     state::{
         CellLookup, CopyStatus, Extent, FetchRequest, GridSelection, MEASURED_CELLS, RowRef,
-        UiState, WindowCache, copy_selection, display_edit_value, fit_content_width,
-        is_numeric_type, longest_texts,
+        UiState, ValueKind, WindowCache, copy_selection, display_edit_value, fit_content_width,
+        is_numeric_type, longest_texts, value_kind,
     },
 };
 
@@ -48,6 +48,9 @@ pub struct GridColumn {
     pub name: SharedString,
     pub width: f32,
     pub numeric: bool,
+    pub kind: ValueKind,
+    /// Identifies a row of a table browse.
+    pub key: bool,
 }
 
 /// One cell as it is to be drawn.
@@ -74,8 +77,8 @@ pub struct ShownValue {
     pub muted: bool,
 }
 
-/// Marks a column that identifies a row in a table browse.
-const KEY_MARK: &str = "◆ ";
+/// The room a header's icon and the gap after it take.
+pub(super) const HEADER_ICON_ROOM: f32 = 20.0;
 
 impl GridDelegate {
     pub fn new(
@@ -105,10 +108,9 @@ impl GridDelegate {
         self.browse = Some(browse);
         self.key_columns = key_columns.iter().map(|index| *index as usize).collect();
         for index in &self.key_columns {
-            let Some(column) = self.columns.get_mut(*index) else {
-                continue;
-            };
-            column.name = format!("{KEY_MARK}{}", column.name).into();
+            if let Some(column) = self.columns.get_mut(*index) {
+                column.key = true;
+            }
         }
         self
     }
@@ -320,7 +322,7 @@ impl GridDelegate {
         // the width can grow after a scroll loads longer values. Only the longest strings
         // are shaped, to keep the double-click instant.
         let candidates = longest_texts(self.cache.column_texts(column_index), MEASURED_CELLS);
-        let header_width = self.text_width(header, window, cx);
+        let header_width = self.text_width(header, window, cx) + HEADER_ICON_ROOM;
         let cell_widths = candidates
             .into_iter()
             .map(|text| self.text_width(text, window, cx));
@@ -401,11 +403,13 @@ fn grid_column(meta: &ColumnMeta) -> GridColumn {
         name: meta.name.clone().into(),
         width: column_width(meta),
         numeric: is_numeric_type(&meta.type_name),
+        kind: value_kind(&meta.type_name),
+        key: false,
     }
 }
 
 fn column_width(meta: &ColumnMeta) -> f32 {
-    let name_width = meta.name.chars().count() as f32 * 8.0 + 32.0;
+    let name_width = meta.name.chars().count() as f32 * 8.0 + 32.0 + HEADER_ICON_ROOM;
     let type_width = match meta.type_name.as_str() {
         "boolean" | "bool" => 80.0,
         "bigint" | "integer" | "int" | "smallint" => 100.0,
