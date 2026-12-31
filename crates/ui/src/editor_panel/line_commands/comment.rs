@@ -15,45 +15,54 @@ struct Change {
     inserted: &'static str,
 }
 
-/// Comments the lines of `span` at their smallest indentation, or uncomments them when all
-/// are comments already. Blank lines are left alone, and `None` means there is nothing else.
-pub(super) fn toggled(
-    lines: &Lines,
-    span: RangeInclusive<usize>,
-    selection: Range<usize>,
-) -> Option<LineEdit> {
-    let written: Vec<(usize, &str)> = span
+/// The lines of a block that are not blank, as their start and content.
+fn written<'a>(lines: &Lines<'a>, block: &RangeInclusive<usize>) -> Vec<(usize, &'a str)> {
+    block
         .clone()
         .map(|line| (lines.start(line), lines.content(line)))
         .filter(|(_, content)| !content.trim().is_empty())
-        .collect();
-    let indent = written
-        .iter()
-        .map(|(_, content)| indent_of(content))
-        .min()?;
+        .collect()
+}
+
+/// Comments the lines of each block at its smallest indentation, or uncomments them when
+/// those of every block are comments already. Blank lines are left alone, and `None` means
+/// there is nothing else.
+pub(super) fn toggled(
+    lines: &Lines,
+    blocks: &[RangeInclusive<usize>],
+    selections: &[Range<usize>],
+) -> Option<LineEdit> {
+    let written: Vec<Vec<(usize, &str)>> =
+        blocks.iter().map(|block| written(lines, block)).collect();
     let all_comments = written
         .iter()
+        .flatten()
         .all(|(_, content)| content.trim_start().starts_with(MARKER));
-    let changes: Vec<Change> = written
-        .iter()
-        .map(|&(start, content)| match all_comments {
+    let mut changes = Vec::new();
+    for block in &written {
+        let Some(indent) = block.iter().map(|(_, content)| indent_of(content)).min() else {
+            continue;
+        };
+        changes.extend(block.iter().map(|&(start, content)| match all_comments {
             true => uncommented(start, content),
             false => Change {
                 at: start + indent,
                 removed: 0,
                 inserted: INSERTED,
             },
-        })
-        .collect();
+        }));
+    }
+    if changes.is_empty() {
+        return None;
+    }
 
-    let range = lines.start(*span.start())..lines.content_end(*span.end());
+    let range = lines.start(*blocks.first()?.start())..lines.content_end(*blocks.last()?.end());
     let mut replacement = lines.text[range.clone()].to_string();
     for change in changes.iter().rev() {
         let at = change.at - range.start;
         replacement.replace_range(at..at + change.removed, change.inserted);
     }
-    let is_cursor = selection.is_empty();
-    let follow = |offset: usize| {
+    let follow = |offset: usize, is_cursor: bool| {
         let (added, removed) = changes.iter().fold((0, 0), |(added, removed), change| {
             // @NOTE: a selection that starts where the marker goes takes the marker in.
             let is_after = offset > change.at || (is_cursor && offset == change.at);
@@ -65,8 +74,15 @@ pub(super) fn toggled(
         });
         offset + added - removed
     };
+    let selections = selections
+        .iter()
+        .map(|selection| {
+            let is_cursor = selection.is_empty();
+            follow(selection.start, is_cursor)..follow(selection.end, is_cursor)
+        })
+        .collect();
     Some(LineEdit {
-        selection: follow(selection.start)..follow(selection.end),
+        selections,
         range,
         replacement,
     })

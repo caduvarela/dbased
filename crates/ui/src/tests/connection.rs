@@ -413,7 +413,7 @@ fn a_test_against_a_server_without_tls_offers_the_unencrypted_retry(cx: &mut Tes
     });
     cx.run_until_parked();
     super::click("accept-question", cx);
-    assert_eq!(tls_of_form(&dialog, cx), TlsMode::Disable);
+    assert_eq!(tls_of_form(&dialog, cx), TlsMode::Prefer);
     assert_eq!(test_status(&workspace, cx), TestStatus::Success);
     assert_eq!(
         connection_count(&workspace, cx),
@@ -476,7 +476,7 @@ fn a_connect_failure_notice_offers_the_retry_and_confirming_connects(cx: &mut Te
     assert_eq!(tls(&workspace, cx), TlsMode::Require, "still asking");
 
     super::click("accept-question", cx);
-    assert_eq!(tls(&workspace, cx), TlsMode::Disable);
+    assert_eq!(tls(&workspace, cx), TlsMode::Prefer);
     let connected = workspace.read_with(cx, |workspace, cx| {
         workspace
             .state()

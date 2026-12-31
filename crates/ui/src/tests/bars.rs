@@ -150,6 +150,7 @@ fn an_offer_to_connect_unencrypted_reaches_the_status_bar(cx: &mut TestAppContex
         workspace.update(cx, |workspace, cx| {
             workspace.state().update(cx, |state, cx| {
                 state.notice_offer = Some((ConnectionId(1), Retry::Unencrypted));
+                state.notice_offer_server = state.server_of(ConnectionId(1)).cloned();
                 cx.notify();
             });
         });

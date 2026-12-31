@@ -134,6 +134,7 @@ impl EditorPanel {
             editor.set_selected_range_with_direction(selection, cursor < anchor, cx);
             editor.set_scroll_offset(point(px(view.scroll.0), px(view.scroll.1)), cx);
         });
+        self.color_parameters(cx);
     }
 
     /// Tells the workspace that the text changed.
@@ -144,6 +145,7 @@ impl EditorPanel {
             self.oversized = oversized;
             cx.notify();
         }
+        self.color_parameters(cx);
         cx.emit(EditorPanelEvent::Edited);
     }
 

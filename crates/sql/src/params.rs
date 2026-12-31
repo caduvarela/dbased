@@ -95,6 +95,18 @@ pub fn parameters_in(statement: &str, dialect: Dialect) -> Vec<Marker> {
         .collect()
 }
 
+/// Every named marker of a whole script, those of stored bodies too: what an editor colors.
+pub fn named_markers(script: &str, dialect: Dialect) -> Vec<Span> {
+    if !may_hold_a_name(script, dialect) {
+        return Vec::new();
+    }
+    find_parameters(script, dialect)
+        .into_iter()
+        .filter(|found| found.kind == ParameterKind::Named && is_name(script, found.span))
+        .map(|found| found.span)
+        .collect()
+}
+
 // @NOTE: keeps the usual statement, without any marker, from being scanned again.
 fn may_hold_a_name(statement: &str, dialect: Dialect) -> bool {
     match dialect {

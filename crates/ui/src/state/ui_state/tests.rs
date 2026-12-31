@@ -1138,6 +1138,38 @@ mod unencrypted_fallback {
         }
     }
 
+    fn endpoint_of(harness: &Harness, connection: ConnectionId) -> ServerEndpoint {
+        harness
+            .state
+            .server_of(connection)
+            .expect("a server")
+            .clone()
+    }
+
+    fn accept(harness: &mut Harness, connection: ConnectionId) -> Vec<Command> {
+        let asked = endpoint_of(harness, connection);
+        harness
+            .state
+            .connect_with(connection, Retry::Unencrypted, &asked)
+    }
+
+    /// Saves the connection again, changed.
+    fn edit(harness: &mut Harness, connection: ConnectionId, change: impl Fn(&mut ServerEndpoint)) {
+        let summary = harness.state.connections.get(connection).expect("known");
+        let mut settings = summary.settings.clone();
+        if let Endpoint::Server(server) = &mut settings.endpoint {
+            change(server);
+        }
+        harness.run(vec![Command::SaveConnection {
+            request: RequestId(9001),
+            id: Some(connection),
+            settings,
+            password: PasswordUpdate::Keep,
+            ssh_secret: PasswordUpdate::Keep,
+            folder: None,
+        }]);
+    }
+
     /// Saves a Require connection to the host that has no TLS; its id is 4.
     fn with_no_tls_server() -> (Harness, ConnectionId) {
         let mut harness = Harness::new();
@@ -1227,7 +1259,7 @@ mod unencrypted_fallback {
     }
 
     #[test]
-    fn confirming_disables_tls_for_that_connection_only_and_connects() {
+    fn confirming_saves_if_possible_for_that_connection_only_and_connects() {
         let (mut harness, legacy) = with_no_tls_server();
         let others: Vec<_> = (1..=3)
             .map(|id| tls_of(&harness, ConnectionId(id)))
@@ -1235,10 +1267,10 @@ mod unencrypted_fallback {
         let commands = harness.state.connect(legacy);
         harness.run(commands);
 
-        let commands = harness.state.connect_with(legacy, Retry::Unencrypted);
+        let commands = accept(&mut harness, legacy);
         harness.run(commands);
 
-        assert_eq!(tls_of(&harness, legacy), Some(TlsMode::Disable));
+        assert_eq!(tls_of(&harness, legacy), Some(TlsMode::Prefer));
         let state = harness.state.connections.get(legacy).map(|c| c.state);
         assert_eq!(state, Some(ConnectionState::Connected));
         assert_eq!(harness.state.notice, None);
@@ -1257,7 +1289,7 @@ mod unencrypted_fallback {
     #[test]
     fn the_unencrypted_save_keeps_the_saved_password() {
         let (mut harness, legacy) = with_no_tls_server();
-        let commands = harness.state.connect_with(legacy, Retry::Unencrypted);
+        let commands = accept(&mut harness, legacy);
 
         let [Command::SaveConnection { password, .. }] = commands.as_slice() else {
             panic!("exactly one save");
@@ -1277,46 +1309,40 @@ mod unencrypted_fallback {
     /// The same server, saved as a new connection now is: Verified.
     fn with_verified_no_tls_server() -> (Harness, ConnectionId) {
         let (mut harness, connection) = with_no_tls_server();
-        let summary = harness.state.connections.get(connection).expect("known");
-        let mut settings = summary.settings.clone();
-        if let Endpoint::Server(server) = &mut settings.endpoint {
+        edit(&mut harness, connection, |server| {
             server.tls = TlsMode::VerifyFull;
-        }
-        harness.run(vec![Command::SaveConnection {
-            request: RequestId(9001),
-            id: Some(connection),
-            settings,
-            password: PasswordUpdate::Keep,
-            ssh_secret: PasswordUpdate::Keep,
-            folder: None,
-        }]);
+        });
         (harness, connection)
     }
 
     #[test]
-    fn a_verified_connection_is_never_offered_encryption_off() {
+    fn a_verified_connection_is_offered_it_too_and_nothing_is_sent_before_the_answer() {
         let (mut harness, connection) = with_verified_no_tls_server();
 
         let commands = harness.state.connect(connection);
         harness.run(commands);
 
-        assert_eq!(harness.state.notice_offer, None);
+        let offer = Some((connection, Retry::Unencrypted));
+        assert_eq!(harness.state.notice_retry(), offer);
         let notice = harness.state.notice.clone().expect("a notice");
         assert!(notice.contains("does not accept encryption"), "{notice}");
         assert!(notice.contains("PgBouncer"), "{notice}");
-        assert!(notice.contains("set Encryption to Off"), "{notice}");
         assert!(notice.contains("impostor"), "{notice}");
-        for retry in [Retry::Unencrypted, Retry::Unchecked] {
-            let commands = harness.state.connect_with(connection, retry);
-            if retry == Retry::Unencrypted {
-                assert!(commands.is_empty());
-            }
-        }
-        assert_ne!(tls_of(&harness, connection), Some(TlsMode::Disable));
+        assert_eq!(tls_of(&harness, connection), Some(TlsMode::VerifyFull));
+
+        let commands = accept(&mut harness, connection);
+        assert!(
+            matches!(commands.as_slice(), [Command::SaveConnection { .. }]),
+            "only the save goes first"
+        );
+        harness.run(commands);
+        assert_eq!(tls_of(&harness, connection), Some(TlsMode::Prefer));
+        let state = harness.state.connections.get(connection).map(|c| c.state);
+        assert_eq!(state, Some(ConnectionState::Connected));
     }
 
     #[test]
-    fn a_run_on_a_verified_connection_is_not_offered_encryption_off() {
+    fn a_run_on_a_verified_connection_is_offered_it_too() {
         let (mut harness, connection) = with_verified_no_tls_server();
         let (tab, commands) = harness.state.open_tab(connection).expect("a tab");
         harness.run(commands);
@@ -1342,56 +1368,70 @@ mod unencrypted_fallback {
             },
         });
 
-        assert_eq!(harness.state.notice_offer, None);
-        assert!(
-            harness
-                .state
-                .notice
-                .as_deref()
-                .unwrap()
-                .contains("impostor")
-        );
+        let offer = Some((connection, Retry::Unencrypted));
+        assert_eq!(harness.state.notice_retry(), offer);
     }
 
     #[test]
-    fn an_old_offer_does_nothing_once_the_connection_is_verified() {
-        let (mut harness, legacy) = with_no_tls_server();
-        let commands = harness.state.connect(legacy);
-        harness.run(commands);
-        assert!(harness.state.notice_retry().is_some());
-        let summary = harness.state.connections.get(legacy).expect("known");
-        let mut settings = summary.settings.clone();
-        if let Endpoint::Server(server) = &mut settings.endpoint {
-            server.tls = TlsMode::VerifyFull;
-        }
-        harness.run(vec![Command::SaveConnection {
-            request: RequestId(9002),
-            id: Some(legacy),
-            settings,
-            password: PasswordUpdate::Keep,
-            ssh_secret: PasswordUpdate::Keep,
-            folder: None,
-        }]);
+    fn a_failed_save_connects_nothing_and_says_so() {
+        let (mut harness, connection) = with_verified_no_tls_server();
+        let commands = accept(&mut harness, connection);
+        let [Command::SaveConnection { request, .. }] = commands.as_slice() else {
+            panic!("exactly one save");
+        };
 
-        assert_eq!(harness.state.notice_retry(), None);
-        assert!(
-            harness
+        let next = harness.state.apply(Event::RequestFailed {
+            request: *request,
+            error: ErrorInfo {
+                kind: ErrorKind::Configuration,
+                message: "the disk is full".to_string(),
+                database: None,
+                identity: None,
+            },
+        });
+
+        assert!(next.is_empty(), "nothing is connected");
+        let notice = harness.state.notice.clone().expect("a notice");
+        assert!(notice.contains("Nothing was connected"), "{notice}");
+        assert!(notice.contains("disk is full"), "{notice}");
+        assert_eq!(tls_of(&harness, connection), Some(TlsMode::VerifyFull));
+    }
+
+    #[test]
+    fn an_edited_connection_is_not_offered_or_lowered_by_an_old_answer() {
+        let changes: [fn(&mut ServerEndpoint); 3] = [
+            |server| server.host = "db.example.com".to_string(),
+            |server| server.tls = TlsMode::VerifyFull,
+            |server| server.port = 6432,
+        ];
+        for change in changes {
+            let (mut harness, legacy) = with_no_tls_server();
+            let commands = harness.state.connect(legacy);
+            harness.run(commands);
+            assert!(harness.state.notice_retry().is_some());
+            let asked = endpoint_of(&harness, legacy);
+            edit(&mut harness, legacy, change);
+            let mode = tls_of(&harness, legacy);
+
+            assert_eq!(harness.state.notice_retry(), None);
+            let commands = harness
                 .state
-                .connect_with(legacy, Retry::Unencrypted)
-                .is_empty()
-        );
-        assert_eq!(tls_of(&harness, legacy), Some(TlsMode::VerifyFull));
+                .connect_with(legacy, Retry::Unencrypted, &asked);
+            assert!(commands.is_empty());
+            assert_eq!(tls_of(&harness, legacy), mode);
+        }
     }
 
     #[test]
     fn a_file_connection_cannot_be_switched() {
-        let mut harness = Harness::new();
+        let (mut harness, legacy) = with_no_tls_server();
+        let asked = endpoint_of(&harness, legacy);
         let sqlite = ConnectionId(3);
         assert_eq!(tls_of(&harness, sqlite), None, "connection 3 is a file");
         assert!(
             harness
                 .state
-                .connect_with(sqlite, Retry::Unencrypted)
+                .connect_with(sqlite, Retry::Unencrypted, &asked)
                 .is_empty()
         );
     }

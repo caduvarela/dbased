@@ -1,6 +1,8 @@
 //! The questions before a write or before leaving a transaction, and the SQL preview.
 
-use dbased_commands::TlsMode;
+use dbased_commands::{TlsMode, fake::NO_TLS_HOST};
+
+use crate::connection_dialog::Field;
 
 use super::*;
 
@@ -134,12 +136,17 @@ fn a_transaction_notice_closes_only_from_its_button(cx: &mut TestAppContext) {
 }
 
 /// Giving the encryption up, which stands for every question about security. Enter on
-/// `button`, or where the focus is: whether the form then has no encryption.
+/// `button`, or where the focus is: whether the form then lets go of it.
 fn weakened(button: Option<&str>, cx: &mut TestAppContext) -> bool {
     let (workspace, _sent, cx) = launch_on(FakeCore::new(), cx);
     let dialog = open_dialog(&workspace, Some(ConnectionId(1)), cx);
+    set_text(&dialog, Field::Host, NO_TLS_HOST, cx);
     dialog.update_in(cx, |dialog, window, cx| {
         dialog.set_tls(TlsMode::Require, cx);
+        dialog.test(window, cx);
+    });
+    settle(cx);
+    dialog.update_in(cx, |dialog, window, cx| {
         dialog.confirm_retry(crate::state::Retry::Unencrypted, window, cx);
     });
     settle(cx);
@@ -148,7 +155,7 @@ fn weakened(button: Option<&str>, cx: &mut TestAppContext) -> bool {
     }
     press_key("enter", cx);
     assert!(cx.debug_bounds("accept-question").is_none(), "{button:?}");
-    dialog.read_with(cx, |dialog, cx| dialog.collect(cx).tls) == TlsMode::Disable
+    dialog.read_with(cx, |dialog, cx| dialog.collect(cx).tls) == TlsMode::Prefer
 }
 
 #[gpui::test]

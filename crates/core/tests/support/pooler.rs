@@ -1,10 +1,10 @@
 //! PgBouncer with its own Postgres behind it (`fixtures/pgbouncer.Dockerfile`).
 
 use testcontainers::core::{IntoContainerPort, WaitFor};
-use testcontainers::runners::{AsyncBuilder, AsyncRunner};
-use testcontainers::{ContainerAsync, GenericBuildableImage, GenericImage, ImageExt};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
-use super::PASSWORD;
+use super::{PASSWORD, image};
 
 const DOCKERFILE: &str = include_str!("../fixtures/pgbouncer.Dockerfile");
 
@@ -26,11 +26,7 @@ pub async fn start(
         Release::Previous => ("2-previous", " 'pgbouncer=1.24.*' "),
     };
     let dockerfile = DOCKERFILE.replacen(" pgbouncer ", package, 1);
-    let image = GenericBuildableImage::new("dbased-test-pgbouncer", tag)
-        .with_dockerfile_string(dockerfile)
-        .build_image()
-        .await
-        .unwrap();
+    let image = image::build("dbased-test-pgbouncer", tag, &dockerfile).await;
     let mut request = image
         .with_exposed_port(6432.tcp())
         .with_wait_for(WaitFor::message_on_stderr("process up"))

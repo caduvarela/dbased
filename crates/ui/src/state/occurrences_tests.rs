@@ -124,15 +124,41 @@ fn matches_never_overlap() {
     assert_eq!(memory.next("aaa", &[span(0..2)], LIMIT), Outcome::Nothing);
     assert_eq!(memory.all("aaa", &[span(1..3)], LIMIT), Outcome::Nothing);
     // @NOTE: greedy matching from the top alone would miss the free place after this one.
-    let list = selected(memory.next("aaaaa", &[span(1..3)], LIMIT));
-    assert_eq!(list, [span(1..3), span(3..5)]);
+    let list = selected(memory.next("aaaaaa", &[span(1..3)], LIMIT));
+    assert_eq!(list, [span(1..3), span(4..6)]);
 }
 
 #[test]
-fn adjacent_matches_stay_apart() {
+fn matches_that_touch_are_left_out_as_the_editor_would_join_them() {
     let mut memory = Occurrences::default();
-    let all = selected(memory.all("ababab", &[span(2..4)], LIMIT));
-    assert_eq!(all, [span(2..4), span(0..2), span(4..6)]);
+    let all = selected(memory.all("ababab ab", &[span(2..4)], LIMIT));
+    assert_eq!(all, [span(2..4), span(7..9)]);
+
+    let mut memory = Occurrences::default();
+    assert_eq!(memory.next("abab", &[span(0..2)], LIMIT), Outcome::Nothing);
+    assert_eq!(
+        selected(memory.skip("abab", &[span(0..2)], LIMIT)),
+        [span(2..4)]
+    );
+    assert_eq!(
+        selected(memory.all("é,éé,é", &[span(0..2)], LIMIT)).len(),
+        3
+    );
+}
+
+#[test]
+fn a_word_taken_from_a_cursor_is_not_a_selection_of_the_user() {
+    let text = "id, id";
+    let mut memory = Occurrences::default();
+    let word = selected(memory.next(text, &[cursor(0)], LIMIT));
+    assert!(memory.selected_a_word(&word));
+    assert!(!memory.selected_a_word(&[span(4..6)]));
+
+    let mut memory = Occurrences::default();
+    let two = selected(memory.next(text, &[span(0..2)], LIMIT));
+    assert!(!memory.selected_a_word(&two));
+    let back = selected(memory.undo_last(&two));
+    assert!(!memory.selected_a_word(&back));
 }
 
 #[test]

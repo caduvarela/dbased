@@ -4,6 +4,9 @@
 #![cfg(all(unix, feature = "integration"))]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/image.rs"]
+mod image;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -15,8 +18,8 @@ use dbased_core::ssh::{
 };
 use secrecy::SecretString;
 use testcontainers::core::{ExecCommand, IntoContainerPort, WaitFor};
-use testcontainers::runners::{AsyncBuilder, AsyncRunner};
-use testcontainers::{ContainerAsync, GenericBuildableImage, GenericImage, ImageExt};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt};
 use tokio::io::AsyncReadExt as _;
 
 const PASSWORD: &str = "correct horse";
@@ -48,11 +51,7 @@ fn key_file(directory: &Path, name: &str, kind: &str, passphrase: &str) -> (Path
 }
 
 async fn start(authorized: String, home: tempfile::TempDir) -> Setup {
-    let image = GenericBuildableImage::new("dbased-test-openssh", "1")
-        .with_dockerfile_string(DOCKERFILE)
-        .build_image()
-        .await
-        .unwrap();
+    let image = image::build("dbased-test-openssh", "1", DOCKERFILE).await;
     let container = image
         .with_exposed_port(22.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server listening"))

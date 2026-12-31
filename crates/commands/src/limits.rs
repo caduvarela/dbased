@@ -27,6 +27,7 @@ pub enum LimitKey {
     HistoryEntryKb,
     ClosedTabs,
     SavedTabMb,
+    Cursors,
     SearchResults,
     Suggestions,
     SuggestionRows,
@@ -70,6 +71,7 @@ pub enum LimitUnit {
     Lines,
     Megapixels,
     Minutes,
+    Cursors,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +117,7 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (HistoryEntryKb, "history_entry_kb", History, Kilobytes, 256, 1, 4_096),
     (ClosedTabs, "closed_tabs", EditorAndSearch, Tabs, 10, 0, 100),
     (SavedTabMb, "saved_tab_mb", EditorAndSearch, Megabytes, 5, 1, 50),
+    (Cursors, "cursors", EditorAndSearch, Cursors, 500, 10, 10_000),
     (SearchResults, "search_results", EditorAndSearch, Results, 50, 10, 500),
     (Suggestions, "suggestions", EditorAndSearch, Suggestions, 100, 10, 1_000),
     (SuggestionRows, "suggestion_rows", EditorAndSearch, Rows, 8, 4, 20),

@@ -7,8 +7,8 @@ use gpui::{Action as _, Context, Window};
 use super::{Workspace, scenario::Step};
 use crate::{
     actions::NewConnection,
-    connection_dialog::{DialogTab, Field},
-    state::Retry,
+    connection_dialog::{DialogTab, EnvironmentPick, Field},
+    state::{EnvironmentChoice, Retry},
 };
 
 /// The id the fake gives the first connection saved in a run.
@@ -37,6 +37,8 @@ pub enum TlsShot {
     SelfSigned,
     NoTlsVerified,
     NoTlsEncrypted,
+    /// The question before going on without encryption, on a Production connection.
+    NoTlsQuestion,
     Question,
     FileError,
     Narrow,
@@ -50,6 +52,7 @@ pub(super) enum TlsStep {
     Fill(&'static str),
     /// So that connecting asks nothing.
     Password,
+    Production,
     Mode(TlsMode),
     CertificateFile(&'static str),
     Test,
@@ -70,6 +73,7 @@ pub(super) fn parse(name: &str) -> Option<TlsShot> {
         "dialog-tls-self-signed" => TlsShot::SelfSigned,
         "dialog-tls-none-verified" => TlsShot::NoTlsVerified,
         "dialog-tls-none-encrypted" => TlsShot::NoTlsEncrypted,
+        "dialog-tls-none-question" => TlsShot::NoTlsQuestion,
         "dialog-tls-question" => TlsShot::Question,
         "dialog-tls-file-error" => TlsShot::FileError,
         "dialog-tls-narrow" => TlsShot::Narrow,
@@ -123,6 +127,12 @@ impl TlsShot {
                 steps.insert(2, Step::Tls(TlsStep::Mode(TlsMode::Require)));
                 steps
             }
+            Self::NoTlsQuestion => {
+                let mut steps = tested(NO_TLS_HOST);
+                steps.insert(2, Step::Tls(TlsStep::Production));
+                steps.push(Step::Tls(TlsStep::Ask(Retry::Unencrypted)));
+                steps
+            }
             Self::Question => {
                 let mut steps = tested(UNKNOWN_AUTHORITY_HOST);
                 steps.push(Step::Tls(TlsStep::Ask(Retry::Unchecked)));
@@ -173,6 +183,10 @@ impl Workspace {
             }
             TlsStep::Password => dialog.fill(Field::Password, "s3cret", window, cx),
             TlsStep::Mode(mode) => dialog.set_tls(mode, cx),
+            TlsStep::Production => {
+                let production = EnvironmentPick::Choice(EnvironmentChoice::Production);
+                dialog.pick_environment(production, window, cx);
+            }
             TlsStep::CertificateFile(path) => dialog.fill(Field::CaFile, path, window, cx),
             TlsStep::Test => dialog.test(window, cx),
             TlsStep::Ask(retry) => dialog.confirm_retry(retry, window, cx),

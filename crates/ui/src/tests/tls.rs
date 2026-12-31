@@ -83,24 +83,49 @@ fn saved_mode(
 }
 
 #[gpui::test]
-fn a_verified_connection_to_a_server_without_tls_offers_nothing(cx: &mut TestAppContext) {
+fn only_a_mode_that_demands_encryption_is_offered_to_go_without_it(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let dialog = filled(&workspace, NO_TLS_HOST, cx);
+    let cases = [
+        (TlsMode::VerifyFull, true),
+        (TlsMode::Require, true),
+        (TlsMode::Prefer, false),
+        (TlsMode::Disable, false),
+    ];
+    for (tls, offered) in cases {
+        dialog.update_in(cx, |dialog, window, cx| {
+            dialog.set_tls(tls, cx);
+            dialog.test(window, cx);
+        });
+        settle(cx);
+
+        assert_eq!(cx.debug_bounds("retry-offer").is_some(), offered, "{tls:?}");
+        if !offered {
+            assert_eq!(status(&workspace, cx), TestStatus::Success, "{tls:?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_verified_test_goes_unencrypted_only_by_its_button(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let dialog = tested(&workspace, NO_TLS_HOST, cx);
-
     let (message, retry, choose_file) = refusal(&workspace, cx);
-    assert!(message.contains("does not accept encryption"), "{message}");
     assert!(message.contains("impostor"), "{message}");
-    assert_eq!((retry, choose_file), (None, false));
-    assert!(cx.debug_bounds("test-refusal").is_some());
-    assert!(cx.debug_bounds("retry-offer").is_none());
+    assert_eq!((retry, choose_file), (Some(Retry::Unencrypted), false));
 
-    dialog.update_in(cx, |dialog, window, cx| {
-        dialog.confirm_retry(Retry::Unencrypted, window, cx);
-    });
-    settle(cx);
-    cx.simulate_keystrokes("enter");
-    settle(cx);
-    assert_eq!(mode(&dialog, cx), TlsMode::VerifyFull);
+    for key in ["escape", "enter"] {
+        click("retry-offer", cx);
+        assert!(cx.debug_bounds("connection-heading").is_some());
+        cx.simulate_keystrokes(key);
+        settle(cx);
+        assert_eq!(mode(&dialog, cx), TlsMode::VerifyFull, "{key}");
+    }
+
+    click("retry-offer", cx);
+    click("accept-question", cx);
+    assert_eq!(mode(&dialog, cx), TlsMode::Prefer);
+    assert_eq!(status(&workspace, cx), TestStatus::Success);
 }
 
 #[gpui::test]
@@ -353,21 +378,37 @@ fn a_saved_connection_keeps_its_mode(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_notice_of_a_verified_connection_never_offers_encryption_off(cx: &mut TestAppContext) {
-    let (workspace, cx) = launch(cx);
+fn the_notice_of_a_verified_connection_saves_and_connects_only_when_accepted(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
     let dialog = filled(&workspace, NO_TLS_HOST, cx);
     dialog.update_in(cx, |dialog, window, cx| dialog.submit(window, cx));
     settle(cx);
-
-    workspace.update(cx, |workspace, cx| workspace.connect(ConnectionId(4), cx));
+    let id = ConnectionId(4);
+    workspace.update(cx, |workspace, cx| workspace.connect(id, cx));
     settle(cx);
+    let before = commands(&sent).len();
 
-    let (notice, offer) = workspace.read_with(cx, |workspace, cx| {
-        let state = workspace.state().read(cx);
-        (state.notice.clone(), state.notice_offer)
-    });
-    assert_eq!(offer, None);
-    assert!(notice.expect("a notice").contains("impostor"));
+    for key in ["escape", "enter"] {
+        click("retry-connection", cx);
+        cx.simulate_keystrokes(key);
+        settle(cx);
+        assert_eq!(commands(&sent).len(), before, "{key}");
+        assert_eq!(saved_mode(&workspace, id, cx), TlsMode::VerifyFull);
+    }
+
+    click("retry-connection", cx);
+    click("accept-question", cx);
+    assert_eq!(saved_mode(&workspace, id, cx), TlsMode::Prefer);
+    let after = commands(&sent).split_off(before);
+    assert!(
+        matches!(
+            after.as_slice(),
+            [Command::SaveConnection { .. }, Command::Connect { .. }, ..]
+        ),
+        "{after:?}"
+    );
 }
 
 #[gpui::test]

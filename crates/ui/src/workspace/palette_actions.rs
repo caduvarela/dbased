@@ -12,12 +12,13 @@ use crate::{
         EditSelectedConnection, ExportResult, FocusEditor, FocusExplorer, FocusResults, FormatSql,
         MoveLineDown, MoveLineUp, NewConnection, OpenCommandPalette, OpenHistory, OpenSearch,
         OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab,
-        RevertRow, SelectColumns, SelectNextStatement, SelectPreviousStatement, SelectRows,
-        SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer, ToggleLineComment, ToggleTheme,
+        RevertRow, SelectAllOccurrences, SelectColumns, SelectNextOccurrence, SelectNextStatement,
+        SelectPreviousStatement, SelectRows, SetCellDefault, SetCellNull, ShowAbout,
+        SkipOccurrence, ToggleExplorer, ToggleLineComment, ToggleTheme, UndoLastCursor,
         UseDarkTheme, UseLightTheme, UseSystemTheme,
     },
     browse_panel::BrowsePanel,
-    editor_panel::{EditorPanel, LineCommand, Step},
+    editor_panel::{CursorCommand, EditorPanel, LineCommand, Step},
     grid::Grid,
     grid_copy::listen_to_copy_as,
     registry::ActionId,
@@ -198,6 +199,22 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &ToggleLineComment, window, cx| {
                 workspace.run_line_command(LineCommand::ToggleComment, window, cx);
             }))
+            .on_action(
+                cx.listener(|workspace, _: &SelectNextOccurrence, window, cx| {
+                    workspace.run_cursor_command(CursorCommand::SelectNext, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|workspace, _: &SkipOccurrence, window, cx| {
+                workspace.run_cursor_command(CursorCommand::Skip, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &UndoLastCursor, window, cx| {
+                workspace.run_cursor_command(CursorCommand::UndoLast, window, cx);
+            }))
+            .on_action(
+                cx.listener(|workspace, _: &SelectAllOccurrences, window, cx| {
+                    workspace.run_cursor_command(CursorCommand::SelectAll, window, cx);
+                }),
+            )
             .on_action(cx.listener(|workspace, _: &FormatSql, window, cx| {
                 if let Some(editor) = workspace.editor_on_screen(cx) {
                     editor.update(cx, |editor, cx| editor.format_sql(window, cx));
@@ -266,6 +283,19 @@ impl Workspace {
     fn select_statement(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor_on_screen(cx) {
             editor.update(cx, |editor, cx| editor.select_statement(step, window, cx));
+        }
+    }
+
+    fn run_cursor_command(
+        &mut self,
+        command: CursorCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = self.editor_on_screen(cx) {
+            editor.update(cx, |editor, cx| {
+                editor.run_cursor_command(command, window, cx)
+            });
         }
     }
 
@@ -352,6 +382,10 @@ impl Workspace {
             | ActionId::CopyLineUp
             | ActionId::CopyLineDown
             | ActionId::ToggleComment
+            | ActionId::SelectNextOccurrence
+            | ActionId::SkipOccurrence
+            | ActionId::UndoLastCursor
+            | ActionId::SelectAllOccurrences
             | ActionId::SuggestNames
             | ActionId::FormatSql => editing && active.is_some(),
             ActionId::RunCurrent

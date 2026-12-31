@@ -40,7 +40,7 @@ pub use formatter::{
 };
 pub use indentation::{Indentation, MAX_INDENT, detect_indentation};
 pub use keyword::first_keyword;
-pub use params::{Marker, MarkerPlace, Parameter, find_parameters, parameters_in};
+pub use params::{Marker, MarkerPlace, Parameter, find_parameters, named_markers, parameters_in};
 pub use password::may_hold_password;
 pub use quote::quote_if_needed;
 pub use read_only::is_clearly_read_only;

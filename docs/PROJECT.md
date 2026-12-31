@@ -946,6 +946,12 @@ the search box takes up to 10 ms once. Expanding 10,000 tables stalls for about
 85 ms: the whole tree is built at once. A run of the query scenario still has
 one frame sequence near 95 ms. The `tsy` search takes 5.3 ms (14.4).
 
+**Version 0.3** *(2026-12-31, same machine and way, one run, load 2 to 3)*, p50 / p95: grid vertical
+3.2 / 4.1 and horizontal 3.8 / 4.3; editor scroll of 5,000 lines 5.9 / 6.3; typing in them 4.6 / 6.2;
+explorer scroll of 10,000 tables 7.2 / 7.7, **over budget**; start to first frame 200 ms; 177 MB after start.
+The editor had been at 9.5 / 9.9 and typing at 9.2 / 11.2 since the colors of `:name` came as grammar rules
+about two neighbors, which make every draw walk all the statements. They are now marks set on each edit.
+
 **Not measured.** GPU time, presenting and input-to-screen latency need a person
 on real hardware (dev/README.md). Memory of a big result in the real Core, and
 its startup with a keychain and a configuration file, are not covered.
@@ -2503,17 +2509,39 @@ message for Postgres and MySQL), the drivers map it to the dedicated
 `tls_unsupported`) instead of the generic `Tls`, so the UI never matches on message
 text. Other TLS failures (bad certificate, handshake errors) stay `Tls` and offer no
 shortcut. For `TlsUnsupported` the UI offers the explicit action "Connect without
-encryption (this connection only)" in two places: the connection dialog's test result
-and the notice shown when a connect or run fails. It opens a confirmation whose text
-says the password and all data travel unencrypted, and on confirmation sets that one
-connection's mode to `disable` and retries (the dialog changes its form and tests
-again; the notice saves the connection with `PasswordUpdate::Keep` and then connects).
-`disable`, not `prefer`: the server is known to have no TLS, and `prefer` would leave a
-silent downgrade path if its certificate later breaks. The default for new connections
-never changes, and nothing is downgraded without the confirmation. The explorer shows a
-warning badge ("unencrypted") on every server connection whose mode is not `require`.
-FakeCore simulates the failure: `require` against the host `fake::NO_TLS_HOST`
-(`no-tls.test`) fails with `TlsUnsupported`.
+encryption" in the connection dialog's test result and in the notice shown when a
+connect or run fails.
+
+*(2026-12, product owner)* It is offered to **every mode that demands encryption**, `require`
+and `verify-full`, on any machine, with or without a tunnel. *Trade-off, accepted:* whoever
+controls the network can force this answer and then read the password; a question stands in
+between. A certificate that fails its check, a timeout or a dropped connection never leads
+here.
+
+- The question opens on Cancel (16.4). It shows the connection's mark, name and environment,
+  names `host:port`, and says that the queries, the data and possibly the password can be
+  read on the network, and that a VPN or an SSH tunnel protects that stretch. Through a
+  tunnel it says that the stretch to the SSH server stays encrypted; on this computer
+  (`localhost`, `127.0.0.1`, `::1`, no tunnel) that nothing crosses the network.
+- Confirming sets that one connection's mode to **`prefer`**. The notice saves it with
+  `PasswordUpdate::Keep` and connects once the save is confirmed; if the save fails nothing
+  connects and the notice says so. The dialog changes its form and tests again, and the
+  choice is saved with Save, like any other field.
+- The answer holds only for the server the question named: an edit drops the offer.
+- *Why `prefer` and not `disable`:* in both drivers `prefer` encrypts whenever the server
+  offers TLS, without checking the certificate, and when that handshake fails the connect
+  fails; it never falls back to clear text (proven with a stand-in server in
+  `crates/core/tests/tls_impostor.rs`). So it goes unencrypted only while the server has no
+  TLS, and encrypts by itself once it has. *Trade-off:* it stays unchecked after that, and
+  the user raises the mode by hand.
+- MySQL: an account with `caching_sha2_password` whose password the server has not cached
+  gives it only over TLS (sqlx's RSA exchange is not built in), so the next connect fails with
+  a message that says so and names the two ways out.
+
+The default for new connections never changes, and nothing is downgraded without the
+confirmation. The explorer shows the open padlock on every server connection whose mode is
+not `require` or `verify-full`. FakeCore simulates the failure: a mode that demands
+encryption against the host `fake::NO_TLS_HOST` (`no-tls.test`) fails with `TlsUnsupported`.
 
 **Dev servers.** `compose.yaml` runs the dev Postgres with `ssl=on` and a self-signed
 certificate generated inside the container on first start into the `postgres_tls`
@@ -9200,6 +9228,9 @@ say what is wrong and what can be done:
 All of them also offer **"Connect without checking the server (this connection only)"**. It asks first,
 as "without encryption" does (5.3), and sets that connection to Encrypted, never lower.
 
+**A server with no TLS** is another case, and a Verified connection is offered "Connect without
+encryption" for it too (5.3, *2026-12, product owner*).
+
 **A limit to state openly.** Two common certificates can never be Verified, even with their file chosen:
 what `openssl req -x509` makes by default, as many Postgres servers have, and the ones MySQL makes for
 itself, which name no server. Pinning such a certificate, as SSH does with keys, needs a change in
@@ -9387,7 +9418,8 @@ Log in with ( My keys ) ( Key file ) ( Password )
 
 *(2026-12, K6)* The row is labelled "Certificate" ("Certificado"), so it fits the label column, and
 keeps its place while hidden, so changing the mode moves no button. A Verified connection to a server
-that says it has no TLS is offered nothing: an impostor can say that. The status bar has no button to
+that says it has no TLS was offered nothing, since an impostor can say that; the product owner later
+chose the button with a question (5.3). The status bar has no button to
 choose the file; its message says to edit the connection. A weaker mode is accepted only from the mode
 it was offered for (`state::Retry`). Certificate dates are shown as days in UTC.
 
@@ -9952,6 +9984,8 @@ The update was due anyway (monthly, 0.1), and it is the real work and the real r
 | Cursor above, below | `Ctrl+Alt+Up`, `Down` | as today |
 | Cursor at a click; columns | `Alt+Click`; `Alt+Shift+drag` | as today, and `Ctrl+Alt+drag` on Linux |
 
+- **Run Current** *(2026-12, M2)*: a word that `Ctrl+D` took from a cursor is not text the user picked,
+  so with that one selection the statement at it runs. Text the user selected runs as text, as before.
 - **Words and case.** Starting from a cursor, only whole words; from text the user selected, anywhere. Always
   the same case, as in VS Code by default. SQL ignores case, but `ID` in a string is not `id`, and what gets
   edited must be what is seen. A word is letters, digits and `_`: `a.id` gives `id`.
@@ -9984,7 +10018,7 @@ part of them, unseen. `Ctrl+D` stops there with the same line.
 | Suggestions | stay closed; `Ctrl+Space` leaves one cursor (15.1) | accept in all |
 | `Shift+Tab` | the library's, each cursor | ours, each |
 | Up and Down at the ends | the library's, each cursor | |
-| Move and copy lines | the first, others dropped, as today | each: upstream's actions, next release |
+| Move and copy lines, toggle comment *(2026-12, M4)* | each, one step to undo; lines next to each other move as one block; nothing moves when one is at that end | |
 | Select statement, Format, Insert Name | as today: one cursor afterwards | |
 | Saved session | the first | |
 
@@ -10023,8 +10057,9 @@ impl Occurrences {
   turns folding off or on (30.6). `may_have_cursors` is deleted: "several" is `selections().len() > 1`.
 - `steps` holds one entry per press, at most as many as the limit; entries are changes, not whole lists.
 - *(2026-12, M1)* `newest()` gives M2 the range to scroll to. With a cursor, Skip only selects the words,
-  as `Ctrl+D` does; Select All from cursors on different words does the same. Matches that touch stay
-  separate here, but 1.1.0 joins touching selections: M2 has to deal with it.
+  as `Ctrl+D` does; Select All from cursors on different words does the same.
+- *(2026-12, M2)* 1.1.0 joins selections that touch, so a match next to another is left out: `ab` in
+  `abab` is taken once. What gets edited is what is seen.
 
 ### 30.6 Performance
 
@@ -10043,9 +10078,15 @@ Release build, headless, whole layout but no GPU, on a **loaded** machine, so on
 - Finding every `id` in 732 KB (30,000) takes 0.5 ms, so `Ctrl+D` searches the whole text each time.
 - **1.1.0 looks for foldable blocks once per cursor**, which is what makes long scripts slow. So folding is
   off while there are several cursors, and back with one. This also opens every fold, so no cursor hides
-  in one. What turning it back on costs in a long script is not measured: M2 starts there.
+  in one. *(2026-12, M2)* A block whose lines were edited meanwhile has no fold mark until they are edited
+  again: the only way to ask for it is a new highlighter, which costs 0.1 to 0.3 s. Other blocks keep theirs.
+  The fold column goes with folding, so an empty strip of gutter marks of the same width keeps the text from
+  moving.
 - Up to about 100 cursors add 2 ms or less to a letter. Beyond that a letter takes more than a frame,
   which a deliberate mass edit can afford. Moving 1,000 cursors took 7 ms.
+- *(2026-12, M2)* Built, same kind of measure, p50 at 1 / 10 / 100 cursors, load about 10 (`tests/several_cursors_timing.rs`,
+  release without LTO): a letter 3.2 / 3.3 / 3.5 ms in 1,000 lines and 10 / 9 / 11 ms in 10,000; undo of nine
+  letters 3.6 / 3.7 / 7.8 ms and 10 / 10 / 15 ms; back to one cursor under 6 ms.
 
 ### 30.7 Steps
 
@@ -10055,7 +10096,7 @@ Release build, headless, whole layout but no GPU, on a **loaded** machine, so on
 | M1 the finder, pure | new `ui/src/state/occurrences.rs` | |
 | M2 the four commands, status bar, limit | new `editor_panel/cursors.rs`; `actions.rs`, `registry.rs`, `menus.rs`, `workspace/indent_status.rs`, `commands/limits.rs`, `limits_page/texts.rs`, locales | U1, M1 |
 | M3 our commands with several cursors | `word_motion.rs`, `line_edges.rs`, `indentation.rs`, `suggestions.rs`, `editor_panel.rs` | U1; after M2 |
-| M4 lines for each cursor, toggle comment | `line_commands.rs`, `registry.rs` | the next release of the library |
+| M4 lines for each cursor, toggle comment | `line_commands.rs` | done with M2 and M3: our own commands, one edit in an undo group |
 
 M1 runs beside U1. M2 with M3 is what ships; M4 can wait. U1 touches what K6 and K7 (28.9) touch: after them.
 
@@ -10143,13 +10184,25 @@ eight.
 - **A session unused for 5 s is asked whether it is alive** before a run, by the protocol's own ping, not
   by a statement. It costs one round trip. A script that starts by asking about the statement before
   (`ROW_COUNT()`) is sent without the question, which would change the answer on MySQL.
-- **The server is asked to notice a client that vanished.** On Postgres each connection sets
-  `tcp_keepalives_*` from `server_keepalive_seconds`, and `client_connection_check_interval` to 10 s.
-  They are set after the connect, because PgBouncer refuses them in it. MySQL has no such setting for
-  a session.
-- **A normal connection sends nothing with the connect that PgBouncer refuses.** sqlx sent
-  `extra_float_digits`, so no connection through a PgBouncer with its default settings worked. It is a `SET`
-  afterwards now. A read-only connection does send its setting there, and fails where it is refused (32.3).
+- **The server is asked to notice a client that vanished.** On Postgres each connection asks for
+  `tcp_keepalives_*` from `server_keepalive_seconds` and `client_connection_check_interval` of 10 s, and for
+  every digit of a float (`extra_float_digits`). MySQL has no such setting for a session.
+- **DBased never changes a setting of a server connection that other clients of a pooler share.** What it asks
+  for goes in the startup packet, never as `SET` or `set_config`.
+  - A pooler that refuses a startup parameter (SQLSTATE 08P01 naming one, or 0A000) is connected to again
+    without any of ours, and nothing is set: floats are exact by default since PostgreSQL 12, and keeping the
+    server connection alive is the pooler's business there.
+  - A direct server that rejects one (too old, a platform without it, not permitted) names it, and only that
+    one is left out.
+  - Only the first connection of a saved connection can be refused: what it was accepted with is what every
+    later one asks for. Nothing refused costs no extra round trip.
+  - A read-only connection still asks for its own setting, and fails where that is refused (32.3).
+- **Two settings of ours are still `SET`.** Pool connections set `datestyle = 'ISO'` after connecting: a
+  startup parameter would replace the date order of the database or role. PgBouncer keeps `datestyle` apart for
+  each client. An export sets on its session what the tab's session holds and its own does not
+  (`search_path`, `datestyle`, `timezone`, `role`), so a tab that changed nothing sets nothing. Through a
+  pooler that shares connections, what a tab did change stays on the server connection the export used, unless
+  the pooler keeps it apart (`search_path` only from PgBouncer 1.26 on PostgreSQL 18, `role` never).
 - Closing a pool waits at most 10 s: on a silent network quitting would never end.
 
 ### 31.3 A connection found dead
@@ -10175,8 +10228,8 @@ The drivers say it only when what answered said so: `N` to Postgres' `SSLRequest
 without the TLS flag. A server that accepts TLS is therefore never reported as not accepting it. But
 **what answers may not be the database**: PgBouncer has TLS towards clients off by default, whatever the
 database behind it has. The text now says "what answers at `<host>:<port>`", names a pooler or proxy as
-the usual reason, and says what to ask for and where Encryption is turned off. A Verified connection to
-another machine is still offered no button for that (28.7).
+the usual reason, and says what to ask for. Every mode that demands encryption, Verified included, is
+offered "Connect without encryption" behind a question (5.3).
 
 ### 31.5 Settings
 

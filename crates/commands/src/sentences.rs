@@ -75,7 +75,7 @@ sentences![
     (NeedsName, "needs_name", "the connection needs a name"),
     (NeedsHost, "needs_host", "the connection needs a host"),
     (SessionSavingOff, "session_saving_off", "saving the session is turned off"),
-    (PasswordNeedsEncryption, "password_needs_encryption", "the server takes this password only over an encrypted connection; set Encryption to Encrypted"),
+    (PasswordNeedsEncryption, "password_needs_encryption", "the server takes this user's password only over an encrypted connection (caching_sha2_password). Set Encryption to Encrypted; if the server has no TLS, ask its administrator to turn it on, or for a user with mysql_native_password"),
     (CertificateUnreadable, "certificate_unreadable", "the certificate file cannot be read: "),
     (CertificateNotFile, "certificate_not_file", "the certificate path is not a file: "),
     (CertificateDamaged, "certificate_damaged", "the certificate file is damaged: "),

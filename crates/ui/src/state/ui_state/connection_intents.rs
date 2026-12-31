@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionSettings, Endpoint, PasswordSource, PasswordUpdate, RequestId,
+    ServerEndpoint,
 };
 
 use super::UiState;
@@ -133,9 +134,14 @@ impl UiState {
     /// The user accepted a weaker mode for this connection alone: saves it, and connects
     /// once the save is confirmed. Nothing else changes, least of all the default for new
     /// connections.
-    // @NOTE: the mode is checked again because the connection may have been edited since
-    // the offer, which must never lower it from anywhere else.
-    pub fn connect_with(&mut self, connection: ConnectionId, retry: Retry) -> Vec<Command> {
+    // @NOTE: `asked` is the server the question named; the connection may have been edited
+    // since, and an answer about one server must never lower another.
+    pub fn connect_with(
+        &mut self,
+        connection: ConnectionId,
+        retry: Retry,
+        asked: &ServerEndpoint,
+    ) -> Vec<Command> {
         self.notice_offer = None;
         let Some(summary) = self.connections.get(connection) else {
             return Vec::new();
@@ -144,7 +150,7 @@ impl UiState {
         let Endpoint::Server(server) = &mut settings.endpoint else {
             return Vec::new();
         };
-        if !retry.fits(server) {
+        if server != asked || !retry.fits(server.tls) {
             return Vec::new();
         }
         server.tls = retry.accepted_as();

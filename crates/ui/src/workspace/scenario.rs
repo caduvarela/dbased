@@ -88,6 +88,7 @@ pub enum Scenario {
     SearchDisconnected,
     SearchReveal,
     ErrorUnderline,
+    SeveralCursors,
     Export(ExportShot),
     Transaction(TransactionShot),
     Portions(PortionShot),
@@ -203,6 +204,7 @@ impl Scenario {
         "dialog-tls-self-signed",
         "dialog-tls-none-verified",
         "dialog-tls-none-encrypted",
+        "dialog-tls-none-question",
         "dialog-tls-question",
         "dialog-tls-file-error",
         "dialog-tls-narrow",
@@ -239,6 +241,7 @@ impl Scenario {
         "search-disconnected",
         "search-reveal",
         "error-underline",
+        "several-cursors",
         "export-dialog",
         "export-excel",
         "export-json",
@@ -380,6 +383,7 @@ impl Scenario {
             "search-disconnected" => Self::SearchDisconnected,
             "search-reveal" => Self::SearchReveal,
             "error-underline" => Self::ErrorUnderline,
+            "several-cursors" => Self::SeveralCursors,
             "connected-idle" => Self::ConnectedIdle,
             "connection-picker" => Self::ConnectionPicker,
             "in-transaction" => Self::InTransaction,
@@ -647,6 +651,7 @@ impl Scenario {
             Self::SearchReveal => {
                 vec![Connect, OpenSearch, TypeSearch("order_total"), Key("enter")]
             }
+            Self::SeveralCursors => several_cursors(),
             Self::ErrorUnderline => vec![
                 Connect,
                 Sql("select 1;\nselect 2;\nfail nonexistent_column"),
@@ -855,6 +860,23 @@ fn menu(index: usize) -> Vec<Step> {
 }
 
 // @NOTE: one key per step, so each level has loaded before the next key.
+/// Four cursors on one name, taken one Ctrl+D at a time.
+fn several_cursors() -> Vec<Step> {
+    use Step::*;
+    let script = "select\n  customer_id,\n  sum(total) as total\nfrom app.orders\n\
+                  where customer_id > 0\ngroup by customer_id\norder by customer_id;";
+    let mut steps = vec![
+        Connect,
+        ExpandPublic,
+        Sql(script),
+        Key("ctrl-home"),
+        Key("down"),
+    ];
+    steps.extend([Key("end"), Key("left")]);
+    steps.extend([Key("ctrl-d"), Key("ctrl-d"), Key("ctrl-d"), Key("ctrl-d")]);
+    steps
+}
+
 fn look(setting: Setting) -> Vec<Step> {
     let mut steps = vec![Step::Set(setting)];
     steps.extend(tree_columns());

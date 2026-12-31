@@ -216,7 +216,7 @@ impl Workspace {
             }
             SshStep::Password => dialog.fill(Field::Password, "s3cret", window, cx),
             SshStep::Test => dialog.test(window, cx),
-            SshStep::AskHere => dialog.confirm_retry(Retry::UnencryptedHere, window, cx),
+            SshStep::AskHere => dialog.confirm_retry(Retry::Unencrypted, window, cx),
             SshStep::Connect => {}
         });
     }

@@ -2,6 +2,7 @@
 //! server connections, a `SET` would make other programs read only too (docs/PROJECT.md 32.3).
 
 use dbased_commands::CoreSentence;
+use sqlx::error::DatabaseError;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{PgConnection, Row};
 
@@ -12,6 +13,8 @@ const SHOW: &str = "SHOW default_transaction_read_only";
 /// What PgBouncer answers to a startup parameter it does not know.
 const PROTOCOL_VIOLATION: &str = "08P01";
 const UNSUPPORTED: &str = "unsupported startup parameter";
+/// What RDS Proxy answers to the `options` parameter.
+const NOT_SUPPORTED: &str = "0A000";
 
 /// What answered did not take the setting, so writes cannot be ruled out.
 #[derive(Debug, thiserror::Error)]
@@ -38,12 +41,18 @@ pub(super) async fn check(
     }
 }
 
+/// Whether what answered takes no such parameter, which is what a pooler does.
+pub(super) fn is_pooler_refusal(error: &dyn DatabaseError) -> bool {
+    match error.code().as_deref() {
+        // @NOTE: PgBouncer uses this code for much else, a wrong password among it.
+        Some(PROTOCOL_VIOLATION) => error.message().contains(UNSUPPORTED),
+        Some(NOT_SUPPORTED) => true,
+        _ => false,
+    }
+}
+
 pub(super) fn connect_error(error: sqlx::Error, read_only: bool) -> CoreError {
-    let refused = read_only
-        && error.as_database_error().is_some_and(|error| {
-            error.code().as_deref() == Some(PROTOCOL_VIOLATION)
-                && error.message().contains(UNSUPPORTED)
-        });
+    let refused = read_only && error.as_database_error().is_some_and(is_pooler_refusal);
     match refused {
         true => unguarded(),
         false => map_sqlx_error(error),

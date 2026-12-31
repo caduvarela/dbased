@@ -36,6 +36,8 @@ pub enum Protocol {
 pub enum Tls {
     Offered,
     Refused,
+    /// Offered, and then the handshake never happens.
+    Broken,
 }
 
 /// What the client sent besides the handshake: `plain` outside TLS, after asking for it, and
@@ -55,6 +57,12 @@ impl Heard {
         })
     }
 
+    pub fn holds_in_clear(&self, text: &str) -> bool {
+        self.plain
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+    }
+
     pub fn is_nothing(&self) -> bool {
         self.plain.is_empty() && self.secret.is_empty()
     }
@@ -63,6 +71,7 @@ impl Heard {
 pub struct Impostor {
     pub port: u16,
     server: JoinHandle<Heard>,
+    listener: TcpListener,
 }
 
 impl Impostor {
@@ -79,6 +88,7 @@ impl Impostor {
     fn serve(protocol: Protocol, tls: Tls, certificate: &'static str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let port = listener.local_addr().expect("the address").port();
+        let second = listener.try_clone().expect("the listener");
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("a client");
             stream.set_read_timeout(Some(PATIENCE)).ok();
@@ -90,7 +100,20 @@ impl Impostor {
             };
             heard
         });
-        Self { port, server }
+        Self {
+            port,
+            server,
+            listener: second,
+        }
+    }
+
+    /// Whether anyone else has come, once the first client is served.
+    pub fn was_approached_again(&self) -> bool {
+        while !self.server.is_finished() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.listener.set_nonblocking(true).expect("non-blocking");
+        self.listener.accept().is_ok()
     }
 
     pub fn heard(self) -> Heard {
@@ -112,6 +135,9 @@ fn serve_postgres(
         return Ok(());
     }
     stream.write_all(b"S")?;
+    if tls == Tls::Broken {
+        return hang_up(stream);
+    }
     let mut session = handshake(stream, certificate)?;
     let mut channel = rustls::Stream::new(&mut session, stream);
     read_postgres_message(&mut channel, 0, &mut heard.secret)?;
@@ -119,6 +145,13 @@ fn serve_postgres(
     channel.write_all(&[b'R', 0, 0, 0, 8, 0, 0, 0, 3])?;
     channel.flush()?;
     read_postgres_message(&mut channel, 1, &mut heard.secret)
+}
+
+/// Reads the start of the handshake and closes, as a server whose TLS fails does.
+fn hang_up(stream: &mut TcpStream) -> io::Result<()> {
+    let mut hello = [0_u8; 5];
+    stream.read_exact(&mut hello)?;
+    stream.shutdown(std::net::Shutdown::Both)
 }
 
 /// A length, which counts itself, after `tag_bytes` of tag.
@@ -149,10 +182,10 @@ fn serve_mysql(
     certificate: &str,
     heard: &mut Heard,
 ) -> io::Result<()> {
-    let ssl = if tls == Tls::Offered {
-        CAPABILITY_SSL
-    } else {
+    let ssl = if tls == Tls::Refused {
         0
+    } else {
+        CAPABILITY_SSL
     };
     stream.write_all(&mysql_packet(0, &mysql_greeting(CAPABILITIES | ssl)))?;
     if tls == Tls::Refused {
@@ -160,6 +193,9 @@ fn serve_mysql(
         return Ok(());
     }
     read_mysql_packet(stream, &mut Vec::new())?;
+    if tls == Tls::Broken {
+        return hang_up(stream);
+    }
     let mut session = handshake(stream, certificate)?;
     let mut channel = rustls::Stream::new(&mut session, stream);
     let sequence = read_mysql_packet(&mut channel, &mut heard.secret)?;

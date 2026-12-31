@@ -128,6 +128,8 @@ pub struct UiState {
     /// The connection whose server the notice could not accept, and the weaker way it
     /// offers for it (docs/PROJECT.md 28.1).
     pub notice_offer: Option<(ConnectionId, Retry)>,
+    /// The server the offer was made about, so an edited connection is not offered it.
+    pub notice_offer_server: Option<ServerEndpoint>,
     /// The tab on screen when the notice was raised.
     notice_tab: Option<TabId>,
     /// The first request made after it.
@@ -338,9 +340,10 @@ impl UiState {
             self.show_trouble(Some(connection), crate::i18n::error_message(error));
             return;
         };
+        let server = server.clone();
         let tls = server.tls;
-        let mut message = crate::certificate_texts::refusal(error, server);
-        let retry = retry_for(&error.kind, server);
+        let mut message = crate::certificate_texts::refusal(error, &server);
+        let retry = retry_for(&error.kind, &server);
         // @NOTE: the dialog has a button for this; the status bar only has room for words.
         if error.kind == ErrorKind::TlsUnknownAuthority && tls == TlsMode::VerifyFull {
             message = format!("{message} {}", tr!("tls.edit_to_choose"));
@@ -348,20 +351,22 @@ impl UiState {
         self.notice_trouble = Some(Trouble::new(Some(connection), &message));
         self.raise_notice(message);
         self.notice_offer = retry.map(|retry| (connection, retry));
+        self.notice_offer_server = Some(server);
     }
 
-    fn server_of(&self, connection: ConnectionId) -> Option<&ServerEndpoint> {
+    pub fn server_of(&self, connection: ConnectionId) -> Option<&ServerEndpoint> {
         match &self.connections.get(connection)?.settings.endpoint {
             Endpoint::Server(server) => Some(server),
             Endpoint::File(_) => None,
         }
     }
 
-    /// The notice's offer, while its connection still has the mode it was made for.
+    /// The notice's offer, while its connection is still the server it was made about.
     pub fn notice_retry(&self) -> Option<(ConnectionId, Retry)> {
         self.notice_offer.filter(|(connection, retry)| {
+            let offered = self.notice_offer_server.as_ref();
             self.server_of(*connection)
-                .is_some_and(|server| retry.fits(server))
+                .is_some_and(|server| Some(server) == offered && retry.fits(server.tls))
         })
     }
 

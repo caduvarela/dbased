@@ -1,5 +1,5 @@
-//! A database server without TLS on this computer (docs/PROJECT.md 28.1): the one place where
-//! going on unencrypted is offered to a verified connection.
+//! A verified connection to a server without TLS (docs/PROJECT.md 28.1): going on unencrypted
+//! is offered wherever it is, and only the words about the risk change.
 
 use dbased_commands::fake::identity::NO_TLS_DATABASE;
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     connection_dialog::Field,
-    state::{Retry, TestStatus},
+    state::{Retry, TestStatus, is_this_computer},
     workspace::Workspace,
 };
 
@@ -30,8 +30,8 @@ fn refusal_at(
     test(&dialog, cx);
     let retry = match status(workspace, cx) {
         TestStatus::Refused { message, retry, .. } => {
-            let told_of_impostor = message.contains("impostor");
-            assert_eq!(told_of_impostor, retry.is_none(), "{host}: {message}");
+            let here = !tunnel && is_this_computer(host, false);
+            assert_eq!(message.contains("impostor"), !here, "{host}: {message}");
             retry
         }
         other => panic!("{host}: {other:?}"),
@@ -41,27 +41,24 @@ fn refusal_at(
 }
 
 #[gpui::test]
-fn only_this_computer_without_a_tunnel_may_go_unencrypted(cx: &mut TestAppContext) {
+fn a_verified_connection_is_offered_it_wherever_the_server_is(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
-    for host in ["localhost", "127.0.0.1", "::1"] {
-        let here = refusal_at(&workspace, host, false, cx);
-        assert_eq!(here, Some(Retry::UnencryptedHere), "{host}");
-        cx.simulate_keystrokes("escape");
-        settle(cx);
-        let through = refusal_at(&workspace, host, true, cx);
-        assert_eq!(through, None, "{host} through SSH");
-        cx.simulate_keystrokes("escape");
-        settle(cx);
-    }
-    for host in ["db.example.com", "192.168.0.10", "127.0.0.2"] {
-        assert_eq!(refusal_at(&workspace, host, false, cx), None, "{host}");
+    let cases = [
+        ("localhost", false),
+        ("127.0.0.1", true),
+        ("db.example.com", false),
+        ("192.168.0.10", false),
+    ];
+    for (host, tunnel) in cases {
+        let offered = refusal_at(&workspace, host, tunnel, cx);
+        assert_eq!(offered, Some(Retry::Unencrypted), "{host}");
         cx.simulate_keystrokes("escape");
         settle(cx);
     }
 }
 
 #[gpui::test]
-fn going_unencrypted_here_asks_and_an_edit_takes_it_away(cx: &mut TestAppContext) {
+fn going_unencrypted_asks_and_an_edit_takes_it_away(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     refusal_at(&workspace, "localhost", false, cx);
     let dialog = workspace
