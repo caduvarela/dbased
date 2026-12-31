@@ -939,6 +939,12 @@ the search box takes up to 10 ms once. Expanding 10,000 tables stalls for about
 85 ms: the whole tree is built at once. A run of the query scenario still has
 one frame sequence near 95 ms. The `tsy` search takes 5.3 ms (14.4).
 
+**Version 0.3** *(2026-12-31, same machine and way, one run, load 2 to 3)*, p50 / p95: grid vertical
+3.2 / 4.1 and horizontal 3.8 / 4.3; editor scroll of 5,000 lines 5.9 / 6.3; typing in them 4.6 / 6.2;
+explorer scroll of 10,000 tables 7.2 / 7.7, **over budget**; start to first frame 200 ms; 177 MB after start.
+The editor had been at 9.5 / 9.9 and typing at 9.2 / 11.2 since the colors of `:name` came as grammar rules
+about two neighbors, which make every draw walk all the statements. They are now marks set on each edit.
+
 **Not measured.** GPU time, presenting and input-to-screen latency need a person
 on real hardware (dev/README.md). Memory of a big result in the real Core, and
 its startup with a keychain and a configuration file, are not covered.

@@ -17,9 +17,9 @@ All steps of 32.8 and several cursors (Part 30) are joined. Still open for 0.3:
 
 | Work | Branch | State |
 |---|---|---|
-| Offer connecting without encryption when a server refuses it | `feat/connect-without-encryption` | in progress |
+| Offer connecting without encryption when a server refuses it | `feat/connect-without-encryption` | joined |
 | Design of 0.4 (Part 33) | `docs/version-0.4` | done, questions OPEN-65 to OPEN-74 for the owner |
-| River style of the formatter, for 0.4 | `feat/river-style` | in progress, not for 0.3 |
+| River style of the formatter, for 0.4 | `feat/river-style` | formatter done, not for 0.3 |
 
 The owner likes the mock-up but wants restraint: soft colors by default. They judge real screenshots of Soft and Vivid.
 
@@ -29,10 +29,8 @@ The owner likes the mock-up but wants restraint: soft colors by default. They ju
 - Try the Enter rule and the new notices of Part 31 in a real window; screenshots in the light theme and in English.
 - Release notes: 0.1 ignores a saved tunnel; 0.2 keeps no history once 0.3 has opened the file; the scrollbars,
   the shorter pause (30 s) and the closed idle connections (5 min) are new defaults.
-- Typing in a text of 10,000 lines took about 10 ms a letter in a busy, unoptimized measurement: measure it properly.
-- The test images built by Docker sometimes fail with "bytes remaining on stream": build them again once in the test support.
+- Explorer scroll with 10,000 tables takes 7.2 ms a frame, over the 6 ms budget.
 - Exporting a tab that changed `role` or `search_path` through a pooler that shares connections still sets it there (Part 31). Accepted: the tab's own SET already does.
-- Set the version to 0.3.0.
 
 ## Open
 
