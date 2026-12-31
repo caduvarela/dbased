@@ -10726,6 +10726,58 @@ NULL has no arrow. Ctrl+C on a key cell copies its value and dragging from it se
 restores selection and scroll with no statement sent (checked in the Core's test driver). A value holding `' OR 1=1`
 finds nothing. Export of a filtered table writes only its rows. A jump with staged edits leaves them in place.
 
+### 33.2 The rest of the tree
+
+**Facts.** Functions and procedures of Postgres and MySQL are already in the tree, with a DDL tab and in the search.
+Triggers are listed in the details of their table. What is missing is a list of its own for the rest.
+
+| Group | Postgres | MySQL | SQLite |
+|---|---|---|---|
+| Functions, Procedures | exist | exist | has none |
+| Triggers | in the schema | in the database | in the file |
+| Sequences | in the schema | has none | has none |
+| Events | has none | in the database | has none |
+| Roles | under the connection | under the connection, as "Users and roles" | has none |
+
+Types, extensions, foreign servers and publications wait for a request. An aggregate has no source (19.6).
+
+**Decision.** One group for each kind, closed, below Tables and Views. A group the database cannot have is not
+drawn. Opening a group runs one query; opening the schema runs none for it. An item opens the DDL tab of today
+(`routine_panel.rs`), read only. Nothing here can create, change, run or drop.
+
+| Group | Source | Right it needs, and what is said without it |
+|---|---|---|
+| Triggers, Postgres | `pg_trigger` without internal ones, joined to the schema's tables; `pg_get_triggerdef` | none |
+| Triggers, MySQL | `information_schema.TRIGGERS`; `SHOW CREATE TRIGGER` | `TRIGGER`. The list is silently empty without it: "Triggers are hidden from this user" (check of 19.7) |
+| Triggers, SQLite | `sqlite_schema`, which holds the text | none |
+| Sequences | `pg_sequence`; the text is assembled | the last value needs `USAGE` or `SELECT`; NULL shows as "not available" |
+| Events | `information_schema.EVENTS`; `SHOW CREATE EVENT` | `EVENT`; "Only events you have access to are listed" |
+| Roles, Postgres | `pg_roles`, `pg_auth_members`; the text is assembled | none; the view always masks the password |
+| Users, MySQL | `information_schema.USER_ATTRIBUTES`; `SHOW GRANTS FOR` | rights on `mysql.user`; else the user sees itself: "Only your own user is visible" |
+
+- A trigger reads `name · table`. Sequences owned by an identity or serial column are listed too, with that column.
+- **Passwords.** `SHOW CREATE USER` can return the password hash, so it is **never sent**. MySQL's tab shows the
+  grants, and any `IDENTIFIED` part an older server prints there is cut in the driver. Postgres shows attributes and
+  memberships. Both say "-- The password is not shown". Settings of a role (`ALTER ROLE ... SET`) may hold secrets:
+  the text says that they exist, not what they are.
+- **Large databases.** One query for each group, no source text in lists, sorted in the Core, cut at `tree_objects`
+  (10,000, from 100 to 100,000) with "Only the first 10,000 are shown". The filter box searches what is loaded. Step
+  T1 measures each query with 10,000 objects before the UI is built; over 300 ms the design comes back here.
+- A refresh drops loaded groups; only open ones are read again. The global search keeps tables, views and routines.
+
+**Files.** `commands/{dto,details,limits}.rs` (new `MetadataNode`, `MetadataItemKind` and `DetailObject` variants);
+`core/src/drivers/*/{metadata,details_ddl,details_triggers}.rs`, `drivers/postgres/ddl/`;
+`ui/src/state/explorer.rs`, `ui/src/explorer_panel/`, `ui/src/routine_panel.rs`.
+
+Texts: Triggers / Gatilhos · Sequences / Sequências · Events / Eventos · Roles / Papéis · Users and roles / Usuários
+e papéis · "Only your own user is visible" / "Apenas o seu próprio usuário é visível" · "The password is not shown"
+/ "A senha não é mostrada".
+
+**Acceptance.** With a user of few rights, each group shows its list or its sentence, never an error dialog and
+never a silent empty list. A role with a password: neither the password nor its hash is in any event (integration
+test). The DDL of a trigger, sequence and event recreates it in an empty schema. Opening a schema sends no query for
+a closed group.
+
 ---
 
 ## Part 8 — Constitution and philosophy alignment
