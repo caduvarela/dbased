@@ -44,6 +44,7 @@ pub fn open(
                 .child(description.clone())
                 .into_any_element()
         }),
+        other: None,
         answer: Some(Answer {
             label: crate::i18n::text(confirm),
             variant: ButtonVariant::Danger,

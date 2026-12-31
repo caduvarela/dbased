@@ -172,6 +172,9 @@ fn editor_tab(id: u64, connection: Option<SavedConnection>) -> SavedEditor {
         id: SavedTabId(id),
         connection,
         number: id,
+        name: None,
+        file: None,
+        file_stamp: None,
         anchor: 0,
         cursor: 0,
         scroll: (0.0, 0.0),
@@ -851,4 +854,43 @@ fn values_survive_a_closed_tab_and_a_restart_and_secrets_are_asked_again(cx: &mu
     run_all(cx);
     assert!(dialog_open(cx));
     assert_eq!(asked_fields(&restarted, cx), ["late", ""]);
+}
+
+#[gpui::test]
+fn a_tab_keeps_its_file_when_reopened_and_after_a_restart(cx: &mut TestAppContext) {
+    let session = session_of(vec![(editor_tab(1, None), "select 1")], 0);
+    let (workspace, core, cx) = start(FakeCore::new(), session, cx);
+    // @NOTE: never written: the Core here is the fake one.
+    let folder = std::env::temp_dir().join("dbased-fake-queries");
+    let state = workspace.read_with(cx, |workspace, _| workspace.state().clone());
+    state.update(cx, |state, _| state.query_folder = Some(folder.clone()));
+    settle(cx);
+    let file = folder.join("Query 1.sql");
+
+    cx.simulate_keystrokes("ctrl-s");
+    wait(Duration::from_secs(1), cx);
+    cx.simulate_keystrokes("ctrl-w");
+    wait(Duration::from_secs(1), cx);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    wait(Duration::from_secs(1), cx);
+
+    let saved = core.next_start();
+    let files: Vec<_> = saved.layout.editors().map(|tab| tab.file.clone()).collect();
+    assert_eq!(files, [Some(file.clone())]);
+
+    let (restarted, core, cx) = start(core_holding(&saved), saved, cx);
+    settle(cx);
+    cx.simulate_keystrokes("ctrl-s");
+    settle(cx);
+    let sent = core.sent(|command| {
+        matches!(
+            command,
+            Command::SaveQuery {
+                target: dbased_commands::QueryTarget::File { .. },
+                ..
+            }
+        )
+    });
+    assert_eq!(sent, 1);
+    assert_eq!(tab_count(&restarted, cx), 1);
 }

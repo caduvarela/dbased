@@ -21,6 +21,7 @@ mod limits;
 mod object_names;
 mod parameters;
 mod portions;
+mod query_files;
 mod rows;
 mod samples;
 mod script;
@@ -149,6 +150,7 @@ pub struct FakeCore {
     // @NOTE: ids are never reused, like the real Core's.
     last_connection_id: u64,
     settings: setting::SettingStore,
+    query_files: query_files::QueryFiles,
     session: session::SessionState,
     history: history::HistoryState,
     // @NOTE: a copy that stays running until something cancels it.
@@ -189,6 +191,7 @@ impl FakeCore {
             folders: Vec::new(),
             last_connection_id: 0,
             settings: setting::SettingStore::default(),
+            query_files: query_files::QueryFiles::default(),
             session: session::SessionState::default(),
             history: history::HistoryState::default(),
             pending_copy: None,
@@ -411,6 +414,16 @@ impl FakeCore {
                 key,
                 value,
             } => self.save_setting(request, table, key, value),
+            Command::SaveQuery {
+                request,
+                target,
+                text,
+            } => self.save_query(request, target, text),
+            Command::RenameQueryFile {
+                request,
+                file,
+                name,
+            } => self.rename_query_file(request, file, &name),
             Command::SaveSession {
                 request,
                 layout,

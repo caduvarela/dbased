@@ -127,8 +127,7 @@ impl EditorPanel {
                     }
                 };
                 self.state.update(cx, |state, cx| {
-                    state.dismiss_notice();
-                    state.notice = Some(message.to_string());
+                    state.raise_notice(message.to_string());
                     cx.notify();
                 });
             }

@@ -14,6 +14,7 @@ use gpui_component::{
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     spinner::Spinner,
+    v_flex,
 };
 
 use super::EditorPanel;
@@ -25,7 +26,7 @@ use crate::{
     icons::with_hint,
     state::{Activity, OpenTransaction},
     toolbar,
-    transaction_texts::{mode_name, state_text},
+    transaction_texts::{mode_name, mode_summary, state_text},
 };
 
 /// Wakes the panel when the minutes it shows change.
@@ -185,15 +186,20 @@ impl EditorPanel {
                 choices.into_iter().fold(menu, |menu, mode| {
                     let panel = panel.clone();
                     menu.item(
-                        PopupMenuItem::new(mode_name(mode))
-                            .checked(mode == current)
-                            .on_click(move |_, window, cx| {
-                                panel
-                                    .update(cx, |panel, cx| {
-                                        panel.act(mode_action(mode), window, cx)
-                                    })
-                                    .ok();
-                            }),
+                        PopupMenuItem::element(move |_, cx| {
+                            v_flex().child(mode_name(mode)).child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(mode_summary(mode)),
+                            )
+                        })
+                        .checked(mode == current)
+                        .on_click(move |_, window, cx| {
+                            panel
+                                .update(cx, |panel, cx| panel.act(mode_action(mode), window, cx))
+                                .ok();
+                        }),
                     )
                 })
             });

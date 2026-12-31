@@ -5,7 +5,9 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::{ConnectionId, FolderId, MetadataNode, SavedParameter, SavedTabId, TableName};
+use crate::{
+    ConnectionId, FileStamp, FolderId, MetadataNode, SavedParameter, SavedTabId, TableName,
+};
 
 /// The text of one editor tab.
 #[derive(Clone, PartialEq, Eq)]
@@ -38,6 +40,12 @@ pub struct SavedEditor {
     pub connection: Option<SavedConnection>,
     /// The `N` of "Query N".
     pub number: u64,
+    /// The name the user gave the tab; without one a file's name, then "Query N".
+    pub name: Option<String>,
+    /// The file the text was saved to.
+    pub file: Option<PathBuf>,
+    /// What that file held when it was last written.
+    pub file_stamp: Option<FileStamp>,
     /// Byte offsets into the text; `anchor` equals `cursor` without a selection.
     pub anchor: usize,
     pub cursor: usize,

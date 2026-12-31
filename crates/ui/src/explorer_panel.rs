@@ -29,6 +29,7 @@ use crate::{
     icons::with_hint,
     look,
     menus::{self, EntryState},
+    popup,
     registry::{self, ActionId},
     smooth_scroll::{Scrolled, SmoothScroll},
     state::{
@@ -375,6 +376,7 @@ impl ExplorerPanel {
         let rows_tree =
             self.tree_element(cx)
                 .context_menu(move |index, entry, menu, window, cx| {
+                    let menu = popup::fit(menu, window);
                     let row = menu_rows.borrow().get(&entry.item().id).cloned();
                     let Some(row) = row else {
                         return menu;
@@ -904,7 +906,8 @@ impl ExplorerPanel {
                 panel.drop_on_empty_space(dragged, cx);
             }))
             .child(body)
-            .context_menu(move |menu, _, _| {
+            .context_menu(move |menu, window, _| {
+                let menu = popup::fit(menu, window);
                 let entry = |menu, id| menus::entry(menu, EntryState::new(id, true), &focus);
                 let menu = entry(menu, ActionId::NewConnection);
                 entry(menu, ActionId::NewFolder)

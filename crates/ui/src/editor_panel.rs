@@ -4,10 +4,10 @@ use dbased_commands::{
     ConnectionId, ConnectionState, Environment, ExecuteTarget, SavedTabId, TabId,
 };
 use gpui::{
-    Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px,
+    Action, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _,
@@ -15,7 +15,6 @@ use gpui_component::{
     dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex,
     input::{Editor, EditorState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -35,6 +34,7 @@ use crate::{
 };
 
 mod cancel_wait;
+mod connection_picker;
 mod error_underline;
 mod format_command;
 mod indentation;
@@ -125,7 +125,7 @@ fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
 /// What the user asked of a tab's editor that the workspace must act on.
 pub enum EditorPanelEvent {
     ConnectionPicked(ConnectionId),
-    /// The close button of a tab in a transaction, which must ask first.
+    /// The close button, or a middle click, on a tab in a transaction, which must ask first.
     CloseRequested,
     /// The text changed.
     Edited,
@@ -144,6 +144,8 @@ pub enum RunMode {
     /// The selection if there is one, else the statement under the cursor.
     Current,
     All,
+    /// As `Current`, with its result added to those of earlier runs.
+    NewResult,
 }
 
 /// One SQL editor tab (docs/PROJECT.md 6.1, 9.1): its execution toolbar over the editor.
@@ -167,6 +169,7 @@ pub struct EditorPanel {
     /// Set by the ways of adding a cursor, until one that leaves a single one.
     may_have_cursors: bool,
     popup: Option<suggestions::Popup>,
+    picker: Option<connection_picker::Picker>,
     /// Whether the open popup has settled on being under or over its word.
     side_is_chosen: bool,
     /// Where the word `Esc` closed the popup for starts.
@@ -197,6 +200,7 @@ impl EditorPanel {
             EditorState::new(window, cx)
                 .language("sql")
                 .line_number(true)
+                .searchable(true)
                 // @NOTE: a guide is drawn for any indented line and carried onto the empty
                 // lines below, so a statement pushed right for alignment never seems to end.
                 .indent_guides(false)
@@ -252,6 +256,7 @@ impl EditorPanel {
             shown_error: None,
             may_have_cursors: false,
             popup: None,
+            picker: None,
             side_is_chosen: false,
             dismissed_word: None,
             quiet_edit: false,
@@ -322,7 +327,7 @@ impl EditorPanel {
         let script = editor.value().to_string();
         let target = match mode {
             RunMode::All => ExecuteTarget::All,
-            RunMode::Current => {
+            RunMode::Current | RunMode::NewResult => {
                 let selection = editor.selected_range();
                 if selection.start == selection.end {
                     ExecuteTarget::Current {
@@ -337,62 +342,6 @@ impl EditorPanel {
             }
         };
         (script, target)
-    }
-
-    fn connection_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.state.read(cx);
-        let tab = state.tabs.get(self.tab);
-        let current = tab.map(|tab| tab.connection);
-        let selected = connection_rows(state)
-            .into_iter()
-            .find(|row| Some(row.id) == current);
-        let without_one = tab.filter(|tab| tab.unbound.is_some()).map_or_else(
-            || crate::i18n::text("connection.none").to_string(),
-            |tab| state.tab_connection_name(tab),
-        );
-        let blocked = state.connection_switch_block(self.tab);
-        let button = Button::new(("connection-picker", self.tab.0))
-            .small()
-            .outline()
-            .dropdown_caret(true)
-            .map(|button| match &selected {
-                Some(row) => button.child(row.render(cx)),
-                None => button.label(SharedString::from(without_one)),
-            });
-        if let Some(reason) = blocked {
-            return button.disabled(true).tooltip(reason).into_any_element();
-        }
-        let panel = cx.weak_entity();
-        let app_state = self.state.clone();
-        button
-            .tooltip(crate::i18n::text("connection.tab_tooltip"))
-            .dropdown_menu(move |menu, _window, cx| {
-                let rows = connection_rows(app_state.read(cx));
-                // @NOTE: the list is in explorer order, so each folder is named once.
-                let mut heading: Option<SharedString> = None;
-                rows.into_iter().fold(menu, |menu, row| {
-                    let panel = panel.clone();
-                    let id = row.id;
-                    let menu = match (&row.folder, &heading) {
-                        (folder, shown) if folder == shown => menu,
-                        (Some(folder), _) => menu.label(folder.clone()),
-                        (None, _) => menu.separator(),
-                    };
-                    heading = row.folder.clone();
-                    menu.item(
-                        PopupMenuItem::element(move |_, cx| row.render(cx))
-                            .checked(Some(id) == current)
-                            .on_click(move |_: &ClickEvent, _window, cx| {
-                                panel
-                                    .update(cx, |_, cx| {
-                                        cx.emit(EditorPanelEvent::ConnectionPicked(id));
-                                    })
-                                    .ok();
-                            }),
-                    )
-                })
-            })
-            .into_any_element()
     }
 
     /// Sends a toolbar action for this tab, even when another split had the focus.
@@ -614,7 +563,8 @@ impl Panel for EditorPanel {
             .get(self.tab)
             .map(|tab| tab.title.clone())
             .unwrap_or_else(|| tr!("tab.untitled"));
-        let close = state.tab_in_transaction(self.tab).then(|| {
+        let asks_to_close = state.tab_in_transaction(self.tab);
+        let close = asks_to_close.then(|| {
             toolbar::tagged(
                 "close-transaction-tab",
                 Button::new(("close-transaction-tab", self.tab.0))
@@ -631,12 +581,23 @@ impl Panel for EditorPanel {
         let badge = self
             .environment(cx)
             .map(|environment| environment::tab_badge(&environment, self.tab.0, cx));
+        // @NOTE: the dock closes a closable tab on a middle click itself.
         h_flex()
+            .id(("editor-tab-title", self.tab.0))
+            .debug_selector(|| "editor-tab-title".to_string())
             .gap_1()
             .items_center()
             .children(badge)
             .child(SharedString::from(self.marked_title(&title)))
             .children(close)
+            .when(asks_to_close, |title| {
+                title.on_aux_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                    if event.is_middle_click() {
+                        cx.stop_propagation();
+                        cx.emit(EditorPanelEvent::CloseRequested);
+                    }
+                }))
+            })
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {

@@ -5,7 +5,7 @@
 use crate::i18n;
 use gpui::{Action, KeyBinding, Keystroke};
 use gpui_component::{
-    input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
+    input::{Copy, Cut, Paste, Redo, Search, SelectAll, Undo},
     kbd::Kbd,
 };
 
@@ -35,13 +35,17 @@ use crate::actions::{
     ViewIndexes, ViewKeys, ViewTriggers,
 };
 use crate::actions::{FocusValueViewer, SaveValueAs, ToggleValueViewer};
-use crate::actions::{ResetZoom, ZoomIn, ZoomOut};
+use crate::actions::{NewQueryHere, RenameQuery, RunIntoNewTab, SaveQuery};
+use crate::actions::{PickConnection, ResetZoom, ZoomIn, ZoomOut};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionId {
     CommandPalette,
     Search,
     NewTab,
+    NewQueryHere,
+    SaveQuery,
+    RenameQuery,
     CloseTab,
     ReopenTab,
     History,
@@ -52,6 +56,7 @@ pub enum ActionId {
     ResetZoom,
     RunCurrent,
     RunAll,
+    RunIntoNewTab,
     RunWithOtherValues,
     AskParameters,
     Cancel,
@@ -84,6 +89,8 @@ pub enum ActionId {
     CopyAsInList,
     SuggestNames,
     FormatSql,
+    Find,
+    PickConnection,
     ExportResult,
     AutosizeColumns,
     NewConnection,
@@ -254,6 +261,7 @@ impl ActionSpec {
                 | ActionId::Copy
                 | ActionId::Paste
                 | ActionId::SelectAll
+                | ActionId::Find
                 | ActionId::CopyDefinition
         )
     }
@@ -365,6 +373,18 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.reopen_tab",
         bound(secondary!("shift-t"), ANYWHERE_IN_WORKSPACE),
     ),
+    spec::<NewQueryHere>(
+        ActionId::NewQueryHere,
+        "action.new_query_here",
+        bound(secondary!("["), ANYWHERE_IN_WORKSPACE),
+    ),
+    // @NOTE: deeper than "Apply changes" on the same keys, which also falls back to this.
+    spec::<SaveQuery>(
+        ActionId::SaveQuery,
+        "action.save_query",
+        bound(secondary!("s"), IN_SQL_EDITOR),
+    ),
+    spec::<RenameQuery>(ActionId::RenameQuery, "action.rename_query", None),
     spec::<OpenHistory>(
         ActionId::History,
         "action.history",
@@ -406,6 +426,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::RunCurrent,
         "action.run_current",
         bound(secondary!("enter"), EDITOR_AND_WORKSPACE),
+    ),
+    spec::<RunIntoNewTab>(
+        ActionId::RunIntoNewTab,
+        "action.run_into_new_tab",
+        bound(secondary!("\\"), EDITOR_AND_WORKSPACE),
     ),
     spec::<RunAll>(
         ActionId::RunAll,
@@ -525,6 +550,17 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::FormatSql,
         "action.format_sql",
         bound("shift-alt-f", IN_EDITOR),
+    ),
+    // @NOTE: the editor binds these keys; the menu sends the action to it.
+    spec::<Search>(
+        ActionId::Find,
+        "action.find",
+        bound(secondary!("f"), BOUND_BY_INPUTS),
+    ),
+    spec::<PickConnection>(
+        ActionId::PickConnection,
+        "action.pick_connection",
+        bound(secondary!("l"), ANYWHERE_IN_WORKSPACE),
     ),
     spec::<ExportResult>(
         ActionId::ExportResult,
@@ -795,6 +831,7 @@ mod tests {
             ActionId::Copy,
             ActionId::Paste,
             ActionId::SelectAll,
+            ActionId::Find,
             ActionId::CopyDefinition,
         ];
         assert_eq!(hidden, expected);

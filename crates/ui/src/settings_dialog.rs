@@ -107,6 +107,61 @@ impl SettingsDialog {
         }
     }
 
+    /// Where `Ctrl+S` writes a query that has no file yet (docs/PROJECT.md 32.7).
+    fn query_rows(&self, settings: Settings, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let ask = Switch::new("settings-ask-query-name")
+            .checked(settings.ask_query_name)
+            .on_click(cx.listener(|dialog, ask: &bool, window, cx| {
+                dialog.change(Setting::AskQueryName(*ask), window, cx);
+            }));
+        let workspace = self.workspace.read(cx);
+        let folder = workspace.query_folder(cx);
+        let chosen = workspace.state().read(cx).query_folder.is_some();
+        let folder = folder.map(|folder| folder.display().to_string());
+        let choose = Button::new("settings-query-folder")
+            .label(crate::i18n::text("settings.choose_folder"))
+            .outline()
+            .small()
+            .on_click(cx.listener(|dialog, _, _, cx| {
+                dialog
+                    .workspace
+                    .update(cx, |workspace, cx| workspace.choose_query_folder(cx));
+            }));
+        let reset = Button::new("settings-query-folder-default")
+            .label(crate::i18n::text("settings.default_folder"))
+            .ghost()
+            .small()
+            .on_click(cx.listener(|dialog, _, _, cx| {
+                dialog
+                    .workspace
+                    .update(cx, |workspace, cx| workspace.set_query_folder(None, cx));
+            }));
+        let path = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(SharedString::from(folder.unwrap_or_default()));
+        v_flex()
+            .gap_1()
+            .child(section(crate::i18n::text("settings.queries"), cx))
+            .child(row(
+                crate::i18n::text("settings.ask_query_name"),
+                toolbar::tagged("settings-ask-query-name", ask),
+            ))
+            .child(row(
+                crate::i18n::text("settings.query_folder"),
+                h_flex()
+                    .gap_2()
+                    .children(
+                        chosen.then(|| toolbar::tagged("settings-query-folder-default", reset)),
+                    )
+                    .child(toolbar::tagged("settings-query-folder", choose)),
+            ))
+            .child(path)
+    }
+
     fn limits_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let open = Button::new("settings-limits")
             .label(crate::i18n::text("limits.open"))
@@ -372,6 +427,7 @@ impl Render for SettingsDialog {
         let restore_session = self.restore_session_row(cx);
         let history = self.history_rows(cx);
         let indentation = self.indentation_rows(settings, cx);
+        let queries = self.query_rows(settings, cx);
         let limits = self.limits_row(cx);
         let general = v_flex()
             .gap_3()
@@ -390,6 +446,7 @@ impl Render for SettingsDialog {
                 editor_font,
             ))
             .child(indentation)
+            .child(queries)
             .child(restore_session)
             .child(history)
             .child(limits);

@@ -412,6 +412,7 @@ mod connections {
             target: ExecuteTarget::All,
             confirmed: true,
             allowed_commit: None,
+            keep_results: false,
         });
         let [Command::Execute { request, .. }] = commands.as_slice() else {
             panic!("{commands:?}");
@@ -574,7 +575,7 @@ mod connections {
         harness.state.apply(Event::SessionReplaced { tab });
 
         let notice = harness.state.notice.clone().expect("a notice");
-        assert!(notice.contains("temporary tables started over"), "{notice}");
+        assert!(notice.contains("temporary tables are gone"), "{notice}");
     }
 
     #[test]

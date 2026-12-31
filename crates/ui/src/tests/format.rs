@@ -118,7 +118,7 @@ fn what_is_not_understood_changes_nothing_and_says_why(cx: &mut TestAppContext) 
     assert_eq!(text(&editor, cx), "grant  select on t to bob");
     assert_eq!(
         notice(&workspace, cx).as_deref(),
-        Some("Not formatted: this SQL is not understood.")
+        Some("Not formatted: this SQL could not be read.")
     );
 }
 

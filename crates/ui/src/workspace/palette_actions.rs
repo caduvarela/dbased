@@ -151,6 +151,11 @@ impl Workspace {
                 workspace.on_browse(cx, |panel, cx| panel.preview_changes(window, cx));
             }))
             .on_action(cx.listener(|workspace, _: &ApplyChanges, window, cx| {
+                // @NOTE: on a query tab the keys, the same, save the query.
+                if workspace.state.read(cx).browses.active().is_none() {
+                    workspace.save_query(window, cx);
+                    return;
+                }
                 workspace.on_browse(cx, |panel, cx| panel.apply_changes(window, cx));
             }))
             .on_action(cx.listener(|workspace, _: &FocusExplorer, window, cx| {
@@ -322,7 +327,8 @@ impl Workspace {
             | ActionId::Cut
             | ActionId::Copy
             | ActionId::Paste
-            | ActionId::SelectAll => false,
+            | ActionId::SelectAll
+            | ActionId::Find => false,
             ActionId::NewConnectionInFolder | ActionId::RenameFolder | ActionId::DeleteFolder => {
                 self.explorer.read(cx).selected_folder(cx).is_some()
             }
@@ -330,6 +336,8 @@ impl Workspace {
             ActionId::MoveRowUp => self.can_move_row(Direction::Up, cx),
             ActionId::MoveRowDown => self.can_move_row(Direction::Down, cx),
             ActionId::NewTab => state.default_connection().is_some(),
+            ActionId::NewQueryHere => self.connection_here(cx).is_some(),
+            ActionId::SaveQuery | ActionId::RenameQuery => editing && active.is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
             ActionId::ReopenTab => self.has_closed_tabs(),
             ActionId::NextTab | ActionId::PreviousTab => self.can_cycle_tabs(),
@@ -346,10 +354,13 @@ impl Workspace {
             | ActionId::ToggleComment
             | ActionId::SuggestNames
             | ActionId::FormatSql => editing && active.is_some(),
-            ActionId::RunCurrent | ActionId::RunAll | ActionId::RunWithOtherValues => {
+            ActionId::RunCurrent
+            | ActionId::RunAll
+            | ActionId::RunIntoNewTab
+            | ActionId::RunWithOtherValues => {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }
-            ActionId::AskParameters => editing && active.is_some(),
+            ActionId::AskParameters | ActionId::PickConnection => editing && active.is_some(),
             ActionId::Cancel => editing && active.is_some_and(|tab| state.can_cancel(tab)),
             ActionId::Commit => editing && active.is_some_and(|tab| state.can_commit(tab)),
             ActionId::Rollback => editing && active.is_some_and(|tab| state.can_roll_back(tab)),

@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
     ConnectionSummary, CopyOutcome, CountOutcome, Details, ErrorInfo, ExecutionStatus, ExportNote,
-    ExportStatus, FolderSummary, HistoryPage, LoadedRows, MetadataItem, MetadataNode, ObjectNames,
-    RequestId, ResultId, ResultOutcome, SessionState, SortKey, StatementSpan, TabId, TableColumns,
-    TransactionInfo, Value, ValuePart,
+    ExportStatus, FileConflict, FileStamp, FolderSummary, HistoryPage, LoadedRows, MetadataItem,
+    MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState, SortKey,
+    StatementSpan, TabId, TableColumns, TransactionInfo, Value, ValuePart,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -105,6 +105,21 @@ pub enum Event {
         request: RequestId,
         path: PathBuf,
         bytes: u64,
+    },
+    /// Terminal event of a `SaveQuery` or a `RenameQueryFile` that did not fail: where the
+    /// query now is.
+    QuerySaved {
+        request: RequestId,
+        file: PathBuf,
+        /// What the file holds now; `None` when only its name changed.
+        stamp: Option<FileStamp>,
+    },
+    /// Terminal event of a `SaveQuery` that expected other content in the file. Nothing was
+    /// written.
+    QueryConflict {
+        request: RequestId,
+        file: PathBuf,
+        conflict: FileConflict,
     },
     /// Terminal event of a `CopyRows` that did not fail.
     RowsCopied {

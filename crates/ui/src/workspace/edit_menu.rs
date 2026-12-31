@@ -14,6 +14,8 @@ pub struct EditTargets {
     copy: bool,
     paste: bool,
     select_all: bool,
+    /// The SQL editor has the keyboard.
+    find: bool,
     /// A grid with a selection has the keyboard.
     grid: bool,
     /// And that selection is of one column.
@@ -29,6 +31,7 @@ impl EditTargets {
             ActionId::Copy => Some(self.copy),
             ActionId::Paste => Some(self.paste),
             ActionId::SelectAll => Some(self.select_all),
+            ActionId::Find => Some(self.find),
             // @NOTE: otherwise these act on the grid on screen, as from the palette.
             ActionId::SelectRows
             | ActionId::SelectColumns
@@ -119,6 +122,7 @@ fn input_targets(input: &AnyInputState, cx: &App) -> EditTargets {
         copy: capabilities.is_copyable(),
         paste: editable && clipboard_text.is_some(),
         select_all: !input.value(cx).is_empty(),
+        find: matches!(input, AnyInputState::Editor(_)),
         ..EditTargets::default()
     }
 }

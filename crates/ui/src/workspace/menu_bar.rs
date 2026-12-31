@@ -12,14 +12,17 @@ use gpui_component::{
     h_flex,
 };
 
+use dbased_commands::TransactionMode;
+
 use super::{Workspace, edit_menu::EditTargets};
 use crate::{
-    actions::{MENU_BAR_CONTEXT, NextMenu, OpenMenuBar, PreviousMenu},
+    actions::{DismissNotice, MENU_BAR_CONTEXT, NextMenu, OpenMenuBar, PreviousMenu},
     menus::{self, Entry, EntryState, MENUS},
     popup::Popup,
     registry::ActionId,
     search_box,
     theme::ThemeChoice,
+    transaction_texts::mode_summary,
 };
 
 /// One entry of a menu, as it stood when the menu opened.
@@ -41,6 +44,16 @@ impl Workspace {
         element: E,
         cx: &mut Context<Self>,
     ) -> E {
+        let element = element.on_action(cx.listener(|workspace, _: &DismissNotice, _, cx| {
+            workspace.state.update(cx, |state, cx| {
+                if state.notice.is_none() {
+                    cx.propagate();
+                    return;
+                }
+                state.dismiss_notice();
+                cx.notify();
+            });
+        }));
         element.on_action(cx.listener(|workspace, _: &OpenMenuBar, window, cx| {
             if workspace.menu.is_some() {
                 workspace.close_menu(window, cx);
@@ -152,6 +165,7 @@ impl Workspace {
             enabled: edit.allows(id).unwrap_or_else(|| self.is_available(id, cx)),
             checked,
             title: self.connection_entry_title(id, cx),
+            description: transaction_description(id),
         }
     }
 
@@ -275,6 +289,16 @@ impl Workspace {
     pub fn open_menu_title(&self) -> Option<&'static str> {
         self.menu.as_ref().map(|open| MENUS[open.index].title())
     }
+}
+
+fn transaction_description(id: ActionId) -> Option<&'static str> {
+    let mode = match id {
+        ActionId::TransactionOff => TransactionMode::Off,
+        ActionId::TransactionSmart => TransactionMode::Smart,
+        ActionId::TransactionManual => TransactionMode::Manual,
+        _ => return None,
+    };
+    Some(mode_summary(mode))
 }
 
 fn native_menu(spec: &menus::MenuSpec) -> gpui::Menu {

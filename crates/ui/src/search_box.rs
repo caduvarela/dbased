@@ -27,6 +27,7 @@ use crate::{
     icons::with_hint,
     modal,
     registry::{self, ActionId, INSERT_NAME_KEYS},
+    smooth_scroll::SmoothScroll,
     state::{
         COMMAND_PREFIX, CommandSource, RowKind, SearchResults, SearchRow, SearchSources,
         SearchStatus, SectionTitle, Target, UiState, format_count, search,
@@ -53,6 +54,7 @@ pub struct SearchBox {
     restore_highlight: bool,
     /// Where the pointer was when the rows last changed under it; `None` once it moved.
     resting_pointer: Option<Point<Pixels>>,
+    smooth_scroll: SmoothScroll,
     _observe_state: Subscription,
 }
 
@@ -90,6 +92,7 @@ pub fn open(
             moved_to: None,
             restore_highlight: false,
             resting_pointer: Some(window.mouse_position()),
+            smooth_scroll: SmoothScroll::new(cx),
             _observe_state: observe_state,
         };
         search_box.load_names(true, cx);
@@ -426,6 +429,7 @@ fn item(serial: usize, row: &SearchRow) -> CommandItem {
                 .iter()
                 .map(|range| (range.clone(), highlight));
             h_flex()
+                .debug_selector(move || format!("search-row-{serial}"))
                 .flex_1()
                 .min_w_0()
                 .gap_2()
@@ -474,6 +478,8 @@ impl Render for SearchBox {
             .bordered(false)
             // @NOTE: the built-in filter only matches substrings, and the rows are ours.
             .filterable(false)
+            // @NOTE: the wheel is eased as over the grids, which have no bounce.
+            .scroll_bounce(false)
             .max_h(px(LIST_HEIGHT))
             .placeholder(crate::i18n::text("search.placeholder"))
             .on_query(move |query, window, cx| {
@@ -540,7 +546,7 @@ impl Render for SearchBox {
                 }
             }))
             .relative()
-            .child(command)
+            .child(self.smooth_scroll.relay(cx.entity_id(), command))
             .children(
                 self.resting_pointer
                     .map(|resting| resting_pointer_shield(resting, cx)),

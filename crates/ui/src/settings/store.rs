@@ -11,8 +11,9 @@ use etcetera::BaseStrategy as _;
 use toml_edit::{DocumentMut, Item};
 
 use super::{
-    ADAPT_INDENTATION, DENSITY, EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize, LANGUAGE,
-    Language, Settings, TAB_SIZE, THEME, VALUE_COLORS, clamp_editor_font_size, clamp_tab_size,
+    ADAPT_INDENTATION, ASK_QUERY_NAME, DENSITY, EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize,
+    LANGUAGE, Language, Settings, TAB_SIZE, THEME, VALUE_COLORS, clamp_editor_font_size,
+    clamp_tab_size,
 };
 use crate::{
     look::{Density, ValueColors},
@@ -25,6 +26,8 @@ const HISTORY_TABLE: &str = "history";
 const HISTORY_KEEP: &str = "keep";
 /// In `[general]`, written when an export starts.
 const EXPORT_FORMAT: &str = "export_format";
+/// In `[general]`; empty or missing is the default folder.
+const QUERY_FOLDER: &str = "query_folder";
 /// Where earlier versions kept the theme choice.
 const LEGACY_THEME_FILE: &str = "theme";
 #[derive(Debug)]
@@ -51,6 +54,7 @@ pub struct Loaded {
     /// `[history] keep`: the Core owns it, the UI only has to know it before the first frame.
     pub keep_history: bool,
     pub export_format: ExportKind,
+    pub query_folder: Option<PathBuf>,
     /// `[limits]`: written by the Core, needed here before the first frame.
     pub limits: Limits,
     /// The keys of `[limits]` that are not used as the file writes them.
@@ -95,6 +99,7 @@ impl SettingsStore {
             settings,
             keep_history: keeps_history(&document),
             export_format: export_format(&document),
+            query_folder: query_folder(&document),
             limits,
             corrections,
             problem,
@@ -138,6 +143,19 @@ fn export_format(document: &DocumentMut) -> ExportKind {
         .and_then(Item::as_str)
         .and_then(ExportKind::from_name)
         .unwrap_or_default()
+}
+
+fn general<'a>(document: &'a DocumentMut, key: &str) -> Option<&'a Item> {
+    document
+        .get(SettingsTable::General.name())?
+        .as_table_like()?
+        .get(key)
+}
+
+fn query_folder(document: &DocumentMut) -> Option<PathBuf> {
+    let folder = PathBuf::from(general(document, QUERY_FOLDER)?.as_str()?);
+    // @NOTE: a relative one would be somewhere different at each start.
+    folder.is_absolute().then_some(folder)
 }
 
 fn limits_in(document: &DocumentMut) -> (Limits, Vec<Correction>) {
@@ -201,6 +219,9 @@ fn settings_in(document: &DocumentMut) -> Settings {
         interface_size: interface_size.unwrap_or(defaults.interface_size),
         tab_size: tab_size.unwrap_or(defaults.tab_size),
         adapt_indentation: adapt_indentation.unwrap_or(defaults.adapt_indentation),
+        ask_query_name: general(document, ASK_QUERY_NAME)
+            .and_then(Item::as_bool)
+            .unwrap_or(defaults.ask_query_name),
         density: density.unwrap_or(defaults.density),
         value_colors: value_colors.unwrap_or(defaults.value_colors),
     }
@@ -282,6 +303,33 @@ mod tests {
             let (_directory, store) = store_with(config);
 
             assert_eq!(store.load().keep_history, keep, "{config}");
+        }
+    }
+
+    #[test]
+    fn the_query_settings_are_read_and_a_relative_folder_is_not() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = SettingsStore::at(directory.path());
+        let loaded = store.load();
+        assert!(!loaded.settings.ask_query_name);
+        assert_eq!(loaded.query_folder, None);
+
+        let folder = directory.path().join("queries");
+        let config = format!(
+            "[general]\nask_query_name = true\nquery_folder = '{}'\n",
+            folder.display()
+        );
+        std::fs::write(store.path(), config).unwrap();
+        let loaded = store.load();
+        assert!(loaded.settings.ask_query_name);
+        assert_eq!(loaded.query_folder, Some(folder));
+
+        for config in [
+            "[general]\nquery_folder = \"\"\n",
+            "[general]\nquery_folder = \"a/b\"\n",
+        ] {
+            std::fs::write(store.path(), config).unwrap();
+            assert_eq!(store.load().query_folder, None, "{config}");
         }
     }
 

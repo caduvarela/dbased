@@ -1,8 +1,9 @@
 use dbased_commands::{BrowseId, ConnectionId, Environment, LimitKey, ResultId, Value};
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
-    Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -526,6 +527,11 @@ impl BrowsePanel {
 
 impl EventEmitter<PanelEvent> for BrowsePanel {}
 
+/// A middle click on a tab with something to lose, which must ask first.
+pub struct CloseAsked;
+
+impl EventEmitter<CloseAsked> for BrowsePanel {}
+
 impl Focusable for BrowsePanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -583,7 +589,8 @@ impl BasePanel for BrowsePanel {
 impl Panel for BrowsePanel {
     fn tab_name(&self, cx: &App) -> Option<SharedString> {
         // @NOTE: the dock draws a name as plain text, so a tab with a badge has none.
-        if self.environment(cx).is_some() {
+        // Nor has a tab that must hear a middle click itself.
+        if self.environment(cx).is_some() || !self.closable(cx) {
             return None;
         }
         Some(self.tab_title(cx))
@@ -593,11 +600,23 @@ impl Panel for BrowsePanel {
         let badge = self
             .environment(cx)
             .map(|environment| environment::tab_badge(&environment, self.browse.0, cx));
+        // @NOTE: the dock closes a closable tab on a middle click itself.
+        let asks_to_close = !self.closable(cx);
         h_flex()
+            .id(("browse-tab-title", self.browse.0))
+            .debug_selector(|| "browse-tab-title".to_string())
             .gap_1()
             .items_center()
             .children(badge)
             .child(self.tab_title(cx))
+            .when(asks_to_close, |title| {
+                title.on_aux_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                    if event.is_middle_click() {
+                        cx.stop_propagation();
+                        cx.emit(CloseAsked);
+                    }
+                }))
+            })
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {

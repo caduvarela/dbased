@@ -7,8 +7,19 @@ use gpui::{
 };
 use gpui_component::menu::PopupMenu;
 
-/// Kept free above and below the tallest menu.
-const WINDOW_MARGIN: Pixels = px(56.);
+/// Kept free above the tallest menu, where the title bar and its menu words are, and below
+/// it. A menu under a word of the bar never has to slide up over it.
+const AROUND_A_MENU: Pixels = px(50.);
+
+/// The height past which a menu scrolls inside, so that it never leaves the window.
+pub fn tallest_menu(window: &Window) -> Pixels {
+    window.viewport_size().height - AROUND_A_MENU
+}
+
+/// Keeps a menu inside the window at any size.
+pub fn fit(menu: PopupMenu, window: &Window) -> PopupMenu {
+    menu.scrollable(true).max_h(tallest_menu(window))
+}
 
 pub struct Popup {
     menu: Entity<PopupMenu>,
@@ -40,11 +51,10 @@ impl Popup {
         cx: &mut Context<V>,
     ) -> Self {
         let focus = previous_focus.clone();
-        // @NOTE: a long menu becomes scrollable and the library caps it at half the window,
-        // which would hide its last entries while there is room for all of them.
-        let tallest = window.viewport_size().height - WINDOW_MARGIN;
+        // @NOTE: the library caps a long menu at half the window, which would hide its last
+        // entries while there is room for all of them.
         let menu = PopupMenu::build(window, cx, |menu, window, cx| {
-            build(menu.action_context(focus).max_h(tallest), window, cx)
+            build(fit(menu.action_context(focus), window), window, cx)
         });
         let dismiss = cx.subscribe(&menu, move |view, _, _: &DismissEvent, cx| {
             on_dismiss(view, cx);
@@ -72,7 +82,11 @@ impl Popup {
             anchor = anchor.position(position);
         }
         // @NOTE: above the dialogs, one of which opens menus of its own.
-        deferred(anchor.child(div().occlude().child(self.menu.clone())))
+        let content = div()
+            .debug_selector(|| "popup".to_string())
+            .occlude()
+            .child(self.menu.clone());
+        deferred(anchor.child(content))
             .with_priority(gpui_base::layer_priority(gpui_base::POPUP_PRIORITY))
     }
 }

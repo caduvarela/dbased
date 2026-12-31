@@ -77,7 +77,7 @@ impl UiState {
             return Some((existing, self.reopen(existing)));
         }
         if !self.connections.answers_clicks(Some(connection)) {
-            self.notice = Some(tr!("browse.connect_first"));
+            self.raise_notice(tr!("browse.connect_first"));
             return None;
         }
         self.remember_recent(recent);
@@ -172,6 +172,7 @@ impl UiState {
         info: BrowseInfo,
         rows: LoadedRows,
     ) {
+        self.dismiss_notice_after(request);
         let Some(browse) = self.browses.get_mut(id) else {
             return;
         };
@@ -232,11 +233,8 @@ impl UiState {
             )),
             None => browse.failed(&crate::i18n::error_message(error)),
         }
-        self.notice = Some(format!(
-            "{}: {}",
-            browse.title(),
-            crate::i18n::error_message(error)
-        ));
+        let message = format!("{}: {}", browse.title(), crate::i18n::error_message(error));
+        self.raise_notice(message);
         true
     }
 }

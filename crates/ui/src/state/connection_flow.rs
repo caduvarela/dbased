@@ -64,6 +64,8 @@ pub struct PendingExecute {
     pub allowed_commit: Option<u32>,
     /// What the parameters in the text are sent as (Part 29).
     pub values: RunValues,
+    /// The results of earlier runs stay, and this one's are added to them.
+    pub keep_results: bool,
 }
 
 /// What to carry on with once a connection that needed a password is open.

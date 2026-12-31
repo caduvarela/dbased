@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use crate::{
     BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CountTarget,
     DetailObject, DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery,
-    HostKey, LimitKey, Limits, MetadataNode, Parameters, PasswordSource, PasswordUpdate, RequestId,
-    ResultId, SaveSource, SaveTarget, SavedText, SessionLayout, SettingValue, SettingsTable,
-    SortKey, TabId, TableName, TransactionEnd, TransactionMode,
+    HostKey, LimitKey, Limits, MetadataNode, Parameters, PasswordSource, PasswordUpdate,
+    QueryTarget, QueryText, RequestId, ResultId, SaveSource, SaveTarget, SavedText, SessionLayout,
+    SettingValue, SettingsTable, SortKey, TabId, TableName, TransactionEnd, TransactionMode,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -256,6 +256,20 @@ pub enum Command {
         connection: ConnectionId,
         object: DetailObject,
         section: DetailSection,
+    },
+    /// Writes the text of a query tab to a file (docs/PROJECT.md 32.7). The terminal event is
+    /// `QuerySaved`, `QueryConflict` or `RequestFailed`.
+    SaveQuery {
+        request: RequestId,
+        target: QueryTarget,
+        text: QueryText,
+    },
+    /// Gives a query file another name in its folder, keeping its extension. An existing
+    /// file is never replaced. The terminal event is `QuerySaved` or `RequestFailed`.
+    RenameQueryFile {
+        request: RequestId,
+        file: PathBuf,
+        name: String,
     },
     /// Creates an empty SQLite database file, only on the user's explicit request: connecting
     /// never does (docs/PROJECT.md 12.2). An existing file is left untouched and fails the

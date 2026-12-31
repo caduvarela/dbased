@@ -9,7 +9,7 @@ use gpui_component::{
 
 use super::Workspace;
 use crate::{
-    browse_panel::{BrowsePanel, DetailsPane},
+    browse_panel::{BrowsePanel, CloseAsked, DetailsPane},
     editor_panel::{EditorPanel, EditorPanelEvent},
     results_panel::ResultPanel,
     routine_panel::RoutinePanel,
@@ -230,6 +230,14 @@ impl Workspace {
         let panel = cx.new(|cx| BrowsePanel::new(browse, state, sink, window, cx));
         let details = panel.read(cx).details().clone();
         self.follow_details(&details, browse, window, cx);
+        cx.subscribe_in(
+            &panel,
+            window,
+            move |workspace, _, _: &CloseAsked, window, cx| {
+                workspace.close_browse_asking(browse, window, cx);
+            },
+        )
+        .detach();
         self.browses.push(panel.clone());
         self.dock.update(cx, |dock, cx| {
             dock.add_panel_view(

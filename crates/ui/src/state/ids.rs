@@ -30,6 +30,11 @@ impl IdAllocator {
         self.last_saved_tab = self.last_saved_tab.max(used.0);
     }
 
+    /// The number the next request will take.
+    pub fn next_request(&self) -> u64 {
+        self.last_request + 1
+    }
+
     pub fn request(&mut self) -> RequestId {
         self.last_request += 1;
         RequestId(self.last_request)

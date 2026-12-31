@@ -2,6 +2,15 @@
 
 use dbased_commands::{TransactionInfo, TransactionMode};
 
+/// What a mode does, in the few words a menu has room for.
+pub fn mode_summary(mode: TransactionMode) -> &'static str {
+    crate::i18n::text(match mode {
+        TransactionMode::Off => "transaction.short_off",
+        TransactionMode::Smart => "transaction.short_smart",
+        TransactionMode::Manual => "transaction.short_manual",
+    })
+}
+
 pub fn mode_name(mode: TransactionMode) -> &'static str {
     crate::i18n::text(match mode {
         TransactionMode::Off => "transaction.mode_off",

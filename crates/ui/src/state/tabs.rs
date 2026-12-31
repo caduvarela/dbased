@@ -1,6 +1,8 @@
+use std::path::PathBuf;
+
 use dbased_commands::{
-    ConnectionId, ConnectionState, ErrorInfo, ErrorKind, ExecutionStatus, RequestId, ResultId,
-    SavedConnection, SavedTabId, SessionResetReason, SessionState, StatementSpan, TabId,
+    ConnectionId, ConnectionState, ErrorInfo, ErrorKind, ExecutionStatus, FileStamp, RequestId,
+    ResultId, SavedConnection, SavedTabId, SessionResetReason, SessionState, StatementSpan, TabId,
     TransactionEnd, TransactionMode,
 };
 
@@ -180,6 +182,12 @@ pub struct TabModel {
     pub title: String,
     /// What the title counts, so that it can be written again in another language.
     pub number: u64,
+    /// The name the user gave the tab, in place of "Query N".
+    pub name: Option<String>,
+    /// The file the text was saved to.
+    pub file: Option<PathBuf>,
+    /// What that file held when this tab last wrote it, to notice changes made elsewhere.
+    pub file_stamp: Option<FileStamp>,
     /// Names the tab's text in the saved session; unlike `id` it never changes.
     pub saved: SavedTabId,
     pub unbound: Option<Unbound>,
@@ -188,6 +196,8 @@ pub struct TabModel {
     pub statements: Vec<StatementSpan>,
     /// Results of the current (or last) execution, in statement order.
     pub results: Vec<ResultId>,
+    /// What the results of the current run are numbered after, when earlier ones are kept.
+    pub result_offset: u32,
     pub last_run: Option<LastRun>,
     pub transaction: Option<OpenTransaction>,
     /// This tab's own transaction mode; `None` follows the connection.
@@ -207,12 +217,16 @@ impl TabModel {
             connection,
             title,
             number: 0,
+            name: None,
+            file: None,
+            file_stamp: None,
             saved: SavedTabId(0),
             unbound: None,
             session: SessionState::NotOpen,
             activity: Activity::Idle,
             statements: Vec::new(),
             results: Vec::new(),
+            result_offset: 0,
             last_run: None,
             transaction: None,
             mode: None,
@@ -220,6 +234,30 @@ impl TabModel {
             portion_rows: None,
             parameters: TabParameters::default(),
         }
+    }
+
+    /// The name given, else the file's, else "Query N".
+    pub fn retitle(&mut self) {
+        let file_name = self.file.as_ref().and_then(|file| file.file_stem());
+        self.title = match (&self.name, file_name) {
+            (Some(name), _) => name.clone(),
+            (None, Some(stem)) => stem.to_string_lossy().into_owned(),
+            (None, None) => tr!("tab.title", number = self.number),
+        };
+    }
+
+    /// The tab's text is in `file` from now on, and is named after it. A rename brings no
+    /// stamp: what the file holds did not change.
+    pub fn saved_to(&mut self, file: PathBuf, stamp: Option<FileStamp>) {
+        self.file = Some(file);
+        self.file_stamp = stamp.or(self.file_stamp);
+        self.name = None;
+        self.retitle();
+    }
+
+    pub fn rename(&mut self, name: String) {
+        self.name = Some(name);
+        self.retitle();
     }
 
     /// Whether releasing the session would roll work back. An aborted transaction counts: a
@@ -251,7 +289,7 @@ impl TabsModel {
     /// Writes every title again, after the language changed.
     pub fn retitle(&mut self) {
         for tab in &mut self.tabs {
-            tab.title = tr!("tab.title", number = tab.number);
+            tab.retitle();
         }
     }
 

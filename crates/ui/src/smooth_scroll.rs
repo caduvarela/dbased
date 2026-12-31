@@ -1,12 +1,18 @@
 //! Eases wheel notches, which the platform delivers as one jump each, over a few frames
 //! (docs/PROJECT.md 6.5).
 
-use std::{cell::RefCell, rc::Rc, time::Instant};
+mod relay;
+
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
 
 use gpui::{
     App, Axis, Bounds, DispatchPhase, Div, Entity, EntityId, HitboxBehavior, IntoElement,
-    MouseDownEvent, ParentElement as _, Pixels, Point, ScrollDelta, ScrollEvent, Styled as _,
-    Subscription, Window, canvas, div, px,
+    MouseDownEvent, ParentElement as _, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
+    Styled as _, Subscription, Window, canvas, div, px,
 };
 use gpui_component::{
     scroll::ScrollbarHandle,
@@ -14,6 +20,7 @@ use gpui_component::{
 };
 
 use crate::state::Glide;
+use relay::{Relay, deliver};
 
 /// Fewer lines than this in one event come from a touchpad or a high-resolution wheel,
 /// which are already smooth: X11 reports those as lines too, a whole notch being 3.
@@ -45,12 +52,15 @@ pub struct SmoothScroll {
     // @NOTE: a key bound to an action never reaches element listeners, so keys are
     // intercepted: keyboard navigation must not fight the animation.
     _stop_on_keys: Rc<Subscription>,
+    /// Set while a relayed event is delivered, which the listener must not take again.
+    relaying: Rc<Cell<bool>>,
 }
 
 #[derive(Default)]
 struct Motion {
     vertical: Option<Track>,
     horizontal: Option<Track>,
+    relay: Option<Relay>,
     /// Set while a next-frame callback is scheduled.
     last_frame: Option<Instant>,
 }
@@ -80,6 +90,7 @@ impl SmoothScroll {
         Self {
             motion,
             _stop_on_keys: Rc::new(subscription),
+            relaying: Rc::default(),
         }
     }
 
@@ -87,6 +98,7 @@ impl SmoothScroll {
     /// every frame of the motion.
     pub fn wrap(&self, scrolled: Scrolled, view: EntityId, content: impl IntoElement) -> Div {
         let motion = self.motion.clone();
+        let relaying = self.relaying.clone();
         // @NOTE: painted before the content, so these capture listeners run before the
         // content's own and can take the event away from them.
         let listener = canvas(
@@ -107,7 +119,7 @@ impl SmoothScroll {
                         return;
                     }
                     cx.stop_propagation();
-                    schedule(&on_wheel, view, window, cx);
+                    schedule(&on_wheel, &relaying, view, window, cx);
                 });
                 // @NOTE: a click selects a cell or grabs a scrollbar.
                 window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
@@ -123,6 +135,46 @@ impl SmoothScroll {
         .size_full();
         div().relative().size_full().child(listener).child(content)
     }
+
+    /// The same over a list that does not give out its scroll handle. The wrapper takes the
+    /// size of `content`.
+    pub fn relay(&self, view: EntityId, content: impl IntoElement) -> Div {
+        let motion = self.motion.clone();
+        let relaying = self.relaying.clone();
+        let listener = canvas(
+            |bounds: Bounds<Pixels>, window, _| {
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+            },
+            move |bounds, hitbox, window, _| {
+                let line_height = window.line_height();
+                let on_wheel = motion.clone();
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    let ours = phase.capture() && !relaying.get();
+                    if !ours || !hitbox.should_handle_scroll(window) {
+                        return;
+                    }
+                    let taken =
+                        on_wheel
+                            .borrow_mut()
+                            .notch_to_relay(event, line_height, bounds, cx);
+                    if taken {
+                        cx.stop_propagation();
+                        schedule(&on_wheel, &relaying, view, window, cx);
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
+                    if phase == DispatchPhase::Capture {
+                        motion.borrow_mut().stop();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        div().relative().child(listener).child(content)
+    }
 }
 
 impl Motion {
@@ -135,13 +187,7 @@ impl Motion {
         scrolled: &Scrolled,
         cx: &App,
     ) -> bool {
-        let notch = match event.delta {
-            ScrollDelta::Lines(lines) => {
-                lines.x.abs() >= NOTCH_LINES || lines.y.abs() >= NOTCH_LINES
-            }
-            ScrollDelta::Pixels(_) => false,
-        };
-        if !notch || cx.reduce_motion() {
+        if !is_notch(event) || cx.reduce_motion() {
             self.stop();
             return false;
         }
@@ -161,16 +207,37 @@ impl Motion {
         vertical || horizontal
     }
 
+    /// Takes a wheel notch over to hand it back in pixels.
+    fn notch_to_relay(
+        &mut self,
+        event: &ScrollEvent,
+        line_height: Pixels,
+        bounds: Bounds<Pixels>,
+        cx: &App,
+    ) -> bool {
+        if !is_notch(event) || cx.reduce_motion() {
+            self.stop();
+            return false;
+        }
+        let delta = f32::from(event.delta.pixel_delta(line_height).y);
+        if delta == 0.0 {
+            return false;
+        }
+        Relay::push(&mut self.relay, event, delta, bounds);
+        true
+    }
+
     fn stop(&mut self) {
         self.vertical = None;
         self.horizontal = None;
+        self.relay = None;
     }
 
     /// Moves every axis to where it should be at `now`. Returns whether any has further to
-    /// go.
-    fn advance(&mut self, now: Instant) -> bool {
+    /// go, and the event to relay.
+    fn advance(&mut self, now: Instant, window: &Window) -> (bool, Option<PlatformInput>) {
         let Some(last_frame) = self.last_frame else {
-            return false;
+            return (false, None);
         };
         let elapsed = now.saturating_duration_since(last_frame);
         for slot in [&mut self.vertical, &mut self.horizontal] {
@@ -188,9 +255,17 @@ impl Motion {
                 *slot = None;
             }
         }
-        let moving = self.vertical.is_some() || self.horizontal.is_some();
+        let mut relayed = None;
+        if let Some(relay) = &mut self.relay {
+            let (event, more) = relay.step(elapsed, window);
+            relayed = event;
+            if !more {
+                self.relay = None;
+            }
+        }
+        let moving = self.vertical.is_some() || self.horizontal.is_some() || self.relay.is_some();
         self.last_frame = moving.then_some(now);
-        moving
+        (moving, relayed)
     }
 }
 
@@ -246,6 +321,14 @@ impl Track {
     }
 }
 
+/// Whether the event is a whole notch of a wheel, which jumps unless it is eased.
+fn is_notch(event: &ScrollEvent) -> bool {
+    match event.delta {
+        ScrollDelta::Lines(lines) => lines.x.abs() >= NOTCH_LINES || lines.y.abs() >= NOTCH_LINES,
+        ScrollDelta::Pixels(_) => false,
+    }
+}
+
 fn along(point: Point<Pixels>, axis: Axis) -> Pixels {
     match axis {
         Axis::Vertical => point.y,
@@ -265,21 +348,36 @@ fn limits(handle: &dyn ScrollbarHandle, axis: Axis) -> std::ops::RangeInclusive<
 }
 
 /// Starts the frame loop, unless it is already running.
-fn schedule(motion: &Rc<RefCell<Motion>>, view: EntityId, window: &mut Window, cx: &App) {
+fn schedule(
+    motion: &Rc<RefCell<Motion>>,
+    relaying: &Rc<Cell<bool>>,
+    view: EntityId,
+    window: &mut Window,
+    cx: &App,
+) {
     if motion.borrow().last_frame.is_some() {
         return;
     }
     motion.borrow_mut().last_frame = Some(cx.background_executor().now());
-    next_frame(motion.clone(), view, window);
+    next_frame(motion.clone(), relaying.clone(), view, window);
 }
 
-fn next_frame(motion: Rc<RefCell<Motion>>, view: EntityId, window: &mut Window) {
+fn next_frame(
+    motion: Rc<RefCell<Motion>>,
+    relaying: Rc<Cell<bool>>,
+    view: EntityId,
+    window: &mut Window,
+) {
     window.on_next_frame(move |window, cx| {
         let now = cx.background_executor().now();
-        let moving = motion.borrow_mut().advance(now);
+        // @NOTE: the borrow ends here, before the event reaches the listener.
+        let (moving, relayed) = motion.borrow_mut().advance(now, window);
+        if let Some(event) = relayed {
+            deliver(&relaying, event, window, cx);
+        }
         cx.notify(view);
         if moving {
-            next_frame(motion, view, window);
+            next_frame(motion, relaying, view, window);
         }
     });
 }

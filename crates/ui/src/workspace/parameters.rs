@@ -61,6 +61,7 @@ impl Workspace {
                 confirmed: false,
                 allowed_commit: None,
                 values: RunValues::AS_WRITTEN,
+                keep_results: mode == RunMode::NewResult,
             }
         };
         let plan = self.state.update(cx, |state, _| state.plan_run(run, ask));

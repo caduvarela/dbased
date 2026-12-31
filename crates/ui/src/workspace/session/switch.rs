@@ -59,7 +59,7 @@ impl Workspace {
         // @NOTE: a failed switch off leaves the files, so saving goes on.
         self.session.tracker.set_saving(!enabled, now);
         self.state.update(cx, |state, cx| {
-            state.notice = Some(tr!("settings.not_saved", error = error));
+            state.raise_notice(tr!("settings.not_saved", error = error));
             cx.notify();
         });
     }

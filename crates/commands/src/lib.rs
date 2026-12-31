@@ -19,6 +19,7 @@ mod ids;
 mod limits;
 mod object_names;
 mod parameters;
+mod query_file;
 mod sentences;
 mod session;
 mod setting;
@@ -77,6 +78,10 @@ pub use object_names::{
 pub use parameters::{
     Parameter, ParameterKind, ParameterText, ParameterValue, Parameters, SavedParameter,
     SavedParameterText, SavedValue, quotes_a_secret,
+};
+pub use query_file::{
+    FileConflict, FileStamp, QUERY_EXTENSION, QueryTarget, QueryText, numbered_query_file,
+    query_file_stem,
 };
 pub use sentences::CoreSentence;
 pub use session::{
