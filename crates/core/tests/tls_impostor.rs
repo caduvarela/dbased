@@ -123,6 +123,48 @@ async fn a_server_without_tls_is_given_nothing_by_a_verified_connection() {
     }
 }
 
+// @NOTE: what "Connect without encryption" saves is `Prefer` (docs/PROJECT.md 5.3). These two
+// are why: it never sends the password in clear to a server that offers TLS.
+#[tokio::test(flavor = "multi_thread")]
+async fn if_possible_encrypts_the_password_when_the_server_offers_it() {
+    for protocol in PROTOCOLS {
+        let impostor = Impostor::start(protocol, Tls::Offered);
+
+        attempt(
+            protocol,
+            impostor.port,
+            "127.0.0.1",
+            TlsMode::Prefer,
+            NO_FILE,
+        )
+        .await;
+
+        let heard = impostor.heard();
+        assert!(heard.holds(PASSWORD), "{protocol:?}: {heard:?}");
+        assert!(!heard.holds_in_clear(PASSWORD), "{protocol:?}: {heard:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn if_possible_does_not_go_on_in_clear_when_the_handshake_fails() {
+    for protocol in PROTOCOLS {
+        let impostor = Impostor::start(protocol, Tls::Broken);
+
+        let error = attempt(
+            protocol,
+            impostor.port,
+            "127.0.0.1",
+            TlsMode::Prefer,
+            NO_FILE,
+        )
+        .await;
+
+        assert!(error.is_some(), "{protocol:?}");
+        assert!(!impostor.was_approached_again(), "{protocol:?}");
+        assert!(impostor.heard().is_nothing(), "{protocol:?}");
+    }
+}
+
 // @NOTE: here for both databases: MySQL refuses to load a certificate outside its dates, though
 // one that expires while the server runs is still shown.
 #[tokio::test(flavor = "multi_thread")]

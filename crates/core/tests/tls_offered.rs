@@ -70,6 +70,65 @@ async fn assert_has_tls(settings: &ConnectionSettings) {
     assert!(about_the_certificate, "{refused:?}");
 }
 
+/// What the button does: a connect that was refused, the mode saved as "If possible" with the
+/// password kept, and a connect again (docs/PROJECT.md 5.3).
+async fn goes_on_without_encryption(settings: &ConnectionSettings, user_password: &str) {
+    let mut tab = Tab::open(
+        in_mode(settings.clone(), TlsMode::Prefer),
+        Some(user_password),
+        30,
+    )
+    .await;
+    assert_eq!(tab.value("SELECT 41 + 1").await, 42);
+    tab.rig.close().await;
+}
+
+/// The password is one the server has not cached, of the plugin MySQL uses by default.
+#[tokio::test]
+async fn mysql_without_tls_says_why_it_will_not_take_an_uncached_password() {
+    let database = mysql::TestDatabase::create_without_tls().await;
+    let mut admin = Tab::open(
+        in_mode(
+            server_settings(
+                ServerKind::MySql,
+                database.server.port,
+                "root",
+                &database.name,
+            ),
+            TlsMode::Disable,
+        ),
+        Some(PASSWORD),
+        30,
+    )
+    .await;
+    let user = format!("uncached_{}", database.server.port);
+    admin
+        .run(&format!(
+            "CREATE USER '{user}'@'%' IDENTIFIED WITH caching_sha2_password BY '{PASSWORD}'"
+        ))
+        .await;
+    admin
+        .run(&format!(
+            "GRANT SELECT ON `{}`.* TO '{user}'@'%'",
+            database.name
+        ))
+        .await;
+    let settings = server_settings(
+        ServerKind::MySql,
+        database.server.port,
+        &user,
+        &database.name,
+    );
+
+    let refused = refusal(&settings, TlsMode::Require).await;
+    let next = refusal(&settings, TlsMode::Prefer).await;
+
+    admin.run(&format!("DROP USER '{user}'@'%'")).await;
+    admin.rig.close().await;
+    assert_eq!(refused, Some(ErrorKind::TlsUnsupported));
+    assert_eq!(next, Some(ErrorKind::Configuration));
+}
+
 #[tokio::test]
 async fn postgres_with_tls_off_and_on() {
     for tls in [false, true] {
@@ -81,7 +140,10 @@ async fn postgres_with_tls_off_and_on() {
         let settings = server_settings(ServerKind::Postgres, port, "postgres", &database.name);
         match tls {
             true => assert_has_tls(&settings).await,
-            false => assert_has_no_tls(&settings).await,
+            false => {
+                assert_has_no_tls(&settings).await;
+                goes_on_without_encryption(&settings, PASSWORD).await;
+            }
         }
     }
 }
@@ -97,7 +159,10 @@ async fn mysql_with_tls_off_and_on() {
         let settings = server_settings(ServerKind::MySql, port, "root", &database.name);
         match tls {
             true => assert_has_tls(&settings).await,
-            false => assert_has_no_tls(&settings).await,
+            false => {
+                assert_has_no_tls(&settings).await;
+                goes_on_without_encryption(&settings, PASSWORD).await;
+            }
         }
     }
 }
@@ -119,7 +184,7 @@ async fn pgbouncer_answers_for_itself_whatever_the_database_has() {
         }
         let tls = match has_tls {
             true => TlsMode::Require,
-            false => TlsMode::Disable,
+            false => TlsMode::Prefer,
         };
         let mut tab = Tab::open(in_mode(settings, tls), Some(PASSWORD), 30).await;
         assert_eq!(tab.value("SELECT 41 + 1").await, 42, "{client_tls}");
