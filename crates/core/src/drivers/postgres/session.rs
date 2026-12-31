@@ -289,6 +289,8 @@ impl Session for PostgresSession {
             token: &token,
         };
         let mut report = run_statement(&context, connection, &sql, &sink, &token).await;
+        self.settings
+            .name_read_only(&mut report.server_error, is_refused_write);
 
         if let Some(error) = report.fatal.take() {
             self.release_connection(CloseReason::ConnectionError).await;
@@ -475,6 +477,10 @@ impl Session for PostgresSession {
 }
 
 /// `SELECT 1`, retried once because a cancel that arrived late may be absorbed by it.
+fn is_refused_write(error: &DatabaseErrorInfo) -> bool {
+    error.sqlstate == super::WRITE_REFUSED
+}
+
 async fn probe_connection(connection: &mut PgConnection, limit: Duration) -> SessionHealth {
     for attempt in 0..2 {
         let probe = sqlx::raw_sql("SELECT 1").execute(&mut *connection);

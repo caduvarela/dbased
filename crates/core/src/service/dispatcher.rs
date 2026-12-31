@@ -1147,10 +1147,7 @@ impl Dispatcher {
     fn create_database(&mut self, request: RequestId, path: PathBuf) {
         let events = self.events.clone();
         let task = async move {
-            let file = FileEndpoint {
-                path,
-                read_only: false,
-            };
+            let file = FileEndpoint { path };
             let outcome = match check_file(&file) {
                 Ok(()) => blocking(move || create_database_file(&file.path)).await,
                 Err(error) => Err(error),

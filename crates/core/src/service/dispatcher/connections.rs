@@ -97,10 +97,10 @@ impl Dispatcher {
         if let Some(old) = renamed {
             self.rename_in_history(id, old, settings.name.clone());
         }
-        let repointed = self
-            .connections
-            .get(&id)
-            .is_some_and(|entry| !entry.settings.same_target(&settings));
+        // @NOTE: an open table also says whether it can be edited.
+        let repointed = self.connections.get(&id).is_some_and(|entry| {
+            !entry.settings.same_target(&settings) || entry.settings.read_only != settings.read_only
+        });
         let reopen = self
             .connections
             .get(&id)

@@ -32,11 +32,11 @@ async fn open(mode: TransactionMode) -> (Database, Tab, SqliteConnection) {
         name: "transactions".into(),
         endpoint: Endpoint::File(FileEndpoint {
             path: database.path.clone(),
-            read_only: false,
         }),
         environment: None,
         confirm_writes: false,
         transaction_mode: mode,
+        read_only: false,
     };
     let tab = Tab::open(settings, None, 120).await;
     (database, tab, watcher)

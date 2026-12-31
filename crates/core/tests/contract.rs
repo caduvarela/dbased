@@ -346,6 +346,7 @@ impl Harness {
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only: false,
         };
         Self::real(Flavor::Scripted, Arc::new(ScriptedConnector), settings).await
     }
@@ -353,13 +354,11 @@ impl Harness {
     async fn sqlite(path: std::path::PathBuf) -> Self {
         let settings = ConnectionSettings {
             name: "sqlite".into(),
-            endpoint: Endpoint::File(FileEndpoint {
-                path,
-                read_only: false,
-            }),
+            endpoint: Endpoint::File(FileEndpoint { path }),
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only: false,
         };
         Self::real(
             Flavor::Sqlite,
@@ -746,13 +745,7 @@ async fn the_sqlite_core_refuses_unconfirmed_writes_like_the_fake() {
     let settings = ConnectionSettings {
         confirm_writes: true,
         transaction_mode: Default::default(),
-        ..ConnectionSettings::new(
-            "guard",
-            Endpoint::File(FileEndpoint {
-                path: database,
-                read_only: false,
-            }),
-        )
+        ..ConnectionSettings::new("guard", Endpoint::File(FileEndpoint { path: database }))
     };
     let connection = real.save(settings, PasswordUpdate::Keep).await;
     let (ui, link) = bridge(256, 1024);
@@ -925,7 +918,6 @@ async fn the_core_arranges_and_saves_the_session_like_the_fake() {
 fn guard_endpoint(directory: &std::path::Path) -> Endpoint {
     Endpoint::File(FileEndpoint {
         path: directory.join("arranged.db"),
-        read_only: false,
     })
 }
 
@@ -1039,6 +1031,7 @@ async fn the_postgres_core_matches_the_fake() {
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     };
     let real = Harness::real(
         Flavor::Postgres,
@@ -1206,6 +1199,7 @@ mod browse {
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only: false,
         };
         let save = ask(rig, |request| Command::SaveConnection {
             request,
@@ -1250,6 +1244,7 @@ mod browse {
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only: false,
         };
         let mut real = Harness::real(
             Flavor::Postgres,

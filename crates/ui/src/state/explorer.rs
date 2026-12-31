@@ -109,7 +109,7 @@ pub enum NodeKind {
     Connection {
         database: DatabaseKind,
         state: ConnectionState,
-        /// A database file opened without write access (docs/PROJECT.md 12.2).
+        /// The connection refuses writes (docs/PROJECT.md 32.3).
         read_only: bool,
         /// TLS is `prefer` or `disable`: shown as a warning badge (docs/PROJECT.md 5.3).
         unencrypted: bool,
@@ -729,7 +729,7 @@ impl ExplorerModel {
             NodeKind::Connection {
                 database: connection.settings.kind(),
                 state: connection.state,
-                read_only: is_read_only(&connection.settings.endpoint),
+                read_only: connection.settings.read_only,
                 unencrypted: is_unencrypted(&connection.settings.endpoint),
             },
         );
@@ -941,10 +941,6 @@ fn ssh_server(endpoint: &Endpoint) -> Option<String> {
         Endpoint::Server(server) => server.ssh.as_ref().map(|ssh| ssh.host.clone()),
         Endpoint::File(_) => None,
     }
-}
-
-fn is_read_only(endpoint: &Endpoint) -> bool {
-    matches!(endpoint, Endpoint::File(file) if file.read_only)
 }
 
 /// The server address, or the file name of a SQLite database.

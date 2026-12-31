@@ -17,7 +17,9 @@ use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 
 use super::context;
-use super::errors::{database_error_info, is_interruption, map_sqlx_error, needs_health_check};
+use super::errors::{
+    database_error_info, is_interruption, is_refused_write, map_sqlx_error, needs_health_check,
+};
 use super::interrupt::Interrupt;
 use super::sql::{Refusal, refusal, reports_rows_affected};
 use super::transaction::{
@@ -222,6 +224,8 @@ impl Session for SqliteSession {
             token: &token,
         };
         let mut report = run_statement(&context, connection, &sql, &sink).await;
+        self.settings
+            .name_read_only(&mut report.server_error, is_refused_write);
 
         if let Some(error) = report.fatal.take() {
             self.release_connection(CloseReason::ConnectionError).await;

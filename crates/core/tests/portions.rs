@@ -305,11 +305,11 @@ async fn sqlite_closes_at_the_portion_and_runs_again() {
         name: "sqlite".into(),
         endpoint: Endpoint::File(FileEndpoint {
             path: database.path.clone(),
-            read_only: false,
         }),
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     };
     let mut tab = Tab::open(settings, None, 120).await;
     tab.run(

@@ -11,8 +11,8 @@ use tokio_util::sync::CancellationToken;
 use crate::SessionHealth;
 use crate::driver::CancelPatience;
 use crate::{
-    CancelHandle, CancelOutcome, CancelReason, Canceller, CloseReason, CoreError, Resume, RowSink,
-    RowSinkMessage, SessionId, SessionLimits, StatementOutcome,
+    CancelHandle, CancelOutcome, CancelReason, Canceller, CloseReason, CoreError,
+    DatabaseErrorInfo, Resume, RowSink, RowSinkMessage, SessionId, SessionLimits, StatementOutcome,
 };
 
 /// How often a cancel is re-sent while draining, in case the first one arrived before the
@@ -94,9 +94,26 @@ pub(super) struct SessionSettings {
     pub(super) drain_timeout: Duration,
     pub(super) health_check_timeout: Duration,
     pub(super) patience: CancelPatience,
+    /// Whether the connection was opened read only.
+    pub(super) read_only: bool,
 }
 
 impl SessionSettings {
+    /// A write the server refused because of the setting says so, in its hint.
+    pub(super) fn name_read_only(
+        &self,
+        error: &mut Option<DatabaseErrorInfo>,
+        is_refused_write: fn(&DatabaseErrorInfo) -> bool,
+    ) {
+        if !self.read_only {
+            return;
+        }
+        let refused = error.as_mut().filter(|error| is_refused_write(error));
+        if let Some(error) = refused {
+            error.hint = Some(CoreSentence::ReadOnlySetting.english().to_owned());
+        }
+    }
+
     /// How long the check after a cancel may take. Closing the session inside a transaction
     /// loses the user's work, so it is given longer there.
     pub(super) fn probe_limit(&self, protects_work: bool) -> Duration {
@@ -377,6 +394,7 @@ mod patience_tests {
         let patience = CancelPatience::default();
         patience.renew(Duration::from_secs(in_transaction));
         SessionSettings {
+            read_only: false,
             limits: SessionLimits::default(),
             drain_timeout: Duration::from_secs(10),
             health_check_timeout: Duration::from_secs(5),

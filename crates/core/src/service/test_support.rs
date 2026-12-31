@@ -454,6 +454,7 @@ pub(super) fn settings(name: &str) -> ConnectionSettings {
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     }
 }
 

@@ -21,13 +21,11 @@ fn settings(path: PathBuf) -> ConnectionSettings {
     std::fs::File::create(&path).unwrap();
     ConnectionSettings {
         name: "sqlite".into(),
-        endpoint: Endpoint::File(FileEndpoint {
-            path,
-            read_only: false,
-        }),
+        endpoint: Endpoint::File(FileEndpoint { path }),
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     }
 }
 

@@ -65,6 +65,7 @@ impl Rig {
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only: false,
         };
         self.connect(settings, password).await
     }
@@ -74,11 +75,11 @@ impl Rig {
             name: "browse".into(),
             endpoint: Endpoint::File(FileEndpoint {
                 path: path.to_path_buf(),
-                read_only,
             }),
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only,
         };
         self.connect(settings, "").await
     }

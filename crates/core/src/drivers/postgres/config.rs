@@ -37,6 +37,8 @@ pub struct PostgresConfig {
     pub pool_idle: Option<Duration>,
     /// Asks the server to notice a client that vanished; `None` leaves its own settings.
     pub server_keepalive: Option<Duration>,
+    /// Every connection asks the server to refuse writes (docs/PROJECT.md 32.3).
+    pub read_only: bool,
 }
 
 impl PostgresConfig {
@@ -64,6 +66,7 @@ impl PostgresConfig {
             pool_max_connections: 5,
             pool_idle: Some(Duration::from_secs(5 * 60)),
             server_keepalive: Some(Duration::from_secs(60)),
+            read_only: false,
         }
     }
 

@@ -51,7 +51,8 @@ struct RowInfo {
     /// What the icon stands for, shown on hover.
     hint: SharedString,
     detail: Option<String>,
-    badge: Option<&'static str>,
+    unencrypted: bool,
+    read_only: bool,
     /// Only on a connection's own row.
     environment: Option<Environment>,
     muted: bool,
@@ -89,7 +90,6 @@ pub enum ExplorerEvent {
     NewTab(ConnectionId),
 }
 
-const UNENCRYPTED: &str = "unencrypted";
 const CONNECTION_NAME_WIDTH: f32 = 130.0;
 /// How much more than its neighbours a connection's detail shrinks.
 const DETAIL_SHRINK: f32 = 1000.0;
@@ -178,7 +178,13 @@ impl ExplorerPanel {
             .map(|entry| entry.item().id.clone())?;
         let rows = self.rows.borrow();
         let info = rows.get(&id)?;
-        Some((info.detail.clone(), info.badge))
+        let read_only = || crate::i18n::text("explorer.read_only_badge");
+        let badge = match (info.unencrypted, info.read_only) {
+            (true, _) => Some("unencrypted"),
+            (false, true) => Some(read_only()),
+            (false, false) => None,
+        };
+        Some((info.detail.clone(), badge))
     }
 
     #[cfg(any(test, feature = "scenarios"))]
@@ -433,7 +439,8 @@ impl ExplorerPanel {
                 tint: Tint::Plain,
                 hint: SharedString::default(),
                 detail: None,
-                badge: None,
+                unencrypted: false,
+                read_only: false,
                 environment: None,
                 muted: true,
                 online: false,
@@ -520,11 +527,16 @@ impl ExplorerPanel {
                 }
             }
             // @NOTE: pushed right by its margin, not by a spacer, which would cost a gap.
-            let mark = info.badge.map(|badge| match badge {
-                UNENCRYPTED => unencrypted_mark(index, warning).into_any_element(),
-                badge => read_only_badge(index, badge, warning).into_any_element(),
-            });
-            line = line.children(mark.map(|mark| div().ml_auto().flex_shrink_0().child(mark)));
+            let unencrypted = info
+                .unencrypted
+                .then(|| unencrypted_mark(index, warning).into_any_element());
+            let read_only = info
+                .read_only
+                .then(|| read_only_mark(index, muted_foreground).into_any_element());
+            let marks = unencrypted.into_iter().chain(read_only);
+            if info.unencrypted || info.read_only {
+                line = line.child(h_flex().ml_auto().flex_shrink_0().gap_1().children(marks));
+            }
             // @NOTE: the row's own padding, so that all of it takes a drop.
             let line = div()
                 .debug_selector(move || format!("explorer-row-{index}"))
@@ -813,21 +825,16 @@ fn unencrypted_mark(row_index: usize, color: Hsla) -> impl IntoElement {
     .aria_label(crate::i18n::text("explorer.unencrypted"))
 }
 
-fn read_only_badge(row_index: usize, badge: &'static str, color: Hsla) -> impl IntoElement {
-    let label = div()
-        .px_1()
-        .rounded_sm()
-        .border_1()
-        .border_color(color)
-        .text_xs()
-        .text_color(color)
-        .child(badge);
+fn read_only_mark(row_index: usize, color: Hsla) -> impl IntoElement {
     with_hint(
         ("read-only", row_index),
         crate::i18n::text("explorer.read_only"),
-        label,
+        Icon::new(IconName::Lock).small().text_color(color),
     )
+    .debug_selector(move || format!("explorer-read-only-{row_index}"))
     .flex_shrink_0()
+    .role(Role::Image)
+    .aria_label(crate::i18n::text("explorer.read_only"))
 }
 
 fn row_info(node: &ExplorerNode) -> RowInfo {
@@ -858,14 +865,13 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
         }
         _ => node.detail.clone(),
     };
-    let badge = match node.kind {
+    let (unencrypted, read_only) = match node.kind {
         NodeKind::Connection {
-            unencrypted: true, ..
-        } => Some(UNENCRYPTED),
-        NodeKind::Connection {
-            read_only: true, ..
-        } => Some(crate::i18n::text("explorer.read_only_badge")),
-        _ => None,
+            unencrypted,
+            read_only,
+            ..
+        } => (unencrypted, read_only),
+        _ => (false, false),
     };
     RowInfo {
         key: node.key.clone(),
@@ -873,7 +879,8 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
         tint: Tint::of(&node.kind),
         hint: node.description().unwrap_or_default().into(),
         detail,
-        badge,
+        unencrypted,
+        read_only,
         environment: None,
         muted,
         online,

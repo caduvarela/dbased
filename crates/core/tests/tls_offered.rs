@@ -7,10 +7,11 @@
 mod support;
 
 use dbased_commands::{
-    Command, ConnectionSettings, Endpoint, ErrorKind, Event, PasswordSource, ServerKind, TlsMode,
+    Command, ConnectionSettings, Endpoint, ErrorKind, Event, ExecuteTarget, PasswordSource,
+    ServerKind, TlsMode,
 };
 use secrecy::SecretString;
-use support::portions::{Tab, server_settings};
+use support::portions::{TAB, Tab, server_settings};
 use support::rig::Rig;
 use support::{PASSWORD, TestDatabase, mysql};
 use testcontainers::core::{IntoContainerPort, WaitFor};
@@ -141,4 +142,33 @@ async fn pgbouncer_answers_for_itself_whatever_the_database_has() {
         tab.rig.close().await;
         container.rm().await.unwrap();
     }
+}
+
+/// PgBouncer refuses a connect that brings an unknown setting, so it is set afterwards.
+#[tokio::test]
+async fn a_read_only_connection_holds_through_pgbouncer() {
+    let (container, settings) = pooler("disable").await;
+    let mut settings = in_mode(settings, TlsMode::Disable);
+    settings.read_only = true;
+    let mut tab = Tab::open(settings, Some(PASSWORD), 30).await;
+    assert_eq!(tab.value("SELECT 41 + 1").await, 42);
+
+    let events = tab
+        .rig
+        .ask(|request| Command::Execute {
+            parameters: dbased_commands::Parameters::AsWritten,
+            request,
+            tab: TAB,
+            script: "CREATE TABLE never (id INTEGER)".into(),
+            target: ExecuteTarget::All,
+            confirmed: true,
+        })
+        .await;
+    let refused = events.iter().any(|event| {
+        matches!(event, Event::ResultFinished { outcome, .. }
+            if outcome.error.as_ref().is_some_and(|error| error.sqlstate == "25006"))
+    });
+    assert!(refused, "{events:?}");
+    tab.rig.close().await;
+    container.rm().await.unwrap();
 }

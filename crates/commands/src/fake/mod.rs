@@ -414,10 +414,7 @@ impl FakeCore {
     }
 
     fn create_database_file(&mut self, request: RequestId, path: PathBuf) -> Vec<Event> {
-        let file = FileEndpoint {
-            path,
-            read_only: false,
-        };
+        let file = FileEndpoint { path };
         if let Err(problem) = file.check_path() {
             return vec![failed(request, ErrorKind::Configuration, problem.message())];
         }
@@ -478,7 +475,8 @@ impl FakeCore {
                 };
                 let renamed = (existing.settings.name != settings.name)
                     .then(|| (existing.settings.name.clone(), settings.name.clone()));
-                let repointed = !existing.settings.same_target(&settings);
+                let repointed = !existing.settings.same_target(&settings)
+                    || existing.settings.read_only != settings.read_only;
                 let reopen = !existing.settings.same_connection(&settings);
                 let connected = existing.state == ConnectionState::Connected;
                 let other_login = ssh_login(&existing.settings) != ssh_login(&settings);

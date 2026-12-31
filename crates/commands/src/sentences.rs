@@ -39,6 +39,7 @@ sentences![
     (AttemptCancelled, "attempt_cancelled", "the connection attempt was cancelled"),
     (NotOpen, "not_open", "the connection is not open"),
     (PoolClosed, "pool_closed", "the connection pool is closed"),
+    (ReadOnlySetting, "read_only_setting", "this connection is read only (Edit connection > Environment > Read only)"),
     (SettingsChanged, "settings_changed", "the connection settings changed while connecting"),
     (ShuttingDown, "shutting_down", "the core is shutting down"),
     (ReceiverDropped, "receiver_dropped", "the result receiver was dropped"),

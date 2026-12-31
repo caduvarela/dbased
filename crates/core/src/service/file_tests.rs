@@ -20,13 +20,11 @@ use crate::CoreError;
 pub(super) fn file_settings(path: impl Into<PathBuf>) -> ConnectionSettings {
     ConnectionSettings {
         name: "local file".to_owned(),
-        endpoint: Endpoint::File(FileEndpoint {
-            path: path.into(),
-            read_only: false,
-        }),
+        endpoint: Endpoint::File(FileEndpoint { path: path.into() }),
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     }
 }
 
@@ -64,7 +62,6 @@ fn both_endpoints_survive_a_round_trip_through_the_config_file() {
     let mut read_only = file_settings("//nas/data/archive file.sqlite");
     read_only.endpoint = Endpoint::File(FileEndpoint {
         path: "//nas/data/archive file.sqlite".into(),
-        read_only: true,
     });
     let wanted = [
         (settings("server"), true),
@@ -153,7 +150,6 @@ fn a_sqlite_record_defaults_to_writable_and_never_has_a_password() {
         loaded[0].settings.endpoint,
         Endpoint::File(FileEndpoint {
             path: "//nas/data/a.db".into(),
-            read_only: false,
         })
     );
 }

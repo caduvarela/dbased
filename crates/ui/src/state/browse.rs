@@ -430,7 +430,10 @@ fn rejection_message(reason: &ChangeRejection) -> String {
             tr!("browse.several_match", count = matched)
         }
         ChangeRejection::Database(error) => match &error.hint {
-            Some(hint) => format!("{} {}", error.message, tr!("common.hint", hint = hint)),
+            Some(hint) => {
+                let hint = crate::i18n::hint_text(hint);
+                format!("{} {}", error.message, tr!("common.hint", hint = hint))
+            }
             None => error.message.clone(),
         },
     }
@@ -740,7 +743,9 @@ mod tests {
         );
         assert_eq!(
             reason(BrowseReadOnly::ReadOnlyConnection),
-            Some("Read-only: the connection is read-only.")
+            Some(
+                "Read only: turn off \"Read only\" in Edit connection > Environment to change data."
+            )
         );
         assert_eq!(opened(RowIdentity::None, None).read_only_reason(), None);
     }

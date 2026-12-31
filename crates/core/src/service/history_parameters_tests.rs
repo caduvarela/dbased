@@ -32,7 +32,6 @@ fn parameter(name: &str, value: &str, secret: bool) -> Parameter {
 fn failed_run(script: &str, message: &str) -> NewRun {
     let file = FileEndpoint {
         path: "shop.sqlite".into(),
-        read_only: false,
     };
     let settings = ConnectionSettings::new("shop", Endpoint::File(file));
     let span = StatementSpan {

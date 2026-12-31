@@ -169,6 +169,7 @@ impl ConnectionForm {
             ..Self::new()
         };
         form.fill_environment(settings.environment.as_ref());
+        form.read_only = settings.read_only;
         match &settings.endpoint {
             Endpoint::Server(server) => {
                 form.fill_server(server);
@@ -202,7 +203,6 @@ impl ConnectionForm {
         self.port.clear();
         // @NOTE: a stored path is always valid UTF-8 (the Core refuses any other).
         self.path = file.path.to_string_lossy().into_owned();
-        self.read_only = file.read_only;
     }
 
     fn fill_environment(&mut self, environment: Option<&Environment>) {
@@ -339,7 +339,6 @@ impl ConnectionForm {
     fn file_endpoint(&self) -> FileEndpoint {
         FileEndpoint {
             path: PathBuf::from(&self.path),
-            read_only: self.read_only,
         }
     }
 
@@ -379,6 +378,7 @@ impl ConnectionForm {
             environment: self.chosen_environment(),
             confirm_writes: self.confirm_writes,
             transaction_mode: self.transaction_mode,
+            read_only: self.read_only,
         })
     }
 

@@ -18,13 +18,7 @@ pub fn initial_connections() -> Vec<ConnectionSummary> {
 fn file_connection(id: u64, name: &str, path: &str) -> ConnectionSummary {
     ConnectionSummary {
         id: ConnectionId(id),
-        settings: ConnectionSettings::new(
-            name,
-            Endpoint::File(FileEndpoint {
-                path: path.into(),
-                read_only: false,
-            }),
-        ),
+        settings: ConnectionSettings::new(name, Endpoint::File(FileEndpoint { path: path.into() })),
         password_saved: false,
         ssh_secret_saved: false,
         state: ConnectionState::Disconnected,
