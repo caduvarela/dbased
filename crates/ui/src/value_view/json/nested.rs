@@ -146,10 +146,13 @@ mod tests {
     fn escapes_are_read_and_a_lone_surrogate_is_left_alone() {
         let text = r#"["[\"\ud83d\ude00\u00e9\n\"]"]"#;
         assert!(open(text).is_none_or(|opened| !opened.contains("\\u")));
+        // @NOTE: written for the inner level the escape stays as it is; for the outer one,
+        // the string cannot be read and stays whole.
         assert_eq!(
-            open(r#"["[\"\ud83d\"]"]"#).as_deref(),
+            open(r#"["[\"\\ud83d\"]"]"#).as_deref(),
             Some(r#"[["\ud83d"]]"#)
         );
+        assert_eq!(open(r#"["[\"\ud83d\"]"]"#), None);
         assert_eq!(unescaped(r#""\ud83d""#), None);
         assert_eq!(unescaped(r#""\ud83d\ude00""#).as_deref(), Some("\u{1F600}"));
     }
