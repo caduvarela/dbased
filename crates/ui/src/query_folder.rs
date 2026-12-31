@@ -29,7 +29,7 @@ fn documents_folder(home: &Path, user_dirs: Option<&str>) -> PathBuf {
         let line = list
             .lines()
             .filter_map(|line| line.trim().strip_prefix("XDG_DOCUMENTS_DIR="))
-            .last()?;
+            .next_back()?;
         let value = line.strip_prefix('"')?.strip_suffix('"')?;
         match value.strip_prefix("$HOME/") {
             // @NOTE: "$HOME/" is how a desktop says there is no such folder.
