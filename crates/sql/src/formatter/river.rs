@@ -57,8 +57,31 @@ impl<'a> River<'_, 'a, '_> {
                 parts.push(self.break_before(word));
             }
         }
-        parts.push(self.clause_body(clause, word, tail));
+        // @NOTE: a break follows a comment that opens a line before the next keyword, which
+        // makes it that clause's own. Writing it so at once gives a second pass nothing to move.
+        let (content, comments) = clause.content.split_at(self.code_end(clause.content));
+        let clause = Clause { content, ..*clause };
+        parts.push(self.clause_body(&clause, word, tail));
+        if !comments.is_empty() {
+            parts.push(Doc::Hard);
+            parts.extend(comments.iter().map(|node| self.node(node, 0)));
+        }
         Doc::Clause(Box::new(Doc::Concat(parts)))
+    }
+
+    /// Where the comments that open a line at the end of `nodes` start.
+    fn code_end(&self, nodes: &[Node]) -> usize {
+        let comments = nodes
+            .iter()
+            .rev()
+            .take_while(|node| self.atom(node).is_some_and(Atom::is_comment))
+            .count();
+        let start = nodes.len() - comments;
+        let opens_line = |node: &Node| self.atom(node).is_some_and(|atom| atom.newline_before);
+        nodes[start..]
+            .iter()
+            .position(opens_line)
+            .map_or(nodes.len(), |at| start + at)
     }
 
     fn first_word(&self, nodes: &[Node]) -> Option<&Atom<'a>> {
@@ -97,7 +120,9 @@ impl<'a> River<'_, 'a, '_> {
                 self.sequence(clause.header, 0),
                 self.terms(clause.content, tail),
             ]),
-            _ if word.is_any(&["union", "intersect", "except"]) && !clause.content.is_empty() => {
+            _ if word.is_any(&["union", "intersect", "except"])
+                && self.holds_code(clause.content) =>
+            {
                 Doc::Concat(vec![
                     self.sequence(clause.header, 0),
                     Doc::BaseLine,
@@ -109,6 +134,13 @@ impl<'a> River<'_, 'a, '_> {
                 self.sequence(clause.content, tail),
             ]),
         }
+    }
+
+    /// Whether `nodes` hold anything but comments.
+    fn holds_code(&self, nodes: &[Node]) -> bool {
+        nodes
+            .iter()
+            .any(|node| !self.atom(node).is_some_and(Atom::is_comment))
     }
 
     /// On one line when it fits, else one item a line at the column of the content.
@@ -176,7 +208,12 @@ impl<'a> River<'_, 'a, '_> {
         let (table, condition) = content.split_at(on);
         let hang = JOIN_CONDITION.len() + 1;
         let single = self.layout.connectors(condition).is_empty();
-        let condition = if single {
+        // @NOTE: a comment that ends its line breaks here anyway, and `ON` then needs its place.
+        let commented = table
+            .last()
+            .and_then(|node| self.atom(node))
+            .is_some_and(Atom::ends_its_line);
+        let condition = if single && !commented {
             let width = self.width(condition).map(|width| width + tail);
             let parts = vec![Doc::SoftHang(hang), self.sequence(condition, tail)];
             Doc::Group(Box::new(Doc::Concat(parts)), width)
@@ -323,8 +360,7 @@ impl<'a> River<'_, 'a, '_> {
         Some(header + self.width(content)? + tail)
     }
 
-    /// The columns `nodes` take on one line, `None` when they cannot be on one. A comment may
-    /// end the line they are on, so only one before their end forbids it.
+    /// The columns `nodes` take on one line, `None` when they cannot be on one.
     fn width(&self, nodes: &[Node]) -> Option<usize> {
         if nodes.iter().any(|node| self.holds_query(node)) {
             return None;
@@ -337,7 +373,9 @@ impl<'a> River<'_, 'a, '_> {
         let mut total = 0;
         for index in start..=end {
             let atom = &printer.atoms[index];
-            let ends_early = atom.ends_its_line() && index != end;
+            // @NOTE: the river itself may break after a `/* */` comment, so a break there must
+            // not change what a second pass measures.
+            let ends_early = atom.kind == TokenKind::LineComment && index != end;
             let continues = atom.kind == TokenKind::String && printer.continues_string(index);
             if ends_early || continues || atom.owns_its_line() || atom.text.contains('\n') {
                 return None;

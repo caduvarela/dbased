@@ -163,7 +163,9 @@ impl Printer<'_, '_> {
             return;
         }
         let (indent, base) = (output.indent, output.base);
-        let space = first_atom(content).is_some_and(|index| self.spaces[index]);
+        // @NOTE: only a `CASE` has a blank ahead of where it is aligned.
+        let space =
+            place == Place::Column && first_atom(content).is_some_and(|index| self.spaces[index]);
         let column = output
             .pending_line
             .unwrap_or(output.column + usize::from(space));
@@ -174,7 +176,13 @@ impl Printer<'_, '_> {
         };
         output.indent = column;
         if too_far {
-            output.indent = base + BLOCK_INDENT;
+            // @NOTE: a subquery goes back toward its clause, brackets only one level in.
+            let from = if place == Place::Bracket {
+                indent
+            } else {
+                base
+            };
+            output.indent = from + BLOCK_INDENT;
             output.pending_line = Some(output.indent);
         }
         if matches!(place, Place::Query | Place::Block) {

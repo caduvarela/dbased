@@ -11,6 +11,7 @@ pub(super) struct Layout<'a, 'b> {
     pub printer: Printer<'a, 'b>,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Clause<'n> {
     pub kind: Option<ClauseKind>,
     /// Own-line comments written above the keywords.
