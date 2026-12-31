@@ -10137,8 +10137,9 @@ eight.
   `tcp_keepalives_*` from `server_keepalive_seconds`, and `client_connection_check_interval` to 10 s.
   They are set after the connect, because PgBouncer refuses them in it. MySQL has no such setting for
   a session.
-- **Nothing is sent with the connect that PgBouncer refuses.** sqlx sent `extra_float_digits`, so no
-  connection through a PgBouncer with its default settings worked. It is a `SET` afterwards now.
+- **A normal connection sends nothing with the connect that PgBouncer refuses.** sqlx sent
+  `extra_float_digits`, so no connection through a PgBouncer with its default settings worked. It is a `SET`
+  afterwards now. A read-only connection does send its setting there, and fails where it is refused (32.3).
 - Closing a pool waits at most 10 s: on a silent network quitting would never end.
 
 ### 31.3 A connection found dead
@@ -10508,8 +10509,15 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
   not from someone who means it, since SQL can turn it off; the text says so.
 - In the tree a read-only connection has a crossed pencil, since a closed lock would read as "encrypted" beside the
   open lock of an unencrypted one.
-- The server sets it after connecting. Behind a pooler in transaction or statement mode a session setting does not
-  stay with one client, so there it is not guaranteed.
+- **PostgreSQL: `default_transaction_read_only=on` goes in the startup packet, never as a `SET`.** A server
+  applies it to that session only. A `SET` through a pooler stays on a shared server connection and makes other
+  programs read only, which DBased must never leave behind.
+- Every new connection asks `SHOW default_transaction_read_only` before anything is set on it. Where the
+  parameter is refused (SQLSTATE 08P01, PgBouncer before 1.26) or dropped unheard
+  (`ignore_startup_parameters`), there is no connection: the text names a pooler, and says to connect to the
+  server directly or to use a user without write permission. There is no fallback.
+- PgBouncer 1.26 with PostgreSQL 14 or newer takes the parameter and keeps it apart for each client, so it
+  connects, and other clients of the pooler still write.
 - An older version reads the file, opens a server connection writable, and drops the setting when it saves it.
 
 ### 32.4 Tree

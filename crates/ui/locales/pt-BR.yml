@@ -261,6 +261,7 @@ core_sentence:
   attempt_cancelled: "a tentativa de conexão foi cancelada"
   not_open: "a conexão não está aberta"
   read_only_setting: "esta conexão é somente leitura (Editar conexão > Ambiente > Somente leitura)"
+  read_only_pooler: "um pooler de conexões responde neste endereço e o somente leitura não pode ser garantido através dele; conecte direto ao servidor, ou desligue Somente leitura e use um usuário do banco sem permissão de escrita"
   pool_closed: "o pool de conexões está fechado"
   settings_changed: "as configurações da conexão mudaram durante a conexão"
   shutting_down: "o DBased está encerrando"

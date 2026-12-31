@@ -40,6 +40,7 @@ sentences![
     (NotOpen, "not_open", "the connection is not open"),
     (PoolClosed, "pool_closed", "the connection pool is closed"),
     (ReadOnlySetting, "read_only_setting", "this connection is read only (Edit connection > Environment > Read only)"),
+    (ReadOnlyPooler, "read_only_pooler", "a connection pooler answers at this address and read only cannot be guaranteed through it; connect directly to the server, or turn Read only off and use a database user without write permission"),
     (SettingsChanged, "settings_changed", "the connection settings changed while connecting"),
     (ShuttingDown, "shutting_down", "the core is shutting down"),
     (ReceiverDropped, "receiver_dropped", "the result receiver was dropped"),

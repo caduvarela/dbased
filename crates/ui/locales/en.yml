@@ -261,6 +261,7 @@ core_sentence:
   attempt_cancelled: "the connection attempt was cancelled"
   not_open: "the connection is not open"
   read_only_setting: "this connection is read only (Edit connection > Environment > Read only)"
+  read_only_pooler: "a connection pooler answers at this address and read only cannot be guaranteed through it; connect directly to the server, or turn Read only off and use a database user without write permission"
   pool_closed: "the connection pool is closed"
   settings_changed: "the connection settings changed while connecting"
   shutting_down: "the core is shutting down"

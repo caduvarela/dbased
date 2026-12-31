@@ -2,6 +2,7 @@ use dbased_commands::CoreSentence;
 use sqlx::error::DatabaseError;
 use sqlx::postgres::{PgDatabaseError, PgErrorPosition};
 
+use super::read_only::{Unguarded, unguarded};
 use crate::drivers::certificate::certificate_failure;
 use crate::{CoreError, DatabaseErrorInfo};
 
@@ -48,6 +49,7 @@ pub(super) fn map_sqlx_error(error: sqlx::Error) -> CoreError {
             CoreError::Timeout(CoreSentence::AcquiringConnection.english())
         }
         sqlx::Error::PoolClosed => CoreError::Connection(CoreSentence::PoolClosed.english().into()),
+        sqlx::Error::Configuration(error) if error.is::<Unguarded>() => unguarded(),
         sqlx::Error::Configuration(error) => CoreError::Configuration(error.to_string()),
         other => CoreError::Protocol(other.to_string()),
     }
