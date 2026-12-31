@@ -56,7 +56,7 @@ pub(super) async fn visible_triggers(
 }
 
 // @NOTE: includes what the active roles give.
-async fn grants(connection: &mut MySqlConnection) -> Result<Vec<String>, CoreError> {
+pub(super) async fn grants(connection: &mut MySqlConnection) -> Result<Vec<String>, CoreError> {
     let rows: Vec<MySqlRow> = sqlx::raw_sql("SHOW GRANTS")
         .fetch_all(connection)
         .await

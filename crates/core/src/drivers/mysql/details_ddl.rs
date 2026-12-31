@@ -112,13 +112,15 @@ async fn show_create(
 }
 
 /// The mode user SQL runs under: a tab's session is put on the server's global one.
-async fn connection_sql_mode(connection: &mut MySqlConnection) -> Result<String, CoreError> {
+pub(super) async fn connection_sql_mode(
+    connection: &mut MySqlConnection,
+) -> Result<String, CoreError> {
     sqlx::query_scalar::<_, String>("SELECT CAST(@@GLOBAL.sql_mode AS CHAR)")
         .fetch_one(connection)
         .await
         .map_err(map_sqlx_error)
 }
 
-fn mode_note(object: String, mode: String, connection_mode: &str) -> Option<DdlNote> {
+pub(super) fn mode_note(object: String, mode: String, connection_mode: &str) -> Option<DdlNote> {
     (mode != connection_mode).then_some(DdlNote::SqlMode { object, mode })
 }

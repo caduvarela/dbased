@@ -5,7 +5,7 @@ use sqlx::MySqlConnection;
 use sqlx::mysql::MySqlPool;
 
 use super::errors::map_sqlx_error;
-use super::{details_columns, details_ddl, details_keys, details_triggers};
+use super::{details_columns, details_ddl, details_keys, details_objects, details_triggers};
 use crate::{CoreError, TableRef};
 
 pub(super) async fn load(
@@ -47,7 +47,16 @@ async fn answer(
             DetailSection::Ddl => details_ddl::routine(connection, schema, name, *procedure).await,
             _ => Ok(Details::Unavailable(DetailUnavailable::NotApplicable)),
         },
-        // @TODO: step T1 (docs/PROJECT.md 33.8).
+        DetailObject::Trigger { table, name } if section == DetailSection::Ddl => {
+            details_objects::trigger(connection, &table.schema, name).await
+        }
+        DetailObject::Event { schema, name } if section == DetailSection::Ddl => {
+            details_objects::event(connection, schema, name).await
+        }
+        DetailObject::Role { name, host } if section == DetailSection::Ddl => {
+            details_objects::account(connection, name, host.as_deref()).await
+        }
+        // @NOTE: MySQL has no sequences.
         DetailObject::Trigger { .. }
         | DetailObject::Sequence { .. }
         | DetailObject::Event { .. }
