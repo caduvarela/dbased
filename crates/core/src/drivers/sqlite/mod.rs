@@ -44,7 +44,6 @@ pub struct SqliteDriver {
     options: SqliteConnectOptions,
     pool: SqlitePool,
     settings: SessionSettings,
-    read_only: bool,
     /// There is no backend id in-process, so sessions are numbered.
     next_session: AtomicU64,
 }
@@ -70,8 +69,8 @@ impl DriverFactory for SqliteDriver {
                 limits: config.limits,
                 drain_timeout: config.drain_timeout,
                 health_check_timeout: config.health_check_timeout,
+                read_only: config.read_only,
             },
-            read_only: config.read_only,
             next_session: AtomicU64::new(1),
         }))
     }
@@ -153,7 +152,7 @@ impl Driver for SqliteDriver {
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
-        browse::describe_table(&self.pool, table, self.read_only).await
+        browse::describe_table(&self.pool, table, self.settings.read_only).await
     }
 
     async fn fetch_browse_page(

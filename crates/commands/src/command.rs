@@ -5,7 +5,7 @@ use crate::{
     DetailObject, DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery,
     HostKey, LimitKey, Limits, MetadataNode, Parameters, PasswordSource, PasswordUpdate,
     QueryTarget, QueryText, RequestId, ResultId, SaveSource, SaveTarget, SavedText, SessionLayout,
-    SettingValue, SettingsTable, TabId, TableName, TransactionEnd, TransactionMode,
+    SettingValue, SettingsTable, SortKey, TabId, TableName, TransactionEnd, TransactionMode,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -163,6 +163,23 @@ pub enum Command {
     BrowseMore {
         request: RequestId,
         browse: BrowseId,
+    },
+    /// Reads the rows again in this order, on the server; `None` is the order of the key
+    /// (docs/PROJECT.md 32.5). The terminal event is `BrowseSorted` or `RequestFailed`, which
+    /// leaves the rows and the order as they were.
+    SortBrowse {
+        request: RequestId,
+        browse: BrowseId,
+        sort: Option<SortKey>,
+    },
+    /// Orders the loaded rows of a result in memory; `None` is the order they arrived in.
+    /// Every later `FetchRows`, copy and value read follows it. Rows loaded afterwards are at
+    /// the end until it is sent again. The terminal event is `ResultSorted` or
+    /// `RequestFailed`.
+    SortResult {
+        request: RequestId,
+        result: ResultId,
+        sort: Option<SortKey>,
     },
     /// Frees the buffer; no reply. A no-op for an unknown id.
     CloseBrowse {

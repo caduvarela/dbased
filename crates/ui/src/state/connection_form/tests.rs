@@ -34,6 +34,7 @@ fn summary(password_saved: bool) -> ConnectionSummary {
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only: false,
         },
         password_saved,
         ssh_secret_saved: false,
@@ -180,7 +181,6 @@ fn only_encrypted_modes_have_no_warning() {
 fn editing_a_sqlite_connection_keeps_its_file_and_sends_no_password() {
     let endpoint = Endpoint::File(FileEndpoint {
         path: "//nas/data/shop.sqlite".into(),
-        read_only: true,
     });
     let mut existing = summary(false);
     existing.settings.endpoint = endpoint.clone();
@@ -208,7 +208,6 @@ fn a_sqlite_form_needs_only_a_name_and_a_path() {
         settings.endpoint,
         Endpoint::File(FileEndpoint {
             path: "//nas/data/shop.sqlite".into(),
-            read_only: true,
         })
     );
 }

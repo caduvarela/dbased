@@ -443,7 +443,6 @@ mod tests {
     fn a_sqlite_run_names_the_file_and_trims_the_selection() {
         let file = dbased_commands::FileEndpoint {
             path: std::path::PathBuf::from("data").join("local.sqlite"),
-            read_only: false,
         };
         let settings = ConnectionSettings::new("local", Endpoint::File(file));
         let script = "  select 1;  ";

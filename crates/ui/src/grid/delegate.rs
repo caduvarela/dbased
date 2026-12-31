@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use dbased_commands::{
-    BrowseId, ColumnMeta, Command, CopySelection, EditValue, LimitKey, ResultId, Value,
+    BrowseId, ColumnMeta, Command, CopySelection, EditValue, LimitKey, ResultId, SortKey, Value,
 };
 use gpui::{App, Entity, SharedString, TextRun, Window};
 use gpui_component::{ActiveTheme as _, input::TextareaState};
@@ -51,6 +51,8 @@ pub struct GridColumn {
     pub kind: ValueKind,
     /// Identifies a row of a table browse.
     pub key: bool,
+    /// Left out of the grid and of what is copied from it.
+    pub hidden: bool,
 }
 
 /// One cell as it is to be drawn.
@@ -128,7 +130,69 @@ impl GridDelegate {
             .browse
             .and_then(|id| self.state.read(cx).browse(id))
             .map(|model| &model.staging);
-        copy_selection(selection, self.extent(cx), self.new_row_count(cx), staging)
+        let mut asked = copy_selection(selection, self.extent(cx), self.new_row_count(cx), staging);
+        if self.shown_column_count() < self.columns_count() {
+            self.leave_out_hidden(&mut asked);
+        }
+        asked
+    }
+
+    /// What is copied is what is seen.
+    fn leave_out_hidden(&self, asked: &mut CopySelection) {
+        let shown = |column: u32| {
+            let column = self.columns.get(column as usize);
+            column.is_some_and(|column| !column.hidden)
+        };
+        asked.columns.retain(|column| shown(*column));
+        for change in &mut asked.staged {
+            if let dbased_commands::RowChange::Insert { cells }
+            | dbased_commands::RowChange::Update { cells, .. } = change
+            {
+                cells.retain(|cell| shown(cell.column));
+            }
+        }
+    }
+
+    pub fn shown_column_count(&self) -> usize {
+        self.columns.iter().filter(|column| !column.hidden).count()
+    }
+
+    pub fn hidden_columns(&self) -> Vec<usize> {
+        let columns = self.columns.iter().enumerate();
+        let hidden = columns.filter(|(_, column)| column.hidden);
+        hidden.map(|(index, _)| index).collect()
+    }
+
+    pub fn set_column_hidden(&mut self, column_index: usize, hidden: bool) {
+        if let Some(column) = self.columns.get_mut(column_index) {
+            column.hidden = hidden;
+        }
+    }
+
+    /// The order the header marks.
+    pub fn sort_mark(&self, cx: &App) -> Option<SortKey> {
+        let state = self.state.read(cx);
+        match self.browse {
+            Some(browse) => state.browse(browse)?.marked_sort(),
+            None => state.result(self.result)?.order.marked(),
+        }
+    }
+
+    pub fn request_sort(&mut self, sort: Option<SortKey>, cx: &mut App) {
+        let (browse, result, editing) = (self.browse, self.result, self.editing);
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            match browse {
+                // @NOTE: the edit being typed is for the row in that place.
+                Some(_) if editing => {
+                    state.refuse_sort_of_staged_rows();
+                    Vec::new()
+                }
+                Some(browse) => state.sort_browse(browse, sort),
+                None => state.sort_result(result, sort),
+            }
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 
     /// What is known about a copy of exactly this selection of this grid.
@@ -405,6 +469,7 @@ fn grid_column(meta: &ColumnMeta) -> GridColumn {
         numeric: is_numeric_type(&meta.type_name),
         kind: value_kind(&meta.type_name),
         key: false,
+        hidden: false,
     }
 }
 

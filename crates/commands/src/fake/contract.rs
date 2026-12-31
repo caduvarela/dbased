@@ -32,6 +32,8 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::QueryConflict { request: other, .. }
         | Event::BrowseOpened { request: other, .. }
         | Event::BrowseRows { request: other, .. }
+        | Event::BrowseSorted { request: other, .. }
+        | Event::ResultSorted { request: other, .. }
         | Event::ChangesPreview { request: other, .. }
         | Event::ChangesApplied { request: other, .. } => *other == request,
         _ => false,
@@ -183,6 +185,8 @@ pub fn event_shape(event: &Event) -> String {
         Event::Error { error } => format!("Error({:?})", error.kind),
         Event::BrowseOpened { rows, .. } => format!("BrowseOpened({:?})", rows.end),
         Event::BrowseRows { rows, .. } => format!("BrowseRows({:?})", rows.end),
+        Event::BrowseSorted { rows, .. } => format!("BrowseSorted({:?})", rows.end),
+        Event::ResultSorted { .. } => "ResultSorted".to_string(),
         Event::ChangesPreview { .. } => "ChangesPreview".to_string(),
         Event::ChangesApplied { outcome, .. } => match outcome {
             ApplyOutcome::Applied { .. } => "ChangesApplied(Applied)".to_string(),

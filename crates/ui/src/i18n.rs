@@ -177,7 +177,7 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ),
         ErrorKind::CommitCancelled => return fixed(error, "error.commit_cancelled"),
         // @NOTE: a driver refuses a statement in this shape too, with no SQLSTATE.
-        ErrorKind::Database => return core_detail(&error.message),
+        ErrorKind::Database => return with_refusing_setting(error),
     };
     match error.message.strip_prefix(prefix) {
         Some(detail) if error.kind == ErrorKind::Connection => {
@@ -190,6 +190,25 @@ pub fn error_message(error: &ErrorInfo) -> String {
         }
         None => error.message.clone(),
     }
+}
+
+/// A database's error, followed by the setting of ours that made it refuse.
+fn with_refusing_setting(error: &ErrorInfo) -> String {
+    let message = core_detail(&error.message);
+    let hint = error
+        .database
+        .as_ref()
+        .and_then(|database| database.hint.as_deref())
+        .filter(|hint| *hint == CoreSentence::ReadOnlySetting.english());
+    match hint {
+        Some(hint) => format!("{message}: {}", hint_text(hint)),
+        None => message,
+    }
+}
+
+/// A hint of the Core's in the user's language; a server's is shown as sent.
+pub fn hint_text(hint: &str) -> String {
+    core_detail(hint)
 }
 
 /// The Core's own sentence in the user's language; anything else is shown as sent.

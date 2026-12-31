@@ -69,6 +69,7 @@ impl ValuePanel {
                 .as_ref()
                 .is_some_and(|(_, header)| self.looks_like(header));
         self.load_all = false;
+        self.json_level = 0;
         self.is_slow = false;
         self.timers.clear();
         if !unchanged {
@@ -227,6 +228,7 @@ impl ValuePanel {
         let type_name = loaded.header.type_name.clone();
         let view = self.view_of(loaded.key.column);
         let stored = self.stored;
+        let json_level = self.json_level;
         let columns = (f32::from(self.width) - TEXT_MARGINS) / CHARACTER_WIDTH;
         let wrap_columns = columns.max(20.0) as usize;
         let key = loaded.key.clone();
@@ -238,6 +240,7 @@ impl ValuePanel {
                 is_cut: part.is_cut(),
                 view,
                 stored,
+                json_level,
                 wrap_columns,
             };
             let presented = present::present(ask, &rules, &|| stop.load(Ordering::Relaxed));
@@ -337,6 +340,7 @@ impl ValuePanel {
         let cell = (loaded.key.result, loaded.key.column);
         self.choices.borrow_mut().insert(cell, view);
         self.stored = false;
+        self.json_level = 0;
         self.note = None;
         cx.notify();
         self.prepare(window, cx);
@@ -344,6 +348,23 @@ impl ValuePanel {
 
     pub(super) fn toggle_stored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stored = !self.stored;
+        self.json_level = 0;
+        self.note = None;
+        cx.notify();
+        self.prepare(window, cx);
+    }
+
+    /// Opens one more level of JSON inside strings, on screen only.
+    pub(crate) fn read_as_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.json_level = self.json_level.saturating_add(1);
+        self.note = None;
+        cx.notify();
+        self.prepare(window, cx);
+    }
+
+    /// Back to the value as it was shown.
+    pub(super) fn show_original(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.json_level = 0;
         self.note = None;
         cx.notify();
         self.prepare(window, cx);

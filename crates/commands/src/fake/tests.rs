@@ -159,6 +159,7 @@ fn every_request_ends_with_exactly_one_terminal_event() {
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     };
     let requests: Vec<(u64, Command)> = vec![
         (
@@ -620,11 +621,11 @@ fn the_sqlite_connection_needs_no_password() {
             name: "scratch".into(),
             endpoint: Endpoint::File(FileEndpoint {
                 path: ":memory:".into(),
-                read_only: false,
             }),
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only: false,
         },
         password: PasswordUpdate::Keep,
         ssh_secret: PasswordUpdate::Keep,
@@ -914,6 +915,7 @@ fn require_against_the_no_tls_host_fails_with_tls_unsupported() {
                 environment: None,
                 confirm_writes: false,
                 transaction_mode: Default::default(),
+                read_only: false,
             },
             password: PasswordSource::Typed(SecretString::from("pw")),
             ssh_secret: PasswordSource::Saved,

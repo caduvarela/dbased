@@ -105,10 +105,10 @@ fn saving_sends_a_file_endpoint_and_the_explorer_marks_it_read_only(cx: &mut Tes
         saved.settings.endpoint,
         Endpoint::File(FileEndpoint {
             path: "//nas/data/shop.sqlite".into(),
-            read_only: true,
         })
     );
     assert!(!saved.password_saved);
+    assert!(saved.settings.read_only);
     let (new, fake) = workspace.read_with(cx, |workspace, cx| {
         let explorer = workspace.explorer().read(cx);
         let owned = |label: &str| {
@@ -122,7 +122,7 @@ fn saving_sends_a_file_endpoint_and_the_explorer_marks_it_read_only(cx: &mut Tes
         new,
         Some((
             Some("SQLite · shop.sqlite".to_string()),
-            Some("read-only".to_string())
+            Some("read only".to_string())
         ))
     );
     assert_eq!(

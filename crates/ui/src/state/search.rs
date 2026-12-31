@@ -3,7 +3,9 @@
 
 use std::{ops::Range, sync::Arc};
 
-use dbased_commands::{BrowseId, ConnectionId, Environment, ObjectKind, TabId, TableName};
+use dbased_commands::{
+    BrowseId, ConnectionId, ConnectionState, Environment, ObjectKind, TabId, TableName,
+};
 
 use super::{
     matcher::{
@@ -50,6 +52,7 @@ pub struct ConnectionSource {
     pub name: String,
     pub detail: String,
     pub environment: Option<Environment>,
+    pub state: ConnectionState,
 }
 
 #[derive(Debug, Clone)]
@@ -132,6 +135,8 @@ pub struct SearchRow {
     pub enabled: bool,
     /// Only on a connection's own row.
     pub environment: Option<Environment>,
+    /// Only on a connection's own row.
+    pub connection: Option<ConnectionState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -539,6 +544,7 @@ fn row(candidate: Candidate<'_>, query: &str) -> SearchRow {
                 name: tab.title.clone(),
                 detail: tab.connection_name.clone(),
                 environment: None,
+                connection: None,
                 highlight: match_ranges(query, &tab.title),
                 enabled: true,
             }
@@ -549,6 +555,7 @@ fn row(candidate: Candidate<'_>, query: &str) -> SearchRow {
             name: connection.name.clone(),
             detail: connection.detail.clone(),
             environment: connection.environment.clone(),
+            connection: Some(connection.state),
             highlight: match_ranges(query, &connection.name),
             enabled: true,
         },
@@ -563,6 +570,7 @@ fn row(candidate: Candidate<'_>, query: &str) -> SearchRow {
                 name: schema.clone(),
                 detail: source.connection_name.clone(),
                 environment: None,
+                connection: None,
                 highlight: match_ranges(query, schema),
                 enabled: true,
             }
@@ -592,6 +600,7 @@ fn object_row(
         name: name.to_string(),
         detail: format!("{schema} · {}", source.connection_name),
         environment: None,
+        connection: None,
         highlight: match_ranges(query, name),
         enabled: true,
     }
@@ -604,6 +613,7 @@ fn command_row(command: &CommandSource, query: &str) -> SearchRow {
         name: command.title.to_string(),
         detail: String::new(),
         environment: None,
+        connection: None,
         highlight: match_ranges(query, command.title),
         enabled: command.enabled,
     }

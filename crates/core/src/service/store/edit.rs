@@ -8,7 +8,7 @@ use toml_edit::{
     ArrayOfTables, DocumentMut, InlineTable, Item, RawString, Table, TableLike, Value,
 };
 
-use super::decode::{COLORS, TRANSACTION_MODE, environment_of, transaction_mode_of};
+use super::decode::{COLORS, READ_ONLY, TRANSACTION_MODE, environment_of, transaction_mode_of};
 use super::ssh;
 use crate::CoreError;
 
@@ -195,7 +195,18 @@ pub(super) fn write_connection(
     let environment = write_environment(table, settings.environment.as_ref());
     write_confirmation(table, settings.confirm_writes, environment);
     write_transaction_mode(table, settings.transaction_mode);
+    write_read_only(table, settings);
     Ok(())
+}
+
+// @NOTE: an older version reads this key in every record and ignores it for a server.
+fn write_read_only(table: &mut Table, settings: &ConnectionSettings) {
+    let is_file = matches!(settings.endpoint, Endpoint::File(_));
+    if settings.read_only || is_file {
+        put(table, READ_ONLY, settings.read_only.into());
+    } else {
+        table.remove(READ_ONLY);
+    }
 }
 
 // @NOTE: a value that already means the same keeps its spelling.
@@ -242,7 +253,6 @@ fn write_endpoint(table: &mut Table, endpoint: &Endpoint) -> Result<(), CoreErro
             put(table, "tls", tls.into());
             put_optional(table, "ca_file", ca_file.map(Into::into));
             table.remove("path");
-            table.remove("read_only");
         }
         Endpoint::File(file) => {
             let path = file.path.to_str().ok_or_else(|| {
@@ -250,7 +260,6 @@ fn write_endpoint(table: &mut Table, endpoint: &Endpoint) -> Result<(), CoreErro
             })?;
             put(table, "kind", "sqlite".into());
             put(table, "path", path.into());
-            put(table, "read_only", file.read_only.into());
             for key in ["host", "port", "user", "database", "tls", "ca_file"] {
                 table.remove(key);
             }

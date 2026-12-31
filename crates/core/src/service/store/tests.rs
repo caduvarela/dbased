@@ -66,7 +66,6 @@ fn file_settings(name: &str) -> ConnectionSettings {
         name,
         Endpoint::File(FileEndpoint {
             path: "//nas/shop.sqlite".into(),
-            read_only: false,
         }),
     )
 }
@@ -424,6 +423,33 @@ fn an_environment_survives_a_save_and_only_an_unusual_choice_is_written() {
             None => assert!(!text.contains("confirm_writes"), "{text}"),
         }
     }
+}
+
+/// An older version reads `read_only` in every record, so the file stays readable to it.
+#[test]
+fn read_only_is_saved_in_the_record_of_any_connection() {
+    let server = "[[connections]]\nid = 1\nname = \"a\"\nkind = \"postgres\"\nhost = \"h\"\n\
+                  port = 5432\nuser = \"u\"\ndatabase = \"d\"\ntls = \"require\"\n";
+    let (_directory, store) = store_with(server);
+    let mut settings = store.load().unwrap().connections[0].settings.clone();
+    assert!(!settings.read_only);
+
+    for wanted in [true, false] {
+        settings.read_only = wanted;
+        save(&store, &change(Some(1), settings.clone()));
+
+        let loaded = store.load().unwrap().connections[0].settings.clone();
+        assert_eq!(loaded.read_only, wanted);
+        assert_eq!(text(&store).contains("read_only = true"), wanted);
+        assert!(!text(&store).contains("read_only = false"));
+    }
+}
+
+#[test]
+fn a_read_only_value_that_is_not_understood_protects() {
+    let (_directory, store) = store_with(&record("read_only = \"yes\"\n"));
+
+    assert!(store.load().unwrap().connections[0].settings.read_only);
 }
 
 #[test]

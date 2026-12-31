@@ -19,6 +19,7 @@ use super::{
 };
 use crate::{
     look,
+    popup::Popup,
     smooth_scroll::Scrolled,
     state::{Extent, GridLayout, GridMove, GridSelection, RowAlign, fitted_width},
 };
@@ -79,6 +80,8 @@ pub(super) struct GridView {
     pub(super) shown_columns: Range<usize>,
     pub(super) resize: super::input::Resize,
     pub(super) focus_handle: FocusHandle,
+    /// The menu of a header, while it is open.
+    pub(super) menu: Option<Popup>,
     _load_more: Task<()>,
 }
 
@@ -106,13 +109,19 @@ impl GridView {
             shown_columns: 0..0,
             resize: Default::default(),
             focus_handle: cx.focus_handle(),
+            menu: None,
             _load_more: Task::ready(()),
         }
     }
 
-    /// Where the columns are now.
+    /// Where the columns are now; a hidden one takes no room.
     pub(super) fn layout(&self) -> GridLayout {
-        GridLayout::new(f32::from(self.heights.row), self.gutter, &self.widths)
+        let widths = self.widths.iter().enumerate().map(|(column, width)| {
+            let hidden = self.delegate.column(column).hidden;
+            if hidden { 0.0 } else { *width }
+        });
+        let widths: Vec<f32> = widths.collect();
+        GridLayout::new(f32::from(self.heights.row), self.gutter, &widths)
     }
 
     pub(super) fn scrolled(&self) -> Scrolled {
@@ -172,9 +181,21 @@ impl GridView {
     pub(super) fn move_selection(&mut self, step: GridMove, extend: bool, cx: &mut Context<Self>) {
         self.follow_new_rows(cx);
         let extent = self.delegate.extent(cx);
-        let Some(next) = self.selection.moved(step, extend, extent) else {
+        let Some(mut next) = self.selection.moved(step, extend, extent) else {
             return;
         };
+        // @NOTE: keys step over hidden columns, and back from hidden ones at an end.
+        let onwards = match step {
+            GridMove::Right => GridMove::Right,
+            GridMove::Left | GridMove::End => GridMove::Left,
+            _ => GridMove::Right,
+        };
+        while self.is_hidden_at(&next) {
+            match next.moved(onwards, extend, extent) {
+                Some(further) if further != next => next = further,
+                _ => return,
+            }
+        }
         if let Some((row, column)) = next.active() {
             // @NOTE: whole columns have no row to show, and whole rows no column.
             if !matches!(next, GridSelection::Columns { .. }) {
@@ -186,6 +207,11 @@ impl GridView {
         }
         self.selection = next;
         cx.notify();
+    }
+
+    fn is_hidden_at(&self, selection: &GridSelection) -> bool {
+        let column = selection.active().map(|(_, column)| column);
+        column.is_some_and(|column| self.delegate.column(column).hidden)
     }
 
     /// Replaces the selection by what `change` makes of it, without scrolling.
@@ -239,6 +265,9 @@ impl GridView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.delegate.column(column).hidden {
+            return;
+        }
         let Some(content) = self.delegate.fit_width(column, window, cx) else {
             return;
         };
@@ -434,7 +463,8 @@ impl Render for GridView {
                     .child(body)
                     .child(header),
             )
-            .child(self.render_scrollbars(rows));
+            .child(self.render_scrollbars(rows))
+            .children(self.menu.as_ref().map(|menu| menu.element(cx)));
         self.listen_to_keys(table, cx)
     }
 }

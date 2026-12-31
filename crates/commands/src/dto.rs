@@ -49,6 +49,9 @@ pub struct ConnectionSettings {
     pub confirm_writes: bool,
     /// What a tab of this connection starts with (27).
     pub transaction_mode: TransactionMode,
+    /// The server, or SQLite's open mode, refuses writes on every connection opened for it
+    /// (docs/PROJECT.md 32.3).
+    pub read_only: bool,
 }
 
 impl ConnectionSettings {
@@ -60,12 +63,13 @@ impl ConnectionSettings {
             environment: None,
             confirm_writes: false,
             transaction_mode: TransactionMode::Off,
+            read_only: false,
         }
     }
 
     /// Whether a connection opened with these settings may go on serving `other`: the same
-    /// target, reached the same way. A change of TLS mode, certificate file or tunnel needs
-    /// a new connection.
+    /// target, reached the same way. A change of TLS mode, certificate file, tunnel or read
+    /// only needs a new connection.
     pub fn same_connection(&self, other: &ConnectionSettings) -> bool {
         fn way(
             settings: &ConnectionSettings,
@@ -75,7 +79,7 @@ impl ConnectionSettings {
                 Endpoint::File(_) => None,
             }
         }
-        self.same_target(other) && way(self) == way(other)
+        self.same_target(other) && way(self) == way(other) && self.read_only == other.read_only
     }
 
     /// Whether both lead to the same data as the same user, so what was loaded through one
@@ -125,7 +129,6 @@ pub struct ServerEndpoint {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileEndpoint {
     pub path: PathBuf,
-    pub read_only: bool,
 }
 
 /// Why a path cannot name a SQLite database file (docs/PROJECT.md 12.2).

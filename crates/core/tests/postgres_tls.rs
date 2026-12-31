@@ -46,6 +46,7 @@ async fn start(database: &TestDatabase) -> Service {
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     };
     let password = PasswordUpdate::Save(SecretString::from(PASSWORD));
     let connection = rig.save(settings, password).await;

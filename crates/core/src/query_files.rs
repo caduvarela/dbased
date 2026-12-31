@@ -111,11 +111,20 @@ fn reserve_numbered(folder: &Path, stem: &str) -> io::Result<PathBuf> {
         let file = folder.join(numbered_query_file(stem, number));
         match reserve(&file) {
             Ok(()) => return Ok(file),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) if is_taken(&file, &error) => {}
             Err(error) => return Err(error),
         }
     }
     Err(io::ErrorKind::AlreadyExists.into())
+}
+
+// @NOTE: Windows answers "access denied", not "already exists", where a folder has the name.
+fn is_taken(file: &Path, error: &io::Error) -> bool {
+    match error.kind() {
+        io::ErrorKind::AlreadyExists => true,
+        io::ErrorKind::PermissionDenied => fs::symlink_metadata(file).is_ok(),
+        _ => false,
+    }
 }
 
 fn reserve(file: &Path) -> io::Result<()> {

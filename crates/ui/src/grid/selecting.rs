@@ -88,6 +88,10 @@ impl GridView {
             self.press(target, Modifiers::none(), pointer, cx);
             self.dragging = None;
         }
+        // @NOTE: a header has a menu of its own.
+        if matches!(target, GridTarget::Column(_)) {
+            return;
+        }
         if let Some((row, column)) = self.selection.active() {
             cx.emit(GridEvent::RightClickedCell(row, column));
         }

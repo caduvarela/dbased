@@ -229,7 +229,7 @@ impl UiState {
             Some(hint) => browse.failed(&format!(
                 "{}. {}",
                 error.message,
-                tr!("common.hint", hint = hint)
+                tr!("common.hint", hint = crate::i18n::hint_text(hint))
             )),
             None => browse.failed(&crate::i18n::error_message(error)),
         }

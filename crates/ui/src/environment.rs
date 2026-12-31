@@ -1,21 +1,27 @@
-//! The marks of a connection's environment (docs/PROJECT.md 16.2): a small filled square and
-//! the name in the same color, never a color alone.
+//! How a connection is marked (docs/PROJECT.md 32.3): its own icon in the color of its
+//! environment, dimmed while it is not connected, and the name as small text in that color.
 
 use dbased_commands::{
-    ConnectionSummary, ENVIRONMENT_NAME_LIMIT, Endpoint, Environment, EnvironmentColor,
+    ConnectionState, ConnectionSummary, ENVIRONMENT_NAME_LIMIT, Endpoint, Environment,
+    EnvironmentColor,
 };
 use gpui::{
-    App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, div, prelude::FluentBuilder as _, px, rgb,
+    App, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
-use gpui_component::{ActiveTheme as _, h_flex};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_kit_assets::IconName;
 
-use crate::icons::with_hint;
+use crate::{colors, icons::with_hint, state::state_label};
 
-/// Where a name is cut in a tab.
-const TAB_NAME_WIDTH: f32 = 80.0;
-/// Where a name is cut elsewhere: long enough for the built-in names in both languages.
+/// Where an environment's name is cut.
 const NAME_WIDTH: f32 = 140.0;
+/// How much of its color an icon keeps while its connection is not open.
+const NOT_CONNECTED: f32 = 0.45;
+/// Where the parts of a tab are cut: the connection's name well before the query's.
+const TAB_TITLE_WIDTH: f32 = 240.0;
+const TAB_CONNECTION_WIDTH: f32 = 90.0;
 
 pub const COLORS: [EnvironmentColor; 8] = [
     EnvironmentColor::Red,
@@ -57,22 +63,8 @@ pub fn color_name(color: EnvironmentColor) -> &'static str {
     crate::i18n::text(key)
 }
 
-fn hex(color: EnvironmentColor, dark: bool) -> u32 {
-    let (dark_hex, light_hex) = match color {
-        EnvironmentColor::Red => (0xF07178, 0xB3261E),
-        EnvironmentColor::Orange => (0xFF8F40, 0xA04400),
-        EnvironmentColor::Yellow => (0xE6B450, 0x7A5700),
-        EnvironmentColor::Green => (0xAAD94C, 0x4A6A00),
-        EnvironmentColor::Teal => (0x95E6CB, 0x00695C),
-        EnvironmentColor::Blue => (0x59C2FF, 0x1A5FA8),
-        EnvironmentColor::Purple => (0xD2A6FF, 0x7A3FB5),
-        EnvironmentColor::Gray => (0x9AA3B2, 0x565D69),
-    };
-    if dark { dark_hex } else { light_hex }
-}
-
 pub fn color(color: EnvironmentColor, cx: &App) -> Hsla {
-    rgb(hex(color, cx.theme().is_dark())).into()
+    colors::environment(color, cx)
 }
 
 pub fn square(color: Hsla) -> Div {
@@ -83,42 +75,114 @@ pub fn square(color: Hsla) -> Div {
         .bg(color)
 }
 
-fn badge_of(environment: &Environment, width: f32, cx: &App) -> Div {
-    let color = color(environment.color(), cx);
+/// Muted without an environment; dimmed unless connected.
+pub fn icon_color(environment: Option<&Environment>, state: ConnectionState, cx: &App) -> Hsla {
+    let base = environment.map_or(cx.theme().muted_foreground, |environment| {
+        color(environment.color(), cx)
+    });
+    if state == ConnectionState::Connected {
+        return base;
+    }
+    base.opacity(NOT_CONNECTED)
+}
+
+pub fn connection_icon(environment: Option<&Environment>, state: ConnectionState, cx: &App) -> Div {
+    let tint = icon_color(environment, state, cx);
+    div()
+        .flex_shrink_0()
+        .child(Icon::new(IconName::Database).small().text_color(tint))
+}
+
+/// What the icon says on hover: whether it is connected, and where.
+fn mark_hint(environment: Option<&Environment>, state: ConnectionState) -> SharedString {
+    let state = state_label(state);
+    match environment {
+        Some(environment) => format!("{state} · {}", name(environment)).into(),
+        None => state.into(),
+    }
+}
+
+/// The icon where nothing beside it tells the state in words.
+pub fn marked_icon(
+    selector: &'static str,
+    id: u64,
+    environment: Option<&Environment>,
+    state: ConnectionState,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let hint = mark_hint(environment, state);
+    with_hint(
+        (selector, id),
+        hint.clone(),
+        connection_icon(environment, state, cx),
+    )
+    .debug_selector(move || selector.to_string())
+    .flex_shrink_0()
+    .role(Role::Image)
+    .aria_label(hint)
+}
+
+/// The environment's name as plain small text in its color.
+pub fn environment_name(environment: &Environment, cx: &App) -> Div {
+    div()
+        .flex_shrink_0()
+        .max_w(px(NAME_WIDTH))
+        .truncate()
+        .text_xs()
+        .text_color(color(environment.color(), cx))
+        .child(name(environment))
+}
+
+/// Icon and name, for a list where an environment is chosen.
+pub fn environment_choice(environment: &Environment, cx: &App) -> Div {
+    h_flex()
+        .gap_1p5()
+        .items_center()
+        .child(connection_icon(
+            Some(environment),
+            ConnectionState::Connected,
+            cx,
+        ))
+        .child(environment_name(environment, cx))
+}
+
+/// A tab: the connection's icon, what is open in it and the connection's name.
+pub fn tab_label(
+    connection: Option<&ConnectionSummary>,
+    connection_name: SharedString,
+    title: SharedString,
+    id: u64,
+    cx: &App,
+) -> Div {
+    let environment = connection.and_then(|connection| connection.settings.environment.as_ref());
+    let state = connection.map_or(ConnectionState::Disconnected, |connection| connection.state);
+    let selector = if environment.is_some() {
+        "tab-environment"
+    } else {
+        "tab-connection"
+    };
     h_flex()
         .gap_1()
         .items_center()
-        .flex_shrink_0()
-        .text_color(color)
-        .child(square(color))
-        .child(div().max_w(px(width)).truncate().child(name(environment)))
-}
-
-pub fn environment_badge(environment: &Environment, cx: &App) -> Div {
-    badge_of(environment, NAME_WIDTH, cx)
-}
-
-/// The badge of a tab: the name is cut short, and whole in the tooltip.
-pub fn tab_badge(environment: &Environment, id: u64, cx: &App) -> impl IntoElement + use<> {
-    let badge =
-        badge_of(environment, TAB_NAME_WIDTH, cx).debug_selector(|| "tab-environment".to_string());
-    with_hint(("tab-environment", id), name(environment), badge)
-}
-
-/// The badge where it must not be missed: Production is filled, the others stay as elsewhere.
-pub fn status_badge(environment: &Environment, cx: &App) -> Div {
-    if *environment != Environment::Production {
-        return environment_badge(environment, cx);
-    }
-    let fill = color(environment.color(), cx);
-    div()
-        .px_1p5()
-        .rounded(px(3.0))
-        .flex_shrink_0()
-        .bg(fill)
-        .text_color(cx.theme().background)
-        .font_weight(FontWeight::BOLD)
-        .child(name(environment))
+        .child(marked_icon(selector, id, environment, state, cx))
+        .child(
+            div()
+                .debug_selector(|| "tab-title".to_string())
+                .flex_shrink_0()
+                .max_w(px(TAB_TITLE_WIDTH))
+                .truncate()
+                .child(title),
+        )
+        .child(
+            div()
+                .debug_selector(|| "tab-connection-name".to_string())
+                .min_w_0()
+                .max_w(px(TAB_CONNECTION_WIDTH))
+                .truncate()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(connection_name),
+        )
 }
 
 /// A rule across the top of what runs against Production, so its tab cannot be taken for
@@ -147,22 +211,23 @@ pub fn database_of(connection: &ConnectionSummary) -> String {
     }
 }
 
-/// Which connection a dialog is about: its environment, name and database.
+/// Which connection a dialog is about: its mark, name, environment and database.
 pub fn connection_heading(connection: &ConnectionSummary, cx: &App) -> Div {
     let database = database_of(connection);
+    let environment = connection.settings.environment.as_ref();
     h_flex()
         .debug_selector(|| "connection-heading".to_string())
         .gap_2()
         .items_center()
         .text_sm()
         .min_w_0()
-        .children(
-            connection
-                .settings
-                .environment
-                .as_ref()
-                .map(|environment| status_badge(environment, cx)),
-        )
+        .child(marked_icon(
+            "heading-connection",
+            connection.id.0,
+            environment,
+            connection.state,
+            cx,
+        ))
         .child(
             div()
                 .min_w_0()
@@ -170,6 +235,7 @@ pub fn connection_heading(connection: &ConnectionSummary, cx: &App) -> Div {
                 .font_weight(FontWeight::BOLD)
                 .child(SharedString::from(connection.settings.name.clone())),
         )
+        .children(environment.map(|environment| environment_name(environment, cx)))
         .when(!database.is_empty(), |line| {
             line.child(
                 div()
@@ -185,14 +251,14 @@ pub fn connection_heading(connection: &ConnectionSummary, cx: &App) -> Div {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, rgb};
     use gpui_component::ThemeMode;
 
     use super::*;
     use crate::contrast::{AA, ratio as contrast};
 
     fn color_of(color: EnvironmentColor, mode: ThemeMode) -> Hsla {
-        rgb(hex(color, mode.is_dark())).into()
+        rgb(colors::environment_hex(color, mode.is_dark())).into()
     }
 
     #[gpui::test]
@@ -215,6 +281,7 @@ mod tests {
                     theme.status_bar,
                     theme.sidebar.blend(theme.list_active),
                     page.blend(theme.list_active),
+                    colors::pinned_background(cx),
                 ];
                 for surface in surfaces {
                     for shown in COLORS {
@@ -222,10 +289,47 @@ mod tests {
                         assert!(ratio >= AA, "{shown:?} {mode:?}: {ratio}");
                     }
                 }
-                // Production filled, with the page color as text.
-                let fill = color_of(EnvironmentColor::Red, mode);
-                assert!(contrast(fill, page) >= AA);
             });
+        }
+    }
+
+    #[gpui::test]
+    fn the_icon_is_muted_without_an_environment_and_dimmed_unless_connected(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::init);
+        cx.update(|cx| {
+            let muted = cx.theme().muted_foreground;
+            let red = color(EnvironmentColor::Red, cx);
+            let production = Some(&Environment::Production);
+            for (environment, base) in [(None, muted), (production, red)] {
+                let connected = icon_color(environment, ConnectionState::Connected, cx);
+                assert_eq!(connected, base);
+                for state in [ConnectionState::Disconnected, ConnectionState::Connecting] {
+                    let dimmed = icon_color(environment, state, cx);
+                    assert_eq!(dimmed, base.opacity(NOT_CONNECTED));
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_built_in_environments_have_their_names_and_colors() {
+        let built_in = [
+            (
+                Environment::Development,
+                "development",
+                EnvironmentColor::Blue,
+            ),
+            (Environment::Staging, "staging", EnvironmentColor::Green),
+            (Environment::Production, "production", EnvironmentColor::Red),
+        ];
+        for language in ["en", "pt-BR"] {
+            for (environment, shown, color) in &built_in {
+                let key = format!("environment.{shown}");
+                assert_eq!(rust_i18n::t!(&key, locale = language), *shown);
+                assert_eq!(environment.color(), *color);
+            }
         }
     }
 }

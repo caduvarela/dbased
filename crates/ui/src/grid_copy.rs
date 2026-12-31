@@ -256,6 +256,11 @@ impl GridCopy {
         }
     }
 
+    /// The rows moved, so a cell still on its way is another one now.
+    pub fn forget(&mut self) {
+        self.waiting = None;
+    }
+
     /// Copies the cell if `rows` are the row it waits for, and says so.
     pub fn take(&mut self, start: u64, rows: &[Vec<Value>], cx: &mut App) -> bool {
         let Some((row, column)) = self.waiting else {
@@ -307,7 +312,7 @@ pub fn strip_texts(table: &Entity<Grid>, has_more: bool, is_table: bool, cx: &Ap
     let status = delegate.copy_status(&selection, cx);
     let line = status
         .and_then(copy_line)
-        .or_else(|| selection_text(&selection, extent, has_more));
+        .or_else(|| selection_text(&selection, extent, &delegate.hidden_columns(), has_more));
     let problem = status.and_then(|status| copy_problem(status, is_table));
     StripTexts { line, problem }
 }

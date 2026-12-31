@@ -289,9 +289,10 @@ impl Workspace {
         let cursors = self.render_cursor_count(cx);
         let state = self.state.read(cx);
         let tab_text = state.status_text();
-        let environment = state
-            .status_connection()
-            .and_then(|connection| connection.settings.environment.clone());
+        let mark = state.status_connection().and_then(|connection| {
+            let environment = connection.settings.environment.clone()?;
+            Some((connection.id, environment, connection.state))
+        });
         let notice = state.notice.clone();
         let offer = state.notice_retry();
         let danger = cx.theme().danger;
@@ -310,9 +311,19 @@ impl Workspace {
                 h_flex()
                     .gap_1p5()
                     .items_center()
-                    .children(environment.map(|environment| {
-                        environment::status_badge(&environment, cx)
+                    .children(mark.map(|(id, environment, state)| {
+                        h_flex()
                             .debug_selector(|| "status-environment".to_string())
+                            .gap_1()
+                            .items_center()
+                            .child(environment::marked_icon(
+                                "status-connection",
+                                id.0,
+                                Some(&environment),
+                                state,
+                                cx,
+                            ))
+                            .child(environment::environment_name(&environment, cx))
                     }))
                     .child(
                         div()

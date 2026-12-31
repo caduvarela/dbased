@@ -25,6 +25,8 @@ mod format;
 mod grid;
 mod grid_copy;
 #[cfg(not(feature = "table-grid"))]
+mod grid_daily;
+#[cfg(not(feature = "table-grid"))]
 mod grid_scroll;
 mod hints;
 mod history;
@@ -59,6 +61,7 @@ mod title_bar;
 mod tls;
 mod totals;
 mod transaction;
+mod tree;
 mod value_drawing;
 mod value_viewer;
 mod workspace;

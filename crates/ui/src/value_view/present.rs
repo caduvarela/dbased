@@ -32,6 +32,8 @@ pub struct Ask<'a> {
     pub view: ViewAs,
     /// The stored text exactly, or hex for bytes.
     pub stored: bool,
+    /// How many levels of JSON inside strings to open.
+    pub json_level: u8,
     /// Characters a line holds before it wraps, to count the rows on screen.
     pub wrap_columns: usize,
 }
@@ -102,6 +104,10 @@ pub struct Told {
     pub file: Option<FileType>,
     /// Sixteen bytes written as a UUID.
     pub uuid: Option<String>,
+    /// The levels of JSON inside strings that were opened.
+    pub json_level: u8,
+    /// A string of what is shown holds JSON.
+    pub holds_json: bool,
 }
 
 #[derive(Clone)]
@@ -145,6 +151,8 @@ impl Told {
             invalid_marks: 0,
             file: None,
             uuid: None,
+            json_level: 0,
+            holds_json: false,
         }
     }
 }
@@ -194,13 +202,53 @@ impl Presenter<'_, '_> {
         told.is_binary_text = found.is_binary_text;
         told.issue = found.problem.and_then(issue_of);
         told.file = FileType::of(&found.bytes);
-        let body = self.body(&found, &mut told);
+        let body = match self.opened(&found, &mut told) {
+            Some(body) => body,
+            None => self.body(&found, &mut told),
+        };
+        told.holds_json = self.offers_json(&found, &body);
         let decoded = (!found.steps.is_empty()).then(|| Arc::from(found.bytes.as_ref()));
         Presented {
             body,
             told,
             decoded,
         }
+    }
+
+    /// The value with the asked levels of JSON inside strings opened, when it has any.
+    fn opened(&self, found: &Found, told: &mut Told) -> Option<Body> {
+        if self.ask.json_level == 0 || self.ask.is_cut {
+            return None;
+        }
+        let limits = &self.rules.limits;
+        let mut text = found.text()?.to_owned();
+        for _ in 0..self.ask.json_level {
+            match json::open_strings(&text, limits, self.stop) {
+                Ok(Some(opened)) => text = opened,
+                Ok(None) => break,
+                Err(error) => {
+                    let bytes = text.as_bytes();
+                    return Some(self.refused(bytes, error, Issue::NotJson, told));
+                }
+            }
+            told.json_level += 1;
+        }
+        (told.json_level > 0).then(|| self.json(text.as_bytes(), told))
+    }
+
+    /// Whether there is one more level to open in what is shown.
+    fn offers_json(&self, found: &Found, body: &Body) -> bool {
+        let Body::Text(words) = body else {
+            return false;
+        };
+        if self.ask.is_cut || (self.ask.json_level > 0 && words.language != Language::Json) {
+            return false;
+        }
+        let text = match self.ask.json_level {
+            0 => found.text(),
+            _ => Some(words.whole.as_ref()),
+        };
+        text.is_some_and(|text| json::holds_json(text, &self.rules.limits, self.stop))
     }
 
     fn body(&self, found: &Found, told: &mut Told) -> Body {
@@ -447,6 +495,7 @@ mod tests {
             is_cut: false,
             view,
             stored: false,
+            json_level: 0,
             wrap_columns: 80,
         }
     }
@@ -507,6 +556,29 @@ mod tests {
         let presented = shown(ask(&value, ViewAs::Text));
 
         assert_eq!(presented.told.invalid_marks, 1);
+    }
+
+    #[test]
+    fn json_inside_strings_opens_level_by_level_without_changing_the_value() {
+        let stored = r#"{"payload":"{\"inner\":\"[1]\"}"}"#;
+        let value = Value::Text(stored.to_string());
+        let level = |json_level| {
+            shown(Ask {
+                json_level,
+                ..ask(&value, ViewAs::Auto)
+            })
+        };
+
+        assert!(level(0).told.holds_json);
+        let once = level(1);
+        assert_eq!(once.told.json_level, 1);
+        assert!(once.told.holds_json);
+        assert!(words(&once).whole.contains("\"inner\": \"[1]\""));
+        let twice = level(2);
+        assert!(!twice.told.holds_json);
+        assert!(!words(&twice).whole.contains("\"[1]\""));
+        assert!(twice.decoded.is_none());
+        assert_eq!(value, Value::Text(stored.to_string()));
     }
 
     #[test]

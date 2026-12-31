@@ -62,7 +62,9 @@ pub(super) fn accessible_cells(view: &GridView, cx: &App) -> Vec<AccessibleCell>
     let delegate = &view.delegate;
     let rows = view.shown_rows.clone();
     rows.flat_map(|row| {
-        view.shown_columns.clone().map(move |column| {
+        let columns = view.shown_columns.clone();
+        let shown = columns.filter(|column| !delegate.column(*column).hidden);
+        shown.map(move |column| {
             let mut node = accesskit::Node::new(accesskit::Role::GridCell);
             node.set_label(delegate.cell_view(row, column, cx).text());
             // @NOTE: row 0 is the header row.

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, ChangeCounts, ChangeRejection,
     ColumnReadOnly, ConnectionId, KeyMode, LoadedRows, RequestId, ResultId, RowIdentity,
-    SavedConnection, TableName,
+    SavedConnection, SortKey, TableName,
 };
 
 use super::{
@@ -19,6 +19,8 @@ pub enum BrowseRequest {
     LoadingMore(RequestId),
     Previewing(RequestId),
     Applying(RequestId),
+    /// Reading the rows again in another order.
+    Sorting(RequestId, Option<SortKey>),
 }
 
 impl BrowseRequest {
@@ -27,7 +29,8 @@ impl BrowseRequest {
             BrowseRequest::Opening(request)
             | BrowseRequest::LoadingMore(request)
             | BrowseRequest::Previewing(request)
-            | BrowseRequest::Applying(request) => *request,
+            | BrowseRequest::Applying(request)
+            | BrowseRequest::Sorting(request, _) => *request,
         }
     }
 }
@@ -177,6 +180,27 @@ impl BrowseModel {
         self.failure = None;
     }
 
+    /// What the header marks: what was asked for, before it is here.
+    pub fn marked_sort(&self) -> Option<SortKey> {
+        match self.request {
+            Some(BrowseRequest::Sorting(_, sort)) => sort,
+            _ => self.info.as_ref().and_then(|info| info.sort),
+        }
+    }
+
+    /// The rows were read again in another order.
+    pub fn sorted(&mut self, sort: Option<SortKey>, rows: LoadedRows) {
+        if let Some(info) = &mut self.info {
+            info.sort = sort;
+        }
+        self.loaded = Some(rows);
+        self.request = None;
+        self.failure = None;
+        self.applied = None;
+        self.preview = None;
+        self.reloads += 1;
+    }
+
     pub fn failed(&mut self, message: &str) {
         let failure = match self.request {
             Some(BrowseRequest::Opening(_)) => tr!("browse.could_not_open", message = message),
@@ -184,6 +208,7 @@ impl BrowseModel {
                 tr!("browse.could_not_preview", message = message)
             }
             Some(BrowseRequest::Applying(_)) => tr!("browse.could_not_apply", message = message),
+            Some(BrowseRequest::Sorting(..)) => tr!("sort.could_not", message = message),
             _ => tr!("browse.could_not_load", message = message),
         };
         self.request = None;
@@ -430,7 +455,10 @@ fn rejection_message(reason: &ChangeRejection) -> String {
             tr!("browse.several_match", count = matched)
         }
         ChangeRejection::Database(error) => match &error.hint {
-            Some(hint) => format!("{} {}", error.message, tr!("common.hint", hint = hint)),
+            Some(hint) => {
+                let hint = crate::i18n::hint_text(hint);
+                format!("{} {}", error.message, tr!("common.hint", hint = hint))
+            }
             None => error.message.clone(),
         },
     }
@@ -613,6 +641,7 @@ mod tests {
             identity,
             read_only,
             row_estimate: None,
+            sort: None,
         }
     }
 
@@ -740,7 +769,9 @@ mod tests {
         );
         assert_eq!(
             reason(BrowseReadOnly::ReadOnlyConnection),
-            Some("Read-only: the connection is read-only.")
+            Some(
+                "Read only: turn off \"Read only\" in Edit connection > Environment to change data."
+            )
         );
         assert_eq!(opened(RowIdentity::None, None).read_only_reason(), None);
     }

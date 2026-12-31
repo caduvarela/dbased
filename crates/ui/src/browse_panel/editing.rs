@@ -95,6 +95,24 @@ impl BrowsePanel {
         self.start(EditAction::Edit { seed }, window, cx);
     }
 
+    /// A double click: edits the cell where it can be, and otherwise shows its whole value.
+    pub fn edit_or_show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.selected_target(cx);
+        let model = self.state.read(cx).browse(self.browse);
+        let editable = model.zip(target).is_some_and(|(model, (row, column))| {
+            let deleted = row
+                .loaded_index()
+                .is_some_and(|index| model.staging.is_deleted(index));
+            model.can_edit() && !deleted && model.column_read_only_reason(column).is_none()
+        });
+        if editable {
+            self.start_edit(None, window, cx);
+        } else {
+            self.state
+                .update(cx, |state, cx| state.open_value_viewer(cx));
+        }
+    }
+
     pub fn set_cell_null(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start(EditAction::SetNull, window, cx);
     }

@@ -76,6 +76,9 @@ pub fn description(presented: &Presented, stored: bool, partly: Option<&Partly>)
         }
     }
     parts.extend(told.steps.iter().map(|step| step_text(*step)));
+    if told.json_level > 0 {
+        parts.push(tr!("value.json_levels", level = told.json_level));
+    }
     if let Some(partly) = partly {
         parts.push(tr!(
             "value.first_loaded",

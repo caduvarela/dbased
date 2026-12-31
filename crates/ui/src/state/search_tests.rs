@@ -90,6 +90,7 @@ fn sources() -> SearchSources {
             id: PROD,
             name: "prod".to_string(),
             environment: None,
+            state: dbased_commands::ConnectionState::Disconnected,
             detail: "localhost:5432".to_string(),
         }],
         indexes: vec![

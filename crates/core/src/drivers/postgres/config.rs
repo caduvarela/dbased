@@ -11,6 +11,8 @@ use crate::drivers::carrier::Carrier;
 use crate::drivers::session_support::CONNECT_TIMEOUT;
 use crate::ssh::Endpoint;
 
+use super::read_only;
+
 #[derive(Debug, Clone)]
 pub struct PostgresConfig {
     pub host: String,
@@ -37,6 +39,8 @@ pub struct PostgresConfig {
     pub pool_idle: Option<Duration>,
     /// Asks the server to notice a client that vanished; `None` leaves its own settings.
     pub server_keepalive: Option<Duration>,
+    /// Every connection asks at its start to be refused writes (docs/PROJECT.md 32.3).
+    pub read_only: bool,
 }
 
 impl PostgresConfig {
@@ -64,6 +68,7 @@ impl PostgresConfig {
             pool_max_connections: 5,
             pool_idle: Some(Duration::from_secs(5 * 60)),
             server_keepalive: Some(Duration::from_secs(60)),
+            read_only: false,
         }
     }
 
@@ -82,6 +87,10 @@ impl PostgresConfig {
             .extra_float_digits(None)
             .ssl_mode(ssl_mode(self.tls));
         let options = self.through_carrier(options);
+        let options = match self.read_only {
+            true => read_only::ask(options),
+            false => options,
+        };
         match authorities {
             Some(authorities) => options.ssl_root_cert_from_pem(authorities),
             None => options,

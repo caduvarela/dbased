@@ -1,10 +1,11 @@
 //! The header of a painted grid: elements, for the columns in view only, moved by the body's
 //! horizontal offset.
 
+use dbased_commands::SortDirection;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, GlobalElementId,
-    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, Modifiers, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, Position, SharedString,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Context, Element, ElementId, Entity,
+    GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, Modifiers,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Position, SharedString,
     StatefulInteractiveElement as _, Style, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px, relative,
 };
@@ -111,6 +112,7 @@ fn render(
         width = window.viewport_size().width;
     }
     let columns = layout.visible_columns(offset_x, f32::from(width) + OVERDRAW);
+    let columns = columns.filter(|column| !view.delegate.column(*column).hidden);
     let cells = columns.map(|column| {
         let left = px(layout.column_left(column) + offset_x);
         let width = px(layout.column_width(column));
@@ -172,10 +174,18 @@ fn column_header(
                 view.press(target, event.modifiers, event.position, cx);
             }),
         )
+        .on_click(cx.listener(move |view, event: &ClickEvent, _, cx| {
+            view.header_clicked(column, event, cx);
+        }))
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                 view.right_press(GridTarget::Column(column), event.position, cx);
+                let position = event.position;
+                // @NOTE: after the press, which gives the grid the keyboard.
+                cx.defer_in(window, move |view, window, cx| {
+                    view.open_header_menu(column, position, window, cx);
+                });
             }),
         )
         .on_a11y_action(accesskit::Action::Click, select_on_request(column, cx))
@@ -186,7 +196,9 @@ fn column_header(
                 .items_center()
                 .child(title),
         );
-    let leading = column.checked_sub(1).map(|previous| {
+    let before = (0..column).rev();
+    let previous = before.filter(|before| !view.delegate.column(*before).hidden);
+    let leading = previous.take(1).next().map(|previous| {
         view.resize_band(previous, "resizable-handle-leading", cx)
             .absolute()
             .top_0()
@@ -202,7 +214,7 @@ fn column_header(
         .children(leading)
 }
 
-/// Lets a screen reader click a column header.
+/// Lets a screen reader click a column header, which sorts as a click does.
 fn select_on_request(
     column: usize,
     cx: &Context<GridView>,
@@ -213,6 +225,7 @@ fn select_on_request(
             let target = GridTarget::Column(column);
             view.press(target, Modifiers::none(), Point::default(), cx);
             view.end_drag();
+            view.sort_next(column, cx);
         });
     }
 }
@@ -240,7 +253,8 @@ fn column_title(
         .items_center()
         .when(shown.numeric, |title| title.justify_end())
         .child(column_icon(shown, column, cx))
-        .child(div().min_w_0().truncate().child(name));
+        .child(div().min_w_0().truncate().child(name))
+        .children(sort_mark(view, column, cx));
     let Some(key_label) = view.delegate.key_label(column, cx) else {
         return title.into_any_element();
     };
@@ -248,6 +262,23 @@ fn column_title(
         .debug_selector(move || format!("key-column-{column}"))
         .w_full()
         .into_any_element()
+}
+
+/// The arrow of the column the rows are sorted by.
+fn sort_mark(view: &GridView, column: usize, cx: &App) -> Option<impl IntoElement + use<>> {
+    let sort = view.delegate.sort_mark(cx)?;
+    if sort.column as usize != column {
+        return None;
+    }
+    let (icon, selector) = match sort.direction {
+        SortDirection::Ascending => (IconName::ArrowUp, "sort-ascending"),
+        SortDirection::Descending => (IconName::ArrowDown, "sort-descending"),
+    };
+    let mark = div()
+        .flex_shrink_0()
+        .debug_selector(move || format!("{selector}-{column}"))
+        .child(Icon::new(icon).small().text_color(cx.theme().foreground));
+    Some(mark)
 }
 
 /// The type of a column, or the key that identifies its rows.

@@ -1,6 +1,6 @@
 //! The environment of a connection and whether its writes are confirmed (docs/PROJECT.md 16.1).
 
-use dbased_commands::{Environment, EnvironmentColor};
+use dbased_commands::{DatabaseKind, Environment, EnvironmentColor};
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Styled as _, Window, div, px,
@@ -107,7 +107,7 @@ impl ConnectionDialog {
             Some(Environment::Custom { name, .. }) if name.is_empty() => {
                 button.label(crate::i18n::text("environment.custom"))
             }
-            Some(environment) => button.child(environment::environment_badge(environment, cx)),
+            Some(environment) => button.child(environment::environment_choice(environment, cx)),
         };
         let picker = button.dropdown_menu(move |menu, _window, _cx| {
             let entry = |pick: EnvironmentPick, item: PopupMenuItem| {
@@ -121,7 +121,7 @@ impl ConnectionDialog {
             };
             let badge = |environment: Environment| {
                 PopupMenuItem::element(move |_, cx| {
-                    environment::environment_badge(&environment, cx)
+                    environment::environment_choice(&environment, cx)
                 })
             };
             let none = PopupMenuItem::new(crate::i18n::text("environment.none"))
@@ -222,6 +222,17 @@ impl ConnectionDialog {
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_confirm_writes(*checked, cx);
             }));
+        let read_only = Checkbox::new("read-only")
+            .label(crate::i18n::text("environment.read_only"))
+            .checked(self.form.read_only)
+            .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
+                dialog.set_read_only(*checked, cx);
+            }));
+        // @NOTE: SQL can undo it on a server, not on a file opened read only.
+        let read_only_help = match self.form.kind {
+            DatabaseKind::Sqlite => "environment.read_only_help_file",
+            DatabaseKind::Postgres | DatabaseKind::MySql => "environment.read_only_help",
+        };
         let modes = self.render_mode_fields(cx);
         fields
             .child(
@@ -235,6 +246,18 @@ impl ConnectionDialog {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(crate::i18n::text("environment.confirm_writes_help")),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "read-only".to_string())
+                    .child(read_only),
+            )
+            .child(
+                div()
+                    .pl(px(24.0))
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(crate::i18n::text(read_only_help)),
             )
             .child(modes)
             .into_any_element()

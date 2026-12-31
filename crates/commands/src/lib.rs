@@ -23,8 +23,10 @@ mod query_file;
 mod sentences;
 mod session;
 mod setting;
+mod sort;
 mod transaction;
 mod value;
+mod value_order;
 mod viewer;
 
 #[cfg(feature = "fake")]
@@ -87,8 +89,10 @@ pub use session::{
     SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice, StorageProblem,
 };
 pub use setting::{SettingValue, SettingsTable};
+pub use sort::{SortDirection, SortKey};
 pub use transaction::{TransactionEnd, TransactionInfo, TransactionMode};
 pub use value::{ColumnMeta, Value};
+pub use value_order::sorted_order;
 pub use viewer::{
     OpenAs, SaveSource, SaveTarget, ValuePart, file_stem, safe_file_stem, shortened, stored_bytes,
 };

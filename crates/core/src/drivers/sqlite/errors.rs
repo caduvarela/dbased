@@ -30,6 +30,10 @@ pub(super) fn is_generic_error(error: &DatabaseErrorInfo) -> bool {
     primary_code(error) == Some(GENERIC)
 }
 
+pub(super) fn is_refused_write(error: &DatabaseErrorInfo) -> bool {
+    primary_code(error) == Some(READ_ONLY)
+}
+
 pub(super) fn is_io_error(error: &DatabaseErrorInfo) -> bool {
     primary_code(error) == Some(IO_ERROR)
 }

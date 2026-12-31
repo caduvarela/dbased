@@ -16,7 +16,7 @@ use dbased_commands::fake::FakeCore;
 const BAR: f32 = 16.0;
 
 /// Long enough for anything that fades out to have left.
-fn rest(cx: &mut VisualTestContext) {
+pub(super) fn rest(cx: &mut VisualTestContext) {
     cx.executor().advance_clock(Duration::from_secs(10));
     cx.run_until_parked();
     while cx.update(|window, cx| window.simulate_next_frame(cx)) > 0 {
@@ -30,7 +30,7 @@ fn rest(cx: &mut VisualTestContext) {
 }
 
 /// Whether a thumb is painted inside `strip`, the edge of the grid a scrollbar lives on.
-fn has_thumb(strip: Bounds<Pixels>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn has_thumb(strip: Bounds<Pixels>, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, _| {
         let scale = window.scale_factor();
         window.painted_quads().iter().any(|quad| {

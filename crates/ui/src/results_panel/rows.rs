@@ -3,21 +3,30 @@
 use gpui::{Context, Entity, Subscription, Window};
 
 use super::{ResultPanel, grid_for};
-use crate::grid::{Grid, GridEvent};
+use crate::{
+    client,
+    grid::{Grid, GridEvent},
+    state::GridSelection,
+};
 
 impl ResultPanel {
     pub(super) fn sync_from_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((total, replaced)) = self
-            .state
-            .read(cx)
-            .result(self.result)
-            .map(|model| (model.row_count(), model.replaced))
-        else {
+        let Some(model) = self.state.read(cx).result(self.result) else {
             return;
         };
+        let (total, replaced) = (model.row_count(), model.replaced);
+        let reorders = model.order.reorders;
+        let behind = model.needs_sorting_again();
         if replaced != self.seen_replaced {
             self.seen_replaced = replaced;
             self.replace_rows(total, window, cx);
+        }
+        if reorders != self.seen_reorders {
+            self.seen_reorders = reorders;
+            self.move_rows(total, cx);
+        }
+        if behind {
+            self.sort_new_rows(cx);
         }
         if let Some(table) = &self.table {
             table.update(cx, |table, cx| {
@@ -28,6 +37,28 @@ impl ResultPanel {
             });
         }
         cx.notify();
+    }
+
+    /// A sort moved the rows. Whole columns stay selected; the positions of anything else are
+    /// of other rows now.
+    fn move_rows(&mut self, total: u64, cx: &mut Context<Self>) {
+        self.copy.forget();
+        if let Some(table) = &self.table {
+            table.update(cx, |table, cx| {
+                if !matches!(table.selection(cx), GridSelection::Columns { .. }) {
+                    table.clear_selection(cx);
+                }
+                table.update_delegate(cx, |delegate, cx| delegate.reload(total, cx));
+            });
+        }
+    }
+
+    fn sort_new_rows(&mut self, cx: &mut Context<Self>) {
+        let result = self.result;
+        let commands = self
+            .state
+            .update(cx, |state, _| state.sort_new_rows(result));
+        client::dispatch(&self.sink, &self.state, commands, cx);
     }
 
     /// The statement ran again: the cached rows are of the run before. The selection and the
@@ -65,8 +96,12 @@ pub(super) fn listen_to(
     cx: &mut Context<ResultPanel>,
 ) -> Subscription {
     cx.subscribe_in(table, window, |panel, _, event: &GridEvent, window, cx| {
-        if let GridEvent::RightClickedCell(..) = *event {
-            panel.open_context_menu(window, cx);
+        match *event {
+            GridEvent::RightClickedCell(..) => panel.open_context_menu(window, cx),
+            // @NOTE: nothing in a result can be edited, so the value is shown whole.
+            GridEvent::DoubleClickedCell(..) => panel
+                .state
+                .update(cx, |state, cx| state.open_value_viewer(cx)),
         }
     })
 }

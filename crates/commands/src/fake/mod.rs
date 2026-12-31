@@ -28,6 +28,9 @@ mod script;
 mod search_path;
 mod session;
 mod setting;
+mod sort;
+#[cfg(test)]
+mod sort_tests;
 mod transaction;
 #[cfg(test)]
 mod transaction_tests;
@@ -119,6 +122,8 @@ struct ResultState {
     columns: usize,
     /// Reading more of it, or counting it, stays pending until cancelled.
     slow: bool,
+    /// Which row is shown at each place; the places past its end show their own row.
+    order: Vec<u64>,
 }
 
 pub struct FakeCore {
@@ -325,6 +330,16 @@ impl FakeCore {
                 table,
             } => self.open_browse(request, browse, connection, table),
             Command::BrowseMore { request, browse } => self.browse_more(request, browse),
+            Command::SortBrowse {
+                request,
+                browse,
+                sort,
+            } => self.sort_browse(request, browse, sort),
+            Command::SortResult {
+                request,
+                result,
+                sort,
+            } => self.sort_result(request, result, sort),
             Command::CloseBrowse { browse } => self.close_browse(browse),
             Command::PreviewChanges {
                 request,
@@ -427,10 +442,7 @@ impl FakeCore {
     }
 
     fn create_database_file(&mut self, request: RequestId, path: PathBuf) -> Vec<Event> {
-        let file = FileEndpoint {
-            path,
-            read_only: false,
-        };
+        let file = FileEndpoint { path };
         if let Err(problem) = file.check_path() {
             return vec![failed(request, ErrorKind::Configuration, problem.message())];
         }
@@ -491,7 +503,8 @@ impl FakeCore {
                 };
                 let renamed = (existing.settings.name != settings.name)
                     .then(|| (existing.settings.name.clone(), settings.name.clone()));
-                let repointed = !existing.settings.same_target(&settings);
+                let repointed = !existing.settings.same_target(&settings)
+                    || existing.settings.read_only != settings.read_only;
                 let reopen = !existing.settings.same_connection(&settings);
                 let connected = existing.state == ConnectionState::Connected;
                 let other_login = ssh_login(&existing.settings) != ssh_login(&settings);
@@ -944,7 +957,7 @@ impl FakeCore {
         let end = start.saturating_add(u64::from(count)).min(state.rows);
         window(
             (first..end)
-                .map(|index| select_row(index, state.columns))
+                .map(|place| select_row(state.row_at(place), state.columns))
                 .collect(),
         )
     }
@@ -1041,6 +1054,7 @@ fn run_statements(
                     paused: status == ResultStatus::Paused,
                     slow: false,
                     columns: width,
+                    order: Vec::new(),
                 };
                 run.results.push((result, state));
                 run.events.push(Event::ResultStarted {

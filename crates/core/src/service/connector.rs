@@ -96,17 +96,18 @@ pub async fn connect_in(
     let server = match &settings.endpoint {
         Endpoint::Server(server) => server,
         Endpoint::File(file) => {
-            return Ok(Arc::from(SqliteDriver::connect(sqlite_config(file)).await?));
+            let config = sqlite_config(settings, file);
+            return Ok(Arc::from(SqliteDriver::connect(config).await?));
         }
     };
     let Some(ssh) = &server.ssh else {
-        return connect_server(server, password, &options, None).await;
+        return connect_server(settings, server, password, &options, None).await;
     };
     let secret = options.ssh_secret.clone();
     let request = tunnel_request(&environment, server, ssh, secret);
     let tunnel: Arc<dyn Carrier> = Arc::new(Tunnel::open(&environment, request).await?);
     let carried = Some(tunnel.clone());
-    let connected = connect_server(server, password, &options, carried.clone()).await;
+    let connected = connect_server(settings, server, password, &options, carried.clone()).await;
     let connected = carrier::explain(&carried, connected);
     if connected.is_err() {
         tunnel.close().await;
@@ -147,6 +148,7 @@ fn in_home(path: PathBuf, home: &std::path::Path) -> PathBuf {
 }
 
 async fn connect_server(
+    settings: &ConnectionSettings,
     server: &ServerEndpoint,
     password: Option<SecretString>,
     options: &ConnectOptions,
@@ -161,6 +163,7 @@ async fn connect_server(
             config.pool_idle = options.server.idle;
             config.server_keepalive = options.server.keepalive;
             config.carrier = carrier;
+            config.read_only = settings.read_only;
             PostgresDriver::connect(config).await?
         }
         ServerKind::MySql => {
@@ -168,15 +171,16 @@ async fn connect_server(
             config.connect_timeout = options.timeout;
             config.pool_idle = options.server.idle;
             config.carrier = carrier;
+            config.read_only = settings.read_only;
             MysqlDriver::connect(config).await?
         }
     };
     Ok(Arc::from(driver))
 }
 
-fn sqlite_config(file: &FileEndpoint) -> SqliteConfig {
+fn sqlite_config(settings: &ConnectionSettings, file: &FileEndpoint) -> SqliteConfig {
     let mut config = SqliteConfig::new(file.path.clone());
-    config.read_only = file.read_only;
+    config.read_only = settings.read_only;
     config
 }
 

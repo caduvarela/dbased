@@ -10,14 +10,11 @@ use dbased_commands::{
     Command, ConnectionSettings, Endpoint, ErrorKind, Event, PasswordSource, ServerKind, TlsMode,
 };
 use secrecy::SecretString;
+use support::pooler::Release;
 use support::portions::{Tab, server_settings};
 use support::rig::Rig;
 use support::{PASSWORD, TestDatabase, mysql};
-use testcontainers::core::{IntoContainerPort, WaitFor};
-use testcontainers::runners::{AsyncBuilder, AsyncRunner};
-use testcontainers::{ContainerAsync, GenericBuildableImage, GenericImage, ImageExt};
-
-const DOCKERFILE: &str = include_str!("fixtures/pgbouncer.Dockerfile");
+use testcontainers::{ContainerAsync, GenericImage};
 
 fn in_mode(mut settings: ConnectionSettings, tls: TlsMode) -> ConnectionSettings {
     if let Endpoint::Server(server) = &mut settings.endpoint {
@@ -106,20 +103,8 @@ async fn mysql_with_tls_off_and_on() {
 }
 
 async fn pooler(client_tls: &str) -> (ContainerAsync<GenericImage>, ConnectionSettings) {
-    let image = GenericBuildableImage::new("dbased-test-pgbouncer", "1")
-        .with_dockerfile_string(DOCKERFILE)
-        .build_image()
-        .await
-        .unwrap();
-    let container = image
-        .with_exposed_port(6432.tcp())
-        .with_wait_for(WaitFor::message_on_stderr("process up"))
-        .with_env_var("POSTGRES_PASSWORD", PASSWORD)
-        .with_env_var("CLIENT_TLS", client_tls)
-        .start()
-        .await
-        .unwrap();
-    let port = container.get_host_port_ipv4(6432.tcp()).await.unwrap();
+    let (container, port) =
+        support::pooler::start(Release::Current, &[("CLIENT_TLS", client_tls)]).await;
     let settings = server_settings(ServerKind::Postgres, port, "postgres", "postgres");
     (container, settings)
 }

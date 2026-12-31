@@ -233,9 +233,37 @@ impl ValuePanel {
             .border_color(cx.theme().border)
             .child(toolbar::tagged("value-view-as", view_as))
             .child(toolbar::tagged("value-stored", stored))
+            .children(self.render_json_levels(cx))
             .child(div().flex_1())
             .child(self.render_copy(cx))
             .child(self.render_save(cx))
+    }
+
+    /// "Read as JSON" while a string shown holds JSON, and the way back once one was opened.
+    fn render_json_levels(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shown = self.shown.as_ref().filter(|_| self.is_current());
+        let Some(told) = shown.map(|shown| &shown.presented.told) else {
+            return Vec::new();
+        };
+        let mut buttons = Vec::new();
+        if told.holds_json {
+            let open = Button::new("value-read-json")
+                .label(crate::i18n::text("value.read_json"))
+                .tooltip(crate::i18n::text("value.read_json_tooltip"))
+                .xsmall()
+                .outline()
+                .on_click(cx.listener(|panel, _, window, cx| panel.read_as_json(window, cx)));
+            buttons.push(toolbar::tagged("value-read-json", open).into_any_element());
+        }
+        if told.json_level > 0 {
+            let back = Button::new("value-original")
+                .label(crate::i18n::text("value.original"))
+                .xsmall()
+                .ghost()
+                .on_click(cx.listener(|panel, _, window, cx| panel.show_original(window, cx)));
+            buttons.push(toolbar::tagged("value-original", back).into_any_element());
+        }
+        buttons
     }
 
     fn render_copy(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

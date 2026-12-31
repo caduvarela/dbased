@@ -38,6 +38,8 @@ pub struct ResultPanel {
     table: Option<Entity<Grid>>,
     /// How many replacements of the rows the grid has taken in.
     seen_replaced: u64,
+    /// The same for the times they were moved by a sort.
+    seen_reorders: u64,
     focus_handle: FocusHandle,
     smooth_scroll: SmoothScroll,
     /// Whether this is the displayed tab of its dock group.
@@ -69,6 +71,7 @@ impl ResultPanel {
             sink,
             table,
             seen_replaced: 0,
+            seen_reorders: 0,
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
             shown: false,
@@ -433,7 +436,7 @@ fn message_body(model: &ResultModel, cx: &App) -> impl IntoElement {
             error
                 .hint
                 .clone()
-                .map(|hint| tr!("common.hint", hint = hint)),
+                .map(|hint| tr!("common.hint", hint = crate::i18n::hint_text(&hint))),
         );
     }
     let mut body = v_flex()

@@ -10146,8 +10146,9 @@ eight.
   `tcp_keepalives_*` from `server_keepalive_seconds`, and `client_connection_check_interval` to 10 s.
   They are set after the connect, because PgBouncer refuses them in it. MySQL has no such setting for
   a session.
-- **Nothing is sent with the connect that PgBouncer refuses.** sqlx sent `extra_float_digits`, so no
-  connection through a PgBouncer with its default settings worked. It is a `SET` afterwards now.
+- **A normal connection sends nothing with the connect that PgBouncer refuses.** sqlx sent
+  `extra_float_digits`, so no connection through a PgBouncer with its default settings worked. It is a `SET`
+  afterwards now. A read-only connection does send its setting there, and fails where it is refused (32.3).
 - Closing a pool waits at most 10 s: on a silent network quitting would never end.
 
 ### 31.3 A connection found dead
@@ -10491,7 +10492,8 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 
 - Grid values: numbers yellow, dates and times teal, booleans purple, NULL muted italic, text and the rest in
   the text color. A staged row or cell drops the type color, as its tint already marks it.
-- Setting "Value colors": **Off**, **Soft** (default: each type color mixed half into the text color) and
+- Setting "Value colors": **Off**, **Soft** (default: each type color mixed into the text color, half of it in
+  a dark theme and three quarters in a light one, where half is hard to tell apart) and
   **Vivid** (the colors as they are). It changes the values only.
 - Grid header: the type's icon, muted. Only the icon of a key column, the key, has a color.
 - Tree icons: only folder (yellow), table (blue) and view (purple) are colored; schema, column, function and the
@@ -10514,6 +10516,18 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 - **Read only**, per connection, on the Environment tab: PostgreSQL and MySQL sessions are opened read only by the
   server, SQLite is opened read only. A write fails with a text that names the setting. It protects from mistakes,
   not from someone who means it, since SQL can turn it off; the text says so.
+- In the tree a read-only connection has a crossed pencil, since a closed lock would read as "encrypted" beside the
+  open lock of an unencrypted one.
+- **PostgreSQL: `default_transaction_read_only=on` goes in the startup packet, never as a `SET`.** A server
+  applies it to that session only. A `SET` through a pooler stays on a shared server connection and makes other
+  programs read only, which DBased must never leave behind.
+- Every new connection asks `SHOW default_transaction_read_only` before anything is set on it. Where the
+  parameter is refused (SQLSTATE 08P01, PgBouncer before 1.26) or dropped unheard
+  (`ignore_startup_parameters`), there is no connection: the text names a pooler, and says to connect to the
+  server directly or to use a user without write permission. There is no fallback.
+- PgBouncer 1.26 with PostgreSQL 14 or newer takes the parameter and keeps it apart for each client, so it
+  connects, and other clients of the pooler still write.
+- An older version reads the file, opens a server connection writable, and drops the setting when it saves it.
 
 ### 32.4 Tree
 
@@ -10522,15 +10536,31 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
   from one theme color), and one 1 px line under the last row. **No shadow.** At most four rows and a third of the height. A click goes to that row.
 - One click selects. The chevron opens and closes. Double click on a connection connects it, and opens it once
   connected. Double click on a table opens it. Nothing connects with one click.
+- A closed connection that is not connected has no chevron, since it would connect with one click; the Right key
+  still opens it. A double click on a folder, schema or group opens or closes it.
+- The path stops before covering a row that arrives at its own level, and leaves the scrollbar's strip free.
 
 ### 32.5 Grid
 
 - Scrollbars are visible whenever there is something to scroll. Header and body move as one, with no bounce.
 - A click on a header sorts: ascending, descending, none. A browsed table is sorted by the server; a query result
   sorts the loaded rows, and says so while there are more to load. The header menu has sort, hide, show all, fit width, copy name.
+  - Only a plain click sorts; Shift, Ctrl and dragging only select columns. The right button on a header opens the
+    header menu in place of the cell menu.
+  - A table is read again from its start, as many rows as were loaded, with the key as the last term. While sorted it
+    pages by offset rather than by key. A type the server cannot order leaves the previous rows. Pending edits stand
+    for rows by their place, so sorting waits until they are applied or discarded. A refresh keeps the order; a
+    restart does not.
+  - A result's rows are reordered in the core, off the dispatcher, so windows, copies and values follow. NULL is last
+    both ways; numbers and dates compare as such; text ignores case, then compares code points (no locale). Rows
+    loaded later join the order.
+  - A hidden column is left out of copies. Export runs the statement again, so it has every column in the server's
+    order.
 - Double click on a cell that cannot be edited opens the value panel. Where it can be edited, double click edits
   and F7 opens the panel.
 - "Load all" beside "Load more", with the count when known, a question over the limit of the settings, and cancel.
+  Results only, since a table loads as it is scrolled. Rows are not counted for this: with the count unknown it reads
+  up to the limit and then asks. The row and memory limits still apply.
 - The value viewer offers "Read as JSON" for text that holds JSON, also JSON written inside a JSON string, level by level.
 - *(0.4)* A foreign key shows its value and is selected and copied as any other cell. An arrow at its right end,
   on hover or selection, goes to the row it points to; so do F12 and Ctrl+click. Alt+Left goes back, with the
@@ -10595,6 +10625,9 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 
 0.4: foreign keys, functions, triggers and roles in the tree, export and import of connections, background tasks,
 update from the app, river style in the formatter.
+
+0.5 *(order set by the product owner, 2026-12-31)*: first the visual execution plan (why a query is slow), then changing
+tables from the screen, always showing the SQL before it is applied. More items are open; notes from using 0.3 at work come first.
 
 ---
 

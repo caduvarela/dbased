@@ -404,7 +404,6 @@ async fn sqlite_runs_with_values_end_to_end() {
     let database = Database::create().await;
     let file = FileEndpoint {
         path: database.path.clone(),
-        read_only: false,
     };
     let settings = ConnectionSettings::new("files", Endpoint::File(file));
     let mut tab = Tab::open(settings, PasswordUpdate::Keep).await;

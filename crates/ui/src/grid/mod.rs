@@ -9,6 +9,8 @@ mod gutter;
 #[cfg(not(feature = "table-grid"))]
 mod header;
 #[cfg(not(feature = "table-grid"))]
+mod header_menu;
+#[cfg(not(feature = "table-grid"))]
 mod input;
 #[cfg(feature = "table-grid")]
 mod library;

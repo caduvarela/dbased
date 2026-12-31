@@ -19,13 +19,11 @@ async fn open() -> (CopyTab, TempDir) {
     std::fs::File::create(&path).unwrap();
     let settings = ConnectionSettings {
         name: "sqlite".into(),
-        endpoint: Endpoint::File(FileEndpoint {
-            path,
-            read_only: false,
-        }),
+        endpoint: Endpoint::File(FileEndpoint { path }),
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     };
     (
         CopyTab::open(settings, PasswordSource::Saved).await,

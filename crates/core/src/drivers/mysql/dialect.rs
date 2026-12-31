@@ -134,6 +134,12 @@ fn operand(out: &mut Template, column: &ShapeColumn, value: &Value) {
 }
 
 impl EditDialect for MysqlDialect {
+    // @NOTE: MySQL has no `NULLS LAST`.
+    fn sort_term(&self, qualified: String, descending: bool) -> String {
+        let direction = if descending { "DESC" } else { "ASC" };
+        format!("{qualified} IS NULL, {qualified} {direction}")
+    }
+
     fn quote_identifier(&self, identifier: &str) -> String {
         super::quote_identifier(identifier)
     }

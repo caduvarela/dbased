@@ -19,13 +19,13 @@ use super::ResultPanel;
 use crate::{
     client,
     registry::ActionId,
-    state::{ResultModel, Total, counted_tooltip, format_count},
+    state::{LoadAll, ResultModel, Total, counted_tooltip, format_count},
     toolbar,
 };
 
 /// Room for "5,000,000 rows", for "Load 10,000 more" and for the three buttons.
 const STATUS_WIDTH: f32 = 112.0;
-const LOAD_WIDTH: f32 = 148.0;
+const LOAD_WIDTH: f32 = 244.0;
 const ACTIONS_WIDTH: f32 = 68.0;
 
 /// What a tab without a result shows in place of the bar.
@@ -129,7 +129,93 @@ impl ResultPanel {
             .disabled(!enabled)
             .outline()
             .xsmall();
-        load_slot().child(toolbar::tagged("load-more", split))
+        load_slot()
+            .child(toolbar::tagged("load-more", split))
+            .child(self.render_load_all(model, enabled, cx))
+    }
+
+    /// Named with the number of rows once they were counted.
+    fn render_load_all(&self, model: &ResultModel, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let total = model.total.counted().map(|total| total.rows);
+        let label = match total.filter(|total| *total > model.row_count()) {
+            Some(total) => tr!("totals.load_all_counted", count = format_count(total)),
+            None => tr!("totals.load_all"),
+        };
+        let button = Button::new("load-all")
+            .label(label)
+            .tooltip(tr!("totals.load_all_tooltip"))
+            .disabled(!enabled)
+            .outline()
+            .xsmall()
+            .on_click(cx.listener(|panel, _, _, cx| panel.load_all(cx)));
+        toolbar::tagged("load-all", button)
+    }
+
+    pub(crate) fn load_all(&mut self, cx: &mut Context<Self>) {
+        let result = self.result;
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.load_all_result(result)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+
+    fn confirm_load_all(&mut self, cx: &mut Context<Self>) {
+        let result = self.result;
+        let commands = self.state.update(cx, |state, cx| {
+            cx.notify();
+            state.confirm_load_all(result)
+        });
+        client::dispatch(&self.sink, &self.state, commands, cx);
+    }
+
+    fn dismiss_load_all(&mut self, cx: &mut Context<Self>) {
+        let result = self.result;
+        self.state.update(cx, |state, cx| {
+            state.dismiss_load_all(result);
+            cx.notify();
+        });
+    }
+
+    /// The question before many rows are loaded.
+    fn load_all_question(&self, model: &ResultModel, cx: &Context<Self>) -> Option<Div> {
+        if model.load_all != Some(LoadAll::Asking) {
+            return None;
+        }
+        let total = model.total.counted().map(|total| total.rows);
+        let mut text = match total.filter(|total| *total > model.row_count()) {
+            Some(total) => tr!("totals.ask_counted", count = format_count(total)),
+            None => tr!(
+                "totals.ask_unknown",
+                count = format_count(model.row_count())
+            ),
+        };
+        if model.status() == Some(ResultStatus::MoreRows) {
+            text = format!("{text} {}", tr!("totals.ask_runs_again"));
+        }
+        let yes = Button::new("load-all-yes")
+            .label(tr!("totals.ask_yes"))
+            .primary()
+            .xsmall()
+            .on_click(cx.listener(|panel, _, _, cx| panel.confirm_load_all(cx)));
+        let no = Button::new("load-all-no")
+            .label(tr!("totals.ask_no"))
+            .ghost()
+            .xsmall()
+            .on_click(cx.listener(|panel, _, _, cx| panel.dismiss_load_all(cx)));
+        let question = h_flex()
+            .px_3()
+            .py_1()
+            .gap_2()
+            .flex_shrink_0()
+            .text_xs()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .debug_selector(|| "load-all-question".to_string())
+            .child(SharedString::from(text))
+            .child(toolbar::tagged("load-all-yes", yes))
+            .child(toolbar::tagged("load-all-no", no));
+        Some(question)
     }
 
     fn render_cancel_load(&self, cx: &mut Context<Self>) -> Div {
@@ -269,10 +355,16 @@ impl ResultPanel {
                 band(notice, cx.theme().warning, cx)
                     .debug_selector(|| "rolled-back-notice".to_string())
             });
+        let part = model.sorts_a_part().then(|| {
+            band(tr!("sort.loaded_only"), cx.theme().muted_foreground, cx)
+                .debug_selector(|| "sorted-part-notice".to_string())
+        });
+        let question = self.load_all_question(model, cx);
         let copy = self.strip_texts(cx).problem.map(|problem| {
             band(problem, cx.theme().warning, cx).debug_selector(|| "copy-notice".to_string())
         });
-        notice.into_iter().chain(rollback).chain(copy).collect()
+        let texts = notice.into_iter().chain(rollback).chain(part);
+        texts.chain(question).chain(copy).collect()
     }
 }
 

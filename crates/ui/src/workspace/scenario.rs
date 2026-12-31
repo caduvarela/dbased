@@ -34,7 +34,7 @@ const CONNECTION_SELECTOR: (f32, f32) = (465.0, 83.0);
 const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 176.0);
 const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 143.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
-const ENVIRONMENT_PICKER: (f32, f32) = (640.0, 500.0);
+const ENVIRONMENT_PICKER: (f32, f32) = (622.0, 186.0);
 const CONNECTION_ROW: (f32, f32) = (100.0, 88.0);
 const LIMITS_BUTTON: (f32, f32) = (930.0, 794.0);
 const TABLE_ROW: (f32, f32) = (110.0, 146.0);
@@ -51,6 +51,7 @@ const SIXTH_ROW_NUMBER: (f32, f32) = (292.0, 364.0);
 use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
 use super::scenario_export::ExportShot;
+use super::scenario_grid::{GridShot, GridStep};
 use super::scenario_parameters::{self, ParameterShot};
 use super::scenario_portions::{PortionShot, PortionStep};
 use super::scenario_questions::QuestionShot;
@@ -91,6 +92,7 @@ pub enum Scenario {
     Export(ExportShot),
     Transaction(TransactionShot),
     Portions(PortionShot),
+    Grid(GridShot),
     Question(QuestionShot),
     ConnectedIdle,
     ConnectionPicker,
@@ -113,6 +115,8 @@ pub enum Scenario {
     Settings,
     SettingsLimits,
     TreeColumns,
+    /// The tree scrolled under its pinned path, with every kind of environment mark.
+    TreePinned(Density),
     IconTooltip,
     KeyTooltip,
     ThemeMenu,
@@ -350,6 +354,15 @@ impl Scenario {
         "table-estimate",
         "table-counted",
         "portion-narrow",
+        "grid-sorted",
+        "grid-sorted-result",
+        "grid-header-menu",
+        "grid-load-all",
+        "grid-load-all-ask",
+        "grid-json",
+        "grid-json-read",
+        "tree-pinned",
+        "tree-pinned-comfortable",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -391,6 +404,8 @@ impl Scenario {
             "settings" => Self::Settings,
             "settings-limits" => Self::SettingsLimits,
             "tree-columns" => Self::TreeColumns,
+            "tree-pinned" => Self::TreePinned(Density::Compact),
+            "tree-pinned-comfortable" => Self::TreePinned(Density::Comfortable),
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
             "theme-menu" => Self::ThemeMenu,
@@ -441,6 +456,7 @@ impl Scenario {
                 Self::Transaction(TransactionShot::parse(name)?)
             }
             _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
+            _ if let Some(shot) = GridShot::parse(name) => Self::Grid(shot),
             _ if let Some(shot) = scenario_tls::parse(name) => Self::Tls(shot),
             _ if let Some(shot) = scenario_ssh::parse(name) => Self::Ssh(shot),
             _ if let Some(shot) = scenario_parameters::parse(name) => Self::Parameters(shot),
@@ -464,7 +480,11 @@ impl Scenario {
 
     /// Whether the Core loads results in portions.
     pub fn loads_in_portions(self) -> bool {
-        matches!(self, Self::Portions(_))
+        match self {
+            Self::Portions(_) => true,
+            Self::Grid(shot) => shot.loads_in_portions(),
+            _ => false,
+        }
     }
 
     /// Restored before the first event, as a real start would be.
@@ -535,6 +555,11 @@ impl Scenario {
             || matches!(self, Self::Export(shot) if shot.production())
     }
 
+    /// Whether the connections cover every environment, over a long catalog.
+    pub fn uses_environments(self) -> bool {
+        matches!(self, Self::TreePinned(_))
+    }
+
     /// Whether the connections are in folders: two in the first, the second one empty.
     pub fn uses_folders(self) -> bool {
         matches!(
@@ -555,6 +580,7 @@ impl Scenario {
         use Step::*;
         match self {
             Self::Portions(shot) => shot.steps(),
+            Self::Grid(shot) => shot.steps(),
             Self::Question(shot) => {
                 let mut staged = Self::BrowseEditing.steps();
                 // @NOTE: the conflicting edit of that scenario is not needed here.
@@ -702,6 +728,7 @@ impl Scenario {
                 Click(LIMITS_BUTTON),
             ],
             Self::TreeColumns => tree_columns(),
+            Self::TreePinned(density) => super::scenario_tree::steps(density),
             Self::IconTooltip => {
                 let mut steps = tree_columns();
                 steps.push(Hover(FIRST_COLUMN_ICON));
@@ -923,6 +950,7 @@ pub(super) enum Step {
     UseConnection(ConnectionId),
     Resize(f32),
     Portion(PortionStep),
+    Grid(GridStep),
     /// What no key or action reaches.
     Workspace(fn(&mut super::Workspace, &mut Window, &mut Context<super::Workspace>)),
 }
@@ -1071,6 +1099,7 @@ impl Workspace {
             Step::AgeTransaction(minutes) => self.age_transaction(*minutes, window, cx),
             Step::UseConnection(connection) => self.use_connection(*connection, cx),
             Step::Resize(width) => window.resize(size(px(*width), px(900.0))),
+            Step::Grid(step) => self.apply_grid_step(*step, window, cx),
             Step::Portion(step) => self.apply_portion_step(*step, window, cx),
             Step::Workspace(run) => run(self, window, cx),
             Step::Do(_)

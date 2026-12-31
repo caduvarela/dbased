@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::{DetailObject, DetailSection, Details, ObjectNames};
+use dbased_commands::{BrowseReadOnly, DetailObject, DetailSection, Details, ObjectNames};
 use futures_util::future::BoxFuture;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
 use sqlx::{Connection, MySqlConnection};
@@ -48,6 +48,15 @@ use crate::{
 };
 
 pub use self::config::MysqlConfig;
+
+const REFUSE_WRITES: &str = "SET SESSION TRANSACTION READ ONLY";
+/// The SQLSTATE of a write in a read-only transaction.
+const WRITE_REFUSED: &str = "25006";
+
+async fn refuse_writes(connection: &mut MySqlConnection) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(REFUSE_WRITES).execute(connection).await?;
+    Ok(())
+}
 
 /// @NOTE: must never derive `Debug`; `MySqlConnectOptions` holds the password (guarded by a test).
 pub struct MysqlDriver {
@@ -78,10 +87,11 @@ impl MysqlDriver {
             .await
             .map_err(map_sqlx_error)?;
         close_connection(probe).await;
+        let read_only = config.read_only;
         let pool = release_idle(MySqlPoolOptions::new(), config.pool_idle)
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))
-            .after_connect(|connection, _| Box::pin(prepare_pooled(connection)))
+            .after_connect(move |connection, _| Box::pin(prepare_pooled(connection, read_only)))
             .connect_lazy_with(options.clone());
         let canceller = Arc::new(MysqlCanceller::new(
             pool.clone(),
@@ -99,12 +109,19 @@ impl MysqlDriver {
                 limits: config.limits,
                 drain_timeout: config.drain_timeout,
                 health_check_timeout: config.health_check_timeout,
+                read_only,
             },
         }))
     }
 }
 
-async fn prepare_pooled(connection: &mut MySqlConnection) -> Result<(), sqlx::Error> {
+async fn prepare_pooled(
+    connection: &mut MySqlConnection,
+    read_only: bool,
+) -> Result<(), sqlx::Error> {
+    if read_only {
+        refuse_writes(&mut *connection).await?;
+    }
     // @NOTE: on a server with `autocommit = 0` a pooled connection would keep reading the
     // snapshot of its first statement. Tab sessions keep the server's setting.
     sqlx::raw_sql("SET autocommit = 1")
@@ -135,6 +152,11 @@ impl MysqlDriver {
             .execute(&mut connection)
             .await
             .map_err(map_sqlx_error)?;
+        if settings.read_only {
+            refuse_writes(&mut connection)
+                .await
+                .map_err(map_sqlx_error)?;
+        }
         let (connection_id, autocommit) =
             sqlx::query_as::<_, (u64, i64)>("SELECT CONNECTION_ID(), @@autocommit")
                 .fetch_one(&mut connection)
@@ -204,7 +226,13 @@ impl Driver for MysqlDriver {
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
-        browse::describe_table(&self.pool, table).await
+        let mut shape = browse::describe_table(&self.pool, table).await?;
+        if self.settings.read_only {
+            shape
+                .read_only
+                .get_or_insert(BrowseReadOnly::ReadOnlyConnection);
+        }
+        Ok(shape)
     }
 
     async fn fetch_browse_page(
