@@ -4,9 +4,13 @@
 use std::path::PathBuf;
 
 use dbased_commands::{AvailableUpdate, DownloadedUpdate, InstallKind, UpdateStep};
-use gpui::{Context, Window};
+use gpui::{Action as _, Context, Window};
 
-use super::{Workspace, scenario::Step};
+use super::{
+    Workspace,
+    scenario::{Step, scroll_dialog_to_end},
+};
+use crate::actions::OpenSettings;
 use crate::state::{
     UiState,
     updates::{Consent, Stage},
@@ -14,9 +18,10 @@ use crate::state::{
 
 const VERSION: &str = "0.4.1";
 const BYTES: u64 = 18_400_000;
-const NOTES: &str = "Fixed:\n- A filtered table keeps its filter after a refresh.\n- The \
-                     split tab area comes back with the same sizes.\n\nNew:\n- Copy the \
-                     columns of a result as a list.";
+// @NOTE: release notes are the release's own text, shown as they are.
+const NOTES: &str = "- A filtered table keeps its filter after a refresh.\n\
+- The split tab area comes back with the same sizes.\n\
+- The columns of a result can be copied as a list.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateShot {
@@ -31,10 +36,12 @@ pub enum UpdateShot {
     Ready,
     Package,
     Newest,
+    /// The end of the settings, where the switch and "Check now" are.
+    Settings,
 }
 
 impl UpdateShot {
-    pub const ALL: [(&'static str, Self); 8] = [
+    pub const ALL: [(&'static str, Self); 9] = [
         ("update-question", Self::Question),
         ("update-announced", Self::Announced),
         ("update-offer", Self::Offer),
@@ -43,6 +50,7 @@ impl UpdateShot {
         ("update-ready", Self::Ready),
         ("update-package", Self::Package),
         ("update-newest", Self::Newest),
+        ("update-settings", Self::Settings),
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -53,7 +61,14 @@ impl UpdateShot {
     }
 
     pub(super) fn steps(self) -> Vec<Step> {
-        vec![Step::Connect, Step::Update(self)]
+        let mut steps = vec![Step::Connect, Step::Update(self)];
+        if self == Self::Settings {
+            steps.extend([
+                Step::Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
+                Step::Do(scroll_dialog_to_end),
+            ]);
+        }
+        steps
     }
 }
 
@@ -69,7 +84,7 @@ impl Workspace {
             picture(state, shot);
         });
         match shot {
-            UpdateShot::Question | UpdateShot::Announced => {}
+            UpdateShot::Question | UpdateShot::Announced | UpdateShot::Settings => {}
             _ => self.open_update_panel(window, cx),
         }
     }
@@ -82,6 +97,12 @@ fn picture(state: &mut UiState, shot: UpdateShot) {
     }
     if shot == UpdateShot::Newest {
         state.updates.answer = Some(crate::state::updates::CheckAnswer::Newest);
+        return;
+    }
+    if shot == UpdateShot::Settings {
+        state.updates.consent = Consent::Allowed;
+        // @NOTE: nothing is to be sent for a picture.
+        state.updates.checked = true;
         return;
     }
     let install = match shot {

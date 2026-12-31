@@ -1237,7 +1237,7 @@ fn hover((x, y): (f32, f32), window: &mut Window, cx: &mut gpui::App) {
 }
 
 /// Turns the wheel over a dialog taller than the window until its last row shows.
-fn scroll_dialog_to_end(window: &mut Window, cx: &mut gpui::App) {
+pub(super) fn scroll_dialog_to_end(window: &mut Window, cx: &mut gpui::App) {
     let position = (720.0, 450.0);
     hover(position, window, cx);
     let wheel = ScrollEvent {
