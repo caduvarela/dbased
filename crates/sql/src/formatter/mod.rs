@@ -1,5 +1,6 @@
-//! Formats SQL text with one fixed style (docs/PROJECT.md 9.6): upper-case keywords, one clause
-//! a line, 4-space indent and lines of up to 100 columns. It works on a whole script or on a
+//! Formats SQL text in a `FormatStyle` (docs/PROJECT.md 9.6 and 33.6), by default with
+//! upper-case keywords, one clause a line, 4-space indent and lines of up to 100 columns. It
+//! works on a whole script or on a
 //! fragment of a statement, leaves what it does not understand as it was, and refuses to return
 //! text whose tokens differ from the input's in more than whitespace and keyword case.
 
@@ -125,6 +126,8 @@ pub fn format_sql_with(
     Ok(formatted)
 }
 
+#[cfg(test)]
+mod river_tests;
 #[cfg(test)]
 mod safety_tests;
 #[cfg(test)]

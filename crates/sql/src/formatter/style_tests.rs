@@ -1,5 +1,6 @@
 //! The default style, one readable pair a construct.
 
+use super::river_tests::assert_every_style;
 use super::{FormatError, OffsetMap, format_selection, format_sql, format_sql_with};
 use crate::indentation::Indentation;
 use crate::token::Dialect;
@@ -9,6 +10,7 @@ fn check(dialect: Dialect, input: &str, expected: &str) {
     assert_eq!(formatted.as_deref(), Ok(expected), "input: {input}");
     let again = format_sql(expected, dialect);
     assert_eq!(again.as_deref(), Ok(expected), "not stable: {input}");
+    assert_every_style(input, dialect);
 }
 
 fn postgres(input: &str, expected: &str) {

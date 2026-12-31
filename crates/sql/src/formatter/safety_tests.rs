@@ -8,9 +8,9 @@ use crate::run_scope::{RunScope, statements_in};
 use crate::scanner::tokenize;
 use crate::token::{Dialect, TokenKind};
 
-const DIALECTS: [Dialect; 3] = [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite];
+pub(super) const DIALECTS: [Dialect; 3] = [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite];
 
-const CORPUS: [&str; 24] = [
+pub(super) const CORPUS: [&str; 24] = [
     "select distinct on (a) a, b from (select * from x) as y join (select 1) z using (id) \
      where not exists (select 1) for update skip locked",
     "explain analyze select sum(x) filter (where y) over (order by z rows between unbounded \
@@ -46,7 +46,7 @@ const CORPUS: [&str; 24] = [
 ];
 
 /// Everything but whitespace, words in one case.
-fn significant(source: &str, dialect: Dialect) -> Vec<(TokenKind, String)> {
+pub(super) fn significant(source: &str, dialect: Dialect) -> Vec<(TokenKind, String)> {
     tokenize(source, dialect)
         .iter()
         .filter(|token| token.kind != TokenKind::Whitespace)
@@ -61,7 +61,7 @@ fn significant(source: &str, dialect: Dialect) -> Vec<(TokenKind, String)> {
         .collect()
 }
 
-fn run_statements(source: &str, dialect: Dialect) -> Vec<Vec<(TokenKind, String)>> {
+pub(super) fn run_statements(source: &str, dialect: Dialect) -> Vec<Vec<(TokenKind, String)>> {
     let spans = statements_in(source, RunScope::All, dialect).unwrap_or_default();
     spans
         .iter()
