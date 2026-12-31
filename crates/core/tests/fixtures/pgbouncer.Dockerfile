@@ -15,10 +15,13 @@ RUN printf '%s\n' '#!/bin/sh' 'set -e' \
     'listen_port = 6432' \
     'auth_type = plain' \
     'auth_file = /etc/pgbouncer/users.txt' \
-    'client_tls_sslmode = $CLIENT_TLS' \
+    'client_tls_sslmode = ${CLIENT_TLS:-disable}' \
     'client_tls_key_file = /etc/pgbouncer/tls.key' \
     'client_tls_cert_file = /etc/pgbouncer/tls.crt' \
     'client_tls_ca_file = /etc/pgbouncer/tls.crt' \
+    'pool_mode = ${POOL_MODE:-session}' \
+    'default_pool_size = ${POOL_SIZE:-20}' \
+    'ignore_startup_parameters = ${IGNORE_PARAMETERS:-}' \
     'END' \
     'echo "\"postgres\" \"$POSTGRES_PASSWORD\"" > /etc/pgbouncer/users.txt' \
     'chown postgres /etc/pgbouncer/*' \

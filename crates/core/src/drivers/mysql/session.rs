@@ -285,6 +285,8 @@ impl Session for MysqlSession {
         };
         let was_in_transaction = self.transaction.protects_user_work();
         let mut report = run_statement(&context, connection, &sql, &sink, &token).await;
+        self.settings
+            .name_read_only(&mut report.server_error, is_refused_write);
         report.rolled_back =
             was_in_transaction && report.server_error_number == Some(DEADLOCK_ERROR);
 
@@ -767,4 +769,8 @@ async fn describe_columns(
             })
             .collect(),
     )
+}
+
+fn is_refused_write(error: &DatabaseErrorInfo) -> bool {
+    error.sqlstate == super::WRITE_REFUSED
 }

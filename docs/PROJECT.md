@@ -10137,8 +10137,9 @@ eight.
   `tcp_keepalives_*` from `server_keepalive_seconds`, and `client_connection_check_interval` to 10 s.
   They are set after the connect, because PgBouncer refuses them in it. MySQL has no such setting for
   a session.
-- **Nothing is sent with the connect that PgBouncer refuses.** sqlx sent `extra_float_digits`, so no
-  connection through a PgBouncer with its default settings worked. It is a `SET` afterwards now.
+- **A normal connection sends nothing with the connect that PgBouncer refuses.** sqlx sent
+  `extra_float_digits`, so no connection through a PgBouncer with its default settings worked. It is a `SET`
+  afterwards now. A read-only connection does send its setting there, and fails where it is refused (32.3).
 - Closing a pool waits at most 10 s: on a silent network quitting would never end.
 
 ### 31.3 A connection found dead
@@ -10482,7 +10483,8 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 
 - Grid values: numbers yellow, dates and times teal, booleans purple, NULL muted italic, text and the rest in
   the text color. A staged row or cell drops the type color, as its tint already marks it.
-- Setting "Value colors": **Off**, **Soft** (default: each type color mixed half into the text color) and
+- Setting "Value colors": **Off**, **Soft** (default: each type color mixed into the text color, half of it in
+  a dark theme and three quarters in a light one, where half is hard to tell apart) and
   **Vivid** (the colors as they are). It changes the values only.
 - Grid header: the type's icon, muted. Only the icon of a key column, the key, has a color.
 - Tree icons: only folder (yellow), table (blue) and view (purple) are colored; schema, column, function and the
@@ -10505,6 +10507,18 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 - **Read only**, per connection, on the Environment tab: PostgreSQL and MySQL sessions are opened read only by the
   server, SQLite is opened read only. A write fails with a text that names the setting. It protects from mistakes,
   not from someone who means it, since SQL can turn it off; the text says so.
+- In the tree a read-only connection has a crossed pencil, since a closed lock would read as "encrypted" beside the
+  open lock of an unencrypted one.
+- **PostgreSQL: `default_transaction_read_only=on` goes in the startup packet, never as a `SET`.** A server
+  applies it to that session only. A `SET` through a pooler stays on a shared server connection and makes other
+  programs read only, which DBased must never leave behind.
+- Every new connection asks `SHOW default_transaction_read_only` before anything is set on it. Where the
+  parameter is refused (SQLSTATE 08P01, PgBouncer before 1.26) or dropped unheard
+  (`ignore_startup_parameters`), there is no connection: the text names a pooler, and says to connect to the
+  server directly or to use a user without write permission. There is no fallback.
+- PgBouncer 1.26 with PostgreSQL 14 or newer takes the parameter and keeps it apart for each client, so it
+  connects, and other clients of the pooler still write.
+- An older version reads the file, opens a server connection writable, and drops the setting when it saves it.
 
 ### 32.4 Tree
 
@@ -10513,6 +10527,9 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
   from one theme color), and one 1 px line under the last row. **No shadow.** At most four rows and a third of the height. A click goes to that row.
 - One click selects. The chevron opens and closes. Double click on a connection connects it, and opens it once
   connected. Double click on a table opens it. Nothing connects with one click.
+- A closed connection that is not connected has no chevron, since it would connect with one click; the Right key
+  still opens it. A double click on a folder, schema or group opens or closes it.
+- The path stops before covering a row that arrives at its own level, and leaves the scrollbar's strip free.
 
 ### 32.5 Grid
 

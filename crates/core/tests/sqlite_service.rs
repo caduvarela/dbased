@@ -130,11 +130,11 @@ fn file_settings(path: &Path) -> ConnectionSettings {
         name: "sqlite".into(),
         endpoint: Endpoint::File(FileEndpoint {
             path: path.to_owned(),
-            read_only: false,
         }),
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     }
 }
 

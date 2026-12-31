@@ -1,6 +1,6 @@
 //! The tab of a function or procedure (docs/PROJECT.md 19.1): its DDL and nothing else.
 
-use dbased_commands::{BrowseId, Environment};
+use dbased_commands::BrowseId;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     dock::{BasePanel, Panel, PanelEvent, TabGroup},
-    h_flex, v_flex,
+    v_flex,
 };
 
 use crate::{
@@ -80,17 +80,6 @@ impl RoutinePanel {
             .unwrap_or_default()
             .into()
     }
-
-    fn environment(&self, cx: &App) -> Option<Environment> {
-        let state = self.state.read(cx);
-        let connection = state.browses.routine(self.routine)?.connection;
-        state
-            .connections
-            .get(connection)?
-            .settings
-            .environment
-            .clone()
-    }
 }
 
 impl EventEmitter<PanelEvent> for RoutinePanel {}
@@ -144,23 +133,20 @@ impl BasePanel for RoutinePanel {
 }
 
 impl Panel for RoutinePanel {
-    fn tab_name(&self, cx: &App) -> Option<SharedString> {
-        // @NOTE: the dock draws a name as plain text, so a tab with a badge has none.
-        if self.environment(cx).is_some() {
-            return None;
-        }
-        Some(self.title_text(cx))
+    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
+        // @NOTE: the dock draws a name as plain text, and every tab has its icon.
+        None
     }
 
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let badge = self
-            .environment(cx)
-            .map(|environment| environment::tab_badge(&environment, self.routine.0, cx));
-        h_flex()
-            .gap_1()
-            .items_center()
-            .children(badge)
-            .child(self.title_text(cx))
+        let state = self.state.read(cx);
+        let connection = state
+            .browses
+            .routine(self.routine)
+            .and_then(|routine| state.connections.get(routine.connection));
+        let name = connection.map(|connection| connection.settings.name.clone());
+        let name = name.unwrap_or_default().into();
+        environment::tab_label(connection, name, self.title_text(cx), self.routine.0, cx)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {

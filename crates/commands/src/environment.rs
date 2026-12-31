@@ -30,8 +30,8 @@ pub enum Environment {
 impl Environment {
     pub fn color(&self) -> EnvironmentColor {
         match self {
-            Self::Development => EnvironmentColor::Green,
-            Self::Staging => EnvironmentColor::Yellow,
+            Self::Development => EnvironmentColor::Blue,
+            Self::Staging => EnvironmentColor::Green,
             Self::Production => EnvironmentColor::Red,
             Self::Custom { color, .. } => *color,
         }

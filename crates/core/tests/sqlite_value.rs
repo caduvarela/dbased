@@ -32,13 +32,11 @@ impl Fixture {
         let mut rig = Rig::start().await;
         let settings = ConnectionSettings {
             name: "sqlite".into(),
-            endpoint: Endpoint::File(FileEndpoint {
-                path: database,
-                read_only: false,
-            }),
+            endpoint: Endpoint::File(FileEndpoint { path: database }),
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only: false,
         };
         let connection = rig.save(settings, PasswordUpdate::Keep).await;
         rig.ask(|request| Command::Connect {

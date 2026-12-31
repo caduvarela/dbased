@@ -145,3 +145,57 @@ fn a_narrow_row_cuts_the_detail_before_the_name(cx: &mut TestAppContext) {
     let lost = name - width("explorer-name-2", cx);
     assert!(lost < gpui::px(1.0), "the name lost {lost:?}");
 }
+
+#[gpui::test]
+fn read_only_is_chosen_beside_the_environment_and_saved(cx: &mut TestAppContext) {
+    let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
+    edit_first(&workspace, cx);
+    click("tab-environment-settings", cx);
+    click("read-only", cx);
+    click("save-connection", cx);
+
+    let settings = saved(&sent).expect("a save");
+    assert!(settings.read_only);
+    settle(cx);
+    assert!(cx.debug_bounds("explorer-read-only-0").is_some());
+}
+
+/// What the server refused because of the setting says where to turn it off.
+#[test]
+fn a_refused_write_names_the_setting_in_the_user_language() {
+    let sentence = dbased_commands::CoreSentence::ReadOnlySetting.english();
+    let error = dbased_commands::ErrorInfo {
+        identity: None,
+        kind: dbased_commands::ErrorKind::Database,
+        message: "cannot execute INSERT in a read-only transaction".into(),
+        database: Some(dbased_commands::DatabaseError {
+            sqlstate: "25006".into(),
+            message: "cannot execute INSERT in a read-only transaction".into(),
+            detail: None,
+            hint: Some(sentence.into()),
+            position: None,
+        }),
+    };
+
+    let message = crate::i18n::error_message(&error);
+
+    assert!(message.ends_with(sentence), "{message}");
+}
+
+#[gpui::test]
+fn a_tab_shows_its_icon_then_what_is_open_then_the_connection(cx: &mut TestAppContext) {
+    for (core, icon) in [
+        (FakeCore::with_production(), "tab-environment"),
+        (FakeCore::new(), "tab-connection"),
+    ] {
+        let (workspace, _sent, cx) = launch_on(core, cx);
+        run_script(&workspace, "select 1", cx);
+
+        let mut part = |selector| cx.debug_bounds(selector).expect("a part of the tab");
+        let (icon, title) = (part(icon), part("tab-title"));
+        let connection = part("tab-connection-name");
+        assert!(icon.right() <= title.origin.x);
+        assert!(title.right() <= connection.origin.x);
+        assert!(connection.size.width <= gpui::px(90.0));
+    }
+}

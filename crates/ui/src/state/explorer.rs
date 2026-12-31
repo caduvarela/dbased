@@ -109,7 +109,7 @@ pub enum NodeKind {
     Connection {
         database: DatabaseKind,
         state: ConnectionState,
-        /// A database file opened without write access (docs/PROJECT.md 12.2).
+        /// The connection refuses writes (docs/PROJECT.md 32.3).
         read_only: bool,
         /// TLS is `prefer` or `disable`: shown as a warning badge (docs/PROJECT.md 5.3).
         unencrypted: bool,
@@ -341,6 +341,24 @@ impl ExplorerModel {
             return self.connect_for(key, *id, ids);
         }
         self.reloads_under(key, ids)
+    }
+
+    /// Opens a node and keeps it open. A closed connection is connected first.
+    pub fn open(
+        &mut self,
+        key: &NodeKey,
+        connections: &ConnectionsModel,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        let connecting = matches!(key, NodeKey::Connection(id)
+            if connections.state_of(Some(*id)) == Some(ConnectionState::Connecting));
+        if connecting {
+            self.expanded.insert(key.clone());
+            return Vec::new();
+        }
+        // @NOTE: removed first, so that toggling is what opens it.
+        self.expanded.remove(key);
+        self.toggle(key, connections, ids)
     }
 
     /// The Core answers `PasswordRequired` when the saved password is missing, and the prompt
@@ -729,7 +747,7 @@ impl ExplorerModel {
             NodeKind::Connection {
                 database: connection.settings.kind(),
                 state: connection.state,
-                read_only: is_read_only(&connection.settings.endpoint),
+                read_only: connection.settings.read_only,
                 unencrypted: is_unencrypted(&connection.settings.endpoint),
             },
         );
@@ -941,10 +959,6 @@ fn ssh_server(endpoint: &Endpoint) -> Option<String> {
         Endpoint::Server(server) => server.ssh.as_ref().map(|ssh| ssh.host.clone()),
         Endpoint::File(_) => None,
     }
-}
-
-fn is_read_only(endpoint: &Endpoint) -> bool {
-    matches!(endpoint, Endpoint::File(file) if file.read_only)
 }
 
 /// The server address, or the file name of a SQLite database.

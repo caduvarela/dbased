@@ -9,7 +9,6 @@ use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, TabGroup},
-    h_flex,
     input::{Copy, Escape},
     v_flex,
 };
@@ -587,36 +586,38 @@ impl BasePanel for BrowsePanel {
 }
 
 impl Panel for BrowsePanel {
-    fn tab_name(&self, cx: &App) -> Option<SharedString> {
-        // @NOTE: the dock draws a name as plain text, so a tab with a badge has none.
-        // Nor has a tab that must hear a middle click itself.
-        if self.environment(cx).is_some() || !self.closable(cx) {
-            return None;
-        }
-        Some(self.tab_title(cx))
+    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
+        // @NOTE: the dock draws a name as plain text, and every tab has its icon.
+        None
     }
 
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let badge = self
-            .environment(cx)
-            .map(|environment| environment::tab_badge(&environment, self.browse.0, cx));
         // @NOTE: the dock closes a closable tab on a middle click itself.
         let asks_to_close = !self.closable(cx);
-        h_flex()
-            .id(("browse-tab-title", self.browse.0))
-            .debug_selector(|| "browse-tab-title".to_string())
-            .gap_1()
-            .items_center()
-            .children(badge)
-            .child(self.tab_title(cx))
-            .when(asks_to_close, |title| {
-                title.on_aux_click(cx.listener(|_, event: &ClickEvent, _, cx| {
-                    if event.is_middle_click() {
-                        cx.stop_propagation();
-                        cx.emit(CloseAsked);
-                    }
-                }))
-            })
+        let state = self.state.read(cx);
+        let browse = state.browse(self.browse);
+        let connection = browse.and_then(|browse| state.connections.get(browse.connection));
+        let name = browse
+            .and_then(|browse| state.saved_connection_of_browse(browse))
+            .map(|saved| saved.name)
+            .unwrap_or_default();
+        environment::tab_label(
+            connection,
+            name.into(),
+            self.tab_title(cx),
+            self.browse.0,
+            cx,
+        )
+        .id(("browse-tab-title", self.browse.0))
+        .debug_selector(|| "browse-tab-title".to_string())
+        .when(asks_to_close, |title| {
+            title.on_aux_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                if event.is_middle_click() {
+                    cx.stop_propagation();
+                    cx.emit(CloseAsked);
+                }
+            }))
+        })
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {

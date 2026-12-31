@@ -19,6 +19,7 @@ pub mod mysql_details;
 pub mod names;
 pub mod network;
 pub mod parameters;
+pub mod pooler;
 pub mod portions;
 pub mod proxy;
 pub mod restart;

@@ -168,6 +168,7 @@ async fn a_copied_insert_leaves_a_virtual_column_out() {
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     };
     let password = PasswordSource::Typed(SecretString::from(PASSWORD));
     let mut tab = CopyTab::open(settings, password).await;

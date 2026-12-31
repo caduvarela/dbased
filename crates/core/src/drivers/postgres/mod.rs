@@ -16,6 +16,7 @@ mod errors;
 mod keepalive;
 mod metadata;
 mod parameters;
+mod read_only;
 mod search_path;
 mod session;
 mod source;
@@ -29,7 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::{DetailObject, DetailSection, Details, ObjectNames};
+use dbased_commands::{BrowseReadOnly, DetailObject, DetailSection, Details, ObjectNames};
 use futures_util::future::BoxFuture;
 use sqlx::PgConnection;
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -95,17 +96,33 @@ impl DriverFactory for PostgresDriver {
 
 /// Every digit a float has, also where the server is set to round what it shows.
 const EXACT_FLOATS: &str = "SET extra_float_digits = 2";
+/// The SQLSTATE of a write in a read-only transaction.
+const WRITE_REFUSED: &str = "25006";
+
+/// What every connection is set to before anything else runs on it.
+async fn prepare(
+    connection: &mut PgConnection,
+    server_keepalive: Option<Duration>,
+) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(EXACT_FLOATS)
+        .execute(&mut *connection)
+        .await?;
+    keepalive::ask(connection, server_keepalive).await
+}
 
 impl PostgresDriver {
     async fn connect_now(config: PostgresConfig) -> Result<Box<dyn Driver>, CoreError> {
         let authorities = certificate::authorities(config.tls, config.ca_file.as_deref()).await?;
         let options = config.connect_options(authorities);
         // @NOTE: one direct connect first, because a pool retries and would hide the typed error.
-        let probe = PgConnection::connect_with(&options)
+        let mut probe = PgConnection::connect_with(&options)
             .await
-            .map_err(map_sqlx_error)?;
+            .map_err(|error| read_only::connect_error(error, config.read_only))?;
+        let guarded = read_only::check(&mut probe, config.read_only).await;
         close_connection(probe).await;
+        guarded.map_err(map_sqlx_error)?;
         let server_keepalive = config.server_keepalive;
+        let read_only = config.read_only;
         let pool = release_idle(PgPoolOptions::new(), config.pool_idle)
             .max_connections(config.pool_max_connections)
             .acquire_timeout(Duration::from_secs(10))
@@ -114,13 +131,12 @@ impl PostgresDriver {
             // abbreviation. The field order is kept, so typed dates still follow the server.
             .after_connect(move |connection, _| {
                 Box::pin(async move {
+                    // @NOTE: before any `SET`, so a refused connection leaves nothing behind.
+                    read_only::check(connection, read_only).await?;
                     sqlx::raw_sql("SET datestyle = 'ISO'")
                         .execute(&mut *connection)
                         .await?;
-                    sqlx::raw_sql(EXACT_FLOATS)
-                        .execute(&mut *connection)
-                        .await?;
-                    keepalive::ask(connection, server_keepalive).await
+                    prepare(connection, server_keepalive).await
                 })
             })
             .connect_lazy_with(options.clone());
@@ -141,6 +157,7 @@ impl PostgresDriver {
                 limits: config.limits,
                 drain_timeout: config.drain_timeout,
                 health_check_timeout: config.health_check_timeout,
+                read_only,
             },
             type_names: Arc::default(),
         }))
@@ -151,7 +168,11 @@ impl PostgresDriver {
     async fn open_with(&self, settings: SessionSettings) -> Result<Box<dyn Session>, CoreError> {
         // @NOTE: sessions are opened outside the pool so session state never leaks into pooled work.
         let options = self.options.clone().statement_cache_capacity(0);
+        let read_only = self.settings.read_only;
         let mut connection = PgConnection::connect_with(&options)
+            .await
+            .map_err(|error| read_only::connect_error(error, read_only))?;
+        read_only::check(&mut connection, read_only)
             .await
             .map_err(map_sqlx_error)?;
         let backend_pid = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
@@ -161,11 +182,7 @@ impl PostgresDriver {
         let session_id = SessionId(u64::try_from(backend_pid).map_err(|_| {
             CoreError::Protocol("the server returned a negative backend pid".into())
         })?);
-        sqlx::raw_sql(EXACT_FLOATS)
-            .execute(&mut connection)
-            .await
-            .map_err(map_sqlx_error)?;
-        keepalive::ask(&mut connection, self.server_keepalive)
+        prepare(&mut connection, self.server_keepalive)
             .await
             .map_err(map_sqlx_error)?;
         Ok(Box::new(PostgresSession::new(
@@ -239,7 +256,13 @@ impl Driver for PostgresDriver {
     }
 
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
-        browse::describe_table(&self.pool, table).await
+        let mut shape = browse::describe_table(&self.pool, table).await?;
+        if self.settings.read_only {
+            shape
+                .read_only
+                .get_or_insert(BrowseReadOnly::ReadOnlyConnection);
+        }
+        Ok(shape)
     }
 
     async fn fetch_browse_page(

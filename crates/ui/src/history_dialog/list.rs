@@ -87,7 +87,7 @@ fn outcome_mark(index: usize, outcome: &HistoryOutcome, cx: &App) -> gpui::Div {
 }
 
 /// The name with its environment; muted when the connection is gone.
-fn connection_cell(row: &HistoryRow, state: &UiState, cx: &App) -> gpui::Div {
+fn connection_cell(index: usize, row: &HistoryRow, state: &UiState, cx: &App) -> gpui::Div {
     let saved = &row.entry.connection;
     let listed = state
         .connections
@@ -98,7 +98,17 @@ fn connection_cell(row: &HistoryRow, state: &UiState, cx: &App) -> gpui::Div {
         .w(px(CONNECTION_WIDTH))
         .flex_shrink_0()
         .gap_2()
+        .items_center()
         .text_xs()
+        .children(listed.map(|connection| {
+            environment::marked_icon(
+                "history-connection",
+                index as u64,
+                environment,
+                connection.state,
+                cx,
+            )
+        }))
         .when(listed.is_none(), |cell| {
             cell.text_color(cx.theme().muted_foreground.opacity(0.7))
         })
@@ -109,7 +119,7 @@ fn connection_cell(row: &HistoryRow, state: &UiState, cx: &App) -> gpui::Div {
                 .child(SharedString::from(saved.name.clone())),
         )
         .children(environment.map(|environment| {
-            environment::environment_badge(environment, cx)
+            environment::environment_name(environment, cx)
                 .debug_selector(|| "history-environment".to_string())
         }))
 }
@@ -149,7 +159,7 @@ impl ListDelegate for HistoryList {
                     .truncate()
                     .child(marked(&row.line, cx)),
             )
-            .child(connection_cell(&row, self.state.read(cx), cx))
+            .child(connection_cell(index, &row, self.state.read(cx), cx))
             .child(
                 h_flex()
                     .w(px(TIME_WIDTH))

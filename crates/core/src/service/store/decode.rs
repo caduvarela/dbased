@@ -22,6 +22,7 @@ pub(super) const FOLDERS: &str = "folders";
 pub(super) const IDS: &str = "ids";
 pub(super) const LAST_CONNECTION: &str = "last_connection";
 pub(super) const TRANSACTION_MODE: &str = "transaction_mode";
+pub(super) const READ_ONLY: &str = "read_only";
 
 pub(super) const COLORS: [(&str, EnvironmentColor); 8] = [
     ("red", EnvironmentColor::Red),
@@ -49,7 +50,6 @@ struct ConnectionRecord {
     ca_file: Option<String>,
     ssh: Option<SshRecord>,
     path: Option<String>,
-    read_only: Option<bool>,
     #[serde(default)]
     password_saved: bool,
 }
@@ -214,6 +214,11 @@ fn add_connection(contents: &mut Contents, table: toml::Table) -> Result<(), Cor
         .get(TRANSACTION_MODE)
         .map_or(TransactionMode::Off, transaction_mode_of);
 
+    let read_only = table
+        .get(READ_ONLY)
+        // @NOTE: anything but a boolean is read towards safety.
+        .is_some_and(|value| value.as_bool().unwrap_or(true));
+
     let record: ConnectionRecord = toml::Value::Table(table).try_into().map_err(|error| {
         CoreError::Storage(format!(
             "{}{error}",
@@ -224,6 +229,7 @@ fn add_connection(contents: &mut Contents, table: toml::Table) -> Result<(), Cor
     connection.settings.environment = environment.map(|(environment, _)| environment);
     connection.settings.confirm_writes = confirm_writes;
     connection.settings.transaction_mode = transaction_mode;
+    connection.settings.read_only = read_only;
     connection.folder = folder.map(FolderId);
 
     contents.highest_connection_id = contents.highest_connection_id.max(connection.id.0);
@@ -340,7 +346,6 @@ impl ConnectionRecord {
         let path = required(self.path, self.id, "path")?;
         Ok(Endpoint::File(FileEndpoint {
             path: PathBuf::from(path),
-            read_only: self.read_only.unwrap_or(false),
         }))
     }
 }

@@ -987,11 +987,11 @@ fn file_settings(database: &Database) -> ConnectionSettings {
         name: "browse".into(),
         endpoint: Endpoint::File(FileEndpoint {
             path: database.path.clone(),
-            read_only: false,
         }),
         environment: None,
         confirm_writes: false,
         transaction_mode: Default::default(),
+        read_only: false,
     }
 }
 

@@ -99,6 +99,7 @@ impl Service {
             environment: None,
             confirm_writes: false,
             transaction_mode: Default::default(),
+            read_only: false,
         };
         // @NOTE: saved so that running connects on its own (11.2).
         let password = PasswordUpdate::Save(SecretString::from(PASSWORD));

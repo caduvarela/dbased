@@ -7,6 +7,8 @@ use gpui::{App, Global, Pixels, Rems, px, rems};
 const ROOM_AROUND_TEXT: Pixels = px(6.0);
 /// Table and interface text, as a share of the root font size.
 const SMALL_TEXT: f32 = 0.875;
+/// What every tree row, the pinned ones too, leaves free at its right: clear of the scrollbar.
+pub const TREE_END_MARGIN: Pixels = px(16.0);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Density {

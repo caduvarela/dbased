@@ -59,6 +59,7 @@ mod title_bar;
 mod tls;
 mod totals;
 mod transaction;
+mod tree;
 mod value_drawing;
 mod value_viewer;
 mod workspace;

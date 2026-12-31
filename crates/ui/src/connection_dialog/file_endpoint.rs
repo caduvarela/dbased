@@ -10,7 +10,6 @@ use gpui::{
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
     button::Button,
-    checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
     v_flex,
@@ -197,12 +196,6 @@ impl ConnectionDialog {
                     ),
             )
             .into_any_element();
-        let read_only = Checkbox::new("read-only")
-            .label(crate::i18n::text("form.read_only"))
-            .checked(self.form.read_only)
-            .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
-                dialog.set_read_only(*checked, cx);
-            }));
         let create = div()
             .debug_selector(|| "create-database".to_string())
             .child(
@@ -218,7 +211,6 @@ impl ConnectionDialog {
         v_flex()
             .gap_2()
             .child(self.field(crate::i18n::text("form.path"), path, path_error, cx))
-            .child(h_flex().pl(px(LABEL_WIDTH + 8.0)).child(read_only))
             .child(h_flex().pl(px(LABEL_WIDTH + 8.0)).child(create))
             .children(file_error.map(|message| {
                 div()

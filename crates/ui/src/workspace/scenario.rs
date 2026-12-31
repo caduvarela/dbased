@@ -34,7 +34,7 @@ const CONNECTION_SELECTOR: (f32, f32) = (465.0, 83.0);
 const FIRST_COLUMN_ICON: (f32, f32) = (81.0, 176.0);
 const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 143.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
-const ENVIRONMENT_PICKER: (f32, f32) = (640.0, 500.0);
+const ENVIRONMENT_PICKER: (f32, f32) = (622.0, 186.0);
 const CONNECTION_ROW: (f32, f32) = (100.0, 88.0);
 const LIMITS_BUTTON: (f32, f32) = (930.0, 794.0);
 const TABLE_ROW: (f32, f32) = (110.0, 146.0);
@@ -114,6 +114,8 @@ pub enum Scenario {
     Settings,
     SettingsLimits,
     TreeColumns,
+    /// The tree scrolled under its pinned path, with every kind of environment mark.
+    TreePinned(Density),
     IconTooltip,
     KeyTooltip,
     ThemeMenu,
@@ -357,6 +359,8 @@ impl Scenario {
         "grid-load-all-ask",
         "grid-json",
         "grid-json-read",
+        "tree-pinned",
+        "tree-pinned-comfortable",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -397,6 +401,8 @@ impl Scenario {
             "settings" => Self::Settings,
             "settings-limits" => Self::SettingsLimits,
             "tree-columns" => Self::TreeColumns,
+            "tree-pinned" => Self::TreePinned(Density::Compact),
+            "tree-pinned-comfortable" => Self::TreePinned(Density::Comfortable),
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
             "theme-menu" => Self::ThemeMenu,
@@ -544,6 +550,11 @@ impl Scenario {
         ) || matches!(self, Self::Dialog(shot) if shot.production())
             || matches!(self, Self::Parameters(shot) if shot.production())
             || matches!(self, Self::Export(shot) if shot.production())
+    }
+
+    /// Whether the connections cover every environment, over a long catalog.
+    pub fn uses_environments(self) -> bool {
+        matches!(self, Self::TreePinned(_))
     }
 
     /// Whether the connections are in folders: two in the first, the second one empty.
@@ -713,6 +724,7 @@ impl Scenario {
                 Click(LIMITS_BUTTON),
             ],
             Self::TreeColumns => tree_columns(),
+            Self::TreePinned(density) => super::scenario_tree::steps(density),
             Self::IconTooltip => {
                 let mut steps = tree_columns();
                 steps.push(Hover(FIRST_COLUMN_ICON));

@@ -436,7 +436,7 @@ fn message_body(model: &ResultModel, cx: &App) -> impl IntoElement {
             error
                 .hint
                 .clone()
-                .map(|hint| tr!("common.hint", hint = hint)),
+                .map(|hint| tr!("common.hint", hint = crate::i18n::hint_text(&hint))),
         );
     }
     let mut body = v_flex()
