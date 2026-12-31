@@ -10778,6 +10778,80 @@ never a silent empty list. A role with a password: neither the password nor its 
 test). The DDL of a trigger, sequence and event recreates it in an empty schema. Opening a schema sends no query for
 a closed group.
 
+### 33.3 Taking connections along
+
+**Decision.** One TOML file, `dbased-connections.toml`, that a person can read and compare. It is not a copy of
+`config.toml`, which holds ids, settings and positions of this machine.
+
+```toml
+format = 1
+app = "0.4.0"
+
+[[folders]]
+name = "Local"
+
+[[connections]]
+name = "Sample"
+folder = "Local"
+kind = "postgres"
+host = "127.0.0.1"
+port = 54320
+user = "demo"
+database = "shop"
+environment = "development"
+```
+
+- Folders and order come along, by name. TLS mode, environment, confirmation, read only and transaction mode too.
+- **Never in the file:** passwords, SSH passwords, key passphrases, the marks that say one is saved, trusted hosts,
+  ids, history. A field that is not in the list of exported ones cannot appear: the file has its own type, not a
+  filtered one.
+- **Paths** of a CA, a key or a SQLite file are written as text, never the content of the file. On another machine
+  they may not exist.
+- The export dialog lists folders and connections with check boxes, all marked, and says: "Passwords are not
+  included. The file has server names, users and paths: share it with care."
+
+**Import.** The Core reads the file and returns a plan; nothing is written until the user agrees. The dialog shows
+each connection with what will happen.
+
+| Found | Default | Also offered |
+|---|---|---|
+| New | Add | Skip |
+| The same in every field | Skip | Add as a copy |
+| Same folder and name, other fields | Add as "name (2)" | Skip, Replace |
+| Folder with the same name (case ignored) | reused | |
+
+- **Replace never sends a saved password somewhere new.** If kind, host, port, user, database, TLS, CA or SSH
+  changes, the saved secrets of that connection are forgotten and asked for again. The row says so.
+- **A looser setting is shown**, not hidden: TLS weaker than Verified, writes without confirmation on production.
+- **A newer file.** `format` above ours: "This file is from a newer version of DBased (format 2)", and nothing is
+  read further. An unknown key in format 1 is ignored and counted in the plan. A required field missing or a value
+  out of range makes that connection invalid, with the reason; the others can be imported. A new key that changes
+  how a connection is protected must raise `format`.
+- **Bounds.** 5 MB and 5,000 connections, not settings: they guard against a wrong file. Names pass the rules of the
+  form.
+- **Importing connects to nothing**, and does not test paths: only checking `\\server\share` on Windows can send the
+  user's login to that server.
+- One write of the store, under its lock, with new ids from `[ids]`. A failure leaves the file as it was. A plan
+  made before another window changed the store is made again.
+
+**Protected export, not in 0.4.** With passwords, the file must be encrypted by a passphrase: `age` 0.13.0
+(2026-12-01, MIT or Apache-2.0) does it. It also needs every secret read from the keychain, which may ask on Linux,
+a passphrase typed twice, and a clear word that a weak one can be guessed at leisure. It would be a different file,
+`.dbased.age`, so that the plain one never holds a secret (OPEN-66).
+
+**Files.** `commands/{command,event}.rs`: `ExportConnections`, `ReadConnectionsFile`, `ImportConnections`; new
+`core/src/service/store/share.rs` beside `decode.rs` and `edit.rs`; new `ui/src/share_dialog.rs`; entries in the
+File menu and the explorer's menu.
+
+Texts: "Export connections…" / "Exportar conexões…" · "Import connections…" / "Importar conexões…" · "Passwords are
+not included" / "As senhas não são incluídas" · "Add as a copy" / "Adicionar como cópia" · Replace / Substituir ·
+"The saved password will be asked for again" / "A senha salva será pedida de novo".
+
+**Acceptance.** Export then import on an empty store gives equal connections, folders and order, except ids and
+secrets. Every secret in a store filled with marked values is absent from the file, byte by byte. Importing twice
+adds nothing. Replace with another host leaves no secret in the keychain. A cut file, format 2 and 6 MB are refused
+with the store untouched.
+
 ---
 
 ## Part 8 — Constitution and philosophy alignment
