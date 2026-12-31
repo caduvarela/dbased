@@ -19,9 +19,10 @@ mod user_sql;
 
 pub use driver::{
     CancelHandle, CancelOutcome, CancelPatience, CancelReason, Canceller, CloseReason, Column,
-    ColumnSource, Driver, DriverFactory, NamedColumn, NamedSource, Routine, RoutineKind, RowSink,
-    RowSinkMessage, Schema, Session, SessionContext, SessionHealth, SessionId, SessionLimits,
-    SourceColumn, SourceTable, StatementOutcome, StatementStatus, TableRef, ViewRef,
+    ColumnSource, Driver, DriverFactory, NamedColumn, NamedSource, ObjectList, Routine,
+    RoutineKind, RowSink, RowSinkMessage, Schema, Session, SessionContext, SessionHealth,
+    SessionId, SessionLimits, SourceColumn, SourceTable, StatementOutcome, StatementStatus,
+    TableRef, ViewRef,
 };
 pub use error::{CertificateFailure, CertificateProblem, CoreError, DatabaseErrorInfo};
 pub use portion::{Portion, Resume};

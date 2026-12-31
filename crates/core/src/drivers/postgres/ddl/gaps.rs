@@ -137,6 +137,46 @@ const OTHER_SQL: &str = "\
             'pg_policy'::regclass, 'pg_statistic_ext'::regclass) \
     ORDER BY 1";
 
+const TRIGGER_EXTENSION_SQL: &str = "\
+    SELECT quote_ident(e.extname) FROM pg_depend d \
+    JOIN pg_extension e ON e.oid = d.refobjid \
+    WHERE d.classid = 'pg_trigger'::regclass AND d.objid = $1 \
+        AND d.refclassid = 'pg_extension'::regclass AND d.deptype IN ('e', 'x') ORDER BY 1";
+
+pub(super) async fn trigger(
+    connection: &mut PgConnection,
+    oid: Oid,
+) -> Result<Vec<DdlGap>, CoreError> {
+    let mut gaps = server(connection).await?;
+    let extensions = names(connection, TRIGGER_EXTENSION_SQL, oid).await?;
+    gaps.extend(
+        extensions
+            .into_iter()
+            .map(|name| DdlGap::Extension { name }),
+    );
+    Ok(gaps)
+}
+
+pub(super) async fn sequence(
+    connection: &mut PgConnection,
+    oid: Oid,
+) -> Result<Vec<DdlGap>, CoreError> {
+    let mut gaps = server(connection).await?;
+    if exists(connection, RELATION_GRANTOR_SQL, oid).await? {
+        gaps.push(DdlGap::OtherGrantor);
+    }
+    if exists(connection, RELATION_LABEL_SQL, oid).await? {
+        gaps.push(DdlGap::SecurityLabel);
+    }
+    let extensions = names(connection, RELATION_EXTENSION_SQL, oid).await?;
+    gaps.extend(
+        extensions
+            .into_iter()
+            .map(|name| DdlGap::Extension { name }),
+    );
+    Ok(gaps)
+}
+
 pub(super) fn newer_server(version_number: i32) -> Option<DdlGap> {
     let major = u32::try_from(version_number / 10_000).unwrap_or(0);
     (major > NEWEST_PROVEN_MAJOR).then_some(DdlGap::NewerServer { major })
@@ -224,7 +264,7 @@ pub(super) async fn routine(
     Ok(gaps)
 }
 
-async fn server(connection: &mut PgConnection) -> Result<Vec<DdlGap>, CoreError> {
+pub(super) async fn server(connection: &mut PgConnection) -> Result<Vec<DdlGap>, CoreError> {
     let version: i32 = sqlx::query_scalar(VERSION_SQL)
         .fetch_one(connection)
         .await

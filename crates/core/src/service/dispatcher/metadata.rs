@@ -13,7 +13,7 @@ use dbased_commands::{
 
 use super::{Completion, Dispatcher, TaskRole};
 use crate::service::error_info::error_info;
-use crate::{Column, CoreError, Driver, Routine, RoutineKind, TableRef};
+use crate::{Column, CoreError, Driver, ObjectList, Routine, RoutineKind, TableRef};
 
 pub(super) struct PendingChildren {
     request: RequestId,
@@ -53,14 +53,15 @@ impl Dispatcher {
         driver: Arc<dyn Driver>,
     ) {
         let PendingChildren { request, node } = pending;
+        let limit = self.limits.count(LimitKey::TreeObjects);
         let answer = async move {
-            let items = children_of(driver.as_ref(), &node).await?;
+            let children = children_of(driver.as_ref(), &node, limit).await?;
             Ok(Event::ChildrenLoaded {
                 request,
                 connection,
                 node,
-                items,
-                limits: Vec::new(),
+                items: children.items,
+                limits: children.limits,
             })
         };
         self.spawn_answer(request, answer);
@@ -217,8 +218,9 @@ async fn details_of(
 async fn children_of(
     driver: &dyn Driver,
     node: &MetadataNode,
-) -> Result<Vec<MetadataItem>, CoreError> {
-    match node {
+    limit: usize,
+) -> Result<ObjectList, CoreError> {
+    let items: Result<Vec<MetadataItem>, CoreError> = match node {
         MetadataNode::Connection => {
             let schemas = driver.list_schemas().await?;
             Ok(schemas
@@ -262,12 +264,15 @@ async fn children_of(
             let routines = driver.list_routines(schema).await?;
             Ok(routines.into_iter().filter_map(procedure_item).collect())
         }
-        // @TODO: step T1 (docs/PROJECT.md 33.8).
         MetadataNode::Triggers { .. }
         | MetadataNode::Sequences { .. }
         | MetadataNode::Events { .. }
-        | MetadataNode::Roles => Err(CoreError::NotImplemented("this list of objects")),
-    }
+        | MetadataNode::Roles => return driver.list_objects(node, limit).await,
+    };
+    items.map(|items| ObjectList {
+        items,
+        limits: Vec::new(),
+    })
 }
 
 fn function_item(routine: Routine) -> Option<MetadataItem> {

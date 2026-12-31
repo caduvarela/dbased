@@ -14,6 +14,7 @@ mod details_triggers;
 mod dialect;
 mod errors;
 mod metadata;
+mod objects;
 mod parameters;
 mod read_only;
 mod search_path;
@@ -30,7 +31,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::{BrowseReadOnly, DetailObject, DetailSection, Details, ObjectNames};
+use dbased_commands::{
+    BrowseReadOnly, DetailObject, DetailSection, Details, MetadataNode, ObjectNames,
+};
 use futures_util::future::BoxFuture;
 use sqlx::PgConnection;
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -48,8 +51,8 @@ use crate::NamedSource;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::driver::CancelPatience;
 use crate::{
-    CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
-    SessionLimits, TableRef, ViewRef,
+    CancelHandle, Column, CoreError, Driver, DriverFactory, ObjectList, Routine, Schema, Session,
+    SessionId, SessionLimits, TableRef, ViewRef,
 };
 
 pub use self::config::PostgresConfig;
@@ -217,6 +220,14 @@ impl Driver for PostgresDriver {
 
     async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
         metadata::object_names(&self.pool, limit).await
+    }
+
+    async fn list_objects(
+        &self,
+        node: &MetadataNode,
+        limit: usize,
+    ) -> Result<ObjectList, CoreError> {
+        objects::list(&self.pool, node, limit).await
     }
 
     async fn details(
