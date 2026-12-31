@@ -228,10 +228,12 @@ fn several_cursors_keep_the_input_behavior_until_escape(cx: &mut TestAppContext)
 
     // The added cursor is on the first line; Up leaves its column as the input does.
     press("ctrl-alt-up", cx);
+    assert_eq!(cursors(&editor, cx), 2);
     press("up", cx);
     assert_eq!(cursor(&editor, cx), 4);
 
     press("escape", cx);
+    assert_eq!(cursors(&editor, cx), 1);
     press("up", cx);
     assert_eq!(cursor(&editor, cx), 0);
 }
@@ -381,8 +383,32 @@ fn ctrl_backspace_acts_at_every_cursor_and_undoes_in_one_step(cx: &mut TestAppCo
     cx.dispatch_action(AddCursorAbove);
     cx.run_until_parked();
     press("ctrl-backspace", cx);
-    // @NOTE: the input's word rules take `a.id` whole.
-    assert_eq!(text(&editor, cx), "select \nselect ");
+    assert_eq!(text(&editor, cx), "select a.\nselect b.");
+    press("ctrl-z", cx);
+    assert_eq!(text(&editor, cx), script);
+    assert_eq!(cursors(&editor, cx), 2);
+}
+
+fn cursors(editor: &Entity<EditorState>, cx: &mut VisualTestContext) -> usize {
+    editor.read_with(cx, |editor, _| editor.selections().len())
+}
+
+#[gpui::test]
+fn deleting_at_several_cursors_stops_at_line_breaks_too(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let script = "from\n  one\nfrom\n  two";
+    let editor = write(&workspace, script, cx);
+    let columns = [(7..7, false), (script.len() - 3..script.len() - 3, false)];
+    editor.update(cx, |editor, cx| editor.set_selections(columns.to_vec(), cx));
+    cx.run_until_parked();
+
+    press("ctrl-backspace", cx);
+    assert_eq!(text(&editor, cx), "fromone\nfromtwo");
+    assert_eq!(cursors(&editor, cx), 2);
+    cx.simulate_input(" ");
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), "from one\nfrom two");
+    press("ctrl-z", cx);
     press("ctrl-z", cx);
     assert_eq!(text(&editor, cx), script);
 }

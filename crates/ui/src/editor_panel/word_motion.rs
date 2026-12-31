@@ -58,7 +58,8 @@ impl EditorPanel {
     }
 
     /// Acts only where our rules make a difference, and otherwise leaves the action to the
-    /// input, which also moves every additional cursor.
+    /// input, which also moves every additional cursor. Deleting at several cursors follows
+    /// our rules at each of them.
     fn word_action(
         &mut self,
         motion: Motion,
@@ -66,15 +67,17 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // @NOTE: the input does not list its cursors, and setting a selection keeps only one,
-        // so with several the input's own word rules act on every one, in one undo step.
-        // @TODO: use `delete_words` over `selections` once the library lists them.
-        if self.may_have_cursors {
-            return;
-        }
         let editor = self.editor.read(cx);
         // @NOTE: the editor's search field sends the same actions from inside the element.
         if !editor.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let selections = editor.selections();
+        if selections.len() > 1 {
+            // @NOTE: moving and selecting stay with the input, which keeps every cursor.
+            if matches!(motion, Motion::Delete) {
+                self.delete_at_every_cursor(selections, direction, window, cx);
+            }
             return;
         }
         let selection = editor.selected_range();
@@ -113,6 +116,36 @@ impl EditorPanel {
     }
 }
 
+impl EditorPanel {
+    fn delete_at_every_cursor(
+        &mut self,
+        selections: Vec<(Range<usize>, bool)>,
+        direction: Direction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        let text = self.editor.read(cx).value();
+        let ranges: Vec<Range<usize>> = selections.into_iter().map(|(range, _)| range).collect();
+        let (edits, cursors) = delete_words(&text, &ranges, direction);
+        if edits.is_empty() {
+            return;
+        }
+        self.editor.update(cx, |editor, cx| {
+            editor.begin_undo_group();
+            editor.set_selections(forward(edits), cx);
+            editor.replace("", window, cx);
+            let cursors = cursors.into_iter().map(|cursor| cursor..cursor).collect();
+            editor.set_selections(forward(cursors), cx);
+            editor.end_undo_group();
+        });
+    }
+}
+
+fn forward(ranges: Vec<Range<usize>>) -> Vec<(Range<usize>, bool)> {
+    ranges.into_iter().map(|range| (range, false)).collect()
+}
+
 fn is_separator(character: char) -> bool {
     character.is_ascii_punctuation() && character != '_'
 }
@@ -136,7 +169,6 @@ fn blank_run_stop(text: &str, cursor: usize, direction: Direction) -> Option<usi
 }
 
 /// What one press of word deletion removes at a cursor.
-#[cfg_attr(not(test), expect(dead_code))]
 fn word_deletion(text: &str, cursor: usize, direction: Direction) -> Range<usize> {
     let stop = blank_run_stop(text, cursor, direction).unwrap_or_else(|| match direction {
         Direction::Previous => previous_stop(text, cursor).unwrap_or_else(|| {
@@ -156,10 +188,9 @@ fn word_deletion(text: &str, cursor: usize, direction: Direction) -> Range<usize
 }
 
 /// Word deletion at several selections (docs/PROJECT.md 30.4): the ranges to remove, last one
-/// first so that each is still valid when its turn comes, and the cursors afterwards, in the
-/// order of the text. A selection that is not empty is removed as it is.
-// @TODO: wire to the editor's `selections`, `set_selections` and an undo group.
-#[cfg_attr(not(test), expect(dead_code))]
+/// first so that each is still valid when its turn comes, and the cursors afterwards: the one
+/// of the first selection, which the input takes as the active one, then the order of the
+/// text. A selection that is not empty is removed as it is.
 fn delete_words(
     text: &str,
     selections: &[Range<usize>],
@@ -172,6 +203,7 @@ fn delete_words(
             false => selection.clone(),
         })
         .collect();
+    let active_start = ranges.first().map_or(0, |range| range.start);
     ranges.sort_by_key(|range| range.start);
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
     for range in ranges {
@@ -180,8 +212,12 @@ fn delete_words(
             _ => merged.push(range),
         }
     }
+    let active = merged
+        .iter()
+        .rposition(|range| range.start <= active_start)
+        .unwrap_or_default();
     let mut removed = 0;
-    let cursors = merged
+    let mut cursors: Vec<usize> = merged
         .iter()
         .map(|range| {
             let cursor = range.start - removed;
@@ -189,6 +225,10 @@ fn delete_words(
             cursor
         })
         .collect();
+    if active < cursors.len() {
+        let cursor = cursors.remove(active);
+        cursors.insert(0, cursor);
+    }
     merged.retain(|range| !range.is_empty());
     merged.reverse();
     (merged, cursors)
@@ -307,6 +347,12 @@ mod tests {
             changed.replace_range(edit, "");
         }
         assert_eq!(changed, "a.,\n  b.");
+    }
+
+    #[test]
+    fn the_cursor_of_the_active_selection_stays_first() {
+        let (_, after) = delete_words("a.id,\n  b.id", &[12..12, 4..4], Direction::Previous);
+        assert_eq!(after, [8, 2]);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use crate::value_panel::VALUE_PANEL_CONTEXT;
 use gpui::{App, KeyBinding, actions};
+use gpui_base::input::{AddCursorAbove, AddCursorBelow};
 
 use crate::registry::{ACTIONS, SUGGEST_NAMES_ALTERNATE};
 
@@ -168,6 +169,18 @@ pub fn bind_keys(cx: &mut App) {
         Some(&format!("{SEARCH_CONTEXT} > Input")),
     )]);
     bind_history_keys(cx);
+    bind_cursor_keys(cx);
+}
+
+/// The library adds a cursor above or below with these keys on Windows only.
+fn bind_cursor_keys(cx: &mut App) {
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        let context = Some("SqlEditor > Input");
+        cx.bind_keys([
+            KeyBinding::new("ctrl-alt-up", AddCursorAbove, context),
+            KeyBinding::new("ctrl-alt-down", AddCursorBelow, context),
+        ]);
+    }
 }
 
 /// The dialog's own keys (docs/PROJECT.md 20.2), deeper than its input's `Shift+Delete`.
