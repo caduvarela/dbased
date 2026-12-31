@@ -91,6 +91,7 @@ impl Workspace {
         self.apply_language(cx);
         theme::apply(self.settings, system, cx);
         self.apply_indentation(cx);
+        self.apply_format(cx);
         cx.notify();
     }
 
@@ -102,6 +103,12 @@ impl Workspace {
                 cx.notify();
             }
         });
+    }
+
+    // @NOTE: only the next "Format SQL" reads it, so nothing has to be drawn again.
+    fn apply_format(&mut self, cx: &mut Context<Self>) {
+        let format = self.settings.format;
+        self.state.update(cx, |state, _| state.format = format);
     }
 
     /// Switches the texts, and writes again the ones that are kept rather than drawn.

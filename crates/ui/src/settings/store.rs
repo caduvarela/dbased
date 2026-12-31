@@ -11,9 +11,10 @@ use etcetera::BaseStrategy as _;
 use toml_edit::{DocumentMut, Item};
 
 use super::{
-    ADAPT_INDENTATION, ASK_QUERY_NAME, DENSITY, EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize,
-    LANGUAGE, Language, Settings, TAB_SIZE, THEME, VALUE_COLORS, clamp_editor_font_size,
-    clamp_tab_size,
+    ADAPT_INDENTATION, ASK_QUERY_NAME, DENSITY, EDITOR_FONT_SIZE, FORMAT_KEYWORDS, FORMAT_STYLE,
+    INTERFACE_SIZE, InterfaceSize, LANGUAGE, Language, Settings, TAB_SIZE, THEME, VALUE_COLORS,
+    clamp_editor_font_size, clamp_tab_size,
+    format::{FormatPreference, keywords_from_name, layout_from_name},
 };
 use crate::{
     look::{Density, ValueColors},
@@ -224,6 +225,20 @@ fn settings_in(document: &DocumentMut) -> Settings {
             .unwrap_or(defaults.ask_query_name),
         density: density.unwrap_or(defaults.density),
         value_colors: value_colors.unwrap_or(defaults.value_colors),
+        format: format_preference(document),
+    }
+}
+
+fn format_preference(document: &DocumentMut) -> FormatPreference {
+    let layout = appearance(document, FORMAT_STYLE)
+        .and_then(Item::as_str)
+        .and_then(layout_from_name);
+    let keywords = appearance(document, FORMAT_KEYWORDS)
+        .and_then(Item::as_str)
+        .and_then(keywords_from_name);
+    FormatPreference {
+        layout: layout.unwrap_or_default(),
+        keywords: keywords.unwrap_or_default(),
     }
 }
 
@@ -232,6 +247,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use dbased_commands::{LimitKey, SettingValue};
+    use dbased_sql::{FormatLayout, KeywordCase};
 
     use super::super::Setting;
     use super::*;
@@ -271,6 +287,8 @@ mod tests {
             Setting::AdaptIndentation(false),
             Setting::Density(Density::Comfortable),
             Setting::ValueColors(ValueColors::Vivid),
+            Setting::FormatStyle(FormatLayout::River),
+            Setting::FormatKeywords(KeywordCase::Keep),
         ];
         let mut document = DocumentMut::new();
         let mut expected = Settings::default();
@@ -384,6 +402,43 @@ mod tests {
         assert_eq!(loaded.settings.editor_font_size, 40);
         assert!(loaded.problem.is_none());
         assert_eq!(text(&store), config);
+    }
+
+    #[test]
+    fn the_format_choices_are_read_and_an_unknown_one_is_the_default() {
+        let table = [
+            ("", FormatLayout::Standard, KeywordCase::Upper),
+            (
+                "format_style = \"river\"\nformat_keywords = \"lower\"",
+                FormatLayout::River,
+                KeywordCase::Lower,
+            ),
+            (
+                "format_style = \"standard\"\nformat_keywords = \"keep\"",
+                FormatLayout::Standard,
+                KeywordCase::Keep,
+            ),
+            (
+                "format_style = \"waterfall\"\nformat_keywords = \"upper\"",
+                FormatLayout::Standard,
+                KeywordCase::Upper,
+            ),
+            (
+                "format_style = 2\nformat_keywords = \"Title\"",
+                FormatLayout::Standard,
+                KeywordCase::Upper,
+            ),
+        ];
+        for (lines, layout, keywords) in table {
+            let (_directory, store) = store_with(&format!("[appearance]\ntab_size = 2\n{lines}\n"));
+
+            let loaded = store.load();
+
+            assert!(loaded.problem.is_none(), "{lines}");
+            assert_eq!(loaded.settings.format.layout, layout, "{lines}");
+            assert_eq!(loaded.settings.format.keywords, keywords, "{lines}");
+            assert_eq!(loaded.settings.tab_size, 2, "{lines}");
+        }
     }
 
     #[test]

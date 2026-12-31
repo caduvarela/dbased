@@ -22,6 +22,7 @@ mod export;
 mod export_formats;
 mod folders;
 mod format;
+mod format_settings;
 mod grid;
 mod grid_copy;
 #[cfg(not(feature = "table-grid"))]
