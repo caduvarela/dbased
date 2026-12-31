@@ -10852,6 +10852,49 @@ secrets. Every secret in a store filled with marked values is absent from the fi
 adds nothing. Replace with another host leaves no secret in the keychain. A cut file, format 2 and 6 MB are refused
 with the store untouched.
 
+### 33.4 What runs in the background
+
+**Decision.** A text in the status bar, only while there is something to say, that opens a small list. No new panel,
+no pop-up when a thing ends.
+
+`● Connected   1 in the background` … as in the mock-up. With nothing running and nothing unseen, the text is not
+there.
+
+| Counts | Does not count |
+|---|---|
+| A run in a tab that is not on screen | The run of the tab on screen: its bar already says it |
+| Export, "Load all", row count, large copy | A page loaded by scrolling |
+| Connecting, opening a tunnel | A query of the tree or of the details |
+| Reading names for the search | Keeping a connection alive |
+| Downloading a new version (33.5) | The daily check |
+
+- An entry appears after `background_seconds` (2, from 0 to 60), so that short work never blinks.
+- Each line: what, where, for how long, and Cancel. "Query · Sample · Query 3 · 0:42". A click goes to the tab. The
+  SQL is not shown.
+- **Cancel** is the one of today for that kind, with its waiting and its "give up" (3.2). What cannot be cancelled
+  has no button. An open transaction is not a task: it has its own mark (Part 27).
+- **Finished ones** stay in the list, muted, up to `finished_tasks` (20, from 0 to 200), until "Clear" or the app
+  closes. Opening the list marks them as seen.
+- **A failure** changes the text to "1 failed" in the danger color until the list is opened. The line has the first
+  line of the error; the whole of it is where it is today. A cancelled task is muted, not a failure.
+- The export strip above the status bar goes away: its lines, "Open folder" and messages move to this list. An
+  export that ends shows "Export finished" in the status bar's text until it is seen (OPEN-67).
+- Quitting is unchanged: it asks what it asks today.
+
+**How.** A view over what the UI already knows (`exports`, results, totals, copies, connections).
+`state/background.rs` (new) gathers it; the Core gets no new command. Time comes from the UI's clock and redraws
+once a second, only while the list is open or a count changes.
+
+**Files.** `ui/src/state/background.rs` and `ui/src/workspace/background_list.rs` (new),
+`workspace/{chrome,export_strip}.rs`, `state/export.rs`, `limits.rs`.
+
+Texts: "{n} in the background" / "{n} em segundo plano" · "{n} failed" / "{n} com falha" · "Export finished" /
+"Exportação concluída" · Clear / Limpar.
+
+**Acceptance.** A 10 s query counts only after its tab is left, and stops counting on return. Cancel from the list
+and from the tab give the same end state. Two exports, one failing: "1 failed", then nothing after the list is
+opened. A 1 s query never shows. With the list closed and a task running, the window does not redraw each second.
+
 ---
 
 ## Part 8 — Constitution and philosophy alignment
