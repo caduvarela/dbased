@@ -11174,7 +11174,7 @@ starts at the edge (`returning`, `intersect`, `natural`), and its content follow
 **Files.** `sql/src/formatter/{mod,casing,render,river,statement}.rs`; `ui/src/editor_panel/format_command.rs`,
 `settings_dialog.rs`; the settings of `core`.
 
-Texts: "Format style" / "Estilo de formatação" · "Standard" / "Padrão" · "River (aligned)" / "Rio (alinhado)" ·
+Texts: "Format style" / "Estilo de formatação" · "Standard" / "Padrão" · "River (aligned)" / "Alinhado" ·
 "Keywords" / "Palavras-chave" · "UPPER, lower, as typed" / "MAIÚSCULAS, minúsculas, como digitado".
 
 **How the settings came out.** Both keys are in `[appearance]`, beside `tab_size`, so the Core needed no change. The
