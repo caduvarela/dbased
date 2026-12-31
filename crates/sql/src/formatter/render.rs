@@ -75,16 +75,22 @@ struct Output {
 
 impl Printer<'_, '_> {
     pub fn group(&self, content: Doc) -> Doc {
-        let width = self.width(&content);
+        let width = self.width(&content, last_atom(&content));
         Doc::Group(Box::new(content), width)
     }
 
-    fn width(&self, doc: &Doc) -> Option<usize> {
+    fn width(&self, doc: &Doc, last: Option<usize>) -> Option<usize> {
         match doc {
             Doc::Atom(index) => {
                 let atom = &self.atoms[*index];
                 let broken_string = self.continues_string(*index);
-                if atom.ends_its_line() || atom.text.contains('\n') || broken_string {
+                // @NOTE: a `/* */` that trails the group is followed by whatever breaks the line
+                // after it. Counting that break would break the group on the second format.
+                let trails_group = last == Some(*index)
+                    && atom.kind == TokenKind::BlockComment
+                    && !atom.newline_before;
+                let ends_line = atom.ends_its_line() && !trails_group;
+                if ends_line || atom.text.contains('\n') || broken_string {
                     return None;
                 }
                 Some(atom.text.chars().count() + usize::from(self.spaces[*index]))
@@ -93,8 +99,8 @@ impl Printer<'_, '_> {
             Doc::Hard => None,
             Doc::Concat(parts) => parts
                 .iter()
-                .try_fold(0, |total, part| Some(total + self.width(part)?)),
-            Doc::Indent(content) => self.width(content),
+                .try_fold(0, |total, part| Some(total + self.width(part, last)?)),
+            Doc::Indent(content) => self.width(content, last),
             Doc::Group(_, width) => *width,
             // @NOTE: a river measures its own groups.
             Doc::Clause(_)
@@ -272,6 +278,19 @@ impl Printer<'_, '_> {
             output.text.push(' ');
             output.column += 1;
         }
+    }
+}
+
+/// The atom a document ends with, not counting line breaks.
+fn last_atom(doc: &Doc) -> Option<usize> {
+    match doc {
+        Doc::Atom(index) => Some(*index),
+        Doc::Concat(parts) => parts.iter().rev().find_map(last_atom),
+        Doc::Group(content, _)
+        | Doc::Indent(content)
+        | Doc::Clause(content)
+        | Doc::Align(_, content) => last_atom(content),
+        _ => None,
     }
 }
 
