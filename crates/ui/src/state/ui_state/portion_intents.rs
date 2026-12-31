@@ -7,7 +7,11 @@ use dbased_commands::{
 use dbased_sql::is_countable;
 
 use super::UiState;
-use crate::state::{results::ResultModel, tabs::Activity, total::Total};
+use crate::state::{
+    results::{LoadAll, ResultModel},
+    tabs::Activity,
+    total::Total,
+};
 
 /// The portions offered beside the setting's own.
 const PORTION_CHOICES: [u64; 3] = [200, 1_000, 10_000];
@@ -61,6 +65,7 @@ impl UiState {
         model.loading = Some(request);
         model.load_failure = None;
         model.scroll_blocked = false;
+        model.load_all = None;
         model.rows_buffered = model.outcome.as_ref().map_or(0, |o| o.rows_received);
         let mut commands = Vec::new();
         if let Some(tab) = self.tabs.get_mut(tab_id) {
@@ -84,6 +89,58 @@ impl UiState {
         commands
     }
 
+    /// Loads every row, asking first when that is more than the limit set for it
+    /// (docs/PROJECT.md 32.5). Rows are only counted when the user asked, so an unknown size
+    /// is read up to the limit before the question.
+    pub fn load_all_result(&mut self, result: ResultId) -> Vec<Command> {
+        if !self.can_load_more(result) {
+            return Vec::new();
+        }
+        let limit = self.limits.get(LimitKey::LoadAllAskRows);
+        let Some(model) = self.results.get_mut(&result) else {
+            return Vec::new();
+        };
+        let loaded = model.row_count();
+        let total = model.total.counted().map(|total| total.rows);
+        let total = total.filter(|total| *total > loaded);
+        if total.unwrap_or(loaded) > limit || (total.is_none() && loaded >= limit) {
+            model.load_all = Some(LoadAll::Asking);
+            return Vec::new();
+        }
+        match total {
+            Some(_) => self.load_rows(result, self.limits.get(LimitKey::MaxRows)),
+            None => {
+                let commands = self.load_rows(result, limit - loaded);
+                if let Some(model) = self.results.get_mut(&result) {
+                    model.load_all = Some(LoadAll::ReadingToLimit);
+                }
+                commands
+            }
+        }
+    }
+
+    /// The user's yes to the question.
+    pub fn confirm_load_all(&mut self, result: ResultId) -> Vec<Command> {
+        self.load_rows(result, self.limits.get(LimitKey::MaxRows))
+    }
+
+    pub fn dismiss_load_all(&mut self, result: ResultId) {
+        if let Some(model) = self.results.get_mut(&result) {
+            model.load_all = None;
+        }
+    }
+
+    /// One `LoadMore` of exactly `rows`, which leaves the tab's portion as it is.
+    fn load_rows(&mut self, result: ResultId, rows: u64) -> Vec<Command> {
+        let mut commands = self.load_more_result(result, None);
+        for command in &mut commands {
+            if let Command::LoadMore { rows: asked, .. } = command {
+                *asked = Some(rows);
+            }
+        }
+        commands
+    }
+
     /// True when `request` was a `LoadMore`, which is over now.
     pub(super) fn load_ended(&mut self, request: RequestId, failure: Option<String>) -> bool {
         let Some(model) = self
@@ -95,6 +152,10 @@ impl UiState {
         };
         model.loading = None;
         model.scroll_blocked |= failure.is_some();
+        let asks_now = model.load_all == Some(LoadAll::ReadingToLimit)
+            && failure.is_none()
+            && model.has_more_rows();
+        model.load_all = asks_now.then_some(LoadAll::Asking);
         model.load_failure = failure;
         if let Some(tab) = self.tabs.by_request_mut(request) {
             tab.activity = Activity::Idle;
@@ -110,6 +171,7 @@ impl UiState {
             .filter(|model| model.loading == Some(request));
         for model in loading {
             model.scroll_blocked = true;
+            model.load_all = None;
         }
     }
 

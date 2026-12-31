@@ -1,6 +1,36 @@
-use dbased_commands::{ColumnMeta, RequestId, ResultId, ResultOutcome, ResultStatus, TabId};
+use dbased_commands::{
+    ColumnMeta, RequestId, ResultId, ResultOutcome, ResultStatus, SortKey, TabId,
+};
 
 use super::{export::ResultOrigin, total::Total};
+
+/// Where "Load all" stands when it has a question to ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadAll {
+    /// Reading up to the limit, to ask about the rest after.
+    ReadingToLimit,
+    Asking,
+}
+
+/// The order the loaded rows of a result are shown in (docs/PROJECT.md 32.5).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResultOrder {
+    /// The one the rows are in; `None` is the order they arrived in.
+    pub sort: Option<SortKey>,
+    /// The request on its way and what it asks for.
+    pub sorting: Option<(RequestId, Option<SortKey>)>,
+    /// The runs and the loaded rows the last request covered; other ones ask again.
+    pub covered: (u64, u64),
+    /// How many times the rows moved, so the grid knows when its cached ones are stale.
+    pub reorders: u64,
+}
+
+impl ResultOrder {
+    /// What the header marks: what was asked for, before it is done.
+    pub fn marked(&self) -> Option<SortKey> {
+        self.sorting.map_or(self.sort, |(_, sort)| sort)
+    }
+}
 
 /// One result set as the UI tracks it. Rows are not here: the grid pulls them in windows.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +56,8 @@ pub struct ResultModel {
     /// Whether the statement can be counted; read once, as it can be long.
     pub countable: bool,
     pub total: Total,
+    pub order: ResultOrder,
+    pub load_all: Option<LoadAll>,
 }
 
 impl ResultModel {
@@ -44,6 +76,8 @@ impl ResultModel {
             had_more: false,
             countable: false,
             total: Total::NotCounted,
+            order: ResultOrder::default(),
+            load_all: None,
         }
     }
 
@@ -63,6 +97,24 @@ impl ResultModel {
 
     pub fn status(&self) -> Option<ResultStatus> {
         self.outcome.as_ref().map(|outcome| outcome.status)
+    }
+
+    /// Rows can be moved once they stopped arriving.
+    pub fn can_be_sorted(&self) -> bool {
+        self.outcome.is_some() && self.loading.is_none() && self.has_grid()
+    }
+
+    /// The order speaks of the loaded rows only, and the statement had more.
+    pub fn sorts_a_part(&self) -> bool {
+        let part = self.status() != Some(ResultStatus::Completed);
+        self.order.marked().is_some() && part
+    }
+
+    /// Rows that arrived after the last request are not in their places yet.
+    pub fn needs_sorting_again(&self) -> bool {
+        let covered = (self.replaced, self.row_count());
+        let behind = self.order.sort.is_some() && self.order.covered != covered;
+        behind && self.order.sorting.is_none() && self.can_be_sorted()
     }
 
     /// Statements without columns (DDL, errors, cancelled starts) show a message, not a grid.

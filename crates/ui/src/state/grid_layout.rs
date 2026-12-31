@@ -116,7 +116,14 @@ impl GridLayout {
         let y = point.1.clamp(0.0, (size.1 - 1.0).max(0.0)) - offset.1;
         let row = ((y.max(0.0) / self.row_height) as usize).min(rows - 1);
         let x = point.0.clamp(self.gutter, (size.0 - 1.0).max(self.gutter)) - offset.0;
-        let column = self.column_at(x).unwrap_or(columns - 1);
+        // @NOTE: past the end is the last column that takes room.
+        let last = || {
+            let shown = (0..columns)
+                .rev()
+                .find(|column| self.column_width(*column) > 0.0);
+            shown.unwrap_or(columns - 1)
+        };
+        let column = self.column_at(x).unwrap_or_else(last);
         Some((row, column))
     }
 

@@ -76,7 +76,7 @@ pub use parameters::{
     HIDDEN, RunValues, ShownValue, StripEntry, bare, join_list, parameter_text, shown_saved,
     split_list,
 };
-pub use results::ResultModel;
+pub use results::{LoadAll, ResultModel};
 pub use retry::{Retry, is_refusal, is_this_computer, retry_for};
 pub use search::{
     COMMAND_PREFIX, CommandSource, RecentObject, RowKind, SearchResults, SearchRow, SearchSources,

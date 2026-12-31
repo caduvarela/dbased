@@ -12,6 +12,7 @@ pub fn name(key: LimitKey) -> &'static str {
         LimitKey::MaxRows => "limits.name.max_rows",
         LimitKey::MaxResultMb => "limits.name.max_result_mb",
         LimitKey::RowsPerQuery => "limits.name.rows_per_query",
+        LimitKey::LoadAllAskRows => "limits.name.load_all_ask_rows",
         LimitKey::PauseSeconds => "limits.name.pause_seconds",
         LimitKey::HistoryDays => "limits.name.history_days",
         LimitKey::HistoryEntries => "limits.name.history_entries",

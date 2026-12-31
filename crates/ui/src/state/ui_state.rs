@@ -13,6 +13,7 @@ mod restore_intents;
 mod reveal_intents;
 mod search_sources;
 mod setting_intents;
+mod sort_intents;
 mod ssh_intents;
 mod suggest_intents;
 mod transaction_intents;
@@ -644,7 +645,17 @@ impl UiState {
                 browse,
                 rows,
             } => self.browse_rows(request, browse, rows),
-            Event::BrowseSorted { .. } | Event::ResultSorted { .. } => {}
+            Event::BrowseSorted {
+                request,
+                browse,
+                sort,
+                rows,
+            } => self.browse_sorted(request, browse, sort, rows),
+            Event::ResultSorted {
+                request,
+                result,
+                sort,
+            } => self.result_sorted(request, result, sort),
             Event::BrowseStale { browse } => return self.browse_stale(browse),
             Event::BrowseClosed { browse } => {
                 self.browses.close(browse);
@@ -815,6 +826,10 @@ impl UiState {
     // @NOTE: the outcome stays until the one of the new run follows.
     fn rows_replaced(&mut self, result: ResultId, columns: Vec<ColumnMeta>) {
         if let Some(model) = self.results.get_mut(&result) {
+            // @NOTE: an order by position means nothing over other columns.
+            if model.columns != columns {
+                model.order.sort = None;
+            }
             model.columns = columns;
             model.replaced += 1;
         }
@@ -866,6 +881,9 @@ impl UiState {
             return;
         }
         if self.end_table_lookup(request) {
+            return;
+        }
+        if self.result_sort_failed(request, &error) {
             return;
         }
         let message = crate::i18n::error_message(&error);

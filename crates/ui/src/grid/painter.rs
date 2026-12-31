@@ -166,6 +166,9 @@ impl<'a> Painter<'a> {
             return;
         }
         for column in columns {
+            if self.delegate.column(column).hidden {
+                continue;
+            }
             let cell = self.geometry.cell_bounds(row, column, bordered);
             self.cell(row, column, cell, frame, window, cx);
         }
@@ -177,7 +180,8 @@ impl<'a> Painter<'a> {
         let layout = &self.geometry.layout;
         let viewport = self.geometry.viewport;
         let color: Background = cx.theme().border.into();
-        frame.marks.extend(columns.map(|column| {
+        let shown = columns.filter(|column| !self.delegate.column(*column).hidden);
+        frame.marks.extend(shown.map(|column| {
             let right = layout.column_left(column) + layout.column_width(column);
             let line = Bounds::new(
                 point(self.geometry.origin.x + px(right - 1.), viewport.top()),

@@ -52,7 +52,10 @@ impl ValuePanel {
         let row = delegate.row_ref(grid_row, cx);
         let staged = delegate.staged_value(row, column, cx);
         let reloads = match self.source {
-            Source::Result(result) => self.state.read(cx).result(result)?.replaced,
+            Source::Result(result) => {
+                let model = self.state.read(cx).result(result)?;
+                model.replaced + model.order.reorders
+            }
             Source::Browse(browse) => self.state.read(cx).browse(browse)?.reloads,
         };
         let staged = match row {

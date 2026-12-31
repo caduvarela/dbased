@@ -7,10 +7,17 @@ use crate::state::{Extent, GridSelection, format::format_bytes};
 
 /// "3 rows × 2 columns (6 cells)", only when more than one cell is selected.
 /// `has_more` tells that the table or the result was not loaded to its end.
-pub fn selection_text(selection: &GridSelection, extent: Extent, has_more: bool) -> Option<String> {
+pub fn selection_text(
+    selection: &GridSelection,
+    extent: Extent,
+    hidden: &[usize],
+    has_more: bool,
+) -> Option<String> {
     let rows = selection.row_count(extent);
-    let columns = selection.column_count(extent);
-    let cells = selection.cell_count(extent);
+    let ranges = selection.column_ranges(extent);
+    let unseen = |column: &&usize| ranges.iter().any(|range| range.contains(column));
+    let columns = selection.column_count(extent) - hidden.iter().filter(unseen).count();
+    let cells = rows.saturating_mul(columns);
     if cells <= 1 {
         return None;
     }

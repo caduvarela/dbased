@@ -24,6 +24,7 @@ use crate::{
     moved_panel::Placed,
     popup::Popup,
     smooth_scroll::SmoothScroll,
+    state::GridSelection,
     state::{DetailView, UiState},
     toolbar,
 };
@@ -336,16 +337,25 @@ impl BrowsePanel {
                 .iter()
                 .map(|column| column.meta.clone())
                 .collect();
-            let delegate =
+            let mut delegate =
                 GridDelegate::new(result, &columns, self.sink.clone(), self.state.clone())
                     .with_browse(self.browse, model.key_columns());
+            // @NOTE: a refresh reads the same table again, so hidden columns stay hidden.
+            if let Some((_, old)) = &self.table {
+                let old = old.read(cx).delegate(cx);
+                if old.shows(&columns) {
+                    for column in old.hidden_columns() {
+                        delegate.set_column_hidden(column, true);
+                    }
+                }
+            }
             let table = cx.new(|cx| Grid::new(delegate, window, cx));
             self.cancel_pending_edit(window, cx);
             self._observe_table = Some(cx.subscribe_in(
                 &table,
                 window,
                 |panel, _, event: &GridEvent, window, cx| match *event {
-                    GridEvent::DoubleClickedCell(..) => panel.start_edit(None, window, cx),
+                    GridEvent::DoubleClickedCell(..) => panel.edit_or_show(window, cx),
                     GridEvent::RightClickedCell(..) => panel.open_context_menu(window, cx),
                 },
             ));
@@ -358,10 +368,13 @@ impl BrowsePanel {
         let total = model.row_count();
         if model.reloads != self.seen_reloads {
             self.seen_reloads = model.reloads;
+            self.copy.forget();
             if let Some((_, table)) = &self.table {
                 table.update(cx, |table, cx| {
-                    // @NOTE: the positions it held are of other rows now.
-                    table.clear_selection(cx);
+                    // @NOTE: the positions it held are of other rows now; columns are not.
+                    if !matches!(table.selection(cx), GridSelection::Columns { .. }) {
+                        table.clear_selection(cx);
+                    }
                     table.update_delegate(cx, |delegate, cx| delegate.reload(total, cx));
                 });
             }

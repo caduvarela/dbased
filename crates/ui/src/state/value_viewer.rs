@@ -83,6 +83,12 @@ impl ViewerState {
 }
 
 impl UiState {
+    pub fn open_value_viewer(&mut self, cx: &mut Context<Self>) {
+        if !self.viewer.open {
+            self.toggle_value_viewer(cx);
+        }
+    }
+
     pub fn toggle_value_viewer(&mut self, cx: &mut Context<Self>) {
         self.viewer.open = !self.viewer.open;
         self.viewer.notice = None;
