@@ -66,6 +66,8 @@ mod perf;
 #[cfg(feature = "scenarios")]
 mod scenario;
 #[cfg(feature = "scenarios")]
+mod scenario_background;
+#[cfg(feature = "scenarios")]
 mod scenario_details;
 #[cfg(feature = "scenarios")]
 mod scenario_dialogs;
