@@ -10506,6 +10506,11 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 - **Read only**, per connection, on the Environment tab: PostgreSQL and MySQL sessions are opened read only by the
   server, SQLite is opened read only. A write fails with a text that names the setting. It protects from mistakes,
   not from someone who means it, since SQL can turn it off; the text says so.
+- In the tree a read-only connection has a crossed pencil, since a closed lock would read as "encrypted" beside the
+  open lock of an unencrypted one.
+- The server sets it after connecting. Behind a pooler in transaction or statement mode a session setting does not
+  stay with one client, so there it is not guaranteed.
+- An older version reads the file, opens a server connection writable, and drops the setting when it saves it.
 
 ### 32.4 Tree
 
@@ -10514,6 +10519,9 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
   from one theme color), and one 1 px line under the last row. **No shadow.** At most four rows and a third of the height. A click goes to that row.
 - One click selects. The chevron opens and closes. Double click on a connection connects it, and opens it once
   connected. Double click on a table opens it. Nothing connects with one click.
+- A closed connection that is not connected has no chevron, since it would connect with one click; the Right key
+  still opens it. A double click on a folder, schema or group opens or closes it.
+- The path stops before covering a row that arrives at its own level, and leaves the scrollbar's strip free.
 
 ### 32.5 Grid
 
