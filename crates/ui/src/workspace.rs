@@ -87,6 +87,8 @@ mod scenario_tls;
 #[cfg(feature = "scenarios")]
 mod scenario_transactions;
 #[cfg(feature = "scenarios")]
+mod scenario_tree;
+#[cfg(feature = "scenarios")]
 mod scenario_value;
 mod title_bar;
 mod transactions;

@@ -109,6 +109,8 @@ pub enum Scenario {
     Settings,
     SettingsLimits,
     TreeColumns,
+    /// The tree scrolled under its pinned path, with every kind of environment mark.
+    TreePinned(Density),
     IconTooltip,
     KeyTooltip,
     ThemeMenu,
@@ -342,6 +344,8 @@ impl Scenario {
         "table-estimate",
         "table-counted",
         "portion-narrow",
+        "tree-pinned",
+        "tree-pinned-comfortable",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -379,6 +383,8 @@ impl Scenario {
             "settings" => Self::Settings,
             "settings-limits" => Self::SettingsLimits,
             "tree-columns" => Self::TreeColumns,
+            "tree-pinned" => Self::TreePinned(Density::Compact),
+            "tree-pinned-comfortable" => Self::TreePinned(Density::Comfortable),
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
             "theme-menu" => Self::ThemeMenu,
@@ -521,6 +527,11 @@ impl Scenario {
         ) || matches!(self, Self::Dialog(shot) if shot.production())
             || matches!(self, Self::Parameters(shot) if shot.production())
             || matches!(self, Self::Export(shot) if shot.production())
+    }
+
+    /// Whether the connections cover every environment, over a long catalog.
+    pub fn uses_environments(self) -> bool {
+        matches!(self, Self::TreePinned(_))
     }
 
     /// Whether the connections are in folders: two in the first, the second one empty.
@@ -682,6 +693,7 @@ impl Scenario {
                 Click(LIMITS_BUTTON),
             ],
             Self::TreeColumns => tree_columns(),
+            Self::TreePinned(density) => super::scenario_tree::steps(density),
             Self::IconTooltip => {
                 let mut steps = tree_columns();
                 steps.push(Hover(FIRST_COLUMN_ICON));

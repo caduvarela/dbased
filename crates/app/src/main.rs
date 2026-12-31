@@ -45,6 +45,7 @@ fn main() -> ExitCode {
         empty: scenario.starts_empty(),
         production: scenario.uses_production(),
         folders: scenario.uses_folders(),
+        environments: scenario.uses_environments(),
         saving_fails: scenario.saving_fails(),
         history: scenario.has_history(),
         damaged_history: scenario.history_was_damaged(),
@@ -114,6 +115,7 @@ struct Fixture {
     empty: bool,
     production: bool,
     folders: bool,
+    environments: bool,
     saving_fails: bool,
     history: bool,
     damaged_history: bool,
@@ -138,6 +140,9 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, fixture: Fixture) -> Start
     } else {
         FakeCore::new()
     };
+    if fixture.environments {
+        core = core.with_environments();
+    }
     if fixture.portions {
         core = core.portioned();
     }

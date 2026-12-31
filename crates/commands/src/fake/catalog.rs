@@ -26,7 +26,7 @@ fn file_connection(id: u64, name: &str, path: &str) -> ConnectionSummary {
     }
 }
 
-fn connection(id: u64, name: &str, kind: ServerKind, port: u16) -> ConnectionSummary {
+pub(super) fn connection(id: u64, name: &str, kind: ServerKind, port: u16) -> ConnectionSummary {
     ConnectionSummary {
         id: ConnectionId(id),
         settings: ConnectionSettings::new(
