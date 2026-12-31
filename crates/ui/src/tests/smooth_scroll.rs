@@ -258,3 +258,57 @@ fn the_explorer_tree_scrolls_the_same_way(cx: &mut TestAppContext) {
     assert!(frame(cx));
     assert!(handle.offset().y < start);
 }
+
+/// Where a row of the search box's list is, if it is drawn.
+fn row_top(cx: &mut VisualTestContext) -> Option<Pixels> {
+    cx.debug_bounds("search-row-6").map(|bounds| bounds.top())
+}
+
+/// Opens the command list and turns the wheel one notch over it.
+fn notch_over_the_commands(cx: &mut VisualTestContext) -> Pixels {
+    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.run_until_parked();
+    run_frames(cx);
+    let row = cx.debug_bounds("search-row-6").expect("the sixth row");
+    // @NOTE: a pointer that moved, so that nothing shields the rows.
+    cx.simulate_mouse_move(row.center(), None, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_event(ScrollEvent {
+        position: row.center(),
+        delta: ScrollDelta::Lines(point(0., -3.)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    row.top()
+}
+
+#[gpui::test]
+fn the_search_list_eases_a_notch_as_the_grids_do(cx: &mut TestAppContext) {
+    let (_workspace, cx) = launch(cx);
+    let before = notch_over_the_commands(cx);
+    assert_eq!(row_top(cx), Some(before));
+
+    assert!(frame(cx));
+    let first = row_top(cx).expect("still drawn");
+    assert!(first < before, "{first:?} from {before:?}");
+    assert!(run_frames(cx) > 1);
+
+    let rested = row_top(cx).expect("still drawn");
+    assert!(rested < first);
+    let moved = f32::from(before - rested);
+    let notch = f32::from(notch_height(cx));
+    assert!((moved - notch).abs() <= 2.0, "{moved} of {notch}");
+}
+
+#[gpui::test]
+fn reduced_motion_lets_the_search_list_jump(cx: &mut TestAppContext) {
+    let (_workspace, cx) = launch(cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+
+    let before = notch_over_the_commands(cx);
+
+    let after = row_top(cx).expect("still drawn");
+    assert!(after < before);
+    run_frames(cx);
+    assert_eq!(row_top(cx), Some(after));
+}
