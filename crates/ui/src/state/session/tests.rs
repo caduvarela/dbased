@@ -1,7 +1,8 @@
 use std::time::{Duration, Instant};
 
 use dbased_commands::{
-    LimitKey, Limits, RequestId, SavedEditor, SavedTab, SavedTabId, SessionLayout,
+    LimitKey, Limits, RequestId, SavedEditor, SavedPane, SavedSide, SavedTab, SavedTabId,
+    SessionLayout, SplitDirection,
 };
 
 use super::SaveFailure;
@@ -237,4 +238,30 @@ fn the_longest_saved_text_follows_the_limit() {
         tracker.text_to_send(FIRST, two_megabytes),
         TextToSend::Whole
     );
+}
+
+#[test]
+fn dragging_a_divider_is_saved_as_late_as_a_scroll_and_moving_a_tab_sooner() {
+    let split = |share: f32, first: Vec<usize>, second: Vec<usize>| {
+        let side = |share, tabs| SavedSide {
+            share,
+            pane: SavedPane::Group { tabs, active: 0 },
+        };
+        SessionLayout {
+            panes: Some(SavedPane::Split {
+                direction: SplitDirection::Row,
+                sides: vec![side(share, first), side(1.0 - share, second)],
+            }),
+            ..layout(&[FIRST, SECOND])
+        }
+    };
+    let now = Instant::now();
+    let mut tracker = SessionTracker::new(true);
+    tracker.restored(split(0.5, vec![0], vec![1]), [FIRST, SECOND]);
+
+    tracker.observe(split(0.7, vec![0], vec![1]), now);
+    assert_eq!(tracker.due(), Some(now + milliseconds(5000)));
+
+    tracker.observe(split(0.7, vec![1], vec![0]), now);
+    assert_eq!(tracker.due(), Some(now + milliseconds(500)));
 }

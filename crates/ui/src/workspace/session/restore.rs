@@ -3,11 +3,13 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use dbased_commands::{RestoredSession, SavedTab, SavedTabId, SessionLayout, SessionNotice};
-use gpui::{Context, Window, px};
-use gpui_component::dock::{DockPlacement, PanelId};
+use dbased_commands::{
+    RestoredSession, SavedPane, SavedTab, SavedTabId, SessionLayout, SessionNotice,
+};
+use gpui::{Context, Window, px, size};
+use gpui_component::dock::{BasePanelView, DockPlacement, PanelId, panel_handle};
 
-use super::closed_tab;
+use super::{closed_tab, panes::dock_layout};
 use crate::{
     editor_panel::EditorView,
     state::SessionTracker,
@@ -112,44 +114,99 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut active = None;
-        for (index, tab) in layout.tabs.iter().enumerate() {
-            let panel = match tab {
-                SavedTab::Editor(editor) => {
-                    let id = self
-                        .state
-                        .update(cx, |state, _| state.restore_editor(editor));
-                    self.add_editor(id, window, cx);
-                    let Some(panel) = self.editor_for(id, cx) else {
-                        continue;
-                    };
-                    let text = texts.get(&editor.id).cloned().unwrap_or_default();
-                    let view = EditorView {
-                        anchor: editor.anchor,
-                        cursor: editor.cursor,
-                        scroll: editor.scroll,
-                    };
-                    panel.update(cx, |panel, cx| panel.restore_content(text, view, cx));
-                    PanelId::from(panel.entity_id())
+        let panels: Vec<Arc<dyn BasePanelView>> = layout
+            .tabs
+            .iter()
+            .map(|tab| self.restore_panel(tab, texts, window, cx))
+            .collect();
+        // @NOTE: an arrangement that does not fit costs the splits, never a tab.
+        let panes = layout
+            .panes
+            .as_ref()
+            .filter(|panes| panes.fits(panels.len()));
+        let active = layout
+            .active
+            .and_then(|index| panels.get(index))
+            .or_else(|| panels.first())
+            .map(|panel| panel.panel_id(cx));
+        match panes {
+            Some(panes) => self.restore_splits(panes, &panels, window, cx),
+            None => {
+                for panel in panels {
+                    self.add_to_center(panel, window, cx);
                 }
-                SavedTab::Browse { connection, table } => {
-                    let id = self.state.update(cx, |state, _| {
-                        state.restore_browse(connection.clone(), table.clone())
-                    });
-                    self.add_browse(id, window, cx);
-                    let Some(panel) = self.browse_panel(id, cx) else {
-                        continue;
-                    };
-                    PanelId::from(panel.entity_id())
-                }
-            };
-            if layout.active == Some(index) || active.is_none() {
-                active = Some(panel);
             }
         }
-        if let Some(panel) = active {
-            self.show_restored(panel, window, cx);
+        let Some(active) = active else {
+            return;
+        };
+        self.show_restored(active, window, cx);
+        if panes.is_some() {
+            // @NOTE: each group tells its tab on screen that it is active, a moment later and in
+            // no useful order, so the one that was active is shown again after that.
+            cx.spawn_in(window, async move |this, cx| {
+                this.update_in(cx, |workspace, window, cx| {
+                    workspace.show_restored(active, window, cx);
+                })
+                .ok();
+            })
+            .detach();
         }
+    }
+
+    /// The panel of one saved tab, not in the dock yet.
+    fn restore_panel(
+        &mut self,
+        tab: &SavedTab,
+        texts: &HashMap<SavedTabId, Arc<str>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Arc<dyn BasePanelView> {
+        match tab {
+            SavedTab::Editor(editor) => {
+                let id = self
+                    .state
+                    .update(cx, |state, _| state.restore_editor(editor));
+                let panel = self.new_editor(id, window, cx);
+                let text = texts.get(&editor.id).cloned().unwrap_or_default();
+                let view = EditorView {
+                    anchor: editor.anchor,
+                    cursor: editor.cursor,
+                    scroll: editor.scroll,
+                };
+                panel.update(cx, |panel, cx| panel.restore_content(text, view, cx));
+                panel_handle(panel)
+            }
+            SavedTab::Browse { connection, table } => {
+                let id = self.state.update(cx, |state, _| {
+                    state.restore_browse(connection.clone(), table.clone())
+                });
+                panel_handle(self.new_browse(id, window, cx))
+            }
+        }
+    }
+
+    fn restore_splits(
+        &mut self,
+        panes: &SavedPane,
+        panels: &[Arc<dyn BasePanelView>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // @NOTE: close to the real area, so that the first frame hardly differs from the next.
+        let viewport = window.viewport_size();
+        let explorer = if self.explorer_shown {
+            self.session.explorer_width
+        } else {
+            0.0
+        };
+        let extent = size(
+            (viewport.width - px(explorer)).max(px(1.0)),
+            (viewport.height - px(self.session.results_height)).max(px(1.0)),
+        );
+        let arrangement = dock_layout(panes, panels, extent, cx);
+        self.dock
+            .update(cx, |dock, cx| dock.set_center(arrangement, window, cx));
     }
 
     fn show_restored(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {

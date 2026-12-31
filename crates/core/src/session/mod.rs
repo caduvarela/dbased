@@ -12,6 +12,8 @@ mod read;
 mod takeover;
 
 #[cfg(test)]
+mod pane_tests;
+#[cfg(test)]
 mod parameter_tests;
 #[cfg(test)]
 mod tests;

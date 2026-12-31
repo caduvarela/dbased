@@ -1,10 +1,12 @@
 //! Keeps the dock's panels matching the UI state, and finds them.
 
+use std::sync::Arc;
+
 use dbased_commands::{BrowseId, ConnectionId, ResultId, TabId};
 use gpui::{App, AppContext as _, Context, Entity, Window, px};
 use gpui_component::{
     WindowExt as _,
-    dock::{DockPlacement, PanelId, panel_handle},
+    dock::{BasePanelView, DockPlacement, PanelId, panel_handle},
 };
 
 use super::Workspace;
@@ -219,12 +221,19 @@ impl Workspace {
         }
     }
 
-    pub(super) fn add_browse(
+    fn add_browse(&mut self, browse: BrowseId, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.new_browse(browse, window, cx);
+        self.add_to_center(panel_handle(panel.clone()), window, cx);
+        panel.update(cx, |panel, cx| panel.focus(window, cx));
+    }
+
+    /// Makes the panel of a browse tab; putting it in the dock is left to the caller.
+    pub(super) fn new_browse(
         &mut self,
         browse: BrowseId,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Entity<BrowsePanel> {
         let state = self.state.clone();
         let sink = self.sink.clone();
         let panel = cx.new(|cx| BrowsePanel::new(browse, state, sink, window, cx));
@@ -239,16 +248,18 @@ impl Workspace {
         )
         .detach();
         self.browses.push(panel.clone());
+        panel
+    }
+
+    pub(super) fn add_to_center(
+        &mut self,
+        panel: Arc<dyn BasePanelView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.dock.update(cx, |dock, cx| {
-            dock.add_panel_view(
-                panel_handle(panel.clone()),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            );
+            dock.add_panel_view(panel, DockPlacement::Center, None, window, cx);
         });
-        panel.update(cx, |panel, cx| panel.focus(window, cx));
     }
 
     /// Brings an open browse tab to the front of the center dock and gives it the keyboard.
@@ -286,7 +297,19 @@ impl Workspace {
         }
     }
 
-    pub(super) fn add_editor(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_editor(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = self.new_editor(tab, window, cx);
+        self.add_to_center(panel_handle(panel.clone()), window, cx);
+        panel.update(cx, |panel, cx| panel.focus(window, cx));
+    }
+
+    /// Makes the panel of an editor tab; putting it in the dock is left to the caller.
+    pub(super) fn new_editor(
+        &mut self,
+        tab: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorPanel> {
         let state = self.state.clone();
         let sink = self.sink.clone();
         let panel = cx.new(|cx| EditorPanel::new(tab, state, sink, window, cx));
@@ -321,16 +344,7 @@ impl Workspace {
         })
         .detach();
         self.editors.push(panel.clone());
-        self.dock.update(cx, |dock, cx| {
-            dock.add_panel_view(
-                panel_handle(panel.clone()),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            );
-        });
-        panel.update(cx, |panel, cx| panel.focus(window, cx));
+        panel
     }
 
     pub(super) fn rebind_editor(

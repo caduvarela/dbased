@@ -152,7 +152,7 @@ fn recover(
         return Ok(());
     }
     let highest = found.layout.editors().map(|editor| editor.number).max();
-    found.layout.tabs.push(SavedTab::Editor(SavedEditor {
+    found.layout.push_tab(SavedTab::Editor(SavedEditor {
         parameters: Vec::new(),
         asks_parameters: true,
         id: SavedTabId(tab),
