@@ -47,6 +47,8 @@ mod search;
 mod selection;
 mod session;
 mod settings;
+mod several_cursors;
+mod several_cursors_timing;
 mod smooth_scroll;
 mod sqlite;
 mod ssh;
