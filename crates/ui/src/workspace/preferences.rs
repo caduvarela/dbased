@@ -7,7 +7,7 @@ use super::Workspace;
 use crate::{
     i18n, modal,
     settings::{Setting, Settings, SettingsStore},
-    settings_dialog,
+    settings_dialog, share_dialog,
     startup::StartupNotice,
     theme::{self, ThemeChoice},
 };
@@ -137,6 +137,22 @@ impl Workspace {
             return;
         }
         settings_dialog::open(cx.entity(), window, cx);
+    }
+
+    pub(super) fn export_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let (state, sink) = (self.state.clone(), self.sink.clone());
+        share_dialog::open_export(state, sink, window, cx);
+    }
+
+    pub(super) fn import_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let (state, sink) = (self.state.clone(), self.sink.clone());
+        share_dialog::start_import(state, sink, window, cx);
     }
 
     pub(super) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {

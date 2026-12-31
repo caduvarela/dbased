@@ -27,6 +27,7 @@ mod results;
 mod retry;
 mod search;
 mod session;
+mod share;
 mod ssh_flow;
 mod ssh_form;
 mod staging;
@@ -79,6 +80,7 @@ pub use search::{
     SectionTitle, Target, search,
 };
 pub use session::{ClosedTab, SaveFailure, SessionTracker, TextToSend};
+pub use share::{ExportRow, ExportSelection, ImportChoices, Mark, ShareReply, allowed_actions};
 pub use ssh_flow::{HostKeyQuestion, PasswordPrompt, Retest, Secret, Target as AskTarget};
 pub use ssh_form::{LoginChoice, SshForm};
 pub use staging::{RowRef, original_row};

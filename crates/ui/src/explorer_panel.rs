@@ -547,7 +547,9 @@ impl ExplorerPanel {
                 let menu = popup::fit(menu, window);
                 let entry = |menu, id| menus::entry(menu, EntryState::new(id, true), &focus);
                 let menu = entry(menu, ActionId::NewConnection);
-                entry(menu, ActionId::NewFolder)
+                let menu = entry(menu, ActionId::NewFolder).separator();
+                let menu = entry(menu, ActionId::ExportConnections);
+                entry(menu, ActionId::ImportConnections)
             })
     }
 }

@@ -34,6 +34,7 @@ use crate::actions::{
     CopyDdl, CopyDefinition, OpenDdlInQuery, ShowStructure, ViewColumns, ViewData, ViewDdl,
     ViewIndexes, ViewKeys, ViewTriggers,
 };
+use crate::actions::{ExportConnections, ImportConnections};
 use crate::actions::{FocusValueViewer, SaveValueAs, ToggleValueViewer};
 use crate::actions::{NewQueryHere, RenameQuery, RunIntoNewTab, SaveQuery};
 use crate::actions::{PickConnection, ResetZoom, ZoomIn, ZoomOut};
@@ -106,6 +107,8 @@ pub enum ActionId {
     RefreshMetadata,
     OpenTable,
     NewFolder,
+    ExportConnections,
+    ImportConnections,
     NewConnectionInFolder,
     RenameFolder,
     DeleteFolder,
@@ -659,6 +662,16 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::Settings,
         "action.settings",
         bound(secondary!(","), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ExportConnections>(
+        ActionId::ExportConnections,
+        "action.export_connections",
+        None,
+    ),
+    spec::<ImportConnections>(
+        ActionId::ImportConnections,
+        "action.import_connections",
+        None,
     ),
     spec::<UseLightTheme>(ActionId::LightTheme, "action.light_theme", None),
     spec::<UseDarkTheme>(ActionId::DarkTheme, "action.dark_theme", None),
