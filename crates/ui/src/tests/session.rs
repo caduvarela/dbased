@@ -21,6 +21,8 @@ use super::{
 };
 use crate::{connection_dialog::Field, init, workspace::Workspace};
 
+mod panes;
+
 /// A FakeCore whose commands are recorded and whose answers can be held back.
 #[derive(Clone)]
 struct Recorded {

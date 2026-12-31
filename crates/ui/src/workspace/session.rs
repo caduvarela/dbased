@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod closed;
+mod panes;
 mod quit;
 mod restore;
 mod status;
@@ -312,6 +313,7 @@ impl Workspace {
         let active_browse = state.browses.active();
         let mut tabs = Vec::new();
         let mut active = None;
+        let mut positions = panes::Positions::new();
         for id in order {
             if let Some(panel) = self
                 .editors
@@ -325,6 +327,7 @@ impl Workspace {
                     active = Some(tabs.len());
                 }
                 let view = panel.read(cx).editor_view(cx);
+                positions.insert(id, tabs.len());
                 tabs.push(SavedTab::Editor(SavedEditor {
                     parameters: tab.parameters.saved(),
                     asks_parameters: tab.parameters.asks,
@@ -356,6 +359,7 @@ impl Workspace {
             if active_browse == Some(browse.id) {
                 active = Some(tabs.len());
             }
+            positions.insert(id, tabs.len());
             tabs.push(SavedTab::Browse {
                 connection,
                 table: browse.table.clone(),
@@ -364,7 +368,7 @@ impl Workspace {
         SessionLayout {
             tabs,
             active,
-            panes: None,
+            panes: self.saved_panes(&positions, cx),
             closed: self
                 .session
                 .tracker

@@ -6734,7 +6734,7 @@ after a crash or a power cut.
 |---|---|
 | Editor tabs: text, title, connection, cursor, selection, scroll | Results, messages, undo history |
 | Browse tabs: connection and table | Loaded rows and staged edits (13.4) |
-| Tab order and the active tab | Splits of the tab area: tabs return in one group (until 33.7) |
+| Tab order, the active tab and, since 0.4, the splits (33.7) | |
 | Explorer width, results height, whether each is open | Sessions and open transactions |
 | Closed folders, expanded explorer nodes | Metadata, search index |
 | Window size, position and maximized state | Passwords, ever |
@@ -11176,6 +11176,13 @@ An index twice, missing or out of range, a share out of 5-95% or a depth over 8:
 *Files:* `ui/src/workspace/session/{restore,quit}.rs`, `state/session.rs`, the session types. *Acceptance:* three
 groups, a restart, the same three with the same active tabs; a damaged `layout` keeps every tab and its text; 0.3
 opens the file of 0.4.
+
+**How it came out.** In the file, `layout` is `{"kind": "split", "direction": "row"|"column", "sides": [{"share",
+"pane"}]}` or `{"kind": "group", "tabs", "active"}`; it is left out for one group, and the version stays 1, which 0.3
+reads. The contract's name is `SessionLayout::panes`. The Core adds a recovered or taken-over tab to the first group,
+so the splits stay. When saving, a side under 5% pulls all sides towards equal just enough. Reading sizes uses
+`DockArea::dump`, the only place that has the measured ones. At start the sizes are estimated from the window for
+the first frame, and the dock keeps their proportions when it has measured itself.
 
 **A 2 px focus ring.** Library 1.1.0 and 1.2.0 (2026-12-28) offer an outer band of 3 px or a line of 1 px, with no
 width to choose.
