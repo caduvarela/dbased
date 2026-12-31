@@ -171,6 +171,22 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// One line at the right edge of each column in view, over the row colors. Weaker than
+    /// the header's.
+    pub(super) fn column_lines(&self, columns: Range<usize>, frame: &mut Frame, cx: &App) {
+        let layout = &self.geometry.layout;
+        let viewport = self.geometry.viewport;
+        let color: Background = cx.theme().border.into();
+        frame.marks.extend(columns.map(|column| {
+            let right = layout.column_left(column) + layout.column_width(column);
+            let line = Bounds::new(
+                point(self.geometry.origin.x + px(right - 1.), viewport.top()),
+                size(px(1.), viewport.size.height),
+            );
+            (line, color)
+        }));
+    }
+
     fn is_row_selected(&self, row: usize) -> bool {
         let selection = &self.view.selection;
         matches!(selection, GridSelection::Rows { .. }) && selection.contains(row, 0)

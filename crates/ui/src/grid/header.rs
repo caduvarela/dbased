@@ -278,12 +278,12 @@ fn type_icon(kind: ValueKind) -> IconName {
 /// The half of an edge's grab area that lies inside its column, with the line that marks it.
 fn handle(view: &GridView, column: usize, cx: &mut Context<GridView>) -> impl IntoElement {
     let group = SharedString::from(format!("resizable-handle:{column}"));
-    let border = cx.theme().border;
+    let hovered = cx.theme().muted_foreground;
     let line = div()
         .h_full()
         .justify_center()
-        .bg(cx.theme().table_row_border)
-        .group_hover(&group, |this| this.bg(border).h_full())
+        .bg(cx.theme().input)
+        .group_hover(&group, |this| this.bg(hovered).h_full())
         .w(px(1.));
     view.resize_band(column, "resizable-handle", cx)
         .group(group)

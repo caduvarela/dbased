@@ -210,6 +210,7 @@ impl Element for GridBody {
         for row in rows.clone() {
             painter.row(row, columns.clone(), &mut frame, window, cx);
         }
+        painter.column_lines(columns.clone(), &mut frame, cx);
         painter.selection(rows.clone(), columns.clone(), &mut frame, cx);
         if geometry.layout.gutter() > 0. {
             gutter::paint(view, &geometry, rows, &mut frame, window, cx);
