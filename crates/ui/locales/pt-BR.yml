@@ -842,7 +842,7 @@ error:
   tls: "falha de TLS: %{detail}"
   tls_unsupported: "O que responde neste endereço não aceita criptografia (TLS), então não foi possível criar uma conexão criptografada. Pode ser um pooler ou proxy na frente do banco."
   tls_missing_here: "O servidor não tem TLS, então nada foi enviado."
-  tls_missing_verified: "O que responde em %{address} diz não aceitar criptografia (TLS), então nada foi enviado, nem a senha. Muitas vezes é um pooler ou proxy (como o PgBouncer) na frente do banco: peça ao administrador para ligar o TLS nele, ou um endereço que tenha TLS. Se você confia em todo o caminho da rede, uma VPN por exemplo, pode conectar sem criptografia. Um impostor também poderia responder assim."
+  tls_missing_verified: "O que responde em %{address} não aceita criptografia (TLS), então nada foi enviado, nem a senha. Pode ser um pooler, como o PgBouncer, na frente do banco. Peça TLS ao administrador ou, se confia na rede (uma VPN, por exemplo), conecte sem criptografia."
   tls_unknown_authority: "Este computador não sabe quem assinou o certificado do servidor."
   tls_wrong_name: "O certificado é para %{names}, não para este endereço."
   tls_wrong_name_host: "O certificado é para %{names}, não para %{host}."
