@@ -19,7 +19,7 @@ const EXAMPLE: &str = "select id, total from orders as o \
                        left join customers as c on c.id = o.customer_id \
                        where total > 100 and active order by total desc";
 // @NOTE: the lines of the longest example, so the rows below do not move with the choice.
-const EXAMPLE_LINES: f32 = 7.0;
+const EXAMPLE_LINES: f32 = 6.0;
 const LINE_HEIGHT_REMS: f32 = 1.125;
 
 impl SettingsDialog {
