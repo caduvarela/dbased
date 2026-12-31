@@ -81,6 +81,7 @@ use crate::{
     PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus,
     SessionState, SshLogin, StatementSpan, TabId, TransactionMode, Value, shortened,
 };
+use crate::{KeyDetail, TableName};
 pub use browse::BROWSE_PORTION;
 use browse::BrowseStore;
 pub use count::COUNTED_AT;
@@ -141,6 +142,7 @@ pub struct FakeCore {
     counts: HashMap<RequestId, PendingCount>,
     source_table: Option<String>,
     column_origins: Vec<Option<ColumnOrigin>>,
+    extra_keys: Vec<(TableName, KeyDetail)>,
     // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
     created_files: HashSet<PathBuf>,
     browsing: BrowseStore,
@@ -188,6 +190,7 @@ impl FakeCore {
             counts: HashMap::new(),
             source_table: None,
             column_origins: Vec::new(),
+            extra_keys: Vec::new(),
             created_files: HashSet::new(),
             browsing: BrowseStore::default(),
             overlays: HashMap::new(),
