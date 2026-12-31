@@ -29,13 +29,19 @@ const MENU_WORDS: [&str; 8] = [
 
 #[gpui::test]
 fn every_menu_stays_inside_a_small_window_and_below_its_word(cx: &mut TestAppContext) {
-    let (_, cx) = launch(cx);
+    let (workspace, cx) = launch(cx);
+    // @NOTE: our own bar on every system; it folds the words away when a menu closes.
+    workspace.update(cx, |workspace, cx| workspace.force_title_bar(cx));
+    settle(cx);
     for (width, height) in SMALL_WINDOWS.into_iter().chain([(800., 420.)]) {
         let window: Size<gpui::Pixels> = size(px(width), px(height));
         cx.simulate_resize(window);
         settle(cx);
         for word in MENU_WORDS {
-            click(word, cx);
+            click("menu-button", cx);
+            if word != "menu-file" {
+                click(word, cx);
+            }
             let word_bounds = cx.debug_bounds(word).expect("the menu word");
             let popup = cx.debug_bounds("popup").expect("the menu");
 
