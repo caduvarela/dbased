@@ -10978,6 +10978,12 @@ Texts: "{n} in the background" / "{n} em segundo plano" · "{n} failed" / "{n} c
 and from the tab give the same end state. Two exports, one failing: "1 failed", then nothing after the list is
 opened. A 1 s query never shows. With the list closed and a task running, the window does not redraw each second.
 
+**How B1 came out.** Four points add to the text above. A task that ended well and is not an export says
+"{n} finished" until it is seen, since something unseen is in the list. An export is listed however quick it was, and a
+failure or an export that was not seen is not dropped by `finished_tasks`. "On screen" is every tab a split group
+displays, not only the active one. A page loaded by hand with "Load more" is not a task, as one loaded by scrolling is
+not.
+
 ### 33.5 Updating from the app
 
 **Facts (2026-12-31).**
