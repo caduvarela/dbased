@@ -28,6 +28,9 @@ mod script;
 mod search_path;
 mod session;
 mod setting;
+mod share;
+#[cfg(test)]
+mod share_tests;
 mod sort;
 #[cfg(test)]
 mod sort_tests;
@@ -368,9 +371,21 @@ impl FakeCore {
             Command::ExportBrowse { request, .. } | Command::LoadColumnOrigins { request, .. } => {
                 vec![not_implemented(request)]
             }
-            Command::ExportConnections { request, .. }
-            | Command::ReadConnectionsFile { request, .. }
-            | Command::ImportConnections { request, .. } => vec![not_implemented(request)],
+            Command::ExportConnections {
+                request,
+                folders,
+                connections,
+                ..
+            } => self.export_connections(request, &folders, &connections),
+            Command::ReadConnectionsFile { request, path } => {
+                self.read_connections_file(request, &path)
+            }
+            Command::ImportConnections {
+                request,
+                path,
+                plan,
+                actions,
+            } => self.import_connections(request, &path, plan, &actions),
             Command::CheckForUpdate { request }
             | Command::DownloadUpdate { request }
             | Command::InstallUpdate { request } => vec![not_implemented(request)],
