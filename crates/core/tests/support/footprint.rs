@@ -7,6 +7,9 @@ use sqlx::{AssertSqlSafe, Connection as _, MySqlConnection, PgConnection};
 use super::subject::Kind;
 use super::{PASSWORD, TestDatabase, mysql};
 
+/// MySQL answers `innodb_trx` from a copy that it does not renew within 100 ms of being read.
+const LOOK_AGAIN: Duration = Duration::from_millis(250);
+
 /// Of the connections to one test database, but for the one that asks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Footprint {
@@ -192,7 +195,7 @@ impl Watcher {
                 return found;
             }
             assert!(Instant::now() < deadline, "still {found:?}");
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(LOOK_AGAIN).await;
         }
     }
 }

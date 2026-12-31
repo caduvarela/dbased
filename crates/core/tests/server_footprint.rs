@@ -59,13 +59,11 @@ async fn a_paused_result_blocks_a_table_change_until_its_limit_ends_it() {
     for kind in KINDS {
         let mut subject = kind.open(8).await;
         let events = subject.tab.run(BIG).await;
-        let found = subject.watcher.look().await;
         assert!(!pause_ended(&events));
-        assert_eq!(
-            (found.transactions, found.snapshots, found.table_locks),
-            (1, 1, 1),
-            "{kind:?}"
-        );
+        let held = |found: Footprint| {
+            (found.transactions, found.snapshots, found.table_locks) == (1, 1, 1)
+        };
+        subject.watcher.until(Duration::from_secs(4), held).await;
         let wait = match kind {
             Kind::Postgres => "SET lock_timeout = '500ms'",
             Kind::MySql => "SET lock_wait_timeout = 1",
@@ -122,9 +120,10 @@ async fn a_transaction_is_held_until_the_user_ends_it() {
         let mut subject = kind.open(LONG_PAUSE).await;
         set_mode(&subject.tab, TransactionMode::Smart).await;
         subject.tab.run("INSERT INTO target VALUES (1)").await;
-        let found = subject.watcher.look().await;
-        assert_eq!((found.connections, found.transactions), (1, 1), "{kind:?}");
-        assert!(found.table_locks > 0);
+        let held = |found: Footprint| {
+            (found.connections, found.transactions) == (1, 1) && found.table_locks > 0
+        };
+        subject.watcher.until(SOON, held).await;
 
         roll_back(&mut subject.tab).await;
         has_connections(&mut subject, 1).await;
