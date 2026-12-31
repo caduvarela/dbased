@@ -8606,7 +8606,7 @@ refuses replaced. The Core writes it (`files::replace_atomically`).
 - The Core writes the copy, read-only for the user alone, in `<cache dir>/dbased/opened/<random>/`
   (0700; on Windows under `%LOCALAPPDATA%`). It is deleted when DBased quits, and leftovers older
   than a day at the next start. One still held open on Windows waits for that.
-- A notice says "Opened a copy. Changes made there do not come back." The system does not
+- A notice says "Opened a copy. Editing it changes nothing here." The system does not
   report a failure to open; the notice has "Show in Folder".
 
 ### 23.6 Safety of what comes from a database
