@@ -135,6 +135,7 @@ pub fn question(
             .label(crate::i18n::text("common.cancel"))
             .track_focus(&cancel_focus)
             .on_click(|_, window, cx| answer(&Cancel, window, cx));
+        let cancel = show_focus(cancel, &cancel_focus, window, cx);
         let ok = Button::new("ok")
             .label(ok_label.clone())
             .with_variant(ButtonVariant::Danger)
@@ -158,6 +159,7 @@ pub fn message(
             .primary()
             .track_focus(&ok_focus)
             .on_click(|_, window, cx| window.close_dialog(cx));
+        let ok = show_focus(ok, &ok_focus, window, cx);
         build(alert, window, cx).footer(DialogFooter::new().child(ok))
     });
 }
