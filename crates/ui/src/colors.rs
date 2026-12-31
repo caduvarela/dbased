@@ -9,6 +9,8 @@ use crate::{look::ValueColors, state::ValueKind};
 
 /// How much of its type's color a soft value takes; the rest is the text color.
 const SOFT_SHARE: f32 = 0.5;
+// @NOTE: on a light page the hues are dark like the text, and half of one is hard to tell apart.
+const SOFT_SHARE_LIGHT: f32 = 0.75;
 /// How much blue the pinned path of another theme takes.
 const PINNED_BLUE: f32 = 0.08;
 
@@ -20,6 +22,7 @@ pub struct Palette {
     blue: Hsla,
     purple: Hsla,
     text: Hsla,
+    soft_share: f32,
 }
 
 /// The hues of one Ayu theme, each readable as text on all of its surfaces.
@@ -61,6 +64,7 @@ impl Palette {
                 blue: theme.blue,
                 purple: theme.magenta,
                 text: theme.foreground,
+                soft_share: soft_share(theme),
             },
         }
     }
@@ -73,6 +77,7 @@ impl Palette {
             blue: rgb(hues.blue).into(),
             purple: rgb(hues.purple).into(),
             text: theme.foreground,
+            soft_share: soft_share(theme),
         }
     }
 
@@ -86,7 +91,7 @@ impl Palette {
         };
         match colors {
             ValueColors::Off => None,
-            ValueColors::Soft => Some(mix(hue, self.text, SOFT_SHARE)),
+            ValueColors::Soft => Some(mix(hue, self.text, self.soft_share)),
             ValueColors::Vivid => Some(hue),
         }
     }
@@ -110,6 +115,14 @@ impl Palette {
 
     pub fn run(&self) -> Hsla {
         self.green
+    }
+}
+
+fn soft_share(theme: &Theme) -> f32 {
+    if theme.is_dark() {
+        SOFT_SHARE
+    } else {
+        SOFT_SHARE_LIGHT
     }
 }
 

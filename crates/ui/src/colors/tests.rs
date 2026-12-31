@@ -103,3 +103,28 @@ fn a_soft_value_sits_between_its_type_color_and_the_text(cx: &mut TestAppContext
         assert_eq!(palette.value(ValueKind::Text, ValueColors::Vivid), None);
     });
 }
+
+#[gpui::test]
+fn a_light_theme_keeps_more_of_the_type_color_when_soft(cx: &mut TestAppContext) {
+    cx.update(crate::init);
+    for (mode, share) in [(ThemeMode::Dark, 0.5), (ThemeMode::Light, 0.75)] {
+        cx.update(|cx| crate::theme::show(mode, cx));
+        cx.update(|cx| {
+            let palette = Palette::of(cx);
+            for kind in KINDS {
+                let channels = |colors| {
+                    let color = palette.value(kind, colors).map(|color| color.to_rgb());
+                    color.map(|color| [color.r, color.g, color.b])
+                };
+                let (soft, vivid) = (channels(ValueColors::Soft), channels(ValueColors::Vivid));
+                let (soft, vivid) = (soft.expect("colored"), vivid.expect("colored"));
+                let text = palette.text.to_rgb();
+                for (index, text) in [text.r, text.g, text.b].into_iter().enumerate() {
+                    let expected = vivid[index] * share + text * (1.0 - share);
+                    let off = (soft[index] - expected).abs();
+                    assert!(off < 0.01, "{kind:?} {mode:?}: {soft:?}");
+                }
+            }
+        });
+    }
+}

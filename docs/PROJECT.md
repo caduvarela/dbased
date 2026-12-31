@@ -10482,7 +10482,8 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 
 - Grid values: numbers yellow, dates and times teal, booleans purple, NULL muted italic, text and the rest in
   the text color. A staged row or cell drops the type color, as its tint already marks it.
-- Setting "Value colors": **Off**, **Soft** (default: each type color mixed half into the text color) and
+- Setting "Value colors": **Off**, **Soft** (default: each type color mixed into the text color, half of it in
+  a dark theme and three quarters in a light one, where half is hard to tell apart) and
   **Vivid** (the colors as they are). It changes the values only.
 - Grid header: the type's icon, muted. Only the icon of a key column, the key, has a color.
 - Tree icons: only folder (yellow), table (blue) and view (purple) are colored; schema, column, function and the
