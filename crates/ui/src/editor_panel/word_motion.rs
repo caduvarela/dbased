@@ -58,8 +58,7 @@ impl EditorPanel {
     }
 
     /// Acts only where our rules make a difference, and otherwise leaves the action to the
-    /// input, which also moves every additional cursor. Deleting at several cursors follows
-    /// our rules at each of them.
+    /// input. At several cursors our rules are followed at each of them.
     fn word_action(
         &mut self,
         motion: Motion,
@@ -74,9 +73,12 @@ impl EditorPanel {
         }
         let selections = editor.selections();
         if selections.len() > 1 {
-            // @NOTE: moving and selecting stay with the input, which keeps every cursor.
-            if matches!(motion, Motion::Delete) {
-                self.delete_at_every_cursor(selections, direction, window, cx);
+            match motion {
+                Motion::Delete => self.delete_at_every_cursor(selections, direction, window, cx),
+                Motion::Move | Motion::Select => {
+                    let extends = matches!(motion, Motion::Select);
+                    self.move_every_cursor(selections, direction, extends, cx)
+                }
             }
             return;
         }
@@ -117,6 +119,20 @@ impl EditorPanel {
 }
 
 impl EditorPanel {
+    fn move_every_cursor(
+        &mut self,
+        selections: Vec<(Range<usize>, bool)>,
+        direction: Direction,
+        extends: bool,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        let text = self.editor.read(cx).value();
+        let moved = move_words(&text, selections, direction, extends);
+        self.editor
+            .update(cx, |editor, cx| editor.set_selections(moved, cx));
+    }
+
     fn delete_at_every_cursor(
         &mut self,
         selections: Vec<(Range<usize>, bool)>,
@@ -168,9 +184,10 @@ fn blank_run_stop(text: &str, cursor: usize, direction: Direction) -> Option<usi
     run.contains('\n').then_some(stop)
 }
 
-/// What one press of word deletion removes at a cursor.
-fn word_deletion(text: &str, cursor: usize, direction: Direction) -> Range<usize> {
-    let stop = blank_run_stop(text, cursor, direction).unwrap_or_else(|| match direction {
+/// Where one step by word from `cursor` ends: at our punctuation, else where the input
+/// would take it.
+fn word_stop(text: &str, cursor: usize, direction: Direction) -> usize {
+    match direction {
         Direction::Previous => previous_stop(text, cursor).unwrap_or_else(|| {
             text[..cursor]
                 .split_word_bound_indices()
@@ -183,7 +200,36 @@ fn word_deletion(text: &str, cursor: usize, direction: Direction) -> Range<usize
                 .find(|(_, word)| !word.trim_start().is_empty())
                 .map_or(text.len(), |(start, word)| cursor + start + word.len())
         }),
-    });
+    }
+}
+
+/// Every selection after one step by word: moved, or extended from its anchor.
+fn move_words(
+    text: &str,
+    selections: Vec<(Range<usize>, bool)>,
+    direction: Direction,
+    extends: bool,
+) -> Vec<(Range<usize>, bool)> {
+    selections
+        .into_iter()
+        .map(|(range, reversed)| {
+            let (anchor, cursor) = match reversed {
+                true => (range.end, range.start),
+                false => (range.start, range.end),
+            };
+            let stop = word_stop(text, cursor, direction);
+            match extends {
+                true => (anchor.min(stop)..anchor.max(stop), stop < anchor),
+                false => (stop..stop, false),
+            }
+        })
+        .collect()
+}
+
+/// What one press of word deletion removes at a cursor.
+fn word_deletion(text: &str, cursor: usize, direction: Direction) -> Range<usize> {
+    let stop = blank_run_stop(text, cursor, direction)
+        .unwrap_or_else(|| word_stop(text, cursor, direction));
     cursor.min(stop)..cursor.max(stop)
 }
 
@@ -332,6 +378,17 @@ mod tests {
         for (before, after) in table {
             assert_eq!(deleted(before, Direction::Next), after, "{before:?}");
         }
+    }
+
+    #[test]
+    fn every_cursor_steps_to_its_own_punctuation() {
+        let cursors = vec![(4..4, false), (12..12, false)];
+        let moved = move_words("a.id, x b.id", cursors.clone(), Direction::Previous, false);
+        assert_eq!(moved, [(2..2, false), (10..10, false)]);
+        let extended = move_words("a.id, x b.id", cursors, Direction::Previous, true);
+        assert_eq!(extended, [(2..4, true), (10..12, true)]);
+        let back = move_words("a.id", vec![(2..4, true)], Direction::Next, true);
+        assert_eq!(back, [(4..4, false)]);
     }
 
     #[test]
