@@ -34,6 +34,53 @@ const NAMES: &str = "SELECT n.nspname::text, c.relname::text, a.attnum, a.attnam
     JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid \
     WHERE c.oid = $1 AND a.attnum = ANY($2) AND NOT a.attisdropped";
 
+const COLUMN_NAMES: &str = "\
+    SELECT asked.position, n.nspname::text, c.relname::text, a.attname::text \
+    FROM unnest($1::oid[], $2::int2[]) WITH ORDINALITY AS asked(relation, number, position) \
+    JOIN pg_attribute a ON a.attrelid = asked.relation AND a.attnum = asked.number \
+        AND NOT a.attisdropped \
+    JOIN pg_class c ON c.oid = a.attrelid \
+    JOIN pg_namespace n ON n.oid = c.relnamespace";
+
+pub(super) async fn name_columns(
+    pool: &PgPool,
+    columns: &[(u32, i16)],
+) -> Result<Vec<Option<(TableRef, String)>>, CoreError> {
+    let tables: Vec<Oid> = columns.iter().map(|(table, _)| Oid(*table)).collect();
+    let numbers: Vec<i16> = columns.iter().map(|(_, number)| *number).collect();
+    let rows = sqlx::query(COLUMN_NAMES)
+        .bind(tables)
+        .bind(numbers)
+        .fetch_all(pool)
+        .await
+        .map_err(map_sqlx_error)?;
+    let mut named = vec![None; columns.len()];
+    for row in &rows {
+        let position: i64 = row.try_get(0).map_err(map_sqlx_error)?;
+        let table = TableRef {
+            schema: typed_schema(row.try_get(1).map_err(map_sqlx_error)?),
+            name: row.try_get(2).map_err(map_sqlx_error)?,
+        };
+        let column = row.try_get(3).map_err(map_sqlx_error)?;
+        let slot = usize::try_from(position - 1)
+            .ok()
+            .and_then(|position| named.get_mut(position));
+        if let Some(slot) = slot {
+            *slot = Some((table, column));
+        }
+    }
+    Ok(named)
+}
+
+// @NOTE: each session has a numbered temporary schema, which `pg_temp` stands for.
+fn typed_schema(schema: String) -> String {
+    if schema.starts_with("pg_temp_") {
+        "pg_temp".to_owned()
+    } else {
+        schema
+    }
+}
+
 pub(super) async fn name_source(
     pool: &PgPool,
     table: u32,
@@ -49,12 +96,7 @@ pub(super) async fn name_source(
         return Ok(None);
     };
     let schema: String = first.try_get(0).map_err(map_sqlx_error)?;
-    // @NOTE: each session has a numbered temporary schema, which `pg_temp` stands for.
-    let schema = if schema.starts_with("pg_temp_") {
-        "pg_temp".to_owned()
-    } else {
-        schema
-    };
+    let schema = typed_schema(schema);
     let name = first.try_get(1).map_err(map_sqlx_error)?;
     let mut columns = Vec::with_capacity(rows.len());
     for row in &rows {

@@ -235,6 +235,13 @@ impl Driver for PostgresDriver {
         source::name_source(&self.pool, table, numbers).await
     }
 
+    async fn name_columns(
+        &self,
+        columns: &[(u32, i16)],
+    ) -> Result<Vec<Option<(TableRef, String)>>, CoreError> {
+        source::name_columns(&self.pool, columns).await
+    }
+
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
         let mut shape = browse::describe_table(&self.pool, table).await?;
         if self.settings.read_only {

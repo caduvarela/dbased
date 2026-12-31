@@ -502,8 +502,8 @@ impl Dispatcher {
             Command::ExportBrowse { request, .. } => {
                 self.not_implemented(request, "exporting a table").await;
             }
-            Command::LoadColumnOrigins { request, .. } => {
-                self.not_implemented(request, "the origin of columns").await;
+            Command::LoadColumnOrigins { request, result } => {
+                self.load_column_origins(request, result).await;
             }
             Command::ExportConnections { request, .. }
             | Command::ReadConnectionsFile { request, .. }

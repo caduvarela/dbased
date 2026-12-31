@@ -411,6 +411,15 @@ pub trait Driver: Send + Sync {
         Ok(None)
     }
 
+    /// The table and column name of each `(table, column number)`, in one look; `None` for
+    /// one the server no longer has or cannot number. Read-only, on the pool.
+    async fn name_columns(
+        &self,
+        columns: &[(u32, i16)],
+    ) -> Result<Vec<Option<(TableRef, String)>>, CoreError> {
+        Ok(vec![None; columns.len()])
+    }
+
     /// One portion of a browse: up to `limit` rows after `cursor`, values decoded like an
     /// ad-hoc `SELECT *` (13.1). Runs on the pool.
     async fn fetch_browse_page(
