@@ -10732,9 +10732,10 @@ the table's keys, sent after the first rows so that they never wait for it.
 
 **Risks.**
 
-- *A slow read.* A target always has a unique index. The referencing side may have none, and the filter then reads
-  the whole table: it runs on the pool, one page at a time, and can be cancelled. The page's `LIMIT` does not bound
-  a scan that finds nothing.
+- *A slow read.* The target nearly always has a unique index; the referencing side may have none, and the filter then
+  reads the whole table. The page's `LIMIT` does not bound a scan that finds nothing. A filtered browse therefore runs
+  through `fetch_browse_page_until`, which stops the query on the server: a Cancel button in the filter strip, going
+  back and closing the tab all use it. Postgres and MySQL have it; K1 adds it to SQLite, which reads to the end today.
 - *Leaks.* Values are bound, never logged, never in the session or the history.
 - *Memory.* Each step keeps its rows: `back_steps` is 10 by default, from 1 to 50.
 
@@ -11079,7 +11080,7 @@ starts at the edge (`returning`, `intersect`, `natural`), and its content follow
 | Join | in the river. `on` stays on its line with one condition that fits, else has its own line |
 | `and`, `or` at the level of the clause | one a line, in the river. The `and` of `between` is not one |
 | `and`, `or` in parentheses | stay on the line; over 100 columns, one a line aligned after the parenthesis |
-| List | on one line if it fits; else one item a line at column 8. |
+| List | on one line if it fits; else one item a line at column 8 |
 | Subquery | a river of its own that starts after its parenthesis. Past column 50 it starts on the next line, 4 spaces in from the clause |
 | `case` | on one line if it fits; else `when` and `else` one a line, aligned under the first `when`, and `end` under `case` |
 | `with` | at the edge; each body is 4 spaces in, with its own river, and `)` at the edge |
