@@ -291,7 +291,7 @@ async fn a_killed_app_leaves_nothing_behind() {
         app.kill().unwrap();
         app.wait().unwrap();
 
-        // Postgres looks every ten seconds, as `drivers/postgres/keepalive.rs` asks it to.
+        // Postgres looks every ten seconds, as `drivers/postgres/startup.rs` asks it to.
         let gone = |found: Footprint| found.connections == 0;
         subject.watcher.until(Duration::from_secs(40), gone).await;
         assert_eq!(subject.targets().await, 0);
@@ -306,6 +306,8 @@ async fn postgres_is_asked_to_notice_a_client_that_vanished() {
          (name, setting) IN (('tcp_keepalives_idle', '60'), ('tcp_keepalives_interval', '30'), \
          ('tcp_keepalives_count', '8'), ('client_connection_check_interval', '10000'))";
     assert_eq!(subject.tab.value(settings).await, 4);
+    let digits = "SELECT current_setting('extra_float_digits')::int";
+    assert_eq!(subject.tab.value(digits).await, 2);
     subject.tab.rig.close().await;
 }
 
