@@ -9,6 +9,12 @@ use crate::token::TokenKind;
 const MAX_WIDTH: usize = 100;
 // @NOTE: only for where lines are broken; the editor says how wide a tab is drawn.
 const TAB_WIDTH: usize = 4;
+/// Where the content of a river clause starts, from the edge of its query.
+pub(super) const RIVER: usize = 7;
+// @NOTE: further right than this a river has too little room left.
+const LAST_ALIGNED_COLUMN: usize = 50;
+// @NOTE: how far in a block or a moved subquery starts.
+const BLOCK_INDENT: usize = 4;
 
 pub(super) enum Doc {
     Atom(usize),
@@ -19,6 +25,31 @@ pub(super) enum Doc {
     Indent(Box<Doc>),
     /// With its width on one line; `None` when it cannot be on one line.
     Group(Box<Doc>, Option<usize>),
+    /// A clause of a river: its line breaks go where the content of the query starts.
+    Clause(Box<Doc>),
+    /// A line break this many columns left of where the content starts.
+    Hang(usize),
+    /// `Hang` when the group around it is broken, else nothing.
+    SoftHang(usize),
+    /// A line break to the edge of the query.
+    BaseLine,
+    /// Blanks ahead of a word that no line break precedes.
+    Pad(usize),
+    /// Content whose line breaks are aligned to a column.
+    Align(Place, Box<Doc>),
+}
+
+/// Which column `Doc::Align` takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Place {
+    /// Where the content starts, when the group around it is broken.
+    Column,
+    /// `Column`, or a new line when that is too far right.
+    Bracket,
+    /// `Bracket` for a subquery, which is a river of its own there.
+    Query,
+    /// A river on the lines after this one, indented from the edge of the query.
+    Block,
 }
 
 pub(super) struct Printer<'a, 'b> {
@@ -38,6 +69,8 @@ struct Output {
     indent: usize,
     /// The indent of a line break not yet written, so that several make one.
     pending_line: Option<usize>,
+    /// The edge of the river being written.
+    base: usize,
 }
 
 impl Printer<'_, '_> {
@@ -63,6 +96,13 @@ impl Printer<'_, '_> {
                 .try_fold(0, |total, part| Some(total + self.width(part)?)),
             Doc::Indent(content) => self.width(content),
             Doc::Group(_, width) => *width,
+            // @NOTE: a river measures its own groups.
+            Doc::Clause(_)
+            | Doc::Hang(_)
+            | Doc::SoftHang(_)
+            | Doc::BaseLine
+            | Doc::Pad(_)
+            | Doc::Align(..) => None,
         }
     }
 
@@ -95,11 +135,58 @@ impl Printer<'_, '_> {
                 let fits = width.is_some_and(|width| start + width < MAX_WIDTH);
                 self.write(content, !fits, output);
             }
+            Doc::Clause(content) => {
+                let outer = output.indent;
+                output.indent = output.base + RIVER;
+                self.write(content, broken, output);
+                output.indent = outer;
+            }
+            Doc::SoftHang(_) if !broken => {}
+            Doc::Hang(columns) | Doc::SoftHang(columns) => {
+                let column = output.indent.saturating_sub(*columns);
+                output.pending_line = Some(column.max(output.base));
+            }
+            Doc::BaseLine => output.pending_line = Some(output.base),
+            Doc::Pad(columns) => {
+                if output.pending_line.is_none() {
+                    output.text.extend(std::iter::repeat_n(' ', *columns));
+                    output.column += columns;
+                }
+            }
+            Doc::Align(place, content) => self.align(*place, content, broken, output),
         }
     }
 
+    fn align(&self, place: Place, content: &Doc, broken: bool, output: &mut Output) {
+        if !broken && matches!(place, Place::Column | Place::Bracket) {
+            self.write(content, broken, output);
+            return;
+        }
+        let (indent, base) = (output.indent, output.base);
+        let space = first_atom(content).is_some_and(|index| self.spaces[index]);
+        let column = output
+            .pending_line
+            .unwrap_or(output.column + usize::from(space));
+        let too_far = match place {
+            Place::Column => false,
+            Place::Bracket | Place::Query => column > LAST_ALIGNED_COLUMN,
+            Place::Block => true,
+        };
+        output.indent = column;
+        if too_far {
+            output.indent = base + BLOCK_INDENT;
+            output.pending_line = Some(output.indent);
+        }
+        if matches!(place, Place::Query | Place::Block) {
+            output.base = output.indent;
+        }
+        self.write(content, broken, output);
+        output.indent = indent;
+        output.base = base;
+    }
+
     // @NOTE: Postgres joins string literals only across a line break.
-    fn continues_string(&self, index: usize) -> bool {
+    pub fn continues_string(&self, index: usize) -> bool {
         let is_string = |atom: &Atom| atom.kind == TokenKind::String;
         index > 0
             && is_string(&self.atoms[index])
@@ -177,5 +264,18 @@ impl Printer<'_, '_> {
             output.text.push(' ');
             output.column += 1;
         }
+    }
+}
+
+/// The first atom of what a river aligns.
+fn first_atom(doc: &Doc) -> Option<usize> {
+    match doc {
+        Doc::Atom(index) => Some(*index),
+        Doc::Concat(parts) => parts.iter().find_map(first_atom),
+        Doc::Group(content, _)
+        | Doc::Indent(content)
+        | Doc::Clause(content)
+        | Doc::Align(_, content) => first_atom(content),
+        _ => None,
     }
 }

@@ -10,6 +10,7 @@ mod fragment;
 mod layout;
 mod merge;
 mod render;
+mod river;
 mod script;
 mod spacing;
 mod statement;

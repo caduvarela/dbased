@@ -11,12 +11,12 @@ pub(super) struct Layout<'a, 'b> {
     pub printer: Printer<'a, 'b>,
 }
 
-struct Clause<'n> {
-    kind: Option<ClauseKind>,
+pub(super) struct Clause<'n> {
+    pub kind: Option<ClauseKind>,
     /// Own-line comments written above the keywords.
-    comments: &'n [Node],
-    header: &'n [Node],
-    content: &'n [Node],
+    pub comments: &'n [Node],
+    pub header: &'n [Node],
+    pub content: &'n [Node],
 }
 
 impl<'a> Layout<'a, '_> {
@@ -33,7 +33,7 @@ impl<'a> Layout<'a, '_> {
             .find(|node| !self.atom(node).is_some_and(Atom::is_comment))
     }
 
-    fn is_query(&self, body: &[Node]) -> bool {
+    pub fn is_query(&self, body: &[Node]) -> bool {
         match self.first_significant(body) {
             Some(Node::Group { body, .. }) => self.is_query(body),
             Some(node) => self
@@ -60,7 +60,7 @@ impl<'a> Layout<'a, '_> {
         Doc::Concat(parts)
     }
 
-    fn clauses<'n>(&self, nodes: &'n [Node]) -> Vec<Clause<'n>> {
+    pub fn clauses<'n>(&self, nodes: &'n [Node]) -> Vec<Clause<'n>> {
         let mut starts = Vec::new();
         let mut position = 0;
         while position < nodes.len() {
@@ -131,7 +131,7 @@ impl<'a> Layout<'a, '_> {
     }
 
     /// Splits at top-level commas, which stay at the end of their item.
-    fn items<'n>(&self, nodes: &'n [Node]) -> Vec<&'n [Node]> {
+    pub fn items<'n>(&self, nodes: &'n [Node]) -> Vec<&'n [Node]> {
         nodes
             .split_inclusive(|node| self.atom(node).is_some_and(|atom| atom.text == ","))
             .collect()
@@ -149,7 +149,7 @@ impl<'a> Layout<'a, '_> {
     }
 
     /// Where the `AND` / `OR` that join terms are; the `AND` of a `BETWEEN` is not one.
-    fn connectors(&self, nodes: &[Node]) -> Vec<usize> {
+    pub fn connectors(&self, nodes: &[Node]) -> Vec<usize> {
         let mut connectors = Vec::new();
         let mut between = false;
         for (position, node) in nodes.iter().enumerate() {

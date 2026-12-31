@@ -6,9 +6,11 @@ use super::casing::{EXPLAIN_WORDS, keep_possible_names, keywords};
 use super::layout::Layout;
 use super::merge;
 use super::render::{Doc, Printer};
+use super::river;
 use super::spacing::spaces;
 use super::tree::{self, Node};
-use super::{FormatStyle, KeywordCase};
+use super::{FormatLayout, FormatStyle, KeywordCase};
+use crate::indentation::Indentation;
 use crate::scanner::tokenize;
 use crate::token::{Dialect, TokenKind};
 
@@ -74,6 +76,12 @@ pub(super) fn format_statement(
             *flag = atom.kind == TokenKind::Word;
         }
     }
+    let river = kind == Kind::Query && style.layout == FormatLayout::River;
+    // @NOTE: a river of tabs would break at another width.
+    let indentation = match river {
+        true => Indentation::default(),
+        false => style.indentation,
+    };
     let layout = Layout {
         printer: Printer {
             atoms: &atoms,
@@ -81,10 +89,11 @@ pub(super) fn format_statement(
             keywords: &keywords,
             keyword_case: style.keywords,
             line_ending,
-            indentation: style.indentation,
+            indentation,
         },
     };
     let doc = match kind {
+        Kind::Query if river => river::layout(&layout, &nodes),
         Kind::Query => layout.query(&nodes),
         Kind::Create => create(&layout, &atoms, &nodes),
         Kind::Merge => merge::layout(&layout, &nodes)?,
