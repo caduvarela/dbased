@@ -10622,6 +10622,112 @@ tables from the screen, always showing the SQL before it is applied. More items 
 
 ---
 
+## Part 33 — Finding Your Way and Sharing *(new 2026-12)*
+
+Goal of version 0.4: move through a database by its own references, see everything it holds, and take connections
+and new versions along without leaving the app. From the product owner's use of 0.2 at work. External facts were
+checked on 2026-12-31; nothing here was built or measured, except where a number points to an earlier part.
+
+### 33.1 Foreign keys
+
+**Facts.**
+
+- The keys of a table and the tables that reference it are already read (19.2, `Details::Keys`): 1-3 ms on Postgres,
+  about 30 ms on MySQL. "Referenced by" takes 15 ms on Postgres with 30,000 constraints and 110-280 ms on SQLite
+  with 5,000 tables. SQLite keys that name no target column are resolved to the primary key there.
+- A browse has no filter: `page_template` (`core/src/browse/page.rs`) reads the whole table in key order.
+- The origin of each result column is known for copying as INSERT (`ColumnSource`, Part 22). Read in sqlx's source:
+  Postgres sends table oid and column number, MySQL the original schema, table and column; an expression has
+  neither. SQLite gives the base table even through a view. A view on Postgres is expected to report itself, and so
+  has no keys.
+- In the grid `Ctrl` adds rows and columns from the gutter and the header only. On a cell it means nothing (22.2),
+  and `F12`, `Alt+Left` and `Alt+Right` are free.
+
+**Where the row opens.**
+
+| Option | For | Against |
+|---|---|---|
+| New tab at each jump | nothing is lost | five jumps, five tabs |
+| Small preview over the grid | quick look | a second grid to maintain; the next jump needs a real one |
+| **Same tab, with a way back** | reads as following a link; one tab | the first table leaves the screen |
+
+**Decision.** Same tab, with a new tab one key away (OPEN-65).
+
+**What the user gets.**
+
+| Gesture | Does |
+|---|---|
+| Click, drag, `Ctrl+C`, double click, right click | exactly what they do on any other cell |
+| Click on the arrow, `F12`, `Ctrl+click` on the cell | goes to the row, in this tab |
+| The same with `Shift` (`Shift+F12` for the key) | goes to the row, in a new tab |
+| `Alt+Left`, `Alt+Right` | back and forward in the tab |
+| Cell menu | "Go to `customers`", "Open `customers` in a new tab", "Referenced by" |
+
+- **Copying does not suffer.** The arrow has its own area, 20 px at the right end, painted on hover or on the active
+  cell. Only a press inside that area goes; it never selects. The text is cut before the arrow rather than covered.
+  `Ctrl+click` acts on release, and only if the pointer did not leave the cell. On a cell without a key it selects.
+- **The filter is seen.** Above the grid: `customers · id = 42`, a back button and "Show all rows". It is a normal
+  browse: it can be edited, sorted and refreshed. Count, copy and export follow the filter, never the whole table.
+- **Going back asks the server nothing.** Each step is a browse of its own, kept with its rows, selection, scroll
+  and sort. The oldest leave past `back_steps`. A jump after going back drops the steps ahead. Opening a table from
+  the tree finds only a tab without a filter.
+- **Staged edits are never dropped.** With edits waiting in the tab, the row opens in a new tab.
+- The session keeps the tab's table without its filter: the values may be personal data. Steps end with the app.
+
+**Which cells have an arrow.**
+
+| Case | Rule |
+|---|---|
+| NULL | none |
+| Composite key | on each of its columns, using all of them. Any NULL in the key: none |
+| Several keys on one column | a menu lists `schema.table (columns)`; `Enter` takes the first |
+| Another schema | the schema is written when it is not the one on screen. Another MySQL database is the same |
+| Value not applied yet | follows the value on screen; if there is no row: "No row in `customers` with id = 42" |
+| Value cut in the grid | none: a cut key would find another row, or nothing |
+| Key not validated or not enforced | arrow; the row may be missing |
+| Temporal key, or a SQLite key whose columns do not match | none |
+| No row found | the empty browse says "No row found, or you are not allowed to see it" (row security looks the same) |
+
+- **Query results** always open a tab, since a result is never replaced. The keys of a source table are read the
+  first time the pointer or selection reaches one of its columns, once per table and connection. No arrow in a
+  result of `UNION`, `INTERSECT` or `EXCEPT`, where the reported table is only the first one's. A composite key
+  needs all its columns in the result and the table named once (`names_table_once`).
+- **Who references this row.** "Referenced by" in the cell and row menus lists `orders (customer_id)`, one line for
+  each key, from the metadata. It opens that table filtered, in a new tab. Nothing is counted in the menu. MySQL
+  adds "Only tables you have access to are listed" (19.7).
+
+**How.** `OpenBrowse` gains `filter: Option<RowFilter>`, a list of column and value. The Core checks each column
+against the table's shape, quotes it, and binds the value. The comparison is the column's own `=`, not the exact
+match used to edit rows: a key follows the column's collation, and `=` can use its index. The shape answer carries
+the table's keys, sent after the first rows so that they never wait for it.
+
+**Risks.**
+
+- *A slow read.* A target always has a unique index. The referencing side may have none, and the filter then reads
+  the whole table: it runs on the pool, one page at a time, and can be cancelled. The page's `LIMIT` does not bound
+  a scan that finds nothing.
+- *Leaks.* Values are bound, never logged, never in the session or the history.
+- *Memory.* Each step keeps its rows: `back_steps` is 10 by default, from 1 to 50.
+
+**Files.** `commands/{browse,command,event,limits}.rs`; `core/src/browse/{page,dialect}.rs`, the three drivers,
+`service/{count,copy,export}`; `ui/src/grid/{painter,input,selecting}.rs`, `ui/src/browse_panel`,
+`ui/src/state/browse.rs`, `ui/src/results_panel`, `registry.rs`, `menus.rs`.
+
+| Text | pt-BR |
+|---|---|
+| Go to {table} | Ir para {table} |
+| Open {table} in a new tab | Abrir {table} em uma nova aba |
+| Referenced by | Referenciado por |
+| Show all rows | Mostrar todas as linhas |
+| No row found, or you are not allowed to see it | Nenhuma linha encontrada, ou você não tem permissão para vê-la |
+
+**Acceptance.** On the three databases: a single and a two-column key open one row; a key to another schema works;
+NULL has no arrow. Ctrl+C on a key cell copies its value and dragging from it selects. Back after three jumps
+restores selection and scroll with no statement sent (checked in the Core's test driver). A value holding `' OR 1=1`
+finds nothing. Export of a filtered table writes only its rows. A jump with staged edits leaves them in place.
+
+---
+
 ## Part 8 — Constitution and philosophy alignment
 
 This section exists so every philosophy in the Constitution is traceable to the
