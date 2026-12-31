@@ -721,10 +721,6 @@ impl Dispatcher {
         self.fail_with(request, error_info(error)).await;
     }
 
-    async fn not_implemented(&self, request: RequestId, what: &'static str) {
-        self.fail(request, &CoreError::NotImplemented(what)).await;
-    }
-
     async fn fail_with(&self, request: RequestId, error: ErrorInfo) {
         self.emit(Event::RequestFailed { request, error }).await;
     }

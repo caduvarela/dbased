@@ -1030,10 +1030,6 @@ impl FakeCore {
     }
 }
 
-fn not_implemented(request: RequestId) -> Event {
-    failed(request, ErrorKind::NotImplemented, "not implemented yet")
-}
-
 fn is_commit(statement: &str, kind: DatabaseKind) -> bool {
     let keyword = first_keyword(statement, dialect_of(kind));
     matches!(keyword.as_str(), "commit" | "end")
