@@ -16,10 +16,17 @@ use crate::files::{Access, replace_atomically, storage_problem};
 
 pub(super) const FORMAT: i64 = 1;
 
+const HAND_EDIT_NOTE: &str = "# DBased checks these numbers to notice a file that was cut short. \
+     After adding or removing entries by hand, correct them or delete them.\n";
+/// The last lines of the file, without which the numbers are not believed.
+const END: &str = "\n[end]\n";
+
 #[derive(Serialize)]
 struct ExportFile<'a> {
     format: i64,
     app: &'a str,
+    folder_count: usize,
+    connection_count: usize,
     folders: Vec<ExportFolder<'a>>,
     connections: Vec<ExportConnection<'a>>,
 }
@@ -126,14 +133,19 @@ fn render(
     let file = ExportFile {
         format: FORMAT,
         app: env!("CARGO_PKG_VERSION"),
+        folder_count: chosen_folders.len(),
+        connection_count: records.len(),
         folders: chosen_folders
             .iter()
             .map(|folder| ExportFolder { name: &folder.name })
             .collect(),
         connections: records,
     };
-    toml::to_string(&file)
-        .map_err(|error| CoreError::Internal(format!("could not write the connections: {error}")))
+    let text = toml::to_string(&file).map_err(|error| {
+        CoreError::Internal(format!("could not write the connections: {error}"))
+    })?;
+    let noted = text.replacen("folder_count", &format!("{HAND_EDIT_NOTE}folder_count"), 1);
+    Ok(noted + END)
 }
 
 /// In display order, whatever the order they were asked in.

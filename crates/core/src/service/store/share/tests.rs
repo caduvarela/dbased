@@ -912,3 +912,55 @@ fn replacing_keeps_the_secrets_when_the_destination_is_the_same() {
     assert!(saved.password_saved && saved.ssh_secret_saved);
     assert!(saved.settings.read_only);
 }
+
+#[test]
+fn a_file_cut_at_any_line_imports_nothing() {
+    let source = Place::empty();
+    let folder = source.folder("Work");
+    for settings in varied() {
+        source.save(settings, Some(folder));
+    }
+    source.save(server("last"), None);
+    let whole = std::fs::read_to_string(source.export_everything()).unwrap();
+    let place = Place::empty();
+
+    let ends: Vec<_> = whole.match_indices('\n').map(|(at, _)| at + 1).collect();
+    for end in &ends[..ends.len() - 1] {
+        let path = place.file(&whole[..*end]);
+        // @NOTE: a cut above the numbers leaves a file with nothing in it.
+        match place.store.plan_import(&path) {
+            Ok(plan) => assert!(
+                plan.connections.is_empty() && plan.folders.is_empty(),
+                "{}",
+                &whole[..*end]
+            ),
+            Err(error) => assert_eq!(problem_of(error), ConnectionsFileProblem::Unreadable),
+        }
+    }
+    let path = place.file(&whole);
+    assert_eq!(place.plan(&path).connections.len(), 5);
+    assert_eq!(place.plan(&path).unknown_keys, 0);
+}
+
+#[test]
+fn numbers_that_are_there_must_match_and_a_file_may_have_none() {
+    let place = Place::empty();
+    let top = &ONE[..11];
+    let entry = &ONE[11..];
+    for (numbers, end, accepted) in [
+        ("", "", true),
+        ("", "[end]\n", true),
+        ("connection_count = 1\n", "[end]\n", true),
+        ("folder_count = 0\nconnection_count = 1\n", "[end]\n", true),
+        ("connection_count = 2\n", "[end]\n", false),
+        ("folder_count = 1\n", "[end]\n", false),
+        ("connection_count = \"1\"\n", "[end]\n", false),
+        ("connection_count = 1\n", "", false),
+    ] {
+        let path = place.file(format!("{top}{numbers}{entry}{end}"));
+
+        let read = place.store.plan_import(&path);
+
+        assert_eq!(read.is_ok(), accepted, "{numbers}{end}");
+    }
+}

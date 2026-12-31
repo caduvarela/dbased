@@ -10884,6 +10884,10 @@ a closed group.
 ```toml
 format = 1
 app = "0.4.0"
+# DBased checks these numbers to notice a file that was cut short. After adding or removing entries by hand,
+# correct them or delete them.
+folder_count = 1
+connection_count = 1
 
 [[folders]]
 name = "Local"
@@ -10897,8 +10901,14 @@ port = 54320
 user = "demo"
 database = "shop"
 environment = "development"
+
+[end]
 ```
 
+- **A cut file is noticed.** A file cut at the end of a line is still valid TOML. So the two numbers near the top must
+  match what follows, and a file that has them must also have `[end]`, or the cut could fall inside the last
+  connection and drop settings in silence. Either way the file is refused as unreadable. A file without the numbers,
+  as written by hand, is accepted.
 - Folders and order come along, by name. TLS mode, environment, confirmation, read only and transaction mode too.
 - **Never in the file:** passwords, SSH passwords, key passphrases, the marks that say one is saved, trusted hosts,
   ids, history. A field that is not in the list of exported ones cannot appear: the file has its own type, not a
@@ -10952,8 +10962,7 @@ with the store untouched.
 
 **How C1 came out.** Each saved connection answers for at most one of the file, so names repeated in a file stay as
 they are unless a saved connection holds them. A "name (2)" that an earlier import made, equal in all else, counts as
-the same, so importing again piles up no copies. A missing `tls` is read as Verified. At most 5,000 folders too. A file
-cut exactly between two lines is still valid TOML and cannot be told apart.
+the same, so importing again piles up no copies. A missing `tls` is read as Verified. At most 5,000 folders too.
 
 ### 33.4 What runs in the background
 

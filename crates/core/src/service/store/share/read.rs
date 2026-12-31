@@ -53,6 +53,11 @@ pub(super) fn read(path: &Path) -> Result<SharedFile, CoreError> {
     document.remove("app");
     let folder_entries = entries(&mut document, "folders")?;
     let connection_entries = entries(&mut document, "connections")?;
+    let counts = [
+        ("folder_count", folder_entries.len()),
+        ("connection_count", connection_entries.len()),
+    ];
+    check_counts(&mut document, counts, &mut unknown)?;
     unknown.add(&document);
     let declared = declared_folders(folder_entries, &mut unknown);
     let connections = connection_entries
@@ -120,6 +125,36 @@ fn entries(document: &mut Table, key: &str) -> Result<Vec<Value>, CoreError> {
         Some(Value::Array(entries)) if entries.len() <= MOST_ENTRIES => Ok(entries),
         Some(Value::Array(_)) => Err(refused(ConnectionsFileProblem::TooMany)),
         Some(_) => Err(refused(ConnectionsFileProblem::Unreadable)),
+    }
+}
+
+/// A file cut at the end of a line is still valid TOML: the numbers near its top and the
+/// `[end]` under it tell. A file written by hand may have none of them.
+fn check_counts(
+    document: &mut Table,
+    counts: [(&str, usize); 2],
+    unknown: &mut Unknown,
+) -> Result<(), CoreError> {
+    let cut = || refused(ConnectionsFileProblem::Unreadable);
+    let end = document.remove("end");
+    let mut counted = false;
+    for (key, found) in counts {
+        let Some(declared) = document.remove(key) else {
+            continue;
+        };
+        counted = true;
+        if declared.as_integer() != i64::try_from(found).ok() {
+            return Err(cut());
+        }
+    }
+    match end {
+        Some(Value::Table(table)) => {
+            unknown.add(&table);
+            Ok(())
+        }
+        Some(_) => Err(cut()),
+        None if counted => Err(cut()),
+        None => Ok(()),
     }
 }
 
