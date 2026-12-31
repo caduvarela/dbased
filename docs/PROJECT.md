@@ -10895,6 +10895,124 @@ Texts: "{n} in the background" / "{n} em segundo plano" · "{n} failed" / "{n} c
 and from the tab give the same end state. Two exports, one failing: "1 failed", then nothing after the list is
 opened. A 1 s query never shows. With the list closed and a task running, the window does not redraw each second.
 
+### 33.5 Updating from the app
+
+**Facts (2026-12-31).**
+
+- GitHub allows 60 unauthenticated requests an hour for each address. `releases/latest` answers 404 for us, because
+  every release so far is marked as a pre-release; `GET /repos/.../releases` lists them, with size and SHA-256 of
+  each file. A repeated request with an ETag answered 304 and still seemed to count.
+- `SHA256SUMS` sits beside the files it describes. It proves that a download is **whole**, not who made it: whoever
+  can replace the installer can replace the sums. Nothing we publish is signed.
+- Windows warns about files that carry the mark of the web, which browsers write. A file our own code writes has
+  none, so SmartScreen is not expected to ask. That convenience is why our own check must be strong. Smart App
+  Control, an antivirus or a company's policy can still block an unsigned file.
+
+**Signing, and what it costs.**
+
+| Way | Cost | Gives | Limits |
+|---|---|---|---|
+| **minisign** | free; one command at each release | the app knows the file is ours | Windows does not know it |
+| SignPath Foundation | free | a Windows signature | open source only, an approval at each release, SignPath is the shown publisher, needs some reputation, may refuse |
+| Microsoft Artifact Signing | from $9.99 a month | a Windows signature | individuals only in the US and Canada; organizations in a list of countries without Brazil |
+| Certificate for open source (Certum) | about €49-69 a year, official price not confirmed | a Windows signature with the person's name | at most 460 days each since March 2026; identity check |
+| Commercial certificate (OV) | not verified | the same, with the organization's name | the same, and a hardware or cloud key |
+
+No Windows signature removes the warning on day one: since EV lost its privilege, reputation is earned with
+downloads.
+
+**Decision.** The app installs only what minisign says is ours (OPEN-68). Windows signing is a separate step for the
+first download, and does not block 0.4 (OPEN-69).
+
+- At the release, on the product owner's machine and before the draft is published: `minisign -S` over `SHA256SUMS`,
+  with the version in the trusted comment, which the signature covers. The key has a password and **never goes to
+  GitHub**: a stolen account or workflow then cannot reach installed copies.
+- The app holds two public keys: the one in use and a spare, kept offline. Losing both means one manual update for
+  everyone.
+- The app checks, in order: signature of `SHA256SUMS`; the version in the comment is the release's and **greater**
+  than the running one, so an old signed version cannot be offered as new; the file name is the expected one for
+  that version; its size; its SHA-256. Any failure deletes the file: "This download could not be verified and was
+  not installed". No button skips it.
+- What this does not cover: a stolen signing key, and someone who blocks the network so that no new version is seen.
+
+**Checking.**
+
+- Nothing is sent before the user answers once, in a quiet strip: "Check for new versions once a day? Yes / No"
+  (OPEN-70).
+- The request goes to `api.github.com` with the agent `dbased`. No version, no system, no identifier. GitHub sees
+  the address and the time, as with any page. The setting says this in one line. No request goes to a server of
+  ours: there is none.
+- At start and then every `update_check_hours` (24, from 6 to 720). "Check now" is in the Help menu and works with
+  the setting off. A failed automatic check is silent; one asked for says why. A 403 or 429 waits for the time the
+  answer gives.
+- A new version is a small text in the status bar, "0.4.1 available", which opens its notes as plain text, with
+  "Download", "Skip this version" and the page. **Nothing is downloaded without a click.** While all releases are
+  pre-releases the app takes them; from the first full one it takes only those.
+- Company networks: the system's certificates and proxy are used.
+
+**Installing.**
+
+| Installed by | What happens |
+|---|---|
+| Windows installer (uninstaller beside the exe) | "Restart and update": quits as today, runs the installer showing only progress, opens again |
+| Windows portable zip | downloaded and verified; "Show in folder" |
+| `.deb` (`/usr/bin/dbased`, owned by the package) | downloaded and verified; shows `sudo apt install ./dbased_0.4.1_amd64.deb` with Copy, and "Open" for the system's installer |
+| `tar.gz` in a folder the user can write | replaces the binary by a rename, keeps `dbased.previous`, asks to restart |
+| Anything else | link to the page |
+
+- **Tabs are safe because this is a normal quit** (Part 18): open transactions and staged edits are asked about,
+  text is saved, and only then the installer starts. Cancel in any question cancels the update. If saving tabs is
+  off, it says that unsaved text will be lost. A running export is named in the question.
+- **Windows.** The app starts `setup.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=1` and exits. New code in
+  `dbased.iss` waits up to 30 s for the exe to be free, copies it to `previous\`, installs and opens the app.
+  Today's `[Run]` line is skipped in silent mode, so an update has a line of its own. Another DBased window that
+  will not close stops the update with nothing changed.
+- **.deb.** DBased never asks for the administrator's password and never runs `sudo`. An APT repository of ours
+  would make it part of the system's updates; it needs hosting and another key, and is left for later (OPEN-71).
+- **Failure and going back.** A download is made again from the start. An install that fails opens the version that
+  is there and says so, with the path of the log. `config.toml` is copied once before the first start of a new
+  version. "Going back" in the documentation: run `previous\dbased.exe`, `dbased.previous`, or an earlier installer.
+  History migrations must keep the file readable by the version before, or the release notes say that it is not.
+- Downloads go to the user's cache folder, private to the user, checked again right before they run, and deleted
+  after the next start. Above `update_mb` (200, from 50 to 1,000) a download stops.
+
+**Libraries.**
+
+| Crate | State | Verdict |
+|---|---|---|
+| `self_update` 1.4.0 (2026-12-12, MIT) | active | replaces a binary, does not run an installer; its own kind of signature |
+| `velopack` 1.2.161 (2026-09-29, MIT) | active | replaces Inno Setup and the packages with its own |
+| `axoupdater` 0.10.3 (2026-10-21, MIT or Apache) | active | for installers made by cargo-dist |
+| `cargo-packager-updater` 0.2.3 (2025-07-21, MIT or Apache) | no release for 17 months | no |
+| `tauri-plugin-updater` 2.14.1 (2026-10-28) | active | Tauri only |
+| **`minisign-verify` 0.3.2** (2026-12-10, MIT, no dependencies) | active | yes |
+| **`ureq` 3.6.1** (2026-12-26, MIT or Apache) | active | yes, with the `rustls` and `ring` already in our lock file |
+
+The part that is ours is small and is the part that must be understood: about five checks and one process start.
+`ureq` blocks, so it runs in `spawn_blocking`, inside `core`. Version comparison (`semver`) and SHA-256 are already
+in the lock file.
+
+**Files.** New `core/src/update/{check,verify,download,install}.rs`; `commands`: `CheckForUpdate`, `DownloadUpdate`,
+`InstallUpdate` and their events; new `ui/src/update_strip.rs`, `workspace/chrome.rs`, `workspace/session/quit.rs`,
+`settings_dialog.rs`; `packaging/windows/dbased.iss`; new `scripts/release/sign.sh`; 7.3 gains the signing step
+before publishing.
+
+Texts: "{version} available" / "{version} disponível" · "Restart and update" / "Reiniciar e atualizar" · "Skip this
+version" / "Pular esta versão" · "Check for new versions once a day?" / "Verificar novas versões uma vez por dia?" ·
+"This download could not be verified and was not installed" / "Este download não pôde ser verificado e não foi
+instalado".
+
+**Acceptance.** With the setting unanswered or off, no connection is opened (test server). Against a local server: a
+changed byte, a signature by another key, an older signed version, a comment of another version and a renamed file
+are each refused and deleted. CI upgrades a Windows install with text in a tab and finds it after the restart; a
+locked exe leaves the old version working. On a clean Ubuntu the copied command installs the `.deb`.
+
+**Sources, read on 2026-12-31.** GitHub's REST API, asked directly, and its documentation on rate limits and
+immutable releases; crates.io for versions, dates and licenses; minisign's page; Inno Setup's help on command line
+parameters; Microsoft Learn on SmartScreen (updated 2026-08-17) and Artifact Signing (2026-11-20); SignPath
+Foundation's terms, marked as a draft; CA/Browser Forum ballot CSC-31; a comparison site and Certum's shop for the
+price. The mark of the web comes from articles, not from a test of ours.
+
 ---
 
 ## Part 8 — Constitution and philosophy alignment
