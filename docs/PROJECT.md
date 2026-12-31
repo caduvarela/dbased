@@ -10519,9 +10519,22 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 - Scrollbars are visible whenever there is something to scroll. Header and body move as one, with no bounce.
 - A click on a header sorts: ascending, descending, none. A browsed table is sorted by the server; a query result
   sorts the loaded rows, and says so while there are more to load. The header menu has sort, hide, show all, fit width, copy name.
+  - Only a plain click sorts; Shift, Ctrl and dragging only select columns. The right button on a header opens the
+    header menu in place of the cell menu.
+  - A table is read again from its start, as many rows as were loaded, with the key as the last term. While sorted it
+    pages by offset rather than by key. A type the server cannot order leaves the previous rows. Pending edits stand
+    for rows by their place, so sorting waits until they are applied or discarded. A refresh keeps the order; a
+    restart does not.
+  - A result's rows are reordered in the core, off the dispatcher, so windows, copies and values follow. NULL is last
+    both ways; numbers and dates compare as such; text ignores case, then compares code points (no locale). Rows
+    loaded later join the order.
+  - A hidden column is left out of copies. Export runs the statement again, so it has every column in the server's
+    order.
 - Double click on a cell that cannot be edited opens the value panel. Where it can be edited, double click edits
   and F7 opens the panel.
 - "Load all" beside "Load more", with the count when known, a question over the limit of the settings, and cancel.
+  Results only, since a table loads as it is scrolled. Rows are not counted for this: with the count unknown it reads
+  up to the limit and then asks. The row and memory limits still apply.
 - The value viewer offers "Read as JSON" for text that holds JSON, also JSON written inside a JSON string, level by level.
 - *(0.4)* A foreign key shows its value and is selected and copied as any other cell. An arrow at its right end,
   on hover or selection, goes to the row it points to; so do F12 and Ctrl+click. Alt+Left goes back, with the
