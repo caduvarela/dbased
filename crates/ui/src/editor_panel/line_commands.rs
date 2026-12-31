@@ -1,4 +1,4 @@
-//! Moving and copying whole lines, as VS Code does (docs/PROJECT.md 9.4).
+//! Moving, copying and commenting whole lines, as VS Code does (docs/PROJECT.md 9.4).
 
 use std::ops::Range;
 
@@ -7,12 +7,15 @@ use gpui_component::input::EditorState;
 
 use super::EditorPanel;
 
+mod comment;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineCommand {
     MoveUp,
     MoveDown,
     CopyUp,
     CopyDown,
+    ToggleComment,
 }
 
 /// One replacement, and where the selection is after it.
@@ -174,6 +177,7 @@ fn line_edit(text: &str, selection: Range<usize>, command: LineCommand) -> Optio
                 line + 1
             }))
         }
+        LineCommand::ToggleComment => comment::toggled(&lines, first..=last, selection),
         LineCommand::CopyUp | LineCommand::CopyDown => {
             Some(copied(&lines, first..=last, selection, command))
         }
@@ -306,6 +310,38 @@ mod tests {
                 "{command:?} {before:?}"
             );
         }
+    }
+
+    #[test]
+    fn lines_are_commented_at_the_smallest_indentation_and_back() {
+        let table = [
+            ("sel|ect 1", "-- sel|ect 1"),
+            ("|select 1", "-- |select 1"),
+            ("  a|bc", "  -- a|bc"),
+            ("-- sel|ect 1", "sel|ect 1"),
+            ("--a|bc", "a|bc"),
+            (
+                "|select *\n  from a\n\n where x;|",
+                "|-- select *\n--   from a\n\n--  where x;|",
+            ),
+            (
+                "|-- select *\n--   from a\n\n--  where x;|",
+                "|select *\n  from a\n\n where x;|",
+            ),
+            // One line that is not a comment makes all of them comments.
+            ("|  -- a\n  b|", "|  -- -- a\n  -- b|"),
+            // Ending at column 0 leaves that line out.
+            ("|a\n|b", "|-- a\n|b"),
+            ("a|a\r\nb|b\r\n", "-- a|a\r\n-- b|b\r\n"),
+        ];
+        for (before, after) in table {
+            assert_eq!(
+                apply(before, ToggleComment).as_deref(),
+                Some(after),
+                "{before:?}"
+            );
+        }
+        assert_eq!(apply("a\n  |\nb", ToggleComment), None);
     }
 
     #[test]

@@ -63,6 +63,12 @@ struct Track {
 }
 
 impl SmoothScroll {
+    /// Whether a wheel notch is still being animated.
+    #[cfg(test)]
+    pub fn is_moving(&self) -> bool {
+        self.motion.borrow().last_frame.is_some()
+    }
+
     pub fn new(cx: &mut App) -> Self {
         let motion = Rc::new(RefCell::new(Motion::default()));
         let stopped_by_keys = Rc::downgrade(&motion);

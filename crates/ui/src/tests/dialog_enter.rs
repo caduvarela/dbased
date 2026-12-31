@@ -12,6 +12,7 @@ use crate::{browse_panel::BrowsePanel, export_dialog, state::ResultOrigin};
 mod alerts;
 mod forms;
 mod questions;
+mod stacked;
 
 type Launched<'a> = (Entity<Workspace>, Sent, &'a mut VisualTestContext);
 

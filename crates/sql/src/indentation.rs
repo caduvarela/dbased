@@ -10,6 +10,13 @@ pub const MAX_INDENT: u8 = 8;
 /// The steps between lines that count as evidence; anything else is taken for alignment.
 const STEPS: [usize; 4] = [2, 3, 4, 8];
 const MIN_EVIDENCE: usize = 2;
+// @NOTE: in the "river" style the clause words are pushed right to end where the first word of
+// the statement ends. That is alignment, and says nothing about the width of a level.
+const HEAD_WORDS: [&str; 5] = ["select", "insert", "update", "delete", "with"];
+const ALIGNED_WORDS: [&str; 20] = [
+    "and", "cross", "except", "from", "full", "group", "having", "inner", "into", "join", "left",
+    "limit", "on", "or", "order", "right", "set", "union", "values", "where",
+];
 // @NOTE: the start of a text says enough, and a dump can be many megabytes.
 const SCANNED_BYTES: usize = 64 * 1024;
 
@@ -78,6 +85,8 @@ struct Counts {
     space_lines: usize,
     /// The spaces before the last line, unless it was indented with tabs.
     previous: Option<usize>,
+    /// The column where the first word of the latest statement ends.
+    head_end: Option<usize>,
 }
 
 impl Counts {
@@ -91,6 +100,9 @@ impl Counts {
             return;
         }
         let spaces = line.len() - line.trim_start_matches(' ').len();
+        if self.is_aligned(&line[spaces..], spaces) {
+            return;
+        }
         self.space_lines += usize::from(spaces > 0);
         if let Some(previous) = self.previous {
             let difference = spaces.abs_diff(previous);
@@ -99,6 +111,20 @@ impl Counts {
             }
         }
         self.previous = Some(spaces);
+    }
+
+    /// Whether the line at `spaces` only lines its first word up with the statement's.
+    fn is_aligned(&mut self, content: &str, spaces: usize) -> bool {
+        let length = content
+            .find(|character: char| !character.is_ascii_alphabetic())
+            .unwrap_or(content.len());
+        let word = &content[..length];
+        let is_one_of = |words: &[&str]| words.iter().any(|each| word.eq_ignore_ascii_case(each));
+        if is_one_of(&HEAD_WORDS) {
+            self.head_end = Some(spaces + length);
+            return false;
+        }
+        spaces > 0 && self.head_end == Some(spaces + length) && is_one_of(&ALIGNED_WORDS)
     }
 
     fn verdict(&self) -> Option<Indentation> {

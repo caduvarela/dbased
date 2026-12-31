@@ -5,8 +5,9 @@
 use std::{cell::Cell, time::Duration};
 
 use gpui::{
-    Action, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyBinding, NoAction,
-    ParentElement as _, SharedString, Styled as _, Window, actions, black, div,
+    Action, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent,
+    Keystroke, ParentElement as _, PlatformInput, SharedString, Styled as _, Window, actions,
+    black, div, prelude::FluentBuilder as _,
 };
 use gpui_base::{
     Easing,
@@ -14,7 +15,7 @@ use gpui_base::{
     motion::{Presence, Transition},
 };
 use gpui_component::{
-    ActiveTheme as _, Theme, WindowExt as _,
+    ActiveTheme as _, Theme, ThemeStyled as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{AlertDialog, Dialog, DialogEntrance, DialogFooter},
     input::Enter,
@@ -25,23 +26,53 @@ const DARK_DIM: f32 = 0.5;
 const LIGHT_DIM: f32 = 0.2;
 /// The library's key context around everything a dialog holds.
 const DIALOG: &str = "Dialog";
+/// The one around its body, where the library leaves `Enter` unbound.
+const DIALOG_CONTENT: &str = "DialogContent";
 /// Around a button that not even its own `Enter` may press.
 const NO_ENTER: &str = "DialogNoEnter";
 /// Around what is not a button and still answers the dialog with `Enter`.
 pub const ANSWERS_CONTEXT: &str = "DialogAnswers";
 
-actions!(dbased_dialog, [IgnoreEnter]);
+actions!(dbased_dialog, [IgnoreEnter, PressFocused]);
 
 /// Leaves `Enter` to whatever has the focus: a button presses itself, and the dialog answers
 /// nothing on its own. A dialog with text fields goes through `answer_from_fields`.
 fn leave_enter_to_the_focused_control(cx: &mut App) {
-    // @NOTE: the library answers Enter before any button of a dialog sees it, so Enter on
-    // Cancel confirmed. Must be bound after `gpui_component::init` to win over it.
+    // @NOTE: the library confirms a dialog on any `Enter` that no binding took, even with a
+    // button focused. Taking it here keeps it away from the library, and from the button
+    // too, so the button gets the `Space` it also answers to; its click comes as the key is
+    // released. Deeper contexts (a field, `no_enter`) still win over this binding. Must be
+    // bound after `gpui_component::init`.
     cx.bind_keys([
-        KeyBinding::new("enter", NoAction, Some(DIALOG)),
+        KeyBinding::new("enter", PressFocused, Some(DIALOG)),
+        KeyBinding::new("enter", PressFocused, Some(DIALOG_CONTENT)),
         KeyBinding::new("enter", Confirm { secondary: false }, Some(ANSWERS_CONTEXT)),
         KeyBinding::new("enter", IgnoreEnter, Some(NO_ENTER)),
     ]);
+    cx.on_action(|_: &PressFocused, cx| cx.defer(press_focused));
+}
+
+/// Starts the press of the focused button, as the key going down on it would.
+fn press_focused(cx: &mut App) {
+    // @NOTE: a global action comes without its window, and tests have no active one.
+    let pressed_window = cx
+        .active_window()
+        .or_else(|| cx.windows().into_iter().next());
+    let Some(window) = pressed_window else {
+        return;
+    };
+    let Ok(keystroke) = Keystroke::parse("space") else {
+        return;
+    };
+    let pressed = KeyDownEvent {
+        keystroke,
+        is_held: false,
+        prefer_character_input: false,
+    };
+    // @NOTE: only fails for a window that just closed, which has nothing left to press.
+    let _ = window.update(cx, |_, window, cx| {
+        window.dispatch_event(PlatformInput::KeyDown(pressed), cx)
+    });
 }
 
 /// Around the text fields of a dialog: `Enter` in one answers the dialog.
@@ -79,6 +110,14 @@ pub fn focus_on_open(
     }
 }
 
+/// Draws the ring on a button the app focused itself, which says what Enter will do.
+///
+/// The library draws it only when the last input was the keyboard.
+pub fn show_focus(button: Button, focus: &FocusHandle, window: &Window, cx: &App) -> Button {
+    let unmarked = focus.is_focused(window) && !window.last_input_was_keyboard();
+    button.when(unmarked, |button| button.focus_ring_style(window, cx))
+}
+
 /// An alert that asks before a yes: Cancel, with the focus, and the button that agrees.
 pub fn question(
     ok_label: impl Into<SharedString>,
@@ -96,6 +135,7 @@ pub fn question(
             .label(crate::i18n::text("common.cancel"))
             .track_focus(&cancel_focus)
             .on_click(|_, window, cx| answer(&Cancel, window, cx));
+        let cancel = show_focus(cancel, &cancel_focus, window, cx);
         let ok = Button::new("ok")
             .label(ok_label.clone())
             .with_variant(ButtonVariant::Danger)
@@ -119,6 +159,7 @@ pub fn message(
             .primary()
             .track_focus(&ok_focus)
             .on_click(|_, window, cx| window.close_dialog(cx));
+        let ok = show_focus(ok, &ok_focus, window, cx);
         build(alert, window, cx).footer(DialogFooter::new().child(ok))
     });
 }

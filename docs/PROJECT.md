@@ -1325,10 +1325,10 @@ stack: dbdelve and dbflux (both active as of this date).
 **Decision.** GPUI and gpui-component are allowed **only** inside the `ui` crate.
 The `core` crate never imports `gpui`, `gpui-component`, or any of their types.
 
-Dependency sourcing: gpui-component is now published on crates.io and requires
-`gpui-pre` (a snapshot of Zed's `gpui`, published by the gpui-component
-maintainer, **not** by Zed). The official `gpui` crate on crates.io is a stale
-snapshot from October 2025 and must not be mixed in. Therefore:
+Dependency sourcing: everything comes from crates.io. Since gpui-component 1.0
+it builds on the official `gpui` crate, published by Zed (`gpui` 0.3.0 with
+`gpui_platform`); up to 0.9 it used `gpui-pre`, a snapshot published by the
+gpui-component maintainer *(2026-12, U1)*. Therefore:
 
 - every `gpui-*` crate is pinned with an exact `=x.y.z` requirement and
   recorded in the workspace manifest;
@@ -1342,7 +1342,8 @@ snapshot from October 2025 and must not be mixed in. Therefore:
   them), `gpui-base` is exact-pinned to the same version as gpui-component and
   upgraded in lockstep with it, and neither ever reaches `core`;
 - escape hatches, in order: vendor the pinned crates (`cargo vendor`);
-  switch to a git revision of Zed's `gpui` if gpui-component stays compatible;
+  switch to a git revision of Zed's `gpui` if gpui-component stays compatible
+  (it is built against one release);
   the community fork `gpui-ce`; and, as a last resort, a different frontend
   (Tauri or Qt) on the same Core.
 
@@ -3086,6 +3087,19 @@ autocommits on its own).
 `CALL`) whose procedure returns several result sets is accepted as one
 statement, but only the first result set is shown, and only the first is
 exported (3.3). The others are read and dropped with no warning.
+
+**Writing statements** *(new 2026-12, product owner)*. Many write "river" SQL, the
+clause words pushed right to end where `select` ends, so:
+
+- Enter after a statement's terminator (or on the blank lines below it) starts at
+  column 0, whatever the line above is indented by.
+- Such lines are alignment: they say nothing about the indentation of a text (9.6).
+- The editor draws no indent guides. The library draws one for any indented line
+  and carries it onto the empty lines below, so a finished statement looked open.
+- `Ctrl+Backspace` and `Ctrl+Delete` over a line break remove only the blanks, up
+  to the word. With several cursors the library's word rules act at every one.
+- `Ctrl+/` and `Ctrl+;` (the ABNT2 key for `;` sits where others have `/`) toggle
+  `-- ` at the smallest indentation of the selected lines, blank lines skipped.
 
 **Why.** DBeaver-parity for the core editing loop, without taking on parallel
 execution complexity in v1. Serves UX and Simplicity.
@@ -6439,9 +6453,12 @@ connection's own checkbox, a deliberate act away from the moment of running.
   does nothing there, so running twice in a hurry confirms nothing.
 - Cancel changes nothing: the previous results, the cursor and the focus stay.
 
-*Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, and the
-binding takes the key before the focused button sees it, so `Enter` on Cancel
-confirmed. `crates/ui/src/modal.rs` unbinds it, for every dialog of the app *(2026-12)*:
+*Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, so `Enter` on
+a button of the footer confirmed. Since 1.1.0 it unbinds `Enter` around a dialog's body and then
+confirms any `Enter` no binding took, even with a button focused *(2026-12, U1)*.
+`crates/ui/src/modal.rs` binds `Enter` in both contexts to an action of its own, so the library
+never sees it, and presses the focused button with the `Space` a button also answers to; the
+click still comes as `Enter` is released. For every dialog of the app:
 
 - `Enter` presses the focused button. A text field still answers its dialog.
 - A question opens on Cancel (or Close), visibly; a dialog with one button opens on it,
@@ -10031,6 +10048,21 @@ Release build, headless, whole layout but no GPU, on a **loaded** machine, so on
 
 M1 runs beside U1. M2 with M3 is what ships; M4 can wait. U1 touches what K6 and K7 (28.9) touch: after them.
 
+**Done in U1** *(2026-12, U1)*, gpui-component 1.1.0 on `gpui` 0.3.0:
+
+- Its dialogs focus their first control and confirm an Enter nothing took. The rule of 16.4 holds through
+  `modal`, which takes the key before the dialog does; a dialog that must open with no button chosen (Settings, the news of lost changes) puts the focus
+  on its own text. A button clicks as the key is released, and one Enter still answers one dialog
+  (`tests/dialog_enter/stacked.rs`).
+- Its tab bar is a tab stop of its own and gets a menu button when the tabs overflow. Its scrollbar asks for
+  frames to fade in. Keyboard now reaches the choices of the settings (`ButtonGroup`).
+- It rings a button only after a key press, so one the app focuses goes through `modal::show_focus`. It
+  draws dialogs above a fixed popup priority, so ours use `layer_priority`, and it caps a long menu at half
+  the window, so `popup` raises the cap.
+- It pads the panel of a lone tab under a tab bar, so every panel of ours declines the padding.
+- For M2: `InputBaseState::selections`, `set_selections`, `add_selection`, `begin_undo_group`,
+  `end_undo_group`, `set_folding`.
+
 **Gate of U1.** The grid's p95 (Part 21) and the start are no worse, every question still refuses a stray
 Enter, and Windows opens. If one cannot be met, the update waits and so does this Part.
 
@@ -10425,6 +10457,103 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-60, names and other text.** DBeaver can paste any text, such as a table name. It is useful, and is
     how a wrong value becomes a `DROP`. *Recommendation:* no; if missed, a separate form that only takes a
     name and quotes it, never free text.
+
+---
+
+## Part 32 — Daily Use: Look, Density and Small Tools *(new 2026-12)*
+
+From the product owner's notes after using 0.2 at work, and a mock-up they approved. The finish stays that of
+the app as it is; the mock-up decides colors, density and content, not details.
+
+### 32.1 Density
+
+- Setting "Density": **Compact** (default) and **Comfortable**. Both are first class and tested.
+- Compact: grid and tree rows 24 px, grid header 26 px, tab bars 30 px, toolbars 32 px, interface text 13 px.
+  Comfortable: today's sizes (rows 32 and 30 px, text 14 px). One table of sizes, read by every view; no view
+  has a height of its own. The interface size setting still scales the text of both.
+- Rows are never shorter than their text plus 6 px, whatever the font size.
+
+### 32.2 Color with a meaning
+
+- Tree icons by type: folder yellow, schema teal, table blue, view purple, function orange, trigger yellow,
+  role green. Text keeps the text color.
+- Grid values by type: numbers yellow, dates and times teal, booleans purple, NULL muted italic, text and the rest
+  in the text color. A setting turns it off. The header has the type's icon and shows keys.
+- Run is green. Yellow stays the accent: selection, focus, primary buttons.
+- Every pair passes WCAG AA in both themes (a test checks it).
+- The grid has vertical lines between columns, also in the data, weaker than those of the header.
+
+### 32.3 Environments
+
+- Built-in names are `development` (blue), `staging` (green) and `production` (red), the same in both languages.
+  A saved connection keeps its environment and takes the new color.
+- **The mark is the connection's own icon in the color of the environment**, with the name beside it as plain
+  small text in that color. No square, no pill, no filled badge. Without an environment the icon is muted.
+- Not connected: the same icon at 45% opacity. Connected: full. The tooltip says both in words.
+- Production also keeps its line at the top of the tab and its question before a write.
+- Tabs: icon, name of the query or file, and the connection's name muted after it. The query's name is the last to be cut.
+- **Read only**, per connection, on the Environment tab: PostgreSQL and MySQL sessions are opened read only by the
+  server, SQLite is opened read only. A write fails with a text that names the setting. It protects from mistakes,
+  not from someone who means it, since SQL can turn it off; the text says so.
+
+### 32.4 Tree
+
+- The open ancestors of the first visible row stay pinned on top: folder, connection, schema, table. Same background
+  as the tree and one 1 px line under the last. **No shadow.** At most four rows and a third of the height. A click goes to that row.
+- One click selects. The chevron opens and closes. Double click on a connection connects it, and opens it once
+  connected. Double click on a table opens it. Nothing connects with one click.
+
+### 32.5 Grid
+
+- Scrollbars are visible whenever there is something to scroll. Header and body move as one, with no bounce.
+- A click on a header sorts: ascending, descending, none. A browsed table is sorted by the server; a query result
+  sorts the loaded rows, and says so while there are more to load. The header menu has sort, hide, show all, fit width, copy name.
+- Double click on a cell that cannot be edited opens the value panel. Where it can be edited, double click edits
+  and F7 opens the panel.
+- "Load all" beside "Load more", with the count when known, a question over the limit of the settings, and cancel.
+- The value viewer offers "Read as JSON" for text that holds JSON, also JSON written inside a JSON string, level by level.
+- *(0.4)* A foreign key shows its value and is selected and copied as any other cell. An arrow at its right end,
+  on hover or selection, goes to the row it points to; so do F12 and Ctrl+click. Alt+Left goes back, with the
+  selection and scroll as they were.
+
+### 32.6 Menus, dialogs and texts
+
+- No menu passes the window's edge: it scrolls inside, at any size. Edit keeps undo, redo, clipboard, select all,
+  comment and format; grid and row commands move to a "Data" menu, tab and focus commands to a "Go" menu.
+- The dock's lone "Zoom in" menu goes away. While Settings is open the window can still be moved, minimized and maximized.
+- Limits: the default is not written beside each field. A changed field has a reset button whose tooltip says it.
+- Focus ring: one 2 px ring, no dark gap, never cut by a neighbor.
+- Texts are read again in both languages: short, natural, naming the thing. "Guardar histórico de execução".
+- The error in the status bar leaves on the next run of that tab, on the next success, with Escape or its own X.
+- Transaction modes have the description of each in the menu.
+
+### 32.7 Keys and saving
+
+| Keys | Action |
+|---|---|
+| Middle click on a tab | Close it |
+| Ctrl+[ | New query on the current connection |
+| Ctrl+\ | Run into a new result tab |
+| Ctrl+1, Ctrl+2, Ctrl+Shift+E | Editor, results, explorer (exist; shown in the Go menu and tooltips) |
+| Ctrl+Shift+O | Connection picker of the tab (exists; shown in its tooltip) |
+
+- Ctrl+S saves without a question, in the folder of the settings (default: `DBased` in the user's documents), named after
+  the tab and never over another file. "Rename" changes it. Setting "Ask for a name when saving", off.
+- The list of Ctrl+K scrolls as smoothly as the grids.
+
+### 32.8 Steps
+
+| Step | Content | Needs |
+|---|---|---|
+| V1 | Sizes and colors in one place, density setting, theme (32.1, 32.2) | library 1.1.0 joined |
+| V2 | Environments, tabs, read only (32.3) | V1 |
+| V3 | Tree (32.4) | V1 |
+| V4 | Grid (32.5) | V1 |
+| V5 | Menus, dialogs, texts (32.6) | V1 |
+| V6 | Keys and saving (32.7) | |
+
+0.4: foreign keys, functions, triggers and roles in the tree, export and import of connections, background tasks,
+update from the app, river style in the formatter.
 
 ---
 

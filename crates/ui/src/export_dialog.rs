@@ -80,7 +80,7 @@ pub fn open(
         }
         let on_ok = on_ok.clone();
         // @NOTE: the footer stays put while the body scrolls, so the buttons never leave.
-        let footer = content.update(cx, |dialog, cx| dialog.render_footer(cx));
+        let footer = content.update(cx, |dialog, cx| dialog.render_footer(window, cx));
         shell
             .title(crate::i18n::text("export.title"))
             .w(px(DIALOG_WIDTH))
@@ -460,7 +460,7 @@ impl ExportDialog {
     }
 
     /// What stands in the way, and the buttons.
-    fn render_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_footer(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let waits = self.collect(cx).table_problem().is_some();
         let accept = if self.risks.is_empty() {
             div().debug_selector(|| "start-export".to_string()).child(
@@ -491,14 +491,17 @@ impl ExportDialog {
             .justify_end()
             .gap_2()
             .pt_2()
-            .child(
+            .child(modal::show_focus(
                 Button::new("close-export")
                     .label(crate::i18n::text("common.cancel"))
                     .outline()
                     .small()
                     .track_focus(&self.cancel_focus)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
+                &self.cancel_focus,
+                window,
+                cx,
+            ))
             .child(accept);
         let warning = cx.theme().warning;
         let danger = cx.theme().danger;

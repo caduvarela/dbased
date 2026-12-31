@@ -92,13 +92,14 @@ impl QuestionDialog {
 }
 
 impl Render for QuestionDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = (self.question.body)(cx);
         let dismiss = Button::new("dismiss-question")
             .label(SharedString::from(self.question.dismiss))
             .outline()
             .track_focus(&self.dismiss_focus)
             .on_click(cx.listener(|dialog, _, window, cx| dialog.dismiss(window, cx)));
+        let dismiss = modal::show_focus(dismiss, &self.dismiss_focus, window, cx);
         let accept = self.question.answer.as_ref().map(|answer| {
             div()
                 .debug_selector(|| "accept-question".to_string())

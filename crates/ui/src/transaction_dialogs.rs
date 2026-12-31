@@ -79,8 +79,12 @@ pub fn open_notices(
     cx: &mut App,
 ) {
     // @NOTE: opens by itself, maybe while the user types: the button has no focus, or that Enter
-    // would dismiss the news of lost work unread.
-    modal::open(window, cx, move |shell, _, cx| {
+    // would dismiss the news of lost work unread. The text takes the focus, or the library
+    // would give it to a button.
+    let body_focus = cx.focus_handle();
+    let first_build = Cell::new(true);
+    modal::open(window, cx, move |shell, window, cx| {
+        modal::focus_on_open(&first_build, &body_focus, window, cx);
         let (title, content) = body(state.read(cx));
         let seen = workspace.clone();
         let ok = Button::new("notice-ok")
@@ -101,7 +105,7 @@ pub fn open_notices(
             .on_close(move |_, _, cx| {
                 seen.update(cx, |workspace, cx| workspace.notices_seen(cx));
             })
-            .child(content)
+            .child(div().track_focus(&body_focus).child(content))
             .footer(
                 h_flex()
                     .justify_end()
@@ -127,6 +131,7 @@ pub fn open_implicit(
             .small()
             .track_focus(&cancel_focus)
             .on_click(|_, window, cx| window.close_dialog(cx));
+        let cancel = modal::show_focus(cancel, &cancel_focus, window, cx);
         let (running, asked) = (workspace.clone(), question.clone());
         let run = Button::new("implicit-run")
             .label(crate::i18n::text("transaction.run_and_save"))

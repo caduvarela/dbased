@@ -487,6 +487,11 @@ impl BrowsePanel {
         });
     }
 
+    #[cfg(test)]
+    pub fn is_wheel_moving(&self) -> bool {
+        self.smooth_scroll.is_moving()
+    }
+
     /// Typing on a selected cell starts an edit with what was typed.
     fn on_grid_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_editing() {

@@ -123,7 +123,9 @@ fn a_notch_against_the_end_starts_nothing(cx: &mut TestAppContext) {
 
     wheel(&table, ScrollDelta::Lines(point(0., 3.)), cx);
 
-    assert!(!frame(cx));
+    // @NOTE: asked of the motion itself: the library's scrollbar asks for frames to show up.
+    assert!(!panel.read_with(cx, |panel, _| panel.is_wheel_moving()));
+    run_frames(cx);
     assert_eq!(offset(&table, cx).y, px(0.));
 }
 

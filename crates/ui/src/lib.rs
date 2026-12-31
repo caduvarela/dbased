@@ -194,14 +194,17 @@ fn run_with(
                 options.window_bounds = Some(gpui::WindowBounds::Maximized(restored));
             }
             customize(&mut options, cx);
-            let opened = cx.open_window(options, |window, cx| {
+            let opened = cx.open_window(options, move |window, cx| {
                 let view = cx.new(|cx| Workspace::new(link, window, cx));
                 after_open(&view, window, cx);
                 cx.new(|cx| Root::new(view, window, cx))
             });
-            if let Err(error) = opened {
-                eprintln!("failed to open window: {error}");
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = opened.await {
+                    eprintln!("failed to open window: {error}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
 }

@@ -8,7 +8,11 @@ use gpui::{
     ParentElement as _, Pixels, Point, Render, ScrollHandle, StatefulInteractiveElement as _,
     Styled as _, Task, Window, div, point, px,
 };
-use gpui_component::{ActiveTheme as _, Size, h_flex, scroll::Scrollbar, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Size, h_flex,
+    scroll::{Scrollbar, ScrollbarMode},
+    v_flex,
+};
 
 use super::{
     GridEvent, body::GridBody, delegate::GridDelegate, gutter, header, selecting::Dragging,
@@ -30,6 +34,13 @@ const KEY_CONTEXT: &str = "DataTable";
 
 pub(super) fn row_height() -> Pixels {
     Size::default().table_row_height()
+}
+
+/// Room added past the content, in pixels.
+#[derive(Clone, Copy)]
+struct Room {
+    width: f32,
+    height: f32,
 }
 
 pub(super) struct GridView {
@@ -258,9 +269,12 @@ impl GridView {
         }
         self.waited_for_size = false;
         let layout = self.layout();
+        let room = self.scrollbar_room(window, rows);
+        let bar = f32::from(Scrollbar::width());
         let mut offset = self.scroll.offset();
         if let Some((row, align)) = self.pending_row.take() {
-            let height = f32::from(viewport.height);
+            // @NOTE: a row under the horizontal scrollbar is not yet in sight.
+            let height = f32::from(viewport.height) - room.height;
             let revealed = layout.reveal_row(row, align, f32::from(offset.y), height, rows);
             // @NOTE: whole pixels keep the text sharp; a row already in view stays put.
             if revealed != f32::from(offset.y) {
@@ -268,20 +282,43 @@ impl GridView {
             }
         }
         if let Some(column) = self.pending_column.take() {
-            let width = f32::from(viewport.width);
+            let tall = layout.content_height(rows) > f32::from(viewport.height);
+            let covered = if tall { bar } else { 0.0 };
+            let width = f32::from(viewport.width) - covered;
             offset.x = px(layout.reveal_column(column, f32::from(offset.x), width));
         }
         self.scroll.set_offset(point(offset.x, offset.y));
+    }
+
+    /// What the content needs past its last column and row, so that the end of each can be
+    /// scrolled clear of the scrollbar over it.
+    fn scrollbar_room(&self, window: &Window, rows: usize) -> Room {
+        let bar = f32::from(Scrollbar::width());
+        let layout = self.layout();
+        let viewport = self.scroll.bounds().size;
+        let trailing = f32::from(window.rem_size()) * TRAILING_REMS;
+        let tall = layout.content_height(rows) > f32::from(viewport.height);
+        let width = if tall { trailing.max(bar) } else { trailing };
+        let wide = layout.content_width() + width > f32::from(viewport.width);
+        let height = if wide && viewport.width > px(0.) {
+            bar
+        } else {
+            0.0
+        };
+        Room { width, height }
     }
 
     fn render_body(
         &self,
         rows: usize,
         width: Pixels,
+        below: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let view = cx.entity();
-        let height = row_height() * rows as f32;
+        // @NOTE: an empty grid scrolls only sideways.
+        let below = if rows == 0 { 0.0 } else { below };
+        let height = row_height() * rows as f32 + px(below);
         let cells = div()
             .id("table-body")
             .size_full()
@@ -320,6 +357,7 @@ impl GridView {
                 .child(
                     Scrollbar::vertical(&self.scroll)
                         .viewport_from_layout()
+                        .mode(ScrollbarMode::Always)
                         .max_fps(60),
                 )
         });
@@ -329,7 +367,11 @@ impl GridView {
             .right_0()
             .bottom_0()
             .h(Scrollbar::width())
-            .child(Scrollbar::horizontal(&self.scroll).viewport_from_layout());
+            .child(
+                Scrollbar::horizontal(&self.scroll)
+                    .viewport_from_layout()
+                    .mode(ScrollbarMode::Always),
+            );
         div()
             .absolute()
             .top_0()
@@ -350,12 +392,13 @@ impl Render for GridView {
             gutter::width(self.delegate.total_rows(), window)
         };
         self.reveal(rows, window, cx);
-        let trailing = window.rem_size() * TRAILING_REMS;
-        let width = px(self.layout().content_width()) + trailing;
-        let header = header::render(self, window, cx);
-        let body = self.render_body(rows, width, cx);
+        let room = self.scrollbar_room(window, rows);
+        let width = px(self.layout().content_width() + room.width);
+        let header = header::HeaderLayer::new(cx.entity());
+        let body = self.render_body(rows, width, room.height, cx);
         let table = div()
             .id("table")
+            .debug_selector(|| "grid-table".to_string())
             .role(gpui::Role::Grid)
             .aria_row_count(rows + 1)
             .aria_column_count(columns)
@@ -366,10 +409,12 @@ impl Render for GridView {
             .bg(cx.theme().tokens.table)
             .child(
                 v_flex()
+                    .relative()
                     .size_full()
                     .overflow_hidden()
-                    .child(header)
-                    .child(body),
+                    .pt(row_height())
+                    .child(body)
+                    .child(header),
             )
             .child(self.render_scrollbars(rows));
         self.listen_to_keys(table, cx)

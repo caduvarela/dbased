@@ -2,7 +2,10 @@
 
 use dbased_commands::{BrowseId, ConnectionId, ResultId, TabId};
 use gpui::{App, AppContext as _, Context, Entity, Window, px};
-use gpui_component::dock::{DockPlacement, PanelId, panel_handle};
+use gpui_component::{
+    WindowExt as _,
+    dock::{DockPlacement, PanelId, panel_handle},
+};
 
 use super::Workspace;
 use crate::{
@@ -166,6 +169,10 @@ impl Workspace {
     ///
     /// @NOTE: shortcuts need a focused element inside the workspace.
     pub(super) fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // @NOTE: a dialog under the one that closed gets the focus back by itself.
+        if window.has_active_dialog(cx) {
+            return;
+        }
         if !self.focus_object_tab(window, cx) {
             self.focus_handle.focus(window, cx);
         }

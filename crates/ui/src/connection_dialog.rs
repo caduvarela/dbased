@@ -209,7 +209,7 @@ impl ConnectionDialog {
             errors: None,
             tab: DialogTab::default(),
             closed: false,
-            tabs_focus: cx.focus_handle().tab_stop(true),
+            tabs_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
     }

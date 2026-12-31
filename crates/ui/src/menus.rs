@@ -94,6 +94,7 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::MoveLineDown),
             Action(Id::CopyLineUp),
             Action(Id::CopyLineDown),
+            Action(Id::ToggleComment),
             Separator,
             Action(Id::SuggestNames),
             Action(Id::FormatSql),

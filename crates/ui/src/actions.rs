@@ -51,6 +51,7 @@ actions!(
         MoveLineDown,
         CopyLineUp,
         CopyLineDown,
+        ToggleLineComment,
         SuggestNames,
         FormatSql,
         AcceptSuggestion,

@@ -2,10 +2,11 @@
 //! horizontal offset.
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, GlobalElementId,
+    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, Modifiers, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, Point, Position, SharedString,
+    StatefulInteractiveElement as _, Style, Styled as _, Window, accesskit, div,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{ActiveTheme as _, Size, StyleSized as _, h_flex};
 
@@ -23,7 +24,82 @@ const HANDLE_PADDING: Pixels = px(4.);
 /// Columns built past the right side, so a fast scroll shows no gap.
 const OVERDRAW: f32 = 200.0;
 
-pub(super) fn render(
+/// The header, built only once the body has limited the offset it follows. The wheel may
+/// leave it past an end until then, and a header built earlier would stay there, apart from
+/// its columns. It must come after the body among its siblings.
+pub(super) struct HeaderLayer {
+    view: Entity<GridView>,
+}
+
+impl HeaderLayer {
+    pub(super) fn new(view: Entity<GridView>) -> Self {
+        Self { view }
+    }
+}
+
+impl Element for HeaderLayer {
+    type RequestLayoutState = ();
+    type PrepaintState = AnyElement;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style {
+            position: Position::Absolute,
+            ..Style::default()
+        };
+        style.inset.top = px(0.).into();
+        style.inset.left = px(0.).into();
+        style.size.width = relative(1.).into();
+        style.size.height = row_height().into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let mut header = self
+            .view
+            .update(cx, |view, cx| render(view, window, cx).into_any_element());
+        let room = bounds.size.map(AvailableSpace::Definite);
+        header.layout_as_root(room, window, cx);
+        header.prepaint_at(bounds.origin, window, cx);
+        header
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        header: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        header.paint(window, cx);
+    }
+}
+
+fn render(
     view: &GridView,
     window: &mut Window,
     cx: &mut Context<GridView>,
@@ -119,6 +195,7 @@ fn column_header(
             .w(HANDLE_PADDING)
     });
     h_flex()
+        .debug_selector(move || format!("column-header-{column}"))
         .h_full()
         .child(cell)
         .child(handle(view, column, cx))

@@ -7,6 +7,9 @@ use gpui::{
 };
 use gpui_component::menu::PopupMenu;
 
+/// Kept free above and below the tallest menu.
+const WINDOW_MARGIN: Pixels = px(56.);
+
 pub struct Popup {
     menu: Entity<PopupMenu>,
     /// What had the keyboard before, and gets it back.
@@ -37,8 +40,11 @@ impl Popup {
         cx: &mut Context<V>,
     ) -> Self {
         let focus = previous_focus.clone();
+        // @NOTE: a long menu becomes scrollable and the library caps it at half the window,
+        // which would hide its last entries while there is room for all of them.
+        let tallest = window.viewport_size().height - WINDOW_MARGIN;
         let menu = PopupMenu::build(window, cx, |menu, window, cx| {
-            build(menu.action_context(focus), window, cx)
+            build(menu.action_context(focus).max_h(tallest), window, cx)
         });
         let dismiss = cx.subscribe(&menu, move |view, _, _: &DismissEvent, cx| {
             on_dismiss(view, cx);
@@ -67,6 +73,6 @@ impl Popup {
         }
         // @NOTE: above the dialogs, one of which opens menus of its own.
         deferred(anchor.child(div().occlude().child(self.menu.clone())))
-            .with_priority(gpui_base::POPUP_PRIORITY)
+            .with_priority(gpui_base::layer_priority(gpui_base::POPUP_PRIORITY))
     }
 }

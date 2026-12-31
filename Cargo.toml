@@ -65,13 +65,13 @@ apple-native-keyring-store = "1.0"
 windows-native-keyring-store = "1.1"
 zbus-secret-service-keyring-store = { version = "1.0", features = ["rt-tokio-crypto-rust"] }
 
-# @NOTE: gpui-component pins gpui-pre exactly; both are pinned with `=` so the pair never drifts.
-gpui = { version = "=0.3.12", package = "gpui-pre" }
-gpui-component = "=0.9.1"
+# @NOTE: gpui-component is built against one gpui release; all are pinned with `=` so they never drift.
+gpui = "=0.3.0"
+gpui-component = { version = "=1.1.0" }
 # @NOTE: the actions gpui-component does not re-export; same version as gpui-component.
-gpui-base = "=0.9.1"
-gpui-kit-assets = "=0.9.1"
-gpui-platform = { version = "=0.3.12", package = "gpui-pre-platform" }
+gpui-base = "=1.1.0"
+gpui-kit-assets = "=1.1.0"
+gpui-platform = { version = "=0.3.0", package = "gpui_platform" }
 
 # @NOTE: stops sqlx from forcing `DateStyle` and `TimeZone` on every session, and lets values
 # go and rows come in text. Upgrading sqlx needs that repository first: see its README.

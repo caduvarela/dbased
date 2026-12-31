@@ -9,6 +9,7 @@ use gpui_component::{
     kbd::Kbd,
 };
 
+use crate::actions::ToggleLineComment;
 use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
     CopyLineDown, CopyLineUp, DeleteFolder, DeleteRow, DeleteSelectedConnection, DiscardChanges,
@@ -65,6 +66,7 @@ pub enum ActionId {
     MoveLineDown,
     CopyLineUp,
     CopyLineDown,
+    ToggleComment,
     Undo,
     Redo,
     Cut,
@@ -460,6 +462,12 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::CopyLineDown,
         "action.copy_line_down",
         bound("shift-alt-down", IN_EDITOR),
+    ),
+    // @NOTE: an ABNT2 keyboard has a key of its own for `;`, where others have `/`.
+    spec::<ToggleLineComment>(
+        ActionId::ToggleComment,
+        "action.toggle_comment",
+        bound_also(secondary!("/"), &[secondary!(";")], IN_EDITOR),
     ),
     spec::<Undo>(
         ActionId::Undo,

@@ -128,6 +128,7 @@ pub fn open(
                     }
                 });
             });
+        let cancel = modal::show_focus(cancel, &cancel_focus, window, cx);
         let rollback = Button::new("leave-rollback")
             .label(crate::i18n::text("transaction.rollback"))
             .danger()

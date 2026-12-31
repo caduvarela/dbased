@@ -1,6 +1,8 @@
 //! The settings (docs/PROJECT.md 6.4): few options, each applied and saved as it is picked.
 //! The upstream `setting` page brings a sidebar and a search box, too much for this list.
 
+use std::cell::Cell;
+
 use gpui::{
     App, AppContext as _, Context, Div, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
@@ -41,7 +43,12 @@ pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
         workspace,
         limits: None,
     });
-    modal::open(window, cx, move |shell, _, cx| {
+    // @NOTE: no control is chosen on opening, so an Enter being typed changes no setting. The
+    // library would give the focus to the first one.
+    let body_focus = cx.focus_handle();
+    let first_build = Cell::new(true);
+    modal::open(window, cx, move |shell, window, cx| {
+        modal::focus_on_open(&first_build, &body_focus, window, cx);
         let on_limits = dialog.read(cx).limits.is_some();
         let title = title(&dialog, on_limits);
         let width = if on_limits { LIMITS_WIDTH } else { WIDTH };
@@ -54,7 +61,7 @@ pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
             .on_close(move |_, window, cx| {
                 closing.update(cx, |dialog, cx| dialog.commit_limits(window, cx));
             })
-            .child(dialog.clone())
+            .child(div().track_focus(&body_focus).child(dialog.clone()))
     });
 }
 

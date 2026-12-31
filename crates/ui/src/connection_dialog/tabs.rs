@@ -6,7 +6,7 @@ use gpui::{
     KeyDownEvent, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, h_flex,
+    h_flex,
     tab::{Tab, TabBar},
     v_flex,
 };
@@ -41,8 +41,26 @@ impl ConnectionDialog {
     /// Shows `tab` with the focus on the tab strip, so it is never left on a hidden field.
     pub fn show_tab(&mut self, tab: DialogTab, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = tab;
-        self.tabs_focus.focus(window, cx);
+        if !self.tabs_focus.contains_focused(window, cx) {
+            self.focus_strip(window, cx);
+        }
         cx.notify();
+    }
+
+    /// The strip's own stop is the library's, on the chosen tab.
+    ///
+    /// @NOTE: the focus goes on to it, or the next Tab would stop on the strip once more.
+    /// Two frames: the library moves its stop to the new tab while drawing the first.
+    fn focus_strip(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs_focus.focus(window, cx);
+        let strip = self.tabs_focus.clone();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |window, cx| {
+                if strip.is_focused(window) {
+                    window.focus_next(cx);
+                }
+            });
+        });
     }
 
     #[cfg(test)]
@@ -59,6 +77,8 @@ impl ConnectionDialog {
         shown.iter().position(|tab| *tab == self.tab).unwrap_or(0)
     }
 
+    /// The arrows show the neighbour, stopping at the ends. The library's tab list would
+    /// only move the focus, and goes round.
     fn tab_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let last = self.tabs_shown().len() - 1;
         let target = match event.keystroke.key.as_str() {
@@ -66,7 +86,11 @@ impl ConnectionDialog {
             "right" => (self.position() + 1).min(last),
             _ => return,
         };
-        cx.stop_propagation();
+        let on_a_tab = !self.tabs_focus.is_focused(window);
+        // @NOTE: from a tab, the library moves the focus to the neighbour after this.
+        if !on_a_tab || target == self.position() {
+            cx.stop_propagation();
+        }
         self.show_tab(self.tabs_shown()[target], window, cx);
     }
 
@@ -177,6 +201,7 @@ impl ConnectionDialog {
             .flatten();
         let label = h_flex()
             .debug_selector(move || selector.to_string())
+            .px_1()
             .gap_1()
             .items_center()
             .child(text)
@@ -199,18 +224,15 @@ impl ConnectionDialog {
                     dialog.show_tab(*tab, window, cx);
                 }
             }));
-        let ring = cx.theme().ring;
+        // @NOTE: the library rings the focused tab, so the strip draws no ring of its own.
         div()
             .key_context(modal::ANSWERS_CONTEXT)
             .track_focus(&self.tabs_focus)
-            .on_key_down(cx.listener(Self::tab_key))
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .focus_visible(move |strip| strip.border_color(ring))
-            .rounded(cx.theme().radius)
-            // @NOTE: room for the ring without moving the tabs off the fields' edge.
-            .px_1()
-            .mx(px(-5.))
+            .capture_key_down(cx.listener(Self::tab_key))
+            .py(px(1.))
+            // @NOTE: the labels' padding keeps that ring off the text; this puts the first
+            // one back on the fields' edge.
+            .mx(px(-4.))
             .child(bar)
             .into_any_element()
     }
