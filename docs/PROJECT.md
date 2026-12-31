@@ -9942,6 +9942,8 @@ The update was due anyway (monthly, 0.1), and it is the real work and the real r
 | Cursor above, below | `Ctrl+Alt+Up`, `Down` | as today |
 | Cursor at a click; columns | `Alt+Click`; `Alt+Shift+drag` | as today, and `Ctrl+Alt+drag` on Linux |
 
+- **Run Current** *(2026-12, M2)*: a word that `Ctrl+D` took from a cursor is not text the user picked,
+  so with that one selection the statement at it runs. Text the user selected runs as text, as before.
 - **Words and case.** Starting from a cursor, only whole words; from text the user selected, anywhere. Always
   the same case, as in VS Code by default. SQL ignores case, but `ID` in a string is not `id`, and what gets
   edited must be what is seen. A word is letters, digits and `_`: `a.id` gives `id`.
@@ -9974,7 +9976,7 @@ part of them, unseen. `Ctrl+D` stops there with the same line.
 | Suggestions | stay closed; `Ctrl+Space` leaves one cursor (15.1) | accept in all |
 | `Shift+Tab` | the library's, each cursor | ours, each |
 | Up and Down at the ends | the library's, each cursor | |
-| Move and copy lines | the first, others dropped, as today | each: upstream's actions, next release |
+| Move and copy lines, toggle comment *(2026-12, M4)* | each, one step to undo; lines next to each other move as one block; nothing moves when one is at that end | |
 | Select statement, Format, Insert Name | as today: one cursor afterwards | |
 | Saved session | the first | |
 
@@ -10013,8 +10015,9 @@ impl Occurrences {
   turns folding off or on (30.6). `may_have_cursors` is deleted: "several" is `selections().len() > 1`.
 - `steps` holds one entry per press, at most as many as the limit; entries are changes, not whole lists.
 - *(2026-12, M1)* `newest()` gives M2 the range to scroll to. With a cursor, Skip only selects the words,
-  as `Ctrl+D` does; Select All from cursors on different words does the same. Matches that touch stay
-  separate here, but 1.1.0 joins touching selections: M2 has to deal with it.
+  as `Ctrl+D` does; Select All from cursors on different words does the same.
+- *(2026-12, M2)* 1.1.0 joins selections that touch, so a match next to another is left out: `ab` in
+  `abab` is taken once. What gets edited is what is seen.
 
 ### 30.6 Performance
 
@@ -10033,7 +10036,8 @@ Release build, headless, whole layout but no GPU, on a **loaded** machine, so on
 - Finding every `id` in 732 KB (30,000) takes 0.5 ms, so `Ctrl+D` searches the whole text each time.
 - **1.1.0 looks for foldable blocks once per cursor**, which is what makes long scripts slow. So folding is
   off while there are several cursors, and back with one. This also opens every fold, so no cursor hides
-  in one. What turning it back on costs in a long script is not measured: M2 starts there.
+  in one. *(2026-12, M2)* A block whose lines were edited meanwhile has no fold mark until they are edited
+  again: the only way to ask for it is a new highlighter, which costs 0.1 to 0.3 s. Other blocks keep theirs.
 - Up to about 100 cursors add 2 ms or less to a letter. Beyond that a letter takes more than a frame,
   which a deliberate mass edit can afford. Moving 1,000 cursors took 7 ms.
 
@@ -10045,7 +10049,7 @@ Release build, headless, whole layout but no GPU, on a **loaded** machine, so on
 | M1 the finder, pure | new `ui/src/state/occurrences.rs` | |
 | M2 the four commands, status bar, limit | new `editor_panel/cursors.rs`; `actions.rs`, `registry.rs`, `menus.rs`, `workspace/indent_status.rs`, `commands/limits.rs`, `limits_page/texts.rs`, locales | U1, M1 |
 | M3 our commands with several cursors | `word_motion.rs`, `line_edges.rs`, `indentation.rs`, `suggestions.rs`, `editor_panel.rs` | U1; after M2 |
-| M4 lines for each cursor, toggle comment | `line_commands.rs`, `registry.rs` | the next release of the library |
+| M4 lines for each cursor, toggle comment | `line_commands.rs` | done with M2 and M3: our own commands, one edit in an undo group |
 
 M1 runs beside U1. M2 with M3 is what ships; M4 can wait. U1 touches what K6 and K7 (28.9) touch: after them.
 
