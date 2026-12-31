@@ -2496,17 +2496,39 @@ message for Postgres and MySQL), the drivers map it to the dedicated
 `tls_unsupported`) instead of the generic `Tls`, so the UI never matches on message
 text. Other TLS failures (bad certificate, handshake errors) stay `Tls` and offer no
 shortcut. For `TlsUnsupported` the UI offers the explicit action "Connect without
-encryption (this connection only)" in two places: the connection dialog's test result
-and the notice shown when a connect or run fails. It opens a confirmation whose text
-says the password and all data travel unencrypted, and on confirmation sets that one
-connection's mode to `disable` and retries (the dialog changes its form and tests
-again; the notice saves the connection with `PasswordUpdate::Keep` and then connects).
-`disable`, not `prefer`: the server is known to have no TLS, and `prefer` would leave a
-silent downgrade path if its certificate later breaks. The default for new connections
-never changes, and nothing is downgraded without the confirmation. The explorer shows a
-warning badge ("unencrypted") on every server connection whose mode is not `require`.
-FakeCore simulates the failure: `require` against the host `fake::NO_TLS_HOST`
-(`no-tls.test`) fails with `TlsUnsupported`.
+encryption" in the connection dialog's test result and in the notice shown when a
+connect or run fails.
+
+*(2026-12, product owner)* It is offered to **every mode that demands encryption**, `require`
+and `verify-full`, on any machine, with or without a tunnel. *Trade-off, accepted:* whoever
+controls the network can force this answer and then read the password; a question stands in
+between. A certificate that fails its check, a timeout or a dropped connection never leads
+here.
+
+- The question opens on Cancel (16.4). It shows the connection's mark, name and environment,
+  names `host:port`, and says that the queries, the data and possibly the password can be
+  read on the network, and that a VPN or an SSH tunnel protects that stretch. Through a
+  tunnel it says that the stretch to the SSH server stays encrypted; on this computer
+  (`localhost`, `127.0.0.1`, `::1`, no tunnel) that nothing crosses the network.
+- Confirming sets that one connection's mode to **`prefer`**. The notice saves it with
+  `PasswordUpdate::Keep` and connects once the save is confirmed; if the save fails nothing
+  connects and the notice says so. The dialog changes its form and tests again, and the
+  choice is saved with Save, like any other field.
+- The answer holds only for the server the question named: an edit drops the offer.
+- *Why `prefer` and not `disable`:* in both drivers `prefer` encrypts whenever the server
+  offers TLS, without checking the certificate, and when that handshake fails the connect
+  fails; it never falls back to clear text (proven with a stand-in server in
+  `crates/core/tests/tls_impostor.rs`). So it goes unencrypted only while the server has no
+  TLS, and encrypts by itself once it has. *Trade-off:* it stays unchecked after that, and
+  the user raises the mode by hand.
+- MySQL: an account with `caching_sha2_password` whose password the server has not cached
+  gives it only over TLS (sqlx's RSA exchange is not built in), so the next connect fails with
+  a message that says so and names the two ways out.
+
+The default for new connections never changes, and nothing is downgraded without the
+confirmation. The explorer shows the open padlock on every server connection whose mode is
+not `require` or `verify-full`. FakeCore simulates the failure: a mode that demands
+encryption against the host `fake::NO_TLS_HOST` (`no-tls.test`) fails with `TlsUnsupported`.
 
 **Dev servers.** `compose.yaml` runs the dev Postgres with `ssl=on` and a self-signed
 certificate generated inside the container on first start into the `postgres_tls`
@@ -9190,6 +9212,9 @@ say what is wrong and what can be done:
 All of them also offer **"Connect without checking the server (this connection only)"**. It asks first,
 as "without encryption" does (5.3), and sets that connection to Encrypted, never lower.
 
+**A server with no TLS** is another case, and a Verified connection is offered "Connect without
+encryption" for it too (5.3, *2026-12, product owner*).
+
 **A limit to state openly.** Two common certificates can never be Verified, even with their file chosen:
 what `openssl req -x509` makes by default, as many Postgres servers have, and the ones MySQL makes for
 itself, which name no server. Pinning such a certificate, as SSH does with keys, needs a change in
@@ -9377,7 +9402,8 @@ Log in with ( My keys ) ( Key file ) ( Password )
 
 *(2026-12, K6)* The row is labelled "Certificate" ("Certificado"), so it fits the label column, and
 keeps its place while hidden, so changing the mode moves no button. A Verified connection to a server
-that says it has no TLS is offered nothing: an impostor can say that. The status bar has no button to
+that says it has no TLS was offered nothing, since an impostor can say that; the product owner later
+chose the button with a question (5.3). The status bar has no button to
 choose the file; its message says to edit the connection. A weaker mode is accepted only from the mode
 it was offered for (`state::Retry`). Certificate dates are shown as days in UTC.
 
@@ -10186,8 +10212,8 @@ The drivers say it only when what answered said so: `N` to Postgres' `SSLRequest
 without the TLS flag. A server that accepts TLS is therefore never reported as not accepting it. But
 **what answers may not be the database**: PgBouncer has TLS towards clients off by default, whatever the
 database behind it has. The text now says "what answers at `<host>:<port>`", names a pooler or proxy as
-the usual reason, and says what to ask for and where Encryption is turned off. A Verified connection to
-another machine is still offered no button for that (28.7).
+the usual reason, and says what to ask for. Every mode that demands encryption, Verified included, is
+offered "Connect without encryption" behind a question (5.3).
 
 ### 31.5 Settings
 
