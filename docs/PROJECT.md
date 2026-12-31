@@ -11235,6 +11235,19 @@ A browse could not be exported before, so `ExportBrowse` is new. The groups of 3
 the session: an older version would refuse the whole file over a node it does not know. Stopping is `CancelBrowse`
 with the request to stop, and lists tell what they cannot show with `ListLimit`.
 
+**How U1 came out** *(2026-12)*.
+
+- The trusted comment is exactly `dbased <version>`.
+- Addresses of files and of the release page are built by the app from the tag,
+  which must parse as a version; nothing of the answer is used as an address or
+  a path. Redirects are followed one by one, to HTTPS on GitHub's hosts only.
+- The proxy is that of the environment (`HTTPS_PROXY`, `NO_PROXY`) and, on
+  Windows, the fixed proxy of the system; a proxy script (PAC) is not read.
+- A `tar.gz` installation is a writable folder that holds `dbased` and
+  `THIRD-PARTY-LICENSES.txt`, so that a build of one's own is never replaced.
+- `DownloadUpdate` without a check that found a version answers `NoFile`.
+- `rustls` rose to 0.23.48, the least `ureq` 3.6.1 takes.
+
 K1 and U1 get a security review before joining: one builds SQL from data, the other runs a downloaded program.
 
 ---
