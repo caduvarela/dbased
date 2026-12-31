@@ -599,3 +599,14 @@ fn a_rule_with_several_commands_is_one_statement() {
 
     assert_eq!(split(&script, Postgres), [rule, "select (1)", "select 2"]);
 }
+
+#[test]
+fn the_river_style_splits_at_its_terminators() {
+    let query = "select * \n  from app.logs \n where user_id is not null";
+    let script = format!("{query};   \n{query};\n\n{query};\n");
+    for dialect in [Postgres, MySql, Sqlite] {
+        let statements = split_statements(&script, dialect);
+        let texts: Vec<&str> = statements.iter().map(|each| each.text(&script)).collect();
+        assert_eq!(texts, [query; 3], "{dialect:?}");
+    }
+}

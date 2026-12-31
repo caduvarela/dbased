@@ -47,6 +47,7 @@ action:
   move_line_down: "Move line down"
   copy_line_up: "Copy line up"
   copy_line_down: "Copy line down"
+  toggle_comment: "Toggle line comment"
   undo: "Undo"
   redo: "Redo"
   cut: "Cut"

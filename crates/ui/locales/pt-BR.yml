@@ -47,6 +47,7 @@ action:
   move_line_down: "Mover linha para baixo"
   copy_line_up: "Copiar linha para cima"
   copy_line_down: "Copiar linha para baixo"
+  toggle_comment: "Comentar ou descomentar linhas"
   undo: "Desfazer"
   redo: "Refazer"
   cut: "Recortar"

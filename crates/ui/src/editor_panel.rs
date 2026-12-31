@@ -38,6 +38,7 @@ mod format_command;
 mod indentation;
 mod line_commands;
 mod line_edges;
+mod new_line;
 mod parameter_strip;
 mod session_content;
 mod statement_selection;
@@ -185,6 +186,9 @@ impl EditorPanel {
             EditorState::new(window, cx)
                 .language("sql")
                 .line_number(true)
+                // @NOTE: a guide is drawn for any indented line and carried onto the empty
+                // lines below, so a statement pushed right for alignment never seems to end.
+                .indent_guides(false)
         });
         let observe_state = cx.observe(&state, |panel, _, cx| {
             panel.apply_indentation(cx);
@@ -630,6 +634,7 @@ impl Render for EditorPanel {
         let popup = self.render_suggestions(window, cx);
         let editor = Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx);
         let editor = Self::capture_indentation_actions(editor, cx);
+        let editor = Self::capture_new_line(editor, cx);
         v_flex()
             .size_full()
             .key_context(SQL_EDITOR_CONTEXT)

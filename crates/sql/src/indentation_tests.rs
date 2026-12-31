@@ -48,3 +48,19 @@ fn only_the_start_of_a_huge_text_is_looked_at() {
     );
     assert_eq!(detect_indentation(&"é".repeat(100_000)), None);
 }
+
+#[test]
+fn the_river_style_is_alignment_and_not_a_level() {
+    let query = "select * \n  from app.logs \n where user_id is not null;\n";
+    let long = "select a,\n       b\n  from t\n  left join u\n    on u.id = t.id\n where x\n   and y\n group by a\n order by b;\n";
+    let writes = "update t\n   set a = 1\n where b;\ndelete from t\n where c;\n";
+    for text in [query.repeat(3), format!("{long}\n{long}"), writes.repeat(2)] {
+        assert_eq!(detect_indentation(&text), None, "{text:?}");
+    }
+    // Levels written beside a river still count.
+    let body = "create table t (\n    a int,\n    b int\n);\ncreate table u (\n    c int\n);\n";
+    assert_eq!(
+        detect_indentation(&format!("{body}{query}")),
+        Some(Indentation::Spaces(4))
+    );
+}

@@ -13,8 +13,8 @@ use crate::{
         MoveLineDown, MoveLineUp, NewConnection, OpenCommandPalette, OpenHistory, OpenSearch,
         OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab,
         RevertRow, SelectColumns, SelectNextStatement, SelectPreviousStatement, SelectRows,
-        SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme,
-        UseLightTheme, UseSystemTheme,
+        SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer, ToggleLineComment, ToggleTheme,
+        UseDarkTheme, UseLightTheme, UseSystemTheme,
     },
     browse_panel::BrowsePanel,
     editor_panel::{EditorPanel, LineCommand, Step},
@@ -190,6 +190,9 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &CopyLineDown, window, cx| {
                 workspace.run_line_command(LineCommand::CopyDown, window, cx);
             }))
+            .on_action(cx.listener(|workspace, _: &ToggleLineComment, window, cx| {
+                workspace.run_line_command(LineCommand::ToggleComment, window, cx);
+            }))
             .on_action(cx.listener(|workspace, _: &FormatSql, window, cx| {
                 if let Some(editor) = workspace.editor_on_screen(cx) {
                     editor.update(cx, |editor, cx| editor.format_sql(window, cx));
@@ -340,6 +343,7 @@ impl Workspace {
             | ActionId::MoveLineDown
             | ActionId::CopyLineUp
             | ActionId::CopyLineDown
+            | ActionId::ToggleComment
             | ActionId::SuggestNames
             | ActionId::FormatSql => editing && active.is_some(),
             ActionId::RunCurrent | ActionId::RunAll | ActionId::RunWithOtherValues => {
