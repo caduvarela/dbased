@@ -10349,6 +10349,103 @@ fallback paths (a wrapped or custom editor element) remain available.
 
 ---
 
+## Part 32 — Daily Use: Look, Density and Small Tools *(new 2026-12)*
+
+From the product owner's notes after using 0.2 at work, and a mock-up they approved. The finish stays that of
+the app as it is; the mock-up decides colors, density and content, not details.
+
+### 32.1 Density
+
+- Setting "Density": **Compact** (default) and **Comfortable**. Both are first class and tested.
+- Compact: grid and tree rows 24 px, grid header 26 px, tab bars 30 px, toolbars 32 px, interface text 13 px.
+  Comfortable: today's sizes (rows 32 and 30 px, text 14 px). One table of sizes, read by every view; no view
+  has a height of its own. The interface size setting still scales the text of both.
+- Rows are never shorter than their text plus 6 px, whatever the font size.
+
+### 32.2 Color with a meaning
+
+- Tree icons by type: folder yellow, schema teal, table blue, view purple, function orange, trigger yellow,
+  role green. Text keeps the text color.
+- Grid values by type: numbers yellow, dates and times teal, booleans purple, NULL muted italic, text and the rest
+  in the text color. A setting turns it off. The header has the type's icon and shows keys.
+- Run is green. Yellow stays the accent: selection, focus, primary buttons.
+- Every pair passes WCAG AA in both themes (a test checks it).
+- The grid has vertical lines between columns, also in the data, weaker than those of the header.
+
+### 32.3 Environments
+
+- Built-in names are `development` (blue), `staging` (green) and `production` (red), the same in both languages.
+  A saved connection keeps its environment and takes the new color.
+- **The mark is the connection's own icon in the color of the environment**, with the name beside it as plain
+  small text in that color. No square, no pill, no filled badge. Without an environment the icon is muted.
+- Not connected: the same icon at 45% opacity. Connected: full. The tooltip says both in words.
+- Production also keeps its line at the top of the tab and its question before a write.
+- Tabs: icon, name of the query or file, and the connection's name muted after it. The query's name is the last to be cut.
+- **Read only**, per connection, on the Environment tab: PostgreSQL and MySQL sessions are opened read only by the
+  server, SQLite is opened read only. A write fails with a text that names the setting. It protects from mistakes,
+  not from someone who means it, since SQL can turn it off; the text says so.
+
+### 32.4 Tree
+
+- The open ancestors of the first visible row stay pinned on top: folder, connection, schema, table. Same background
+  as the tree and one 1 px line under the last. **No shadow.** At most four rows and a third of the height. A click goes to that row.
+- One click selects. The chevron opens and closes. Double click on a connection connects it, and opens it once
+  connected. Double click on a table opens it. Nothing connects with one click.
+
+### 32.5 Grid
+
+- Scrollbars are visible whenever there is something to scroll. Header and body move as one, with no bounce.
+- A click on a header sorts: ascending, descending, none. A browsed table is sorted by the server; a query result
+  sorts the loaded rows, and says so while there are more to load. The header menu has sort, hide, show all, fit width, copy name.
+- Double click on a cell that cannot be edited opens the value panel. Where it can be edited, double click edits
+  and F7 opens the panel.
+- "Load all" beside "Load more", with the count when known, a question over the limit of the settings, and cancel.
+- The value viewer offers "Read as JSON" for text that holds JSON, also JSON written inside a JSON string, level by level.
+- *(0.4)* A foreign key shows its value and is selected and copied as any other cell. An arrow at its right end,
+  on hover or selection, goes to the row it points to; so do F12 and Ctrl+click. Alt+Left goes back, with the
+  selection and scroll as they were.
+
+### 32.6 Menus, dialogs and texts
+
+- No menu passes the window's edge: it scrolls inside, at any size. Edit keeps undo, redo, clipboard, select all,
+  comment and format; grid and row commands move to a "Data" menu, tab and focus commands to a "Go" menu.
+- The dock's lone "Zoom in" menu goes away. While Settings is open the window can still be moved, minimized and maximized.
+- Limits: the default is not written beside each field. A changed field has a reset button whose tooltip says it.
+- Focus ring: one 2 px ring, no dark gap, never cut by a neighbor.
+- Texts are read again in both languages: short, natural, naming the thing. "Guardar histórico de execução".
+- The error in the status bar leaves on the next run of that tab, on the next success, with Escape or its own X.
+- Transaction modes have the description of each in the menu.
+
+### 32.7 Keys and saving
+
+| Keys | Action |
+|---|---|
+| Middle click on a tab | Close it |
+| Ctrl+[ | New query on the current connection |
+| Ctrl+\ | Run into a new result tab |
+| Ctrl+1, Ctrl+2, Ctrl+Shift+E | Editor, results, explorer (exist; shown in the Go menu and tooltips) |
+| Ctrl+Shift+O | Connection picker of the tab (exists; shown in its tooltip) |
+
+- Ctrl+S saves without a question, in the folder of the settings (default: `DBased` in the user's documents), named after
+  the tab and never over another file. "Rename" changes it. Setting "Ask for a name when saving", off.
+- The list of Ctrl+K scrolls as smoothly as the grids.
+
+### 32.8 Steps
+
+| Step | Content | Needs |
+|---|---|---|
+| V1 | Sizes and colors in one place, density setting, theme (32.1, 32.2) | library 1.1.0 joined |
+| V2 | Environments, tabs, read only (32.3) | V1 |
+| V3 | Tree (32.4) | V1 |
+| V4 | Grid (32.5) | V1 |
+| V5 | Menus, dialogs, texts (32.6) | V1 |
+| V6 | Keys and saving (32.7) | |
+
+0.4: foreign keys, functions, triggers and roles in the tree, export and import of connections, background tasks,
+update from the app, river style in the formatter.
+
+---
+
 ## Part 8 — Constitution and philosophy alignment
 
 This section exists so every philosophy in the Constitution is traceable to the
