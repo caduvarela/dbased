@@ -10,7 +10,7 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex,
@@ -39,6 +39,7 @@ mod indentation;
 mod line_commands;
 mod line_edges;
 mod new_line;
+mod parameter_colors;
 mod parameter_strip;
 mod session_content;
 mod statement_selection;
@@ -163,6 +164,7 @@ pub struct EditorPanel {
     /// Serial of the error marker last applied to the editor.
     shown_error: Option<u64>,
     cursors: cursors::Cursors,
+    parameter_colors: parameter_colors::ParameterColors,
     popup: Option<suggestions::Popup>,
     picker: Option<connection_picker::Picker>,
     /// Whether the open popup has settled on being under or over its word.
@@ -180,7 +182,7 @@ pub struct EditorPanel {
     /// Set while the tab shows how long a transaction has been open.
     clock: Option<transaction_bar::Clock>,
     slow_cancel: Option<cancel_wait::SlowCancel>,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 impl EditorPanel {
@@ -203,6 +205,7 @@ impl EditorPanel {
         let observe_state = cx.observe(&state, |panel, _, cx| {
             panel.apply_indentation(cx);
             panel.sync_error_underline(cx);
+            panel.recolor_parameters(cx);
             cx.notify();
             panel.refresh_late_suggestions(cx);
         });
@@ -223,6 +226,7 @@ impl EditorPanel {
             panel.follow_cursor(cx);
             panel.follow_view(cx);
         });
+        let observe_theme = cx.observe_global::<Theme>(|panel, cx| panel.recolor_parameters(cx));
         let observe_blur = cx.on_blur(&editor.read(cx).focus_handle(cx), window, |panel, _, cx| {
             panel.close_suggestions(cx)
         });
@@ -251,6 +255,7 @@ impl EditorPanel {
             seen_view,
             shown_error: None,
             cursors: Default::default(),
+            parameter_colors: Default::default(),
             popup: None,
             picker: None,
             side_is_chosen: false,
@@ -268,6 +273,7 @@ impl EditorPanel {
                 observe_edits,
                 observe_cursor,
                 observe_blur,
+                observe_theme,
                 observe_shortcuts,
                 pass_focus,
             ],

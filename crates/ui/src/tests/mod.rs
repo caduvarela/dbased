@@ -40,6 +40,7 @@ mod menu;
 mod menus_and_texts;
 mod metadata;
 mod palette;
+mod parameter_colors;
 mod parameters;
 mod portions;
 mod result_bar;

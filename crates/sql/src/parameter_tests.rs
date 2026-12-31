@@ -469,3 +469,16 @@ fn every_prefix_binds_without_a_panic() {
         }
     }
 }
+
+#[test]
+fn an_editor_colors_the_names_of_the_whole_script() {
+    let script = "select :a, '1:b', c::int; -- :d\nupdate t set e = :f where g > :g_1;";
+    for dialect in ALL {
+        let found: Vec<&str> = named_markers(script, dialect)
+            .iter()
+            .map(|span| span.text(script))
+            .collect();
+        assert_eq!(found, [":a", ":f", ":g_1"], "{dialect:?}");
+    }
+    assert!(named_markers("select a from b", Postgres).is_empty());
+}
