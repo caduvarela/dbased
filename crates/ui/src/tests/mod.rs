@@ -10,6 +10,7 @@ mod connection;
 mod connection_tabs;
 mod connection_target;
 mod data_loss;
+mod density;
 mod details;
 mod dialog_enter;
 mod dialogs;

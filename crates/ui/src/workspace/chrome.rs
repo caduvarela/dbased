@@ -2,9 +2,10 @@
 
 use dbased_commands::{ConnectionId, FolderId};
 use gpui::{
-    Anchor, AnyElement, AnyView, AppContext as _, Context, Empty, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled as _, Subscription, WeakEntity, Window, div, px,
+    Anchor, AnyElement, AnyView, App, AppContext as _, Context, Empty, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, WeakEntity,
+    Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _, TITLE_BAR_HEIGHT,
@@ -19,15 +20,13 @@ use super::Workspace;
 use crate::{
     client, connection_dialog, discard_alert, environment, host_key_dialog,
     icons::with_hint,
-    password_dialog,
+    look, password_dialog,
     registry::{self, ActionId},
     retry_alert,
     state::{ConnectionForm, Departure, Retry},
     theme::ThemeChoice,
     toolbar,
 };
-
-const STATUS_BAR_HEIGHT: Pixels = px(24.0);
 
 type DrawBar = fn(&mut Workspace, &mut Window, &mut Context<Workspace>) -> AnyElement;
 
@@ -94,8 +93,8 @@ impl Bars {
         cached(self.top.clone(), TITLE_BAR_HEIGHT)
     }
 
-    pub(super) fn status(&self) -> impl IntoElement + use<> {
-        cached(self.status.clone(), STATUS_BAR_HEIGHT)
+    pub(super) fn status(&self, cx: &App) -> impl IntoElement + use<> {
+        cached(self.status.clone(), look::sizes(cx).status_bar)
     }
 }
 
@@ -297,7 +296,7 @@ impl Workspace {
         let danger = cx.theme().danger;
         let muted = cx.theme().muted_foreground;
         h_flex()
-            .h(STATUS_BAR_HEIGHT)
+            .h(look::sizes(cx).status_bar)
             .px_3()
             .gap_3()
             .flex_shrink_0()

@@ -24,8 +24,10 @@ use gpui_kit_assets::IconName;
 use crate::{
     actions::{EXPLORER_CONTEXT, OpenSelectedTable, RefreshMetadata},
     client::{self, CommandSink},
+    colors::Palette,
     environment,
     icons::with_hint,
+    look,
     menus::{self, EntryState},
     registry::{self, ActionId},
     smooth_scroll::{Scrolled, SmoothScroll},
@@ -45,6 +47,7 @@ use dragging::{DraggedConnection, RowDrop};
 struct RowInfo {
     key: Option<NodeKey>,
     icon: Option<IconName>,
+    tint: Tint,
     /// What the icon stands for, shown on hover.
     hint: SharedString,
     detail: Option<String>,
@@ -55,6 +58,26 @@ struct RowInfo {
     online: bool,
     activity: NodeActivity,
     drop: RowDrop,
+}
+
+/// Which rows have a colored icon (docs/PROJECT.md 32.2): few, so that they stand out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tint {
+    Folder,
+    Table,
+    View,
+    Plain,
+}
+
+impl Tint {
+    fn of(kind: &NodeKind) -> Self {
+        match kind {
+            NodeKind::Folder { .. } => Self::Folder,
+            NodeKind::Table => Self::Table,
+            NodeKind::View => Self::View,
+            _ => Self::Plain,
+        }
+    }
 }
 
 /// What the user asked of a connection; the workspace carries it out.
@@ -399,11 +422,15 @@ impl ExplorerPanel {
         let foreground = cx.theme().foreground;
         let warning = cx.theme().warning;
         let panel = self.weak_panel.clone();
+        let palette = Palette::of(cx);
+        let sizes = look::sizes(cx);
+        let row_height = sizes.tree_row(cx.theme().font_size);
         tree(&self.tree, move |index, entry, selected, _window, cx| {
             let info = rows.borrow().get(&entry.item().id).cloned();
             let info = info.unwrap_or(RowInfo {
                 key: None,
                 icon: None,
+                tint: Tint::Plain,
                 hint: SharedString::default(),
                 detail: None,
                 badge: None,
@@ -413,10 +440,12 @@ impl ExplorerPanel {
                 activity: NodeActivity::Idle,
                 drop: RowDrop::Nothing,
             });
-            let icon_color = if info.online {
-                success
-            } else {
-                muted_foreground
+            let icon_color = match info.tint {
+                Tint::Folder => palette.folder(),
+                Tint::Table => palette.table(),
+                Tint::View => palette.view(),
+                Tint::Plain if info.online => success,
+                Tint::Plain => muted_foreground,
             };
             let label_color = if info.muted {
                 muted_foreground
@@ -501,7 +530,10 @@ impl ExplorerPanel {
                 .debug_selector(move || format!("explorer-row-{index}"))
                 .pl(px(4.0 + 16.0 * entry.depth() as f32))
                 .pr_3()
-                .py_0p5()
+                .h(row_height)
+                .flex()
+                .items_center()
+                .text_size(sizes.tree_text)
                 .child(line);
             let name = entry.item().label.clone();
             let line = dragging::draggable(line, index, info.drop, name, panel.clone());
@@ -838,6 +870,7 @@ fn row_info(node: &ExplorerNode) -> RowInfo {
     RowInfo {
         key: node.key.clone(),
         icon,
+        tint: Tint::of(&node.kind),
         hint: node.description().unwrap_or_default().into(),
         detail,
         badge,

@@ -891,7 +891,7 @@ impl Render for Workspace {
             .child(self.bars.top())
             .child(div().flex_1().min_h_0().child(body))
             .children(export_strip)
-            .child(self.bars.status())
+            .child(self.bars.status(cx))
             .child(value_layer::ValueLayer::new(cx.entity()))
             .children(modal::backdrop(window, cx))
     }

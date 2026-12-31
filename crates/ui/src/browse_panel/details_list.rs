@@ -2,11 +2,11 @@
 //! in memory, so only what is on screen is built.
 
 use gpui::{
-    App, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, Context, Div, Edges, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Size,
+    ActiveTheme as _, Size, h_flex,
     table::{Column, TableDelegate, TableState},
 };
 
@@ -38,7 +38,9 @@ impl ListDelegate {
             .enumerate()
             .map(|(index, (header, width))| {
                 let title = crate::i18n::text(header);
-                Column::new(format!("column-{index}"), title).width(px(*width))
+                Column::new(format!("column-{index}"), title)
+                    .width(px(*width))
+                    .paddings(cell_paddings())
             })
             .collect();
         Self {
@@ -60,6 +62,20 @@ impl ListDelegate {
         let cell = self.rows.get(row)?.cells.get(column)?;
         Some(&cell.text)
     }
+}
+
+/// No padding above or below: the cells center their text in rows of any density.
+fn cell_paddings() -> Edges<Pixels> {
+    let padding = Size::default().table_cell_padding();
+    Edges {
+        top: px(0.0),
+        bottom: px(0.0),
+        ..padding
+    }
+}
+
+fn centered(content: impl IntoElement) -> Div {
+    h_flex().size_full().items_center().child(content)
 }
 
 fn column_width(list: &List, index: usize) -> f32 {
@@ -90,6 +106,20 @@ impl TableDelegate for ListDelegate {
         self.columns[column].clone()
     }
 
+    fn render_th(
+        &mut self,
+        column: usize,
+        _window: &mut Window,
+        _cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        centered(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(self.columns[column].name.clone()),
+        )
+    }
+
     fn render_td(
         &mut self,
         row: usize,
@@ -103,6 +133,7 @@ impl TableDelegate for ListDelegate {
         let width = self.widths.get(column).copied().unwrap_or(MINIMUM_WIDTH);
         let may_be_cut = cell.text.chars().count() as f32 * NARROWEST_CHARACTER > width - 16.0;
         let text = div()
+            .min_w_0()
             .truncate()
             .when(cell.muted, |text| {
                 text.text_color(cx.theme().muted_foreground)
@@ -113,13 +144,14 @@ impl TableDelegate for ListDelegate {
             .clone()
             .or_else(|| may_be_cut.then(|| cell.text.clone()));
         let Some(hint) = hint else {
-            return text.into_any_element();
+            return centered(text).into_any_element();
         };
         let id = SharedString::from(format!("detail-cell-{row}-{column}"));
-        with_hint(id, hint, text)
+        let marked = with_hint(id, hint, text)
             .debug_selector(move || format!("detail-hint-{row}-{column}"))
             .w_full()
-            .into_any_element()
+            .min_w_0();
+        centered(marked).into_any_element()
     }
 
     fn cell_text(&self, row: usize, column: usize, _cx: &App) -> String {

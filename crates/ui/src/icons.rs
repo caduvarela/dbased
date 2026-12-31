@@ -12,6 +12,12 @@ gpui_kit_assets::icon_assets!(
     ExtraIcons,
     [
         CircleSlash,
+        Type,
+        ToggleLeft,
+        KeyRound,
+        Hash,
+        Calendar,
+        Braces,
         Command,
         FileCode,
         Search,

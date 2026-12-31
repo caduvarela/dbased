@@ -19,6 +19,7 @@ use gpui_kit_assets::IconName;
 use crate::{
     history_dialog::texts,
     limits_page::LimitsPage,
+    look::{Density, ValueColors},
     modal,
     settings::{EDITOR_FONT_SIZES, InterfaceSize, Language, Setting, Settings},
     state::HistoryModel,
@@ -406,6 +407,22 @@ impl Render for SettingsDialog {
             Setting::InterfaceSize,
             cx,
         );
+        let densities = Density::ALL.map(|density| (density, density.label()));
+        let density = self.choices(
+            "settings-density",
+            &densities,
+            settings.density,
+            Setting::Density,
+            cx,
+        );
+        let colorings = ValueColors::ALL.map(|colors| (colors, colors.label()));
+        let value_colors = self.choices(
+            "settings-value-colors",
+            &colorings,
+            settings.value_colors,
+            Setting::ValueColors,
+            cx,
+        );
         let editor_font = self.font_size_stepper(settings.editor_font_size, cx);
         let restore_session = self.restore_session_row(cx);
         let history = self.history_rows(cx);
@@ -419,6 +436,11 @@ impl Render for SettingsDialog {
             .child(section(crate::i18n::text("settings.appearance"), cx))
             .child(row(crate::i18n::text("settings.theme"), theme))
             .child(row(crate::i18n::text("settings.interface_size"), interface))
+            .child(row(crate::i18n::text("settings.density"), density))
+            .child(row(
+                crate::i18n::text("settings.value_colors"),
+                value_colors,
+            ))
             .child(row(
                 crate::i18n::text("settings.editor_font_size"),
                 editor_font,

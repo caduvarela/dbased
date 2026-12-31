@@ -18,6 +18,7 @@ use gpui_kit_assets::IconName;
 use super::{DetailsPane, ListView, Shown, copy_selected_cell};
 use crate::{
     browse_panel::details_text,
+    look,
     registry::{self, ActionId},
     smooth_scroll::Scrolled,
     toolbar,
@@ -78,7 +79,7 @@ impl DetailsPane {
 
     /// The line under the toolbar: the summary on Columns, and how current the view is.
     pub fn render_strip(&self, cx: &App) -> AnyElement {
-        let mut strip = toolbar::strip(cx).h(px(26.0)).px_3().gap_3();
+        let mut strip = toolbar::strip(cx).px_3().gap_3();
         let state = self.state.read(cx);
         let Some((_, views)) = state.details(self.id) else {
             return strip.into_any_element();
@@ -183,7 +184,11 @@ impl DetailsPane {
                 .child(crate::i18n::text(list.empty))
                 .into_any_element()
         } else {
+            let sizes = look::sizes(cx);
+            let row_height = sizes.grid_row(cx.theme().font_size);
             let data = DataTable::new(&list.table)
+                .with_size(Size::Size(row_height))
+                .header_row_height(sizes.grid_header.max(row_height))
                 .bordered(false)
                 .focus_ring(false);
             // @NOTE: on the list itself, so a menu that sends Copy reaches it whatever
@@ -194,6 +199,7 @@ impl DetailsPane {
                 .on_action(move |_: &Copy, _, cx| copy_selected_cell(&copied, cx))
                 .flex_1()
                 .min_h_0()
+                .text_sm()
                 .child(list.smooth_scroll.wrap(
                     Scrolled::table(&list.table, cx),
                     list.table.entity_id(),
@@ -204,8 +210,10 @@ impl DetailsPane {
         let section = v_flex().min_h_0().children(title).child(body);
         // @NOTE: the first of two lists takes only its rows, up to its share.
         if many && index == 0 {
-            let row_height = Size::default().table_row_height();
-            let height = row_height * (rows as f32 + 1.0) + px(TITLE_HEIGHT);
+            let sizes = look::sizes(cx);
+            let row_height = sizes.grid_row(cx.theme().font_size);
+            let header = sizes.grid_header.max(row_height);
+            let height = header + row_height * rows as f32 + px(TITLE_HEIGHT);
             let section = section
                 .flex_shrink_0()
                 .max_h(gpui::relative(FIRST_LIST_SHARE));

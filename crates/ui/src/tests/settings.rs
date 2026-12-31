@@ -5,6 +5,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use gpui_component::ActiveTheme as _;
 
 use super::{Sent, click, commands, dialog_open, launch, launch_on, settle};
+use crate::look::Density;
 use crate::settings::{InterfaceSize, SettingsStore};
 
 fn mono_font_size(cx: &mut VisualTestContext) -> f32 {
@@ -57,7 +58,8 @@ fn the_sizes_survive_a_theme_change(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-shift-d");
     settle(cx);
 
-    assert_eq!(cx.update(|_, cx| f32::from(cx.theme().font_size)), 18.0);
+    let compact = 18.0 * Density::Compact.sizes().text_scale;
+    assert_eq!(cx.update(|_, cx| f32::from(cx.theme().font_size)), compact);
 }
 
 #[gpui::test]

@@ -1,6 +1,9 @@
 //! The pieces every toolbar is made of, so they share one height, spacing and tooltip.
 
-use crate::registry::{self, ActionId};
+use crate::{
+    look,
+    registry::{self, ActionId},
+};
 use gpui::{
     App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
     div, px,
@@ -11,11 +14,9 @@ use gpui_component::{
     h_flex,
 };
 
-const HEIGHT: f32 = 36.0;
-
 pub fn bar(cx: &App) -> Div {
     h_flex()
-        .h(px(HEIGHT))
+        .h(look::sizes(cx).toolbar)
         .px_2()
         .gap_1()
         .flex_shrink_0()
@@ -41,6 +42,7 @@ pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<Icon>, action: Acti
 /// The line of small text that says how a panel's content stands.
 pub fn strip(cx: &App) -> Div {
     h_flex()
+        .h(look::sizes(cx).strip)
         .flex_shrink_0()
         .items_center()
         .text_xs()

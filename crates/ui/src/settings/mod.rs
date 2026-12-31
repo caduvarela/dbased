@@ -8,7 +8,11 @@ pub use store::SettingsStore;
 use dbased_commands::{SettingValue, SettingsTable};
 use dbased_sql::MAX_INDENT;
 
-use crate::{i18n, theme::ThemeChoice};
+use crate::{
+    i18n,
+    look::{Density, ValueColors},
+    theme::ThemeChoice,
+};
 
 pub const EDITOR_FONT_SIZES: std::ops::RangeInclusive<u16> = 8..=40;
 pub const DEFAULT_EDITOR_FONT_SIZE: u16 = 13;
@@ -21,6 +25,8 @@ const INTERFACE_SIZE: &str = "interface_size";
 const TAB_SIZE: &str = "tab_size";
 const ADAPT_INDENTATION: &str = "adapt_indentation";
 const ASK_QUERY_NAME: &str = "ask_query_name";
+const DENSITY: &str = "density";
+const VALUE_COLORS: &str = "value_colors";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -32,6 +38,8 @@ pub struct Settings {
     pub adapt_indentation: bool,
     /// `Ctrl+S` on a tab without a file opens the system's dialog.
     pub ask_query_name: bool,
+    pub density: Density,
+    pub value_colors: ValueColors,
 }
 
 impl Default for Settings {
@@ -44,6 +52,8 @@ impl Default for Settings {
             tab_size: DEFAULT_TAB_SIZE,
             adapt_indentation: true,
             ask_query_name: false,
+            density: Density::default(),
+            value_colors: ValueColors::default(),
         }
     }
 }
@@ -58,6 +68,8 @@ pub enum Setting {
     TabSize(u8),
     AdaptIndentation(bool),
     AskQueryName(bool),
+    Density(Density),
+    ValueColors(ValueColors),
 }
 
 /// What the settings say about indenting, as the editor tabs need it.
@@ -104,6 +116,10 @@ impl Setting {
                 ASK_QUERY_NAME,
                 SettingValue::Boolean(ask),
             ),
+            Self::Density(density) => (SettingsTable::Appearance, DENSITY, text(density.name())),
+            Self::ValueColors(colors) => {
+                (SettingsTable::Appearance, VALUE_COLORS, text(colors.name()))
+            }
         }
     }
 }
@@ -118,6 +134,8 @@ impl Settings {
             Setting::TabSize(size) => self.tab_size = clamp_tab_size(size),
             Setting::AdaptIndentation(adapt) => self.adapt_indentation = adapt,
             Setting::AskQueryName(ask) => self.ask_query_name = ask,
+            Setting::Density(density) => self.density = density,
+            Setting::ValueColors(colors) => self.value_colors = colors,
         }
     }
 

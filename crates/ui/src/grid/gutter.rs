@@ -12,7 +12,7 @@ use super::{
     body::{AccessibleCell, Frame},
     delegate::RowChange,
     painter::{Geometry, Line},
-    view::{GridView, row_height},
+    view::GridView,
 };
 use crate::state::{GridSelection, GridTarget, RowRef};
 
@@ -88,7 +88,7 @@ pub(super) fn paint(
     for row in rows.start..rows.end.min(geometry.rows) {
         let bounds = Bounds::new(
             point(left, geometry.row_top(row)),
-            size(width, row_height()),
+            size(width, geometry.row_height),
         );
         let row_ref = view.delegate.row_ref(row, cx);
         let selected = row_is_selected(&view.selection, row);
@@ -113,7 +113,7 @@ pub(super) fn paint(
             .shape_line(text, font_size, &[run], None);
         let origin = point(
             bounds.right() - padding.right - shaped.width,
-            bounds.top() + padding.top,
+            bounds.top() + geometry.text_offset(window.line_height()),
         );
         frame
             .gutter_lines
@@ -153,7 +153,7 @@ pub(super) fn accessible_rows(view: &GridView, cx: &App) -> Vec<AccessibleCell> 
 pub(super) fn row_header_bounds(geometry: &Geometry, row: usize) -> Bounds<Pixels> {
     Bounds::new(
         point(geometry.viewport.left(), geometry.row_top(row)),
-        size(px(geometry.layout.gutter()), row_height()),
+        size(px(geometry.layout.gutter()), geometry.row_height),
     )
 }
 
