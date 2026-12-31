@@ -9,6 +9,7 @@ use gpui_component::{
     kbd::Kbd,
 };
 
+use crate::actions::CheckForUpdates;
 use crate::actions::ShowBackgroundTasks;
 use crate::actions::ToggleLineComment;
 use crate::actions::{
@@ -132,6 +133,7 @@ pub enum ActionId {
     ApplyChanges,
     Settings,
     About,
+    CheckForUpdates,
     Quit,
     LightTheme,
     DarkTheme,
@@ -798,6 +800,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec::<CopyDdl>(ActionId::CopyDdl, "action.copy_ddl", None),
     spec::<OpenDdlInQuery>(ActionId::OpenDdlInQuery, "action.open_ddl_in_query", None),
     spec::<ShowAbout>(ActionId::About, "action.about", None),
+    spec::<CheckForUpdates>(ActionId::CheckForUpdates, "action.check_updates", None),
     spec::<Quit>(
         ActionId::Quit,
         "action.quit",

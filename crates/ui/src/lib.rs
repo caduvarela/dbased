@@ -65,6 +65,8 @@ mod tests;
 
 pub use startup::StartupNotice;
 
+use std::{cell::Cell, rc::Rc};
+
 use dbased_commands::{RestoredSession, UiLink};
 use gpui::{AppContext as _, TitlebarOptions, WindowOptions};
 use gpui_component::Root;
@@ -86,9 +88,11 @@ fn init(cx: &mut gpui::App) {
 }
 
 /// Opens the main window on `link`, showing the `restored` session, and runs until it
-/// closes.
-pub fn run(link: UiLink, notices: Vec<StartupNotice>, restored: RestoredSession) {
+/// closes. True when an update asks the app to be started again.
+pub fn run(link: UiLink, notices: Vec<StartupNotice>, restored: RestoredSession) -> bool {
     let saved_window = restored.layout.window;
+    let relaunch = Rc::new(Cell::new(false));
+    let asked = Rc::clone(&relaunch);
     run_with(
         link,
         move |options, cx| {
@@ -103,6 +107,7 @@ pub fn run(link: UiLink, notices: Vec<StartupNotice>, restored: RestoredSession)
         },
         move |workspace, window, cx| {
             workspace.update(cx, |workspace, cx| {
+                workspace.set_relaunch_flag(asked);
                 if let Some(store) = settings::SettingsStore::in_config_dir() {
                     workspace.load_settings(&store, window, cx);
                 }
@@ -111,6 +116,7 @@ pub fn run(link: UiLink, notices: Vec<StartupNotice>, restored: RestoredSession)
             });
         },
     );
+    relaunch.get()
 }
 
 /// The window size `scripts/ui-shots.sh` asks for, as `1024x640`.

@@ -20,9 +20,11 @@ mod sort_intents;
 mod ssh_intents;
 mod suggest_intents;
 mod transaction_intents;
+mod update_intents;
 mod write_intents;
 
 pub use query_intents::{Conflict, RenameWatch};
+pub use update_intents::{CHECK_UPDATES_KEY, SKIPPED_UPDATE_KEY};
 
 /// The status bar says whole sentences; the errors of the contract start in lower case.
 fn sentence(message: String) -> String {
@@ -83,6 +85,7 @@ use super::{
     tracked::Tracked,
     transaction::{ImplicitQuestion, Leaving, TransactionNotice},
     trouble::{self, Trouble},
+    updates::UpdateModel,
 };
 
 pub use folder_intents::{Direction, ExplorerItem, FolderRequests, FolderSaveStatus};
@@ -106,6 +109,8 @@ pub struct UiState {
     pub flow: ConnectionFlow,
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
+    /// New versions of DBased.
+    pub updates: UpdateModel,
     pub background: BackgroundModel,
     /// What the export or import dialog waits for.
     pub share: ShareModel,
@@ -664,7 +669,7 @@ impl UiState {
                 if let Some(commands) = self.history_completed(request) {
                     return commands;
                 }
-                if self.end_setting_save(request) {
+                if self.end_setting_save(request) || self.update_completed(request) {
                     return Vec::new();
                 }
                 if let Some(commands) = self.folder_request_completed(request) {
@@ -685,12 +690,15 @@ impl UiState {
                 }
                 return self.children_loaded(request, connection, &node, items);
             }
-            // @TODO: answers of commands nothing sends yet: steps K3 and U2 (docs/PROJECT.md
-            // 33.8).
-            Event::ColumnOriginsLoaded { .. }
-            | Event::UpdateChecked { .. }
-            | Event::UpdateProgress { .. }
-            | Event::UpdateDownloaded { .. } => {}
+            // @TODO: the answer of a command nothing sends yet: step K3 (docs/PROJECT.md 33.8).
+            Event::ColumnOriginsLoaded { .. } => {}
+            Event::UpdateChecked { request, available } => self.update_checked(request, available),
+            Event::UpdateProgress {
+                request,
+                bytes,
+                total,
+            } => self.update_progress(request, bytes, total),
+            Event::UpdateDownloaded { request, update } => self.update_downloaded(request, update),
             Event::MetadataInvalidated { connection } => {
                 return self.refresh_metadata(connection);
             }
@@ -710,7 +718,7 @@ impl UiState {
                 if let Some(commands) = self.history_failed(request, &error) {
                     return commands;
                 }
-                if self.viewer.failed(request, &error) {
+                if self.viewer.failed(request, &error) || self.update_failed(request, &error) {
                     return Vec::new();
                 }
                 self.request_failed(request, error);

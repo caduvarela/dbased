@@ -39,6 +39,7 @@ mod tracked;
 mod transaction;
 mod trouble;
 mod ui_state;
+pub mod updates;
 mod value_follow;
 mod value_viewer;
 mod window_cache;
@@ -92,6 +93,7 @@ pub use ui_state::{
     Ask, Conflict, Direction, ExplorerItem, FolderSaveStatus, ParameterPrompt, PromptRow,
     RenameWatch, RunPlan, SearchStatus, SendFailure, UiState, WriteQuestion, WriteStatement,
 };
+pub use ui_state::{CHECK_UPDATES_KEY, SKIPPED_UPDATE_KEY};
 pub use value_follow::{CellKey, ValueFollow};
 pub use value_viewer::{SaveKind, VIEWER_WIDTH, ValueNotice, ViewerState};
 pub use window_cache::{CellLookup, FetchRequest, WindowCache};

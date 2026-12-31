@@ -12,6 +12,7 @@ menu:
   help: "Ajuda"
 
 action:
+  check_updates: "Verificar atualizações"
   background_tasks: "Tarefas em segundo plano"
   new_query_here: "Nova consulta nesta conexão"
   save_query: "Salvar consulta"
@@ -983,6 +984,7 @@ core:
   stopped_reason: "o núcleo do DBased parou"
 
 startup:
+  update_not_installed: "O DBased %{version} não foi instalado. O que aconteceu está em %{log}"
   keychain_unavailable: "O chaveiro do sistema não está disponível (%{reason}); as senhas serão pedidas uma vez por sessão."
   no_config_directory: "Não há pasta de configuração (%{reason}); as conexões são salvas em um arquivo temporário."
 
@@ -1426,6 +1428,41 @@ share:
   imported: "Adicionadas: %{added} · substituídas: %{replaced} · ignoradas: %{skipped}"
 
 update:
+  section: "Atualizações"
+  check_daily: "Verificar novas versões automaticamente"
+  check_now: "Verificar agora"
+  question: "Verificar novas versões uma vez por dia?"
+  what_is_sent: "O DBased pede ao GitHub a lista de versões e não envia nada sobre você ou este computador."
+  accept: "Sim"
+  decline: "Não"
+  available: "%{version} disponível"
+  downloading: "Baixando %{version}"
+  ready: "%{version} pronta para instalar"
+  installing: "Instalando %{version}"
+  title: "O DBased %{version} está disponível"
+  checking: "Procurando uma nova versão…"
+  nothing_new: "Não há versão nova para mostrar"
+  newest: "O DBased %{version} é a versão mais recente"
+  check_failed: "A verificação não funcionou: %{reason}"
+  try_again: "Tentar de novo"
+  download: "Baixar (%{size})"
+  by_page: "Esta cópia do DBased não consegue baixá-la. Baixe pela página da versão."
+  open_page: "Abrir a página da versão"
+  skip: "Pular esta versão"
+  later: "Depois"
+  progress: "%{received} de %{expected}"
+  restart: "Reiniciar e atualizar"
+  restart_title: "Reiniciar e atualizar"
+  starting: "Iniciando a atualização…"
+  downloaded_to: "Baixado em %{path}"
+  show_in_folder: "Mostrar na pasta"
+  run_command: "Execute isto em um terminal para instalar:"
+  copy: "Copiar comando"
+  open_file: "Abrir"
+  running_export: "A exportação em andamento será cancelada: %{files}."
+  running_queries:
+    one: "%{count} consulta em execução será cancelada."
+    other: "%{count} consultas em execução serão canceladas."
   unreachable: "Não foi possível acessar o GitHub"
   rate_limited: "O GitHub pediu para esperar %{minutes} min antes de verificar de novo"
   bad_answer: "Não foi possível entender a resposta do GitHub"
@@ -1438,6 +1475,7 @@ update:
   nothing_to_install: "Não há versão baixada para instalar"
 
 background:
+  update: "Baixando uma nova versão"
   title: "Tarefas em segundo plano"
   running:
     one: "%{count} em segundo plano"

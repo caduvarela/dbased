@@ -7,6 +7,8 @@ pub enum StartupNotice {
     KeychainUnavailable { reason: String },
     /// Saved connections go to a temporary file.
     NoConfigDirectory { reason: String },
+    /// The installer of an update left the earlier version in place.
+    UpdateNotInstalled { version: String, log: String },
 }
 
 impl StartupNotice {
@@ -17,6 +19,9 @@ impl StartupNotice {
             }
             Self::NoConfigDirectory { reason } => {
                 tr!("startup.no_config_directory", reason = reason)
+            }
+            Self::UpdateNotInstalled { version, log } => {
+                tr!("startup.update_not_installed", version = version, log = log)
             }
         }
     }

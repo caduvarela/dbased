@@ -54,6 +54,10 @@ fn main() -> ExitCode {
     });
     #[cfg(not(feature = "fake-core"))]
     let fixture = Fixture::default();
+    // @NOTE: read now: once an update replaced the binary, the system no longer says where it
+    // was.
+    #[cfg(not(feature = "fake-core"))]
+    let executable = std::env::current_exe().ok();
     let Started {
         core_task,
         notices,
@@ -65,10 +69,12 @@ fn main() -> ExitCode {
         Some((scenario, dark, portuguese)) => {
             dbased_ui::run_scenario(ui_link, scenario, dark, portuguese);
         }
-        None => dbased_ui::run(ui_link, notices, restored),
+        None => {
+            dbased_ui::run(ui_link, notices, restored);
+        }
     }
     #[cfg(not(feature = "fake-core"))]
-    dbased_ui::run(ui_link, notices, restored);
+    let relaunch = dbased_ui::run(ui_link, notices, restored);
 
     // @NOTE: the UI link is gone, so the Core sees the closed channel and shuts down on its own.
     // @NOTE: the timer must be created inside the runtime, hence the async block.
@@ -77,7 +83,25 @@ fn main() -> ExitCode {
     if shutdown.is_err() {
         eprintln!("the Core did not shut down within {SHUTDOWN_BUDGET:?}; exiting anyway");
     }
+    #[cfg(not(feature = "fake-core"))]
+    if relaunch {
+        // @NOTE: only now, so that the new one finds the session files free.
+        drop(runtime);
+        start_again(executable);
+    }
     ExitCode::SUCCESS
+}
+
+/// Opens the version an update has just put in place.
+#[cfg(not(feature = "fake-core"))]
+fn start_again(executable: Option<std::path::PathBuf>) {
+    let Some(executable) = executable else {
+        eprintln!("DBased was updated; open it again");
+        return;
+    };
+    if let Err(error) = std::process::Command::new(&executable).spawn() {
+        eprintln!("DBased was updated but did not start again: {error}");
+    }
 }
 
 /// `--perf <run>`: one benchmark of scripts/perf.sh (dev/README.md).
@@ -226,6 +250,17 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
             ConnectionStore::new(std::env::temp_dir().join("dbased").join("config.toml"))
         }
     };
+
+    // @NOTE: before anything writes the file.
+    if let Err(error) = connection_store.keep_copy_before(env!("CARGO_PKG_VERSION")) {
+        eprintln!("no copy of the settings was made before this version: {error}");
+    }
+    if let Some(failed) = dbased_core::take_failed_update() {
+        notices.push(StartupNotice::UpdateNotInstalled {
+            version: failed.version,
+            log: failed.log.display().to_string(),
+        });
+    }
 
     let restore = connection_store.restores_session();
     let limits = connection_store.limits();

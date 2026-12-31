@@ -96,9 +96,12 @@ mod scenario_transactions;
 #[cfg(feature = "scenarios")]
 mod scenario_tree;
 #[cfg(feature = "scenarios")]
+mod scenario_updates;
+#[cfg(feature = "scenarios")]
 mod scenario_value;
 mod title_bar;
 mod transactions;
+mod updates;
 mod zoom;
 #[cfg(all(feature = "perf", target_os = "linux"))]
 pub use perf::PerfRun;
@@ -148,6 +151,7 @@ pub struct Workspace {
     pending_zoom_save: Option<Task<()>>,
     session: session::Session,
     background: background_list::Background,
+    updates: updates::Updates,
     subscriptions: Vec<Subscription>,
     /// Frames drawn, for the benchmark and tests: the workspace renders on every one.
     #[cfg(any(test, feature = "perf"))]
@@ -196,6 +200,7 @@ impl Workspace {
             workspace.sync_query_resave(window, cx);
             workspace.sync_query_conflict(window, cx);
             workspace.sync_transactions(window, cx);
+            workspace.sync_updates(window, cx);
             workspace.load_names_of_active_editor(cx);
             workspace.finish_reveal(window, cx);
             cx.notify();
@@ -255,6 +260,7 @@ impl Workspace {
             pending_zoom_save: None,
             session,
             background: Default::default(),
+            updates: Default::default(),
             #[cfg(any(test, feature = "perf"))]
             draws: 0,
             subscriptions: vec![
@@ -869,6 +875,8 @@ impl Render for Workspace {
         };
         let body = self.render_body(cx);
         let background_list = self.render_background_list(cx);
+        let update_question = self.render_update_question(cx);
+        let update_panel = self.render_update_panel(cx);
         let root = v_flex()
             .id("workspace")
             .size_full()
@@ -905,9 +913,11 @@ impl Render for Workspace {
         self.register_value_actions(Self::register_palette_actions(root, cx), cx)
             .child(self.bars.top())
             .child(div().flex_1().min_h_0().child(body))
+            .children(update_question)
             .child(self.bars.status(cx))
             .child(value_layer::ValueLayer::new(cx.entity()))
             .children(background_list)
+            .children(update_panel)
             .children(modal::backdrop(window, cx))
             .children(self.render_window_controls_over_dialog(window, cx))
     }

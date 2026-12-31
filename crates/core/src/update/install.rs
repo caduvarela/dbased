@@ -11,7 +11,7 @@ use flate2::read::GzDecoder;
 use semver::Version;
 use tar::{Archive, EntryType};
 
-use super::{Launch, Ready, verify};
+use super::{Launch, Ready, outcome, verify};
 use crate::files::with_suffix;
 
 /// What the installer is started with: progress only, no questions, then DBased again.
@@ -191,10 +191,18 @@ fn start_installer(ready: &Ready, launch: &Launch) -> Result<(), UpdateProblem> 
     if !unchanged {
         return Err(UpdateProblem::NothingToInstall);
     }
-    let started = launch(&ready.file, &INSTALLER_ARGUMENTS);
+    let downloads = ready.directory.parent().ok_or(UpdateProblem::Storage)?;
+    let log = format!("/LOG={}", outcome::log_path(downloads).display());
+    let mut arguments = INSTALLER_ARGUMENTS.to_vec();
+    arguments.push(&log);
+    outcome::expect(downloads, &ready.version).map_err(|_| UpdateProblem::Storage)?;
+    let started = launch(&ready.file, &arguments);
     // @NOTE: held until the program is started, so it runs the bytes just verified.
     drop(held);
-    started.map_err(|_| UpdateProblem::Storage)
+    started.map_err(|_| {
+        outcome::forget(downloads);
+        UpdateProblem::Storage
+    })
 }
 
 pub(super) fn start_process(program: &Path, arguments: &[&str]) -> io::Result<()> {

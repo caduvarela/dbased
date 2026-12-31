@@ -32,6 +32,7 @@ fn title(departure: &Departure) -> &'static str {
         Departure::Delete(_) => "confirm.delete_title",
         Departure::Save(_) => "transaction.leave_save",
         Departure::Quit => "confirm.quit_title",
+        Departure::Update => "update.restart_title",
     })
 }
 

@@ -12,6 +12,7 @@ menu:
   help: "Help"
 
 action:
+  check_updates: "Check for updates"
   background_tasks: "Background tasks"
   new_query_here: "New query on this connection"
   save_query: "Save query"
@@ -983,6 +984,7 @@ core:
   stopped_reason: "the Core stopped"
 
 startup:
+  update_not_installed: "DBased %{version} was not installed. What happened is in %{log}"
   keychain_unavailable: "The system keychain is unavailable (%{reason}); passwords will be asked once per session."
   no_config_directory: "There is no configuration directory (%{reason}); connections are saved to a temporary file."
 
@@ -1426,6 +1428,41 @@ share:
   imported: "Added: %{added} · replaced: %{replaced} · skipped: %{skipped}"
 
 update:
+  section: "Updates"
+  check_daily: "Check for new versions automatically"
+  check_now: "Check now"
+  question: "Check for new versions once a day?"
+  what_is_sent: "DBased asks GitHub for the releases and sends nothing about you or this computer."
+  accept: "Yes"
+  decline: "No"
+  available: "%{version} available"
+  downloading: "Downloading %{version}"
+  ready: "%{version} ready to install"
+  installing: "Installing %{version}"
+  title: "DBased %{version} is available"
+  checking: "Checking for a new version…"
+  nothing_new: "There is no new version to show"
+  newest: "DBased %{version} is the newest version"
+  check_failed: "The check did not work: %{reason}"
+  try_again: "Try again"
+  download: "Download (%{size})"
+  by_page: "This copy of DBased cannot download it. Get it from the release page."
+  open_page: "Open the release page"
+  skip: "Skip this version"
+  later: "Later"
+  progress: "%{received} of %{expected}"
+  restart: "Restart and update"
+  restart_title: "Restart and update"
+  starting: "Starting the update…"
+  downloaded_to: "Downloaded to %{path}"
+  show_in_folder: "Show in folder"
+  run_command: "Run this in a terminal to install it:"
+  copy: "Copy command"
+  open_file: "Open"
+  running_export: "The export still running will be cancelled: %{files}."
+  running_queries:
+    one: "%{count} query still running will be cancelled."
+    other: "%{count} queries still running will be cancelled."
   unreachable: "Could not reach GitHub"
   rate_limited: "GitHub asked to wait %{minutes} min before checking again"
   bad_answer: "The answer from GitHub could not be understood"
@@ -1438,6 +1475,7 @@ update:
   nothing_to_install: "There is no downloaded version to install"
 
 background:
+  update: "Downloading a new version"
   title: "Background tasks"
   running:
     one: "%{count} in the background"

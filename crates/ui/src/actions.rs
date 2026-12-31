@@ -89,6 +89,7 @@ actions!(
         ApplyChanges,
         OpenSettings,
         ShowAbout,
+        CheckForUpdates,
         Quit,
         UseLightTheme,
         UseDarkTheme,
@@ -131,7 +132,8 @@ actions!(
         GoToTask,
         CancelTask,
         OpenTaskFolder,
-        CloseBackgroundTasks
+        CloseBackgroundTasks,
+        CloseUpdateNotice
     ]
 );
 
@@ -145,6 +147,8 @@ pub const EXPLORER_CONTEXT: &str = "Explorer";
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Around the list of background tasks.
 pub const BACKGROUND_CONTEXT: &str = "BackgroundTasks";
+/// Around the notice of a new version, while it is open.
+pub const UPDATE_CONTEXT: &str = "UpdateNotice";
 /// Key context of the menu bar, around the menus it has open.
 pub const MENU_BAR_CONTEXT: &str = "MenuBar";
 /// Key context of the lists of a structure view.
@@ -223,6 +227,7 @@ fn bind_background_keys(cx: &mut App) {
         KeyBinding::new("delete", CancelTask, list),
         KeyBinding::new("backspace", CancelTask, list),
         KeyBinding::new("escape", CloseBackgroundTasks, list),
+        KeyBinding::new("escape", CloseUpdateNotice, Some(UPDATE_CONTEXT)),
     ]);
 }
 

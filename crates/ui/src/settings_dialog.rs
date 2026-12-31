@@ -8,7 +8,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonGroup, ButtonVariants as _},
     h_flex,
     switch::Switch,
@@ -22,7 +22,7 @@ use crate::{
     look::{Density, ValueColors},
     modal,
     settings::{EDITOR_FONT_SIZES, InterfaceSize, Language, Setting, Settings},
-    state::HistoryModel,
+    state::{HistoryModel, updates::Consent},
     theme::ThemeChoice,
     toolbar,
     workspace::Workspace,
@@ -299,6 +299,55 @@ impl SettingsDialog {
             .child(self.format_rows(settings, cx))
     }
 
+    /// Whether new versions are asked for, and what that sends (docs/PROJECT.md 33.5).
+    fn update_rows(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let allowed = self.workspace.read(cx).state().read(cx).updates.consent == Consent::Allowed;
+        let switch = Switch::new("settings-check-updates")
+            .checked(allowed)
+            .on_click(cx.listener(|dialog, allowed: &bool, _, cx| {
+                let allowed = *allowed;
+                dialog.workspace.update(cx, |workspace, cx| {
+                    workspace.allow_update_checks(allowed, cx);
+                });
+                cx.notify();
+            }));
+        let check = Button::new("settings-check-now")
+            .label(crate::i18n::text("update.check_now"))
+            .outline()
+            .small()
+            .on_click(cx.listener(|dialog, _, window, cx| {
+                // @NOTE: the answer shows in the main window.
+                window.close_dialog(cx);
+                let workspace = dialog.workspace.clone();
+                window.defer(cx, move |window, cx| {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.check_for_update_now(window, cx);
+                    });
+                });
+            }));
+        let sent = div()
+            .flex_1()
+            .min_w_0()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(crate::i18n::text("update.what_is_sent"));
+        v_flex()
+            .gap_1()
+            .child(section(crate::i18n::text("update.section"), cx))
+            .child(row(
+                crate::i18n::text("update.check_daily"),
+                toolbar::tagged("settings-check-updates", switch),
+            ))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_4()
+                    .child(sent)
+                    .child(toolbar::tagged("settings-check-now", check)),
+            )
+    }
+
     /// The Core writes the setting and deletes the entries (docs/PROJECT.md 20.5).
     fn history_rows(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let history = self.workspace.read(cx).history(cx);
@@ -432,6 +481,7 @@ impl Render for SettingsDialog {
         let indentation = self.indentation_rows(settings, cx);
         let queries = self.query_rows(settings, cx);
         let limits = self.limits_row(cx);
+        let updates = self.update_rows(cx);
         let general = v_flex()
             .gap_3()
             .text_sm()
@@ -452,6 +502,7 @@ impl Render for SettingsDialog {
             .child(queries)
             .child(restore_session)
             .child(history)
+            .child(updates)
             .child(limits);
         div().child(general)
     }

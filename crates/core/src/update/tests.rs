@@ -604,11 +604,52 @@ fn the_installer_is_started_without_questions() {
     updater.install().unwrap();
 
     let started = scene.install.started.lock().unwrap().clone();
+    let downloads = scene.install.downloads();
+    let log = format!("/LOG={}", downloads.join("install.log").display());
     let arguments = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=1"];
-    assert_eq!(
-        started,
-        [(downloaded.file, arguments.map(str::to_owned).to_vec())]
-    );
+    let mut arguments = arguments.map(str::to_owned).to_vec();
+    arguments.push(log);
+    assert_eq!(started, [(downloaded.file, arguments)]);
+}
+
+#[test]
+fn an_installer_that_changed_nothing_is_told_once_at_the_next_start() {
+    let scene = installer();
+    let updater = scene.checked();
+    fetch(&updater).unwrap();
+    updater.install().unwrap();
+    let downloads = scene.install.downloads();
+    let earlier = Version::parse("0.4.0").unwrap();
+
+    let failed = super::outcome::take(&downloads, &earlier).unwrap();
+
+    assert_eq!(failed.version, "0.5.0");
+    assert_eq!(failed.log, downloads.join("install.log"));
+    assert_eq!(super::outcome::take(&downloads, &earlier), None);
+}
+
+#[test]
+fn an_installed_version_is_not_told_as_a_failure() {
+    let scene = installer();
+    let updater = scene.checked();
+    fetch(&updater).unwrap();
+    updater.install().unwrap();
+    let downloads = scene.install.downloads();
+    let installed = Version::parse("0.5.0").unwrap();
+
+    assert_eq!(super::outcome::take(&downloads, &installed), None);
+}
+
+#[test]
+fn a_build_without_keys_offers_the_page_only() {
+    let scene = installer();
+    scene.release.publish(&scene.server);
+    let updater = scene.install.updater(&scene.server, &[]);
+
+    let available = updater.check().unwrap().unwrap();
+
+    assert_eq!(available.version, "0.5.0");
+    assert_eq!(available.bytes, None);
 }
 
 #[test]

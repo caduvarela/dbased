@@ -11136,6 +11136,22 @@ parameters; Microsoft Learn on SmartScreen (updated 2026-08-17) and Artifact Sig
 Foundation's terms, marked as a draft; CA/Browser Forum ballot CSC-31; a comparison site and Certum's shop for the
 price. The mark of the web comes from articles, not from a test of ours.
 
+**How the interface came out.**
+
+- The question is a strip above the status bar. It shows only once the settings were read, so a missing or broken
+  config directory neither asks nor checks. The answer is `[general] check_updates`; "Skip this version" writes
+  `[general] skipped_update`. The interval is on the Limits page.
+- The notice is a panel over the status bar, not a dialog. A check asked by hand opens it with whatever the answer
+  is; an automatic one only adds the text to the status bar.
+- A build without a public key reports no file to download, so only the release page is offered.
+- "Restart and update" asks what quitting asks and also names a running export or query. The last session save comes
+  first, then `InstallUpdate`. After a `tar.gz` install the binary itself starts again, once the Core has closed.
+- The installer cannot report back to a DBased that has quit. The Core leaves a marker beside the downloads, and a
+  start that is still on the earlier version says so, with the path of the installer's log (`/LOG`).
+- `config.toml.previous` is written once for each new version, told apart by the `version` file beside it.
+- CI updates an older install of the same files, locked and then free. It does not type text into a tab: it checks
+  that the session folder survives.
+
 ### 33.6 River style
 
 **Facts.** The formatter (9.6, `sql/src/formatter`) has one style: capital keywords, one clause a line, 4 spaces,

@@ -57,6 +57,8 @@ pub enum Departure {
     /// Saving settings that lead elsewhere.
     Save(Box<ConnectionForm>),
     Quit,
+    /// Quitting to install a new version.
+    Update,
 }
 
 /// A departure whose transactions are being committed or rolled back.
