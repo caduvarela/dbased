@@ -5,17 +5,18 @@
 use std::sync::Arc;
 
 use dbased_commands::{
-    ApplyOutcome, BrowseEnd, BrowseId, ChangeSet, ConnectionId, Event, LoadedRows, RequestId,
-    ResultId, TableName, Value,
+    ApplyOutcome, BrowseEnd, BrowseId, ChangeSet, ConnectionId, DatabaseKind, Event, LimitKey,
+    LoadedRows, RequestId, ResultId, TableName, Value,
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::{Completion, Dispatcher, TaskRole};
 use crate::browse::{
-    ApplyReport, BROWSE_PORTION, BrowseRow, EditDialect, EditPlan, LoadedRow, PageCursor,
-    TableShape, plan_changes, render_preview, validate_changes,
+    ApplyReport, BrowseRow, EditDialect, EditPlan, LoadedRow, PageCursor, TableShape, plan_changes,
+    render_preview, validate_changes,
 };
+use crate::service::copy::{Origin, ResultSource};
 use crate::service::error_info::error_info;
 use crate::service::results::ResultRows;
 use crate::{CoreError, Driver, SessionLimits, TableRef};
@@ -25,6 +26,8 @@ pub(super) struct BrowseEntry {
     generation: u64,
     shape: Arc<TableShape>,
     dialect: &'static dyn EditDialect,
+    /// The driver's own caps, above the user's.
+    ceiling: SessionLimits,
     limits: SessionLimits,
     result: ResultId,
     rows: ResultRows,
@@ -45,6 +48,7 @@ pub(super) struct BrowseEntry {
 pub(super) struct PendingOpen {
     generation: u64,
     connection: ConnectionId,
+    kind: DatabaseKind,
 }
 
 /// Rows read from a table, with where to read on.
@@ -196,13 +200,14 @@ async fn load_portions(
     shape: &TableShape,
     mut cursor: PageCursor,
     target: u64,
+    portion: u64,
     stop: &CancellationToken,
 ) -> Result<Loaded, CoreError> {
     let mut rows: Vec<BrowseRow> = Vec::new();
     let mut more = false;
     loop {
         let loaded = u64::try_from(rows.len()).unwrap_or(u64::MAX);
-        let wanted = BROWSE_PORTION.min(target.saturating_sub(loaded));
+        let wanted = portion.min(target.saturating_sub(loaded));
         if wanted == 0 {
             // @NOTE: the target is reached; whether the table goes on is what the last page said.
             break;
@@ -223,6 +228,7 @@ async fn load_portions(
 async fn open_table(
     driver: Arc<dyn Driver>,
     table: TableRef,
+    portion: u64,
     stop: CancellationToken,
 ) -> Result<Opened, CoreError> {
     let dialect = driver
@@ -230,7 +236,7 @@ async fn open_table(
         .ok_or(CoreError::NotImplemented("table browse"))?;
     let shape = driver.describe_table(&table).await?;
     let start = PageCursor::Start;
-    let loaded = load_portions(driver.as_ref(), &shape, start, BROWSE_PORTION, &stop).await?;
+    let loaded = load_portions(driver.as_ref(), &shape, start, portion, portion, &stop).await?;
     Ok(Opened {
         shape,
         dialect,
@@ -244,6 +250,7 @@ async fn apply_and_reload(
     shape: Arc<TableShape>,
     plan: EditPlan,
     target: u64,
+    portion: u64,
 ) -> Result<Applied, CoreError> {
     let report = driver.apply_edits(&plan).await?;
     let reload = match report {
@@ -251,7 +258,7 @@ async fn apply_and_reload(
             // @NOTE: a committed apply is always read back, so nothing stops this.
             let stop = CancellationToken::new();
             let start = PageCursor::Start;
-            Some(load_portions(driver.as_ref(), &shape, start, target, &stop).await)
+            Some(load_portions(driver.as_ref(), &shape, start, target, portion, &stop).await)
         }
         ApplyReport::RolledBack { .. } | ApplyReport::Unknown { .. } => None,
     };
@@ -259,11 +266,24 @@ async fn apply_and_reload(
 }
 
 impl Dispatcher {
-    fn driver_of(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
+    pub(super) fn driver_of(&self, connection: ConnectionId) -> Result<Arc<dyn Driver>, CoreError> {
         self.connections
             .get(&connection)
             .ok_or(CoreError::UnknownConnection)?
             .open_driver()
+    }
+
+    /// The table an open browse shows, with a token that closing the browse cancels.
+    pub(super) fn browse_to_count(
+        &mut self,
+        browse: BrowseId,
+    ) -> Result<(ConnectionId, TableRef, CancellationToken), CoreError> {
+        let entry = self.browses.get(&browse).ok_or(CoreError::UnknownBrowse)?;
+        if entry.stale {
+            return Err(CoreError::StaleBrowse);
+        }
+        let token = self.browse_stops.entry(browse).or_default().child_token();
+        Ok((entry.connection, entry.shape.table.clone(), token))
     }
 
     pub(super) async fn open_browse(
@@ -280,6 +300,10 @@ impl Dispatcher {
                 return;
             }
         };
+        let Some(entry) = self.connections.get(&connection) else {
+            return self.fail(request, &CoreError::UnknownConnection).await;
+        };
+        let kind = entry.settings.kind();
         self.next_generation += 1;
         let generation = self.next_generation;
         self.drop_browse(browse);
@@ -288,6 +312,7 @@ impl Dispatcher {
             PendingOpen {
                 generation,
                 connection,
+                kind,
             },
         );
         let table = TableRef {
@@ -295,8 +320,9 @@ impl Dispatcher {
             name: table.name,
         };
         let stop = self.browse_stops.entry(browse).or_default().clone();
+        let portion = self.limits.get(LimitKey::RowsPerLoad);
         let task = async move {
-            let work = BrowseWork::Opened(open_table(driver, table, stop).await);
+            let work = BrowseWork::Opened(open_table(driver, table, portion, stop).await);
             Completion::Browse(BrowseCompletion {
                 request,
                 browse,
@@ -346,13 +372,15 @@ impl Dispatcher {
             return;
         }
         entry.busy = true;
+        entry.limits = SessionLimits::from(&self.limits).within(entry.ceiling);
+        let portion = self.limits.get(LimitKey::RowsPerLoad);
         let shape = entry.shape.clone();
         let cursor = entry.cursor.clone();
         let generation = entry.generation;
         let stop = self.browse_stops.entry(browse).or_default().clone();
         let task = async move {
             let work = BrowseWork::More(
-                load_portions(driver.as_ref(), &shape, cursor, BROWSE_PORTION, &stop).await,
+                load_portions(driver.as_ref(), &shape, cursor, portion, portion, &stop).await,
             );
             Completion::Browse(BrowseCompletion {
                 request,
@@ -526,15 +554,19 @@ impl Dispatcher {
         let shape = entry.shape.clone();
         let generation = entry.generation;
         // @NOTE: the reload covers what was loaded, and at least the first portion (13.6).
-        let target = entry.count().max(BROWSE_PORTION).min(entry.limits.max_rows);
+        let portion = self.limits.get(LimitKey::RowsPerLoad);
+        let limits = SessionLimits::from(&self.limits).within(entry.ceiling);
+        let target = entry.count().max(portion).min(limits.max_rows);
         let (done, applying) = oneshot::channel();
         let Some(entry) = self.browses.get_mut(&browse) else {
             return;
         };
         entry.busy = true;
+        entry.limits = limits;
         entry.applying = Some(applying);
         let task = async move {
-            let work = BrowseWork::Applied(apply_and_reload(driver, shape, plan, target).await);
+            let work =
+                BrowseWork::Applied(apply_and_reload(driver, shape, plan, target, portion).await);
             done.send(()).ok();
             Completion::Browse(BrowseCompletion {
                 request,
@@ -629,7 +661,7 @@ impl Dispatcher {
         let Opened {
             shape,
             dialect,
-            limits,
+            limits: ceiling,
             loaded,
         } = opened;
         let result = ResultId {
@@ -637,12 +669,22 @@ impl Dispatcher {
             statement: 0,
         };
         let rows = self.results.create_browse(result)?;
+        let shape = Arc::new(shape);
+        let columns = shape.info(result).columns;
+        let source = ResultSource {
+            columns: columns.into_iter().map(|column| column.meta).collect(),
+            kind: pending.kind,
+            dialect: Some(dialect),
+            origin: Origin::Table(Arc::clone(&shape)),
+        };
+        self.results.describe(result, source);
         let mut entry = BrowseEntry {
             connection: pending.connection,
             generation,
-            shape: Arc::new(shape),
+            shape,
             dialect,
-            limits,
+            ceiling,
+            limits: SessionLimits::from(&self.limits).within(ceiling),
             result,
             rows,
             rowids: Vec::new(),
@@ -702,17 +744,22 @@ impl Dispatcher {
         generation: u64,
         applied: Result<Applied, CoreError>,
     ) {
-        let entry = self.live_browse(browse, generation);
         let applied = match applied {
             Ok(applied) => applied,
             Err(error) => {
-                if let Some(entry) = entry {
+                if let Some(entry) = self.live_browse(browse, generation) {
                     entry.busy = false;
                 }
                 self.fail(request, &error).await;
                 return;
             }
         };
+        // @NOTE: before the reload empties the buffer.
+        let reloaded = matches!(applied.reload, Some(Ok(_)));
+        if reloaded && let Some(entry) = self.browses.get(&browse) {
+            self.results.cancel_copies(entry.result);
+        }
+        let entry = self.live_browse(browse, generation);
         let outcome = match (applied.report, applied.reload) {
             (ApplyReport::Unknown { message }, _) => {
                 if let Some(entry) = entry {

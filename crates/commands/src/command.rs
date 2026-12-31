@@ -1,9 +1,11 @@
 use std::path::PathBuf;
 
 use crate::{
-    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CsvOptions, ExecuteTarget, FolderId,
-    MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId, SavedText, SessionLayout,
-    SettingValue, SettingsTable, TabId, TableName,
+    BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CountTarget,
+    DetailObject, DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery,
+    LimitKey, Limits, MetadataNode, PasswordSource, PasswordUpdate, RequestId, ResultId,
+    SaveSource, SaveTarget, SavedText, SessionLayout, SettingValue, SettingsTable, TabId,
+    TableName, TransactionEnd, TransactionMode,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -56,13 +58,77 @@ pub enum Command {
         tab: TabId,
         request: RequestId,
     },
+    /// What this tab does from the next run on; `None` follows its connection. Not saved, and
+    /// an open transaction stays open. No reply.
+    SetTransactionMode {
+        tab: TabId,
+        mode: Option<TransactionMode>,
+    },
+    /// The rows of a portion for what this tab runs and loads from now on; `None` follows
+    /// `rows_per_query`. Not saved. No reply.
+    SetPortionRows {
+        tab: TabId,
+        rows: Option<u64>,
+    },
+    /// Commits or rolls back the tab's transaction, whoever opened it. A paused result is
+    /// drained first; `Cancel` takes `request` and then nothing is committed. The terminal
+    /// event is `RequestCompleted` or `RequestFailed`, after `TransactionChanged`.
+    EndTransaction {
+        request: RequestId,
+        tab: TabId,
+        end: TransactionEnd,
+    },
+    /// The user agreed that the tab's next `Execute` may save `statements` waiting ones, the
+    /// number `ErrorKind::ImplicitCommit` gave. Only that run takes it. No reply.
+    AllowImplicitCommit {
+        tab: TabId,
+        statements: u32,
+    },
+    /// Reads more of a result that is `Paused` or `MoreRows`: `rows` of them, or the
+    /// tab's portion. A statement still open is read on; otherwise it runs again and the
+    /// rows are replaced (`RowsReplaced`). Progress and `ResultFinished` follow, and the
+    /// terminal event is `RequestCompleted` or `RequestFailed`. `Cancel` takes `request`.
+    LoadMore {
+        request: RequestId,
+        tab: TabId,
+        result: ResultId,
+        rows: Option<u64>,
+    },
     FetchRows {
         result: ResultId,
         start: u64,
         count: u32,
+        /// Without it each text and each run of bytes comes cut to what a cell draws.
+        whole: bool,
+    },
+    /// The terminal event is `ValueLoaded` or `RequestFailed` (docs/PROJECT.md 23.8).
+    FetchValue {
+        request: RequestId,
+        result: ResultId,
+        row: u64,
+        column: u32,
+        limit: u64,
+    },
+    /// The terminal event is `ValueSaved` or `RequestFailed`.
+    SaveValue {
+        request: RequestId,
+        source: SaveSource,
+        target: SaveTarget,
     },
     ReleaseResult {
         result: ResultId,
+    },
+    /// Builds the text of a selection of a result's loaded rows (docs/PROJECT.md 22.6). The
+    /// terminal event is `RowsCopied` or `RequestFailed`. A newer copy cancels the one running.
+    CopyRows {
+        request: RequestId,
+        result: ResultId,
+        selection: CopySelection,
+        format: CopyFormat,
+    },
+    /// `request` is the `CopyRows` request to stop; a no-op when it is not running.
+    CancelCopy {
+        request: RequestId,
     },
     /// Reusing a live `browse` id replaces it.
     OpenBrowse {
@@ -92,19 +158,35 @@ pub enum Command {
     },
     /// Streams a fresh run of ONE statement to `path` (docs/PROJECT.md 3.3). The terminal event
     /// is `ExportFinished` or `RequestFailed`.
-    ExportCsv {
+    Export {
         request: RequestId,
         connection: ConnectionId,
         /// The tab the statement was run from, whose schema and settings the export takes.
         tab: Option<TabId>,
         sql: String,
         path: PathBuf,
-        options: CsvOptions,
+        format: ExportFormat,
         confirmed: bool,
     },
-    /// `request` is the `ExportCsv` request to stop; a no-op when it is not running.
+    /// `request` is the `Export` request to stop; a no-op when it is not running.
     CancelExport {
         request: RequestId,
+    },
+    /// An exact count, never run by itself (docs/PROJECT.md 26.2). The terminal event is
+    /// `RowsCounted` or `RequestFailed`.
+    CountRows {
+        request: RequestId,
+        target: CountTarget,
+    },
+    /// `request` is the `CountRows` request to stop; a no-op when it is not running.
+    CancelCount {
+        request: RequestId,
+    },
+    /// The table all columns of a result come from, to fill in the name of an `INSERT`
+    /// (docs/PROJECT.md 22.5). The terminal event is `SourceTableLoaded` or `RequestFailed`.
+    LoadSourceTable {
+        request: RequestId,
+        result: ResultId,
     },
     LoadChildren {
         request: RequestId,
@@ -124,6 +206,14 @@ pub enum Command {
         request: RequestId,
         connection: ConnectionId,
         tables: Vec<TableName>,
+    },
+    /// One view of a table, view or routine of a connected connection (docs/PROJECT.md 19.3).
+    /// It only reads. The terminal event is `DetailsLoaded` or `RequestFailed`.
+    LoadDetails {
+        request: RequestId,
+        connection: ConnectionId,
+        object: DetailObject,
+        section: DetailSection,
     },
     /// Creates an empty SQLite database file, only on the user's explicit request: connecting
     /// never does (docs/PROJECT.md 12.2). An existing file is left untouched and fails the
@@ -157,6 +247,19 @@ pub enum Command {
         folder: Option<FolderId>,
         before: Option<ConnectionId>,
     },
+    /// How many history entries `limits` would delete. The terminal event is
+    /// `HistoryOverLimits` or `RequestFailed`.
+    CountHistoryOverLimits {
+        request: RequestId,
+        limits: Limits,
+    },
+    /// Ends with `RequestCompleted` or `RequestFailed`.
+    SetLimits {
+        request: RequestId,
+        /// The values that changed. They apply from the next action on and are written to
+        /// `[limits]` (docs/PROJECT.md Part 24); a default removes its key.
+        changes: Vec<(LimitKey, u64)>,
+    },
     /// Writes one key of the config file. The terminal event is `RequestCompleted` or
     /// `RequestFailed`.
     SaveSetting {
@@ -173,6 +276,25 @@ pub enum Command {
     },
     /// Turning it off also deletes the saved files (18.6).
     SetSessionSaving {
+        request: RequestId,
+        enabled: bool,
+    },
+    /// The terminal event is `HistoryLoaded` or `RequestFailed` (docs/PROJECT.md 20.6).
+    SearchHistory {
+        request: RequestId,
+        query: HistoryQuery,
+    },
+    /// This and the two below end with `RequestCompleted` or `RequestFailed`. An unknown id
+    /// completes.
+    DeleteHistoryEntry {
+        request: RequestId,
+        id: HistoryId,
+    },
+    ClearHistory {
+        request: RequestId,
+    },
+    /// Writes the setting; turning it off also deletes every entry (20.5).
+    SetHistoryKeeping {
         request: RequestId,
         enabled: bool,
     },

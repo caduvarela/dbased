@@ -1,18 +1,25 @@
 mod browse;
 mod connections;
+mod copy;
+mod count;
 mod layout;
+mod limits;
 mod metadata;
+mod portions;
+mod transaction;
+mod values;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use dbased_commands::BrowseId;
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions,
-    Endpoint, ErrorInfo, Event, ExecuteTarget, FileEndpoint, FolderId, FolderSummary,
-    PasswordSource, RequestId, ResultId, TabId,
+    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, Endpoint,
+    ErrorInfo, Event, ExecuteTarget, ExportFormat, FileEndpoint, FolderId, FolderSummary,
+    HistoryProblem, Limits, PasswordSource, RequestId, ResultId, TabId,
 };
 use dbased_sql::split_statements;
 use secrecy::SecretString;
@@ -23,9 +30,11 @@ use tokio_util::sync::CancellationToken;
 
 use self::browse::{BrowseCompletion, BrowseEntry, PendingOpen};
 use self::connections::check_file;
+use self::copy::RunningCopy;
 use self::metadata::PendingChildren;
 use super::error_info::error_info;
 use super::export::{ExportJob, PendingContext, run_export};
+use super::history_task::{self, HistoryJob, HistoryMailbox, Recorder, RunContext, run_history};
 use super::results::ResultStore;
 use super::session_task::{SessionJob, run_session};
 use super::tab::{
@@ -34,16 +43,18 @@ use super::tab::{
 use super::write_check::require_confirmation;
 use super::{ConnectionStore, CoreDependencies, DriverConnector, SecretStore};
 use crate::drivers::sqlite::create_database_file;
+use crate::history::{HistoryStore, Retention};
+use crate::opened_files::OpenedFiles;
 use crate::session::SessionStore;
-use crate::{CoreError, Driver};
+use crate::{CoreError, Driver, SessionLimits};
 
-/// What an `ExportCsv` asks for.
+/// What an `Export` asks for.
 struct ExportOrder {
     connection: ConnectionId,
     tab: Option<TabId>,
     sql: String,
     path: PathBuf,
-    options: CsvOptions,
+    format: ExportFormat,
     confirmed: bool,
 }
 
@@ -51,6 +62,7 @@ struct ConnectionEntry {
     settings: ConnectionSettings,
     folder: Option<FolderId>,
     password_saved: bool,
+    has_tunnel: bool,
     state: ConnectionState,
     driver: Option<Arc<dyn Driver>>,
     // @NOTE: executes that arrived while the connection was down or connecting; each one holds
@@ -74,6 +86,7 @@ impl ConnectionEntry {
             settings,
             folder: None,
             password_saved,
+            has_tunnel: false,
             state: ConnectionState::Disconnected,
             driver: None,
             waiting_executes: Vec::new(),
@@ -102,8 +115,8 @@ enum TaskRole {
     },
     /// A task that emits its own terminal event.
     Request(RequestId),
-    /// Runs until shutdown and answers its own jobs.
-    Session,
+    /// The session or the history: runs until shutdown and answers its own jobs.
+    Service,
     /// Emits its own terminal event and owns an entry in `exports`.
     Export(RequestId),
     Tab {
@@ -158,9 +171,16 @@ pub(super) struct Dispatcher {
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,
     events: Sender<Event>,
+    /// The numbers in force (docs/PROJECT.md Part 24), passed on to whatever starts next.
+    limits: Limits,
     /// Taken at shutdown, which ends the session task once its jobs are done.
     session: Option<UnboundedSender<SessionJob>>,
     session_start: Option<(UnboundedReceiver<SessionJob>, Option<SessionStore>)>,
+    /// Taken at shutdown; the history task ends once the tabs have dropped theirs too.
+    history: Option<Recorder>,
+    history_start: Option<(HistoryMailbox, HistoryStore)>,
+    /// Without a directory the tabs record nothing.
+    records_history: bool,
     connections: BTreeMap<ConnectionId, ConnectionEntry>,
     folders: Vec<FolderSummary>,
     // @NOTE: the display order, as last read from the config file.
@@ -168,6 +188,10 @@ pub(super) struct Dispatcher {
     tabs: HashMap<TabId, TabHandle>,
     exports: HashMap<RequestId, ExportEntry>,
     results: ResultStore,
+    /// The copies the system's applications were handed.
+    opened: Arc<OpenedFiles>,
+    /// The copy that a newer one or `CancelCopy` stops.
+    copying: Option<RunningCopy>,
     browses: HashMap<BrowseId, BrowseEntry>,
     opening: HashMap<BrowseId, PendingOpen>,
     /// Stops the query a browse is reading with.
@@ -181,19 +205,29 @@ pub(super) struct Dispatcher {
 impl Dispatcher {
     pub(super) fn new(dependencies: CoreDependencies, events: Sender<Event>) -> Self {
         let (session, jobs) = unbounded_channel();
+        let (history, mailbox) = history_task::channel();
+        let records_history = dependencies.history_directory.is_some();
+        let history_store = HistoryStore::new(dependencies.history_directory)
+            .with_retention(Retention::from(&dependencies.limits));
         Self {
             store: Arc::new(dependencies.connection_store),
             secrets: dependencies.secret_store,
             connector: dependencies.connector,
             events,
+            limits: dependencies.limits,
             session: Some(session),
             session_start: Some((jobs, dependencies.session_store)),
+            history: Some(history),
+            history_start: Some((mailbox, history_store)),
+            records_history,
             connections: BTreeMap::new(),
             folders: Vec::new(),
             order: Vec::new(),
             tabs: HashMap::new(),
             exports: HashMap::new(),
             results: ResultStore::default(),
+            opened: Arc::new(OpenedFiles::new(dependencies.opened_directory)),
+            copying: None,
             browses: HashMap::new(),
             opening: HashMap::new(),
             browse_stops: HashMap::new(),
@@ -206,7 +240,9 @@ impl Dispatcher {
 
     pub(super) async fn run(mut self, commands: Receiver<Command>) {
         self.start_session_task();
+        self.start_history_task();
         self.load_connections().await;
+        self.remove_leftover_copies();
         loop {
             tokio::select! {
                 command = commands.recv() => match command {
@@ -224,10 +260,36 @@ impl Dispatcher {
             return;
         };
         let task = run_session(jobs, session, self.store.clone(), self.events.clone());
-        self.spawn_task(TaskRole::Session, async move {
+        self.spawn_task(TaskRole::Service, async move {
             task.await;
             Completion::Done
         });
+    }
+
+    fn start_history_task(&mut self) {
+        let Some((mailbox, store)) = self.history_start.take() else {
+            return;
+        };
+        let task = run_history(mailbox, store, self.store.clone(), self.events.clone());
+        self.spawn_task(TaskRole::Service, async move {
+            task.await;
+            Completion::Done
+        });
+    }
+
+    async fn send_to_history(&self, request: RequestId, job: HistoryJob) {
+        // @NOTE: the dispatcher never waits for room.
+        let sent = self
+            .history
+            .as_ref()
+            .is_some_and(|history| history.send(job));
+        if !sent {
+            let error = CoreError::HistoryStorage {
+                problem: HistoryProblem::Busy,
+                context: "the history is busy".to_owned(),
+            };
+            self.fail(request, &error).await;
+        }
     }
 
     async fn send_to_session(&self, request: RequestId, job: SessionJob) {
@@ -236,6 +298,20 @@ impl Dispatcher {
             let error = CoreError::Internal("the session task stopped".into());
             self.fail(request, &error).await;
         }
+    }
+
+    // @NOTE: not waited for; a slow cache directory must not delay the first command.
+    fn remove_leftover_copies(&mut self) {
+        let opened = self.opened.clone();
+        let task = async move {
+            let removed = blocking(move || {
+                opened.remove_leftovers(std::time::SystemTime::now());
+                Ok(())
+            });
+            removed.await.ok();
+            Completion::Done
+        };
+        self.spawn_task(TaskRole::Service, task);
     }
 
     async fn load_connections(&mut self) {
@@ -306,6 +382,15 @@ impl Dispatcher {
                 connection,
                 tables,
             } => self.load_columns(request, connection, tables).await,
+            Command::LoadDetails {
+                request,
+                connection,
+                object,
+                section,
+            } => {
+                self.load_details(request, connection, object, section)
+                    .await;
+            }
             Command::OpenTab { tab, connection } => self.open_tab(tab, connection).await,
             Command::CloseTab { tab } => self.close_tab(tab).await,
             Command::Execute {
@@ -317,14 +402,24 @@ impl Dispatcher {
             } => {
                 self.execute(request, tab, script, target, confirmed).await;
             }
+            Command::SetPortionRows { tab, rows } => self.set_portion_rows(tab, rows),
+            Command::SetTransactionMode { tab, mode } => {
+                self.set_transaction_mode(tab, mode).await;
+            }
+            Command::EndTransaction { request, tab, end } => {
+                self.end_transaction(request, tab, end).await;
+            }
+            Command::AllowImplicitCommit { tab, statements } => {
+                self.allow_implicit_commit(tab, statements).await;
+            }
             Command::Cancel { tab, request } => self.cancel(tab, request).await,
-            Command::ExportCsv {
+            Command::Export {
                 request,
                 connection,
                 tab,
                 sql,
                 path,
-                options,
+                format,
                 confirmed,
             } => {
                 let export = ExportOrder {
@@ -332,22 +427,56 @@ impl Dispatcher {
                     tab,
                     sql,
                     path,
-                    options,
+                    format,
                     confirmed,
                 };
-                self.export_csv(request, export).await;
+                self.export(request, export).await;
             }
             Command::CancelExport { request } => {
                 if let Some(entry) = self.exports.get(&request) {
                     entry.token.cancel();
                 }
             }
+            Command::CountRows { request, target } => self.count_rows(request, target).await,
+            Command::CancelCount { request } => self.cancel_count(request),
+            Command::LoadSourceTable { request, result } => {
+                self.load_source_table(request, result).await;
+            }
             Command::FetchRows {
                 result,
                 start,
                 count,
-            } => self.fetch_rows(result, start, count).await,
-            Command::ReleaseResult { result } => self.results.release(result),
+                whole,
+            } => self.fetch_rows(result, start, count, whole).await,
+            Command::FetchValue {
+                request,
+                result,
+                row,
+                column,
+                limit,
+            } => {
+                self.fetch_value(request, result, (row, column), limit)
+                    .await;
+            }
+            Command::SaveValue {
+                request,
+                source,
+                target,
+            } => self.save_value(request, source, target).await,
+            Command::LoadMore {
+                request,
+                tab,
+                result,
+                rows,
+            } => self.load_more(request, tab, result, rows).await,
+            Command::ReleaseResult { result } => self.release_result(result),
+            Command::CopyRows {
+                request,
+                result,
+                selection,
+                format,
+            } => self.copy_rows(request, result, selection, format).await,
+            Command::CancelCopy { request } => self.cancel_copy(request),
             Command::CreateDatabaseFile { request, path } => {
                 self.create_database(request, path);
             }
@@ -400,6 +529,10 @@ impl Dispatcher {
                 })
                 .await;
             }
+            Command::SetLimits { request, changes } => self.set_limits(request, changes).await,
+            Command::CountHistoryOverLimits { request, limits } => {
+                self.count_history_over(request, limits).await;
+            }
             Command::SaveSetting {
                 request,
                 table,
@@ -421,6 +554,22 @@ impl Dispatcher {
             Command::SetSessionSaving { request, enabled } => {
                 let job = SessionJob::SetSaving { request, enabled };
                 self.send_to_session(request, job).await;
+            }
+            Command::SearchHistory { request, query } => {
+                let job = HistoryJob::Search { request, query };
+                self.send_to_history(request, job).await;
+            }
+            Command::DeleteHistoryEntry { request, id } => {
+                let job = HistoryJob::Delete { request, id };
+                self.send_to_history(request, job).await;
+            }
+            Command::ClearHistory { request } => {
+                let job = HistoryJob::Clear { request };
+                self.send_to_history(request, job).await;
+            }
+            Command::SetHistoryKeeping { request, enabled } => {
+                let job = HistoryJob::SetKeeping { request, enabled };
+                self.send_to_history(request, job).await;
             }
         }
     }
@@ -585,6 +734,7 @@ impl Dispatcher {
             connection,
             self.events.clone(),
             self.results.clone(),
+            self.history.clone().filter(|_| self.records_history),
         );
         let role = TaskRole::Tab {
             tab,
@@ -653,15 +803,27 @@ impl Dispatcher {
             .iter()
             .map(|span| script.get(span.start..span.end).unwrap_or_default());
         require_confirmation(&entry.settings, confirmed, statements)?;
+        let mode = handle.mode.unwrap_or(entry.settings.transaction_mode);
+        let portion = portions::portion(&self.limits, handle.portion_rows);
+        let context = RunContext::new(connection, &entry.settings, &script, target, &plan);
         let token = CancellationToken::new();
         handle.running.begin(request, token.clone())?;
+        let allowed_commit = self
+            .tabs
+            .get_mut(&tab)
+            .and_then(|handle| handle.allowed_commit.take());
         let pending = PendingExecute {
+            mode,
+            allowed_commit,
+            limits: SessionLimits::from(&self.limits),
+            portion,
             request,
             tab,
             script,
             plan,
             dialect,
             token,
+            context,
         };
         let connected = match (&entry.driver, entry.state) {
             (Some(driver), ConnectionState::Connected) => Some(driver.clone()),
@@ -727,13 +889,15 @@ impl Dispatcher {
         }
     }
 
-    async fn fetch_rows(&self, result: ResultId, start: u64, count: u32) {
-        match self.results.window(result, start, count) {
+    async fn fetch_rows(&self, result: ResultId, start: u64, count: u32, whole: bool) {
+        let cut = (!whole).then(|| self.limits.cell_bytes());
+        match self.results.window(result, start, count, cut) {
             Ok(Some(rows)) => {
                 self.emit(Event::RowsWindow {
                     result,
                     start,
                     rows,
+                    whole,
                 })
                 .await;
             }
@@ -752,11 +916,18 @@ impl Dispatcher {
     ) {
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
+        let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let saved = id.and_then(|id| self.saved_password_of(id));
+        let has_tunnel = id
+            .and_then(|id| self.connections.get(&id))
+            .is_some_and(|entry| entry.has_tunnel);
         let task = async move {
             let outcome = async {
-                let opening = open_driver(secrets, connector, &events, saved, &settings, password);
+                refuse_tunnel(has_tunnel, &settings)?;
+                let opening = open_driver(
+                    secrets, connector, &events, saved, &settings, password, timeout,
+                );
                 let driver = opening.await?;
                 driver.close().await;
                 Ok::<(), CoreError>(())
@@ -807,6 +978,7 @@ impl Dispatcher {
         let attempt = entry.attempt.clone();
         let settings = entry.settings.clone();
         let saved = entry.password_saved.then_some(id);
+        let has_tunnel = entry.has_tunnel;
         self.emit(Event::ConnectionStateChanged {
             id,
             state: ConnectionState::Connecting,
@@ -815,9 +987,16 @@ impl Dispatcher {
 
         let secrets = self.secrets.clone();
         let connector = self.connector.clone();
+        let timeout = self.limits.connect_timeout();
         let events = self.events.clone();
         let task = async move {
-            let opening = open_driver(secrets, connector, &events, saved, &settings, password);
+            let opening = async {
+                refuse_tunnel(has_tunnel, &settings)?;
+                open_driver(
+                    secrets, connector, &events, saved, &settings, password, timeout,
+                )
+                .await
+            };
             let result = tokio::select! {
                 () = attempt.cancelled() => Err(abandoned_attempt()),
                 result = opening => result,
@@ -886,13 +1065,13 @@ impl Dispatcher {
         self.spawn_task(TaskRole::Request(request), task);
     }
 
-    async fn export_csv(&mut self, request: RequestId, export: ExportOrder) {
+    async fn export(&mut self, request: RequestId, export: ExportOrder) {
         let ExportOrder {
             connection,
             tab,
             sql,
             path,
-            options,
+            format,
             confirmed,
         } = export;
         if self.exports.contains_key(&request) {
@@ -917,15 +1096,17 @@ impl Dispatcher {
                 return;
             }
         };
-        let dialect = dialect_of(entry.settings.kind());
-        let context = match tab.map(|tab| self.ask_context(tab, connection)).transpose() {
+        let kind = entry.settings.kind();
+        let dialect = dialect_of(kind);
+        let token = CancellationToken::new();
+        let asked = tab.map(|tab| self.ask_context(tab, connection, &token));
+        let context = match asked.transpose() {
             Ok(context) => context,
             Err(error) => {
                 self.fail(request, &error).await;
                 return;
             }
         };
-        let token = CancellationToken::new();
         let (done, finished) = oneshot::channel();
         self.exports.insert(
             request,
@@ -939,7 +1120,8 @@ impl Dispatcher {
             request,
             sql,
             path,
-            options,
+            format,
+            kind,
             dialect,
             context,
             token,
@@ -954,11 +1136,13 @@ impl Dispatcher {
         });
     }
 
-    /// Asks the tab's actor what its session holds; the export waits for the answer.
+    /// Asks the tab's actor what its session holds; the export waits for the answer. `stop`
+    /// is the asker's cancel, which also cancels a drain the answer has to wait for.
     fn ask_context(
         &self,
         tab: TabId,
         connection: ConnectionId,
+        stop: &CancellationToken,
     ) -> Result<PendingContext, CoreError> {
         let handle = self
             .tabs
@@ -968,7 +1152,10 @@ impl Dispatcher {
         let (done, answer) = oneshot::channel();
         handle
             .messages
-            .send(TabMessage::ReadContext { done })
+            .send(TabMessage::ReadContext {
+                stop: stop.clone(),
+                done,
+            })
             .map_err(|_| CoreError::Internal("the tab stopped".into()))?;
         Ok(answer)
     }
@@ -1041,7 +1228,7 @@ impl Dispatcher {
         let error = CoreError::Internal("a background task panicked".into());
         match role {
             // @NOTE: a later job finds the channel closed and fails there.
-            None | Some(TaskRole::Session) => {}
+            None | Some(TaskRole::Service) => {}
             Some(TaskRole::Connect { id, request }) => {
                 self.finish_connect(request, id, Err(error)).await;
             }
@@ -1180,6 +1367,9 @@ impl Dispatcher {
     async fn shut_down(&mut self) {
         self.shutting_down = true;
         self.session = None;
+        // @NOTE: the runs cancelled below are still written: each tab keeps its own sender.
+        self.history = None;
+        self.stop_copy();
         for stop in self.browse_stops.values() {
             stop.cancel();
         }
@@ -1193,6 +1383,7 @@ impl Dispatcher {
         while let Some(joined) = self.tasks.join_next_with_id().await {
             self.complete(joined).await;
         }
+        self.opened.remove_made();
         let drivers: Vec<Arc<dyn Driver>> = self
             .connections
             .values_mut()
@@ -1228,6 +1419,15 @@ fn abandoned_attempt() -> CoreError {
 }
 
 /// Validates the endpoint, fetches the password it needs, if any, and connects.
+/// Connecting without the tunnel would send the password straight to a server the user only
+/// meant to reach through it.
+fn refuse_tunnel(has_tunnel: bool, settings: &ConnectionSettings) -> Result<(), CoreError> {
+    match settings.endpoint {
+        Endpoint::Server(_) if has_tunnel => Err(CoreError::NeedsNewerVersion),
+        Endpoint::Server(_) | Endpoint::File(_) => Ok(()),
+    }
+}
+
 async fn open_driver(
     secrets: Arc<dyn SecretStore>,
     connector: Arc<dyn DriverConnector>,
@@ -1235,6 +1435,7 @@ async fn open_driver(
     saved: Option<ConnectionId>,
     settings: &ConnectionSettings,
     source: PasswordSource,
+    timeout: Duration,
 ) -> Result<Arc<dyn Driver>, CoreError> {
     if let Endpoint::File(file) = &settings.endpoint {
         check_file(file)?;
@@ -1244,7 +1445,7 @@ async fn open_driver(
     } else {
         None
     };
-    connector.connect(settings, password).await
+    connector.connect(settings, password, timeout).await
 }
 
 fn terminal_event(request: RequestId, outcome: Result<(), CoreError>) -> Event {

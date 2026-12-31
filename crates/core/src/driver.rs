@@ -1,12 +1,17 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use dbased_commands::{ColumnMeta, ObjectNames, Value};
+use dbased_commands::{
+    ColumnMeta, DetailObject, DetailSection, Details, LimitKey, Limits, ObjectNames, Value,
+};
 use tokio::sync::{RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
-use crate::{CoreError, DatabaseErrorInfo, UserSql};
+use crate::portion::PortionGate;
+use crate::{
+    ControlReport, CoreError, DatabaseErrorInfo, Portion, Resume, TransactionControl, UserSql,
+};
 
 /// Backend identifier captured when a session opens (`pg_backend_pid()` /
 /// `CONNECTION_ID()`), used by cancellation (docs/PROJECT.md 2.1, 3.2).
@@ -61,7 +66,8 @@ pub struct SessionContext {
     pub temporary_objects: Vec<String>,
 }
 
-/// The two result caps of docs/PROJECT.md 2.3; whichever is reached first wins.
+/// The two result caps of docs/PROJECT.md 2.3; whichever is reached first wins. A driver's
+/// own are its ceiling; the user's `max_rows` and `max_result_mb` apply below it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionLimits {
     pub max_rows: u64,
@@ -69,10 +75,30 @@ pub struct SessionLimits {
 }
 
 impl Default for SessionLimits {
+    /// The most the user can ask for, so that no ceiling lies below a setting.
     fn default() -> Self {
+        let mut highest = Limits::default();
+        highest.set(LimitKey::MaxRows, u64::MAX);
+        highest.set(LimitKey::MaxResultMb, u64::MAX);
+        Self::from(&highest)
+    }
+}
+
+impl From<&Limits> for SessionLimits {
+    fn from(limits: &Limits) -> Self {
         Self {
-            max_rows: 200_000,
-            max_bytes: 512 * 1024 * 1024,
+            max_rows: limits.get(LimitKey::MaxRows),
+            max_bytes: limits.max_result_bytes(),
+        }
+    }
+}
+
+impl SessionLimits {
+    /// The lower of each cap.
+    pub(crate) fn within(self, ceiling: Self) -> Self {
+        Self {
+            max_rows: self.max_rows.min(ceiling.max_rows),
+            max_bytes: self.max_bytes.min(ceiling.max_bytes),
         }
     }
 }
@@ -85,6 +111,8 @@ pub enum CancelReason {
     MemoryCap,
     /// The receiving end of the sink went away.
     ConsumerGone,
+    /// The portion asked for is loaded and there are more rows (26.1).
+    PortionEnd,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +158,8 @@ pub enum StatementStatus {
     Cancelled,
     /// A row or memory cap stopped the statement (2.3).
     Truncated,
+    /// The statement was stopped after a portion; there are more rows (26.1).
+    MoreRows,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,11 +181,57 @@ pub struct StatementOutcome {
     pub session: SessionHealth,
 }
 
+/// The table column a result column shows, as the server reported it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnSource {
+    pub table: SourceTable,
+    pub column: SourceColumn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceTable {
+    /// A Postgres table, named only when a copy needs it.
+    Oid(u32),
+    Named {
+        schema: Option<String>,
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceColumn {
+    /// A Postgres attribute number.
+    Number(i16),
+    Named(String),
+}
+
+/// The names behind a `SourceTable::Oid`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedSource {
+    pub table: TableRef,
+    pub columns: Vec<NamedColumn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedColumn {
+    pub number: i16,
+    pub name: String,
+    pub generated: bool,
+    /// A Postgres identity that only takes a value when told to.
+    pub identity_always: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum RowSinkMessage {
     /// Always first, exactly once (empty for statements without columns).
     Columns(Vec<ColumnMeta>),
+    /// Where each column comes from, at most once, after `Columns`. A driver that cannot
+    /// tell sends none.
+    Origins(Vec<Option<ColumnSource>>),
     Row(Vec<Value>),
+    /// A portion is loaded, there are more rows, and the statement waits for a `Resume`. Only
+    /// from a sink whose portion keeps the statement open.
+    Paused,
     /// Always last; also returned by `Session::execute`.
     Outcome(StatementOutcome),
 }
@@ -164,12 +240,47 @@ pub enum RowSinkMessage {
 #[derive(Debug, Clone)]
 pub struct RowSink {
     sender: mpsc::Sender<RowSinkMessage>,
+    pub(crate) portion: Option<PortionGate>,
 }
 
 impl RowSink {
     pub fn channel(capacity: usize) -> (Self, mpsc::Receiver<RowSinkMessage>) {
         let (sender, receiver) = mpsc::channel(capacity.max(1));
-        (Self { sender }, receiver)
+        let sink = Self {
+            sender,
+            portion: None,
+        };
+        (sink, receiver)
+    }
+
+    /// A channel whose statement stops after `portion.rows` rows, if it is clearly read-only.
+    /// The sender answers `RowSinkMessage::Paused`.
+    pub fn portioned(
+        capacity: usize,
+        portion: Portion,
+    ) -> (
+        Self,
+        mpsc::Receiver<RowSinkMessage>,
+        mpsc::UnboundedSender<Resume>,
+    ) {
+        let (mut sink, receiver) = Self::channel(capacity);
+        let (gate, resume) = PortionGate::new(portion);
+        sink.portion = Some(gate);
+        (sink, receiver, resume)
+    }
+
+    /// Whether a statement may wait at its portion.
+    pub(crate) fn keeps_open(&self) -> bool {
+        self.portion
+            .as_ref()
+            .is_some_and(|gate| gate.portion.keep_open)
+    }
+
+    /// For a session on which waiting would do harm.
+    pub(crate) fn close_at_portion(&mut self) {
+        if let Some(gate) = &mut self.portion {
+            gate.portion.keep_open = false;
+        }
     }
 
     /// Fails only when the receiver is gone.
@@ -218,10 +329,31 @@ pub trait Driver: Send + Sync {
         Err(CoreError::NotImplemented("object_names"))
     }
 
+    /// One view of a table, view or routine (docs/PROJECT.md Part 19). Read-only, on the pool.
+    /// A routine is only ever asked for its DDL.
+    async fn details(
+        &self,
+        _object: &DetailObject,
+        _section: DetailSection,
+    ) -> Result<Details, CoreError> {
+        Err(CoreError::NotImplemented("details"))
+    }
+
     /// The shape of a table or view for a browse: columns, row identity, what is read-only
     /// (docs/PROJECT.md 13.2). Runs on the pool.
     async fn describe_table(&self, _table: &TableRef) -> Result<TableShape, CoreError> {
         Err(CoreError::NotImplemented("describe_table"))
+    }
+
+    /// The names of a table and of its columns `numbers`, for copying an `INSERT`
+    /// (docs/PROJECT.md 22.5). `None` when the table is gone or the driver has no numbers.
+    /// Read-only, on the pool.
+    async fn name_source(
+        &self,
+        _table: u32,
+        _numbers: &[i16],
+    ) -> Result<Option<NamedSource>, CoreError> {
+        Ok(None)
     }
 
     /// One portion of a browse: up to `limit` rows after `cursor`, values decoded like an
@@ -245,6 +377,16 @@ pub trait Driver: Send + Sync {
         _stop: &CancellationToken,
     ) -> Result<BrowsePage, CoreError> {
         self.fetch_browse_page(shape, cursor, limit).await
+    }
+
+    /// How many rows the table or view holds, asked on the pool. `None` when `stop` ended the
+    /// count on the server.
+    async fn count_table(
+        &self,
+        _table: &TableRef,
+        _stop: &CancellationToken,
+    ) -> Result<Option<u64>, CoreError> {
+        Err(CoreError::NotImplemented("count_table"))
     }
 
     /// Runs the whole plan in one transaction, all or nothing (13.6 steps 2 to 4). The only
@@ -280,6 +422,9 @@ pub trait DriverFactory {
 pub trait Session: Send {
     fn session_id(&self) -> SessionId;
 
+    /// The caps of the statements run from now on.
+    fn set_limits(&mut self, _limits: SessionLimits) {}
+
     /// A cloneable handle that cancels this session's running statement from a separate
     /// connection. It stops working once the session releases its connection (3.2).
     fn cancel_handle(&self) -> CancelHandle;
@@ -294,6 +439,12 @@ pub trait Session: Send {
         sink: RowSink,
         token: CancellationToken,
     ) -> Result<StatementOutcome, CoreError>;
+
+    /// Opens or ends a transaction. `Err` means the session is closed, and after a `Commit`
+    /// that nobody can tell whether it happened (docs/PROJECT.md Part 27).
+    async fn control(&mut self, _control: TransactionControl) -> Result<ControlReport, CoreError> {
+        Err(CoreError::NotImplemented("transactions"))
+    }
 
     /// The schemas the session looks unqualified names up in, in order, asked without
     /// disturbing its transaction (docs/PROJECT.md 15.3). `None` when the driver cannot say;

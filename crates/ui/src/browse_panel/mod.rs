@@ -1,36 +1,45 @@
-use dbased_commands::{BrowseId, ConnectionId, Environment, ResultId, Value};
+use dbased_commands::{BrowseId, ConnectionId, Environment, LimitKey, ResultId, Value};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
+    Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, FocusableExt as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    ActiveTheme as _, Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent},
     h_flex,
     input::{Copy, Escape},
-    table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
-use gpui_kit_assets::IconName;
 
+use crate::value_panel::{Host, Source, ValuePanel, ViewerSlot};
 use crate::{
     actions::BROWSE_GRID_CONTEXT,
-    cell_copy::CellCopy,
     client::{self, CommandSink},
     discard_alert, environment,
-    grid::GridDelegate,
+    grid::{Grid, GridDelegate, GridEvent},
+    grid_copy::{self, GridCopy},
+    modal,
     popup::Popup,
-    registry::ActionId,
-    smooth_scroll::{Scrolled, SmoothScroll},
-    state::UiState,
+    smooth_scroll::SmoothScroll,
+    state::{DetailView, UiState},
     toolbar,
 };
 
 mod context_menu;
+mod copying;
+mod data_toolbar;
+mod details;
+mod details_list;
+mod details_text;
 mod editing;
 mod preview;
+mod rows;
+mod total;
+mod views;
+
+pub use details::{DetailsEvent, DetailsPane};
 
 use editing::{CellEditor, PendingEdit};
 
@@ -42,19 +51,24 @@ pub struct BrowsePanel {
     state: Entity<UiState>,
     sink: CommandSink,
     /// The grid, with the result it was made for: a refresh brings a new result.
-    table: Option<(ResultId, Entity<TableState<GridDelegate>>)>,
+    table: Option<(ResultId, Entity<Grid>)>,
     /// The text field over the cell being edited, if any.
     editor: Option<CellEditor>,
     /// An edit waiting for the full row it starts from.
     pending_fetch: Option<PendingEdit>,
-    copy: CellCopy,
+    copy: GridCopy,
     /// How many reloads of the buffer the grid has taken in.
     seen_reloads: u64,
     preview_open: bool,
     /// The right-click menu of the grid, while it is up.
     context_menu: Option<Popup>,
+    viewer: ViewerSlot,
     focus_handle: FocusHandle,
     smooth_scroll: SmoothScroll,
+    /// The structure views; Data is the grid above.
+    details: Entity<DetailsPane>,
+    /// How wide the toolbar was drawn, which decides what its buttons show.
+    toolbar_width: Pixels,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
 }
@@ -70,6 +84,8 @@ impl BrowsePanel {
         let observe_state = cx.observe_in(&state, window, |panel, _, window, cx| {
             panel.sync_from_state(window, cx);
         });
+        let details =
+            cx.new(|cx| DetailsPane::new(browse, state.clone(), sink.clone(), window, cx));
         let mut panel = Self {
             browse,
             state,
@@ -77,12 +93,15 @@ impl BrowsePanel {
             table: None,
             editor: None,
             pending_fetch: None,
-            copy: CellCopy::default(),
+            copy: GridCopy::default(),
             seen_reloads: 0,
             preview_open: false,
             context_menu: None,
+            viewer: ViewerSlot::default(),
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
+            details,
+            toolbar_width: px(0.0),
             _observe_state: observe_state,
             _observe_table: None,
         };
@@ -92,6 +111,10 @@ impl BrowsePanel {
 
     pub fn browse(&self) -> BrowseId {
         self.browse
+    }
+
+    pub fn details(&self) -> &Entity<DetailsPane> {
+        &self.details
     }
 
     /// The environment of the connection the table is read from.
@@ -115,7 +138,7 @@ impl BrowsePanel {
         self.table.is_some()
     }
 
-    pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
+    pub fn table(&self) -> Option<&Entity<Grid>> {
         self.table.as_ref().map(|(_, table)| table)
     }
 
@@ -124,12 +147,7 @@ impl BrowsePanel {
         let Some((_, table)) = &self.table else {
             return;
         };
-        table.update(cx, |table, cx| {
-            let column_count = table.delegate().columns_count(cx);
-            for column_index in 0..column_count {
-                table.fit_col(column_index, window, cx);
-            }
-        });
+        table.update(cx, |table, cx| table.autosize_columns(window, cx));
     }
 
     /// The table's name, with how many changes wait to be applied.
@@ -146,6 +164,11 @@ impl BrowsePanel {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if self.view(cx) != DetailView::Data {
+            self.details
+                .update(cx, |details, cx| details.focus(window, cx));
+            return;
+        }
         let handle = match &self.table {
             Some((_, table)) => table.focus_handle(cx),
             None => self.focus_handle.clone(),
@@ -153,8 +176,26 @@ impl BrowsePanel {
         handle.focus(window, cx);
     }
 
+    /// Whether the keyboard is anywhere in this tab, an open cell included.
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        let in_grid = self
+            .table
+            .as_ref()
+            .is_some_and(|(_, table)| table.focus_handle(cx).contains_focused(window, cx));
+        in_grid
+            || self.details.read(cx).is_focused(window, cx)
+            || self.focus_handle.contains_focused(window, cx)
+            || self
+                .viewer
+                .panel()
+                .is_some_and(|panel| panel.read(cx).contains_focus(window, cx))
+    }
+
     #[cfg(test)]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        if self.view(cx) != DetailView::Data {
+            return self.details.read(cx).is_focused(window, cx);
+        }
         match &self.table {
             Some((_, table)) => table.focus_handle(cx).is_focused(window),
             None => self.focus_handle.is_focused(window),
@@ -172,11 +213,13 @@ impl BrowsePanel {
         &mut self,
         start: u64,
         rows: Vec<Vec<Value>>,
+        whole: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let copied = self.copy.take(start, &rows, cx);
-        let fetched = self.take_fetched_row(start, &rows, window, cx) || copied;
+        // @NOTE: a copy and an edit ask for the whole row; the grid's windows come cut.
+        let copied = whole && self.copy.take(start, &rows, cx);
+        let fetched = copied || (whole && self.take_fetched_row(start, &rows, window, cx));
         // @NOTE: a one-row fetch of the first window would shrink that window in the cache.
         let total_rows = self
             .state
@@ -190,8 +233,10 @@ impl BrowsePanel {
             return;
         };
         table.update(cx, |table, cx| {
-            table.delegate_mut().apply_window(start, rows);
-            cx.notify();
+            let characters = self.state.read(cx).limits.count(LimitKey::CellCharacters);
+            table.update_delegate(cx, |delegate, _| {
+                delegate.apply_window(start, rows, characters)
+            });
         });
     }
 
@@ -291,24 +336,14 @@ impl BrowsePanel {
             let delegate =
                 GridDelegate::new(result, &columns, self.sink.clone(), self.state.clone())
                     .with_browse(self.browse, model.key_columns());
-            let table = cx.new(|cx| {
-                TableState::new(delegate, window, cx)
-                    .sortable(false)
-                    .col_movable(false)
-                    .loop_selection(false)
-                    .cell_selectable(true)
-                    .row_header(false)
-            });
+            let table = cx.new(|cx| Grid::new(delegate, window, cx));
             self.cancel_pending_edit(window, cx);
             self._observe_table = Some(cx.subscribe_in(
                 &table,
                 window,
-                |panel, _, event: &TableEvent, window, cx| match *event {
-                    TableEvent::DoubleClickedCell(..) => panel.start_edit(None, window, cx),
-                    TableEvent::RightClickedCell(row, column) => {
-                        panel.open_context_menu(row, column, window, cx);
-                    }
-                    _ => {}
+                |panel, _, event: &GridEvent, window, cx| match *event {
+                    GridEvent::DoubleClickedCell(..) => panel.start_edit(None, window, cx),
+                    GridEvent::RightClickedCell(..) => panel.open_context_menu(window, cx),
                 },
             ));
             // @NOTE: the panel held the focus while there was no grid yet.
@@ -322,18 +357,18 @@ impl BrowsePanel {
             self.seen_reloads = model.reloads;
             if let Some((_, table)) = &self.table {
                 table.update(cx, |table, cx| {
-                    table.delegate_mut().reload(total, cx);
-                    cx.notify();
+                    // @NOTE: the positions it held are of other rows now.
+                    table.clear_selection(cx);
+                    table.update_delegate(cx, |delegate, cx| delegate.reload(total, cx));
                 });
             }
         }
         if let Some((_, table)) = &self.table {
             table.update(cx, |table, cx| {
-                if table.delegate().total_rows() == total {
+                if table.delegate(cx).total_rows() == total {
                     return;
                 }
-                table.delegate_mut().set_total_rows(total, cx);
-                cx.notify();
+                table.update_delegate(cx, |delegate, cx| delegate.set_total_rows(total, cx));
             });
         }
         if model.preview.is_some() && !self.preview_open {
@@ -343,6 +378,8 @@ impl BrowsePanel {
     }
 
     fn render_strip(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let total = self.render_total(cx);
+        let count_failure = self.count_failure(cx);
         let state = self.state.read(cx);
         let Some(model) = state.browse(self.browse) else {
             return div().into_any_element();
@@ -363,6 +400,20 @@ impl BrowsePanel {
         let offers_all_columns = model.offers_all_columns_key();
         let muted = cx.theme().muted_foreground;
         let warning = cx.theme().warning;
+        let grid_texts = self.strip_texts(cx);
+        let selection = grid_texts.line.map(|line| {
+            let shown = SharedString::from(line.clone());
+            div()
+                .debug_selector(move || format!("browse-selection:{line}"))
+                .text_color(muted)
+                .child(shown)
+        });
+        let copy_problem = grid_texts.problem.map(|problem| {
+            div()
+                .debug_selector(|| "copy-notice".to_string())
+                .text_color(warning)
+                .child(SharedString::from(problem))
+        });
         toolbar::strip(cx)
             .h(px(26.0))
             .px_3()
@@ -373,6 +424,10 @@ impl BrowsePanel {
                     .text_color(status_color)
                     .child(SharedString::from(status)),
             )
+            .children(total)
+            .children(count_failure)
+            .children(selection)
+            .children(copy_problem)
             .children(unknown_connection.map(|name| {
                 div()
                     .debug_selector(|| "browse-saved-connection".to_string())
@@ -410,17 +465,15 @@ impl BrowsePanel {
 }
 
 impl BrowsePanel {
-    fn confirm_all_columns_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn confirm_all_columns_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
         let browse = self.browse;
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        let agree = crate::i18n::text("browse.all_columns_ok");
+        modal::question(agree, window, cx, move |alert, _, _| {
             let state = state.clone();
             alert
                 .title(crate::i18n::text("browse.all_columns_title"))
                 .description(crate::i18n::text("browse.all_columns_explanation"))
-                .confirm()
-                .ok_text(crate::i18n::text("browse.all_columns_ok"))
-                .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
                     state.update(cx, |state, cx| {
                         state.enable_all_columns_key(browse);
@@ -429,107 +482,6 @@ impl BrowsePanel {
                     true
                 })
         });
-    }
-
-    /// Reload and the editing actions as icons, and the count of staged changes
-    /// (docs/PROJECT.md 13.9). The rarer actions are on the grid's right-click menu.
-    fn render_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let state = self.state.read(cx);
-        let bar = toolbar::bar(cx);
-        let Some(model) = state.browse(self.browse) else {
-            return bar;
-        };
-        if model.not_loaded.is_some() {
-            return bar.child(self.render_load_button(cx));
-        }
-        let connection = model.connection;
-        let busy = model.is_busy();
-        let editable = model.can_edit();
-        let can_edit = state.browse_can_edit(self.browse);
-        let counts = model.staging.counts();
-        let pending = counts.total();
-        let can_send = can_edit && pending > 0;
-        let can_discard = pending > 0 && !busy;
-        let has_grid = self.has_grid();
-        let reload = if state.browse_connected(self.browse) {
-            toolbar::tagged(
-                "browse-refresh",
-                Button::new("browse-refresh")
-                    .icon(IconName::RefreshCw)
-                    .small()
-                    .ghost()
-                    .tooltip(crate::i18n::text("browse.reload_tooltip"))
-                    .disabled(busy)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.refresh_asking(window, cx))),
-            )
-        } else {
-            toolbar::tagged(
-                "browse-connect",
-                Button::new("browse-connect")
-                    .icon(IconName::Plug)
-                    .label(crate::i18n::text("common.connect"))
-                    .small()
-                    .outline()
-                    .tooltip(crate::i18n::text("browse.closed_tooltip"))
-                    .on_click(cx.listener(move |panel, _, _, cx| panel.connect(connection, cx))),
-            )
-        };
-        let autosize = toolbar::icon_button(
-            "browse-autosize",
-            IconName::MoveHorizontal,
-            ActionId::AutosizeColumns,
-        )
-        .disabled(!has_grid)
-        .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx)));
-        let bar = bar.child(reload);
-        if !editable {
-            return bar.child(div().flex_1()).child(autosize);
-        }
-        let summary = (pending > 0).then(|| counts.summary());
-        bar.child(toolbar::divider(cx))
-            .child(
-                toolbar::icon_button("browse-add-row", IconName::ListPlus, ActionId::AddRow)
-                    .disabled(!can_edit)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.add_row(window, cx))),
-            )
-            .child(
-                toolbar::icon_button("browse-delete-row", IconName::ListX, ActionId::DeleteRow)
-                    .disabled(!can_edit)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.delete_row(window, cx))),
-            )
-            .child(toolbar::divider(cx))
-            .child(
-                toolbar::icon_button("browse-preview", IconName::Eye, ActionId::PreviewChanges)
-                    .disabled(!can_send)
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.preview_changes(window, cx)),
-                    ),
-            )
-            .child(toolbar::tagged(
-                "browse-apply",
-                toolbar::icon_button("browse-apply", IconName::Check, ActionId::ApplyChanges)
-                    .label(crate::i18n::text("common.apply"))
-                    .when(can_send, |button| button.primary())
-                    .disabled(!can_send)
-                    .on_click(cx.listener(|panel, _, window, cx| panel.apply_changes(window, cx))),
-            ))
-            .child(toolbar::tagged(
-                "browse-discard",
-                toolbar::icon_button("browse-discard", IconName::Undo2, ActionId::DiscardChanges)
-                    .disabled(!can_discard)
-                    .on_click(
-                        cx.listener(|panel, _, window, cx| panel.discard_changes(window, cx)),
-                    ),
-            ))
-            .child(div().flex_1())
-            .children(summary.map(|summary| {
-                div()
-                    .debug_selector(|| "browse-pending".to_string())
-                    .text_xs()
-                    .text_color(cx.theme().warning)
-                    .child(SharedString::from(summary))
-            }))
-            .child(autosize)
     }
 
     /// Typing on a selected cell starts an edit with what was typed.
@@ -576,13 +528,16 @@ impl BasePanel for BrowsePanel {
 
     fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !active {
+            self.viewer.drop_panel(window, cx);
             return;
         }
         let browse = self.browse;
-        self.state.update(cx, |state, cx| {
+        let commands = self.state.update(cx, |state, cx| {
             state.browses.set_active(browse);
             cx.notify();
+            state.load_shown_view(browse)
         });
+        client::dispatch(&self.sink, &self.state, commands, cx);
         self.focus(window, cx);
     }
 
@@ -621,37 +576,93 @@ impl Panel for BrowsePanel {
     }
 }
 
+impl BrowsePanel {
+    fn beside_value(
+        &mut self,
+        body: AnyElement,
+        on_data: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((_, grid)) = self.table.as_ref().filter(|_| on_data) else {
+            self.viewer.drop_panel(window, cx);
+            return body;
+        };
+        let host = Host {
+            source: Source::Browse(self.browse),
+            grid,
+            state: &self.state,
+            sink: &self.sink,
+        };
+        self.viewer.wrap(host, body, window, cx)
+    }
+
+    pub fn value_panel(&self) -> Option<&Entity<ValuePanel>> {
+        self.viewer.panel()
+    }
+
+    pub fn placed_value(&self) -> Option<(Entity<ValuePanel>, Bounds<Pixels>)> {
+        self.viewer.placed()
+    }
+
+    pub fn focus_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel
+                .clone()
+                .update(cx, |panel, cx| panel.focus(window, cx)),
+            None => self.viewer.focus_when_shown(),
+        }
+        cx.notify();
+    }
+
+    pub fn save_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel.update(cx, |panel, cx| panel.save_when_ready(window, cx)),
+            None => self.viewer.save_when_shown(),
+        }
+        cx.notify();
+    }
+}
+
 impl Render for BrowsePanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toolbar = self.render_toolbar(cx);
-        let strip = self.render_strip(cx);
-        let body = match &self.table {
-            Some((_, table)) => div()
+        let on_data = self.view(cx) == DetailView::Data;
+        let strip = if on_data {
+            self.render_strip(cx)
+        } else {
+            self.details.read(cx).render_strip(cx)
+        };
+        let table = self.table.as_ref().filter(|_| on_data);
+        let body = match table {
+            Some((_, table)) => {
+                grid_copy::listen_to_copy_as(div(), cx, Self::copy_as, Self::open_copy_menu)
+                    .flex_1()
+                    .min_h_0()
+                    .key_context(BROWSE_GRID_CONTEXT)
+                    .on_action(cx.listener(|panel, _: &Escape, window, cx| {
+                        panel.cancel_edit(window, cx);
+                    }))
+                    .on_action(
+                        cx.listener(|panel, _: &crate::actions::EditCell, window, cx| {
+                            panel.start_edit(None, window, cx);
+                        }),
+                    )
+                    .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
+                    .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
+                        panel.on_grid_key(event, window, cx);
+                    }))
+                    .child(self.smooth_scroll.wrap(
+                        table.read(cx).scrolled(cx),
+                        table.read(cx).view_id(),
+                        table.read(cx).element(),
+                    ))
+                    .into_any_element()
+            }
+            None if !on_data => div()
                 .flex_1()
                 .min_h_0()
-                .key_context(BROWSE_GRID_CONTEXT)
-                .on_action(cx.listener(|panel, _: &Escape, window, cx| {
-                    panel.cancel_edit(window, cx);
-                }))
-                .on_action(
-                    cx.listener(|panel, _: &crate::actions::EditCell, window, cx| {
-                        panel.start_edit(None, window, cx);
-                    }),
-                )
-                .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
-                .on_key_down(cx.listener(|panel, event: &KeyDownEvent, window, cx| {
-                    panel.on_grid_key(event, window, cx);
-                }))
-                .child(
-                    self.smooth_scroll.wrap(
-                        Scrolled::table(table, cx),
-                        table.entity_id(),
-                        DataTable::new(table)
-                            .stripe(true)
-                            .bordered(false)
-                            .focus_ring(false),
-                    ),
-                )
+                .child(self.details.clone())
                 .into_any_element(),
             None => {
                 let message = self
@@ -669,12 +680,13 @@ impl Render for BrowsePanel {
                     .into_any_element()
             }
         };
+        let body = self.beside_value(body, on_data, window, cx);
         let mut root = v_flex().size_full().bg(cx.theme().background);
         // @NOTE: a grid tracks its own focus; without one the panel has to.
-        if self.table.is_none() {
+        if self.table.is_none() && on_data {
             root = root.track_focus(&self.focus_handle);
         }
-        if self.is_not_loaded(cx) {
+        if self.is_not_loaded(cx) && on_data {
             root = root.on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "enter" {
                     panel.load(cx);

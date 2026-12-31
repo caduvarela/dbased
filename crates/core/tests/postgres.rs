@@ -750,11 +750,7 @@ async fn a_row_cap_outside_a_transaction_still_cancels_after_commit_and_rollback
         run(&mut session, "BEGIN").await;
         run(&mut session, closing).await;
         let started = std::time::Instant::now();
-        let capped = run(
-            &mut session,
-            "SELECT g FROM generate_series(1, 100000000) g",
-        )
-        .await;
+        let capped = run(&mut session, "SELECT generate_series(1, 100000000)").await;
         assert_eq!(
             capped.outcome.status,
             StatementStatus::Truncated,
@@ -762,8 +758,8 @@ async fn a_row_cap_outside_a_transaction_still_cancels_after_commit_and_rollback
         );
         // @NOTE: a server error proves the cancel was sent; draining would end cleanly.
         assert!(capped.outcome.server_error.is_some(), "{closing}");
-        // @NOTE: the server builds the whole series before the first row, which alone can
-        // take around ten seconds on a loaded machine.
+        // @NOTE: in FROM, the server would write the whole series to disk first, and clearing
+        // that can outlast the health check on a loaded machine.
         assert!(
             started.elapsed() < Duration::from_secs(30),
             "{closing}: the cap should have cancelled instead of draining 100M rows"
@@ -910,6 +906,8 @@ async fn timed_run(
                         assert!(columns_at.is_some(), "Columns before any Row");
                     }
                     dbased_core::RowSinkMessage::Outcome(found) => outcome = Some(found),
+                    dbased_core::RowSinkMessage::Origins(_) => {}
+                    dbased_core::RowSinkMessage::Paused => panic!("no portion was asked for"),
                 }
             }
             (columns_at, started.elapsed(), outcome)

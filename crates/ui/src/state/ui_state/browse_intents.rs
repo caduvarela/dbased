@@ -5,6 +5,7 @@ use dbased_commands::{
 
 use super::UiState;
 use crate::state::browse::{BrowseModel, BrowseRequest, Stale};
+use crate::state::details::DetailView;
 use crate::state::search::RecentObject;
 
 /// User intents and Core answers of the table browse (docs/PROJECT.md 13.1).
@@ -30,10 +31,21 @@ impl UiState {
 
     /// Opens `table` in a browse tab, or focuses the one already open for it. A browse
     /// that failed to open is asked for again.
+    #[cfg(test)]
     pub fn open_browse(
         &mut self,
         connection: ConnectionId,
         table: TableName,
+    ) -> Option<(BrowseId, Vec<Command>)> {
+        self.open_table_on(connection, table, DetailView::Data)
+    }
+
+    /// The same on a given view; only Data asks for the rows.
+    pub fn open_table_on(
+        &mut self,
+        connection: ConnectionId,
+        table: TableName,
+        view: DetailView,
     ) -> Option<(BrowseId, Vec<Command>)> {
         let recent = RecentObject {
             connection,
@@ -44,11 +56,17 @@ impl UiState {
         if let Some(existing) = self.browses.find(connection, &table) {
             self.remember_recent(recent);
             self.browses.set_active(existing);
+            if view != DetailView::Data {
+                return Some((existing, self.show_view(existing, view)));
+            }
+            if let Some(browse) = self.browses.get_mut(existing) {
+                browse.details.shown = DetailView::Data;
+            }
             let has_no_rows = self.browses.get(existing).is_some_and(|browse| {
                 browse.not_loaded.is_some() || (browse.failure.is_some() && browse.info.is_none())
             });
             if !has_no_rows {
-                return Some((existing, Vec::new()));
+                return Some((existing, self.load_shown_view(existing)));
             }
             return Some((existing, self.reopen(existing)));
         }
@@ -58,6 +76,11 @@ impl UiState {
         }
         self.remember_recent(recent);
         let id = self.ids.browse();
+        if view != DetailView::Data {
+            self.browses
+                .insert(BrowseModel::structure(id, connection, table, view));
+            return Some((id, self.load_shown_view(id)));
+        }
         let request = self.ids.request();
         self.browses
             .insert(BrowseModel::new(id, connection, table.clone(), request));
@@ -81,16 +104,18 @@ impl UiState {
 
     pub(super) fn reopen(&mut self, id: BrowseId) -> Vec<Command> {
         let request = self.ids.request();
+        let mut commands = self.drop_table_count(id);
         let Some(browse) = self.browses.get_mut(id) else {
-            return Vec::new();
+            return commands;
         };
         browse.restart(request);
-        vec![Command::OpenBrowse {
+        commands.push(Command::OpenBrowse {
             request,
             browse: id,
             connection: browse.connection,
             table: browse.table.clone(),
-        }]
+        });
+        commands
     }
 
     /// Asks for the next portion, unless the buffer is complete, one is on its way, or the
@@ -112,14 +137,23 @@ impl UiState {
 
     /// The browse tab was closed; the Core frees its buffer.
     pub fn close_browse(&mut self, id: BrowseId) -> Vec<Command> {
-        if self.browses.close(id).is_none() {
-            return Vec::new();
+        let mut commands = self.drop_table_count(id);
+        // @NOTE: the Core was never told about a routine tab.
+        if self.browses.close_routine(id) || self.browses.close(id).is_none() {
+            return commands;
         }
-        vec![Command::CloseBrowse { browse: id }]
+        commands.push(Command::CloseBrowse { browse: id });
+        commands
     }
 
     pub(super) fn close_browses_of(&mut self, connection: ConnectionId) -> Vec<Command> {
-        let ids = self.browses.of_connection(connection);
+        let mut ids = self.browses.of_connection(connection);
+        ids.extend(
+            self.browses
+                .routines()
+                .filter(|routine| routine.connection == connection)
+                .map(|routine| routine.id),
+        );
         ids.into_iter()
             .flat_map(|id| self.close_browse(id))
             .collect()
@@ -151,10 +185,17 @@ impl UiState {
         browse.rows_loaded(rows);
     }
 
-    pub(super) fn browse_stale(&mut self, id: BrowseId) {
-        if let Some(browse) = self.browses.get_mut(id) {
-            browse.stale = Some(Stale::ConnectionChanged);
+    pub(super) fn browse_stale(&mut self, id: BrowseId) -> Vec<Command> {
+        let Some(browse) = self.browses.get_mut(id) else {
+            return Vec::new();
+        };
+        browse.stale = Some(Stale::ConnectionChanged);
+        let dropped = browse.details.invalidate();
+        self.browses.abandon(dropped);
+        if self.browses.active() != Some(id) {
+            return Vec::new();
         }
+        self.load_shown_view(id)
     }
 
     /// True when `request` belonged to a browse and has been dealt with.
@@ -165,6 +206,10 @@ impl UiState {
         let Some(browse) = self.browses.by_request_mut(request) else {
             return false;
         };
+        // @NOTE: an apply that did not answer well may still have changed the table.
+        if matches!(browse.request, Some(BrowseRequest::Applying(_))) {
+            browse.total = Default::default();
+        }
         if error.kind == ErrorKind::BrowseBusy {
             browse.found_busy();
             return true;

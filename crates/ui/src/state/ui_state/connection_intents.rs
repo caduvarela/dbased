@@ -40,23 +40,44 @@ impl UiState {
         if self.flow.save == SaveStatus::Saving {
             return Ok(Vec::new());
         }
-        if self.save_would_roll_back(form.editing(), &settings) {
-            self.show_notice(tr!("form.switch_blocked"));
+        if self.save_would_end_transactions(form.editing(), &settings) {
+            self.save_to_confirm = Some(Box::new(form.clone()));
             return Ok(Vec::new());
+        }
+        Ok(self.send_save(form, settings))
+    }
+
+    /// A save whose transactions the user has already answered about.
+    pub fn save_connection_anyway(&mut self, form: &ConnectionForm) -> Vec<Command> {
+        let settings = form.settings();
+        settings.map_or_else(|_| Vec::new(), |settings| self.send_save(form, settings))
+    }
+
+    fn send_save(&mut self, form: &ConnectionForm, settings: ConnectionSettings) -> Vec<Command> {
+        if let Some(editing) = form.editing()
+            && self.save_leads_elsewhere(editing, &settings)
+        {
+            self.released_connection(editing);
         }
         let request = self.ids.request();
         self.flow.save = SaveStatus::Saving;
         self.flow.track(request, Pending::Save);
-        Ok(vec![Command::SaveConnection {
+        vec![Command::SaveConnection {
             request,
             id: form.editing(),
             settings,
             password: form.password_update(),
             folder: form.folder,
-        }])
+        }]
     }
 
-    fn save_would_roll_back(
+    fn save_leads_elsewhere(&self, editing: ConnectionId, settings: &ConnectionSettings) -> bool {
+        self.connections
+            .get(editing)
+            .is_some_and(|summary| !summary.settings.same_connection(settings))
+    }
+
+    fn save_would_end_transactions(
         &self,
         editing: Option<ConnectionId>,
         settings: &ConnectionSettings,
@@ -64,11 +85,7 @@ impl UiState {
         let Some(connection) = editing else {
             return false;
         };
-        let repointed = self
-            .connections
-            .get(connection)
-            .is_some_and(|summary| !summary.settings.same_connection(settings));
-        repointed && self.transaction_count_of(connection) > 0
+        self.save_leads_elsewhere(connection, settings) && self.transaction_count_of(connection) > 0
     }
 
     /// Asks the Core for an empty database file. Nothing is sent while one is being made.
@@ -139,6 +156,7 @@ impl UiState {
             return Vec::new();
         }
         self.explorer.end_reveal();
+        self.released_connection(connection);
         let request = self.ids.request();
         self.flow.track(request, Pending::Disconnect);
         vec![Command::Disconnect {

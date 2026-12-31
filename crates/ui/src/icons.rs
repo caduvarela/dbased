@@ -19,6 +19,7 @@ gpui_kit_assets::icon_assets!(
         Database,
         Layers,
         Download,
+        ExternalLink,
         FastForward,
         FilePlus,
         ListPlus,
@@ -27,8 +28,11 @@ gpui_kit_assets::icon_assets!(
         LockOpen,
         Moon,
         MoveHorizontal,
+        PanelRight,
         Pencil,
         Plug,
+        Save,
+        Sigma,
         SquareFunction,
         Sun,
         Table,
@@ -87,7 +91,7 @@ mod tests {
 
     #[test]
     fn extra_and_library_icons_both_load() {
-        for icon in [IconName::Plug, IconName::Play] {
+        for icon in [IconName::Plug, IconName::Play, IconName::Save] {
             assert!(AppAssets.load(&icon.path()).unwrap().is_some());
         }
     }

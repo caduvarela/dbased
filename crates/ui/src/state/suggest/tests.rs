@@ -73,6 +73,7 @@ struct World {
     columns: ColumnStore,
     path: Vec<String>,
     connected: bool,
+    row_limit: usize,
 }
 
 impl World {
@@ -82,6 +83,7 @@ impl World {
             columns: columns(),
             path: vec!["public".to_string()],
             connected: true,
+            row_limit: 100,
         }
     }
 
@@ -98,6 +100,8 @@ impl World {
             names_error: None,
             columns: &self.columns,
             search_path: &self.path,
+            row_limit: self.row_limit,
+            object_limit: 100_000,
         };
         let cursor = Cursor {
             script: &script,
@@ -291,4 +295,15 @@ fn schemas_come_after_tables_and_continue() {
         system.wanted_system_schema.as_deref(),
         Some("information_schema")
     );
+}
+
+#[test]
+fn the_number_of_rows_offered_follows_the_limit() {
+    let mut world = World::new();
+    let all = world.typed("select * from u|").rows.len();
+    assert!(all > 1, "{all}");
+
+    world.row_limit = 1;
+
+    assert_eq!(labels(&world.typed("select * from u|")), ["users"]);
 }

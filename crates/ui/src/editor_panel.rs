@@ -5,8 +5,8 @@ use dbased_commands::{
 };
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -20,6 +20,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use crate::{
+    actions::SQL_EDITOR_CONTEXT,
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::{self, CommandSink},
     environment,
@@ -30,11 +31,14 @@ use crate::{
 };
 
 mod error_underline;
+mod format_command;
+mod indentation;
 mod line_commands;
 mod line_edges;
 mod session_content;
 mod statement_selection;
 mod suggestions;
+mod transaction_bar;
 mod word_motion;
 
 pub use line_commands::LineCommand;
@@ -149,6 +153,9 @@ pub struct EditorPanel {
     statement_start: Option<usize>,
     /// The state of the suggestions' data when it was last looked at.
     seen_revision: u64,
+    indentation: indentation::TabIndentation,
+    /// Set while the tab shows how long a transaction has been open.
+    clock: Option<transaction_bar::Clock>,
     _subscriptions: [Subscription; 6],
 }
 
@@ -166,6 +173,7 @@ impl EditorPanel {
                 .line_number(true)
         });
         let observe_state = cx.observe(&state, |panel, _, cx| {
+            panel.apply_indentation(cx);
             panel.sync_error_underline(cx);
             cx.notify();
             panel.refresh_late_suggestions(cx);
@@ -195,7 +203,7 @@ impl EditorPanel {
             .get(tab)
             .map_or(SavedTabId(0), |tab| tab.saved);
         let seen_view = session_content::view_of(editor.read(cx));
-        Self {
+        let mut panel = Self {
             tab,
             state,
             sink,
@@ -213,6 +221,8 @@ impl EditorPanel {
             open_after_accept: false,
             statement_start: None,
             seen_revision: 0,
+            indentation: Default::default(),
+            clock: None,
             _subscriptions: [
                 observe_typing,
                 observe_state,
@@ -221,7 +231,9 @@ impl EditorPanel {
                 observe_blur,
                 observe_shortcuts,
             ],
-        }
+        };
+        panel.apply_indentation(cx);
+        panel
     }
 
     pub fn tab(&self) -> TabId {
@@ -237,8 +249,9 @@ impl EditorPanel {
         &self.editor
     }
 
-    #[cfg(any(test, feature = "scenarios"))]
+    /// Fills the editor as if it had been typed; nothing runs.
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.adopt_indentation(text, cx);
         let text = text.to_string();
         self.unfilled = None;
         self.editor
@@ -261,7 +274,6 @@ impl EditorPanel {
             .update(cx, |editor, cx| editor.focus(window, cx));
     }
 
-    #[cfg(test)]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.editor.read(cx).focus_handle(cx).is_focused(window)
     }
@@ -383,7 +395,15 @@ impl EditorPanel {
     /// Only for states that need attention: the selector's dot already says "connected".
     fn status_chip(&self, cx: &App) -> Option<Div> {
         let status = self.state.read(cx).tab_status(self.tab)?;
-        if !status.needs_attention() {
+        // @NOTE: the transaction controls say it better.
+        let tab = self.state.read(cx).tabs.get(self.tab)?;
+        let told = tab.ending.is_some()
+            || (tab.transaction.is_some()
+                && matches!(
+                    status,
+                    TabStatus::InTransaction | TabStatus::TransactionAborted
+                ));
+        if !status.needs_attention() || told {
             return None;
         }
         let color = match status {
@@ -409,13 +429,22 @@ impl EditorPanel {
         // @NOTE: `value` would copy the whole text on every draw.
         let blank = self.tab_text(cx).is_blank();
         let can_run = state.can_run(self.tab) && !blank;
-        let can_cancel = state.can_cancel(self.tab);
         let last_run = state
             .tabs
             .get(self.tab)
+            // @NOTE: loading more rows keeps the last run, which would read "Running... Done".
+            .filter(|tab| !tab.activity.is_busy())
             .and_then(|tab| tab.last_run.as_ref())
             .map(|run| run.label());
+        let can_cancel = state.can_cancel(self.tab);
+        let mode_menu = self.render_mode_menu(cx);
+        let transaction = self.render_transaction(cx);
+        // @NOTE: a second line rather than controls cut off in a narrow tab.
         toolbar::bar(cx)
+            .h_auto()
+            .min_h(px(36.0))
+            .flex_wrap()
+            .py_0p5()
             .child(toolbar::tagged(
                 "run-current",
                 toolbar::icon_button("run-current", IconName::Play, ActionId::RunCurrent)
@@ -441,7 +470,9 @@ impl EditorPanel {
             )
             .child(toolbar::divider(cx))
             .child(self.connection_picker(cx))
+            .children(mode_menu)
             .children(self.status_chip(cx))
+            .children(transaction)
             .children(last_run.map(|label| {
                 div()
                     .min_w_0()
@@ -559,10 +590,13 @@ impl Panel for EditorPanel {
 impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fill(window, cx);
+        self.follow_clock(cx);
         let popup = self.render_suggestions(window, cx);
         let editor = Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx);
+        let editor = Self::capture_indentation_actions(editor, cx);
         v_flex()
             .size_full()
+            .key_context(SQL_EDITOR_CONTEXT)
             .bg(cx.theme().background)
             .children(environment::production_rule(
                 self.environment(cx).as_ref(),

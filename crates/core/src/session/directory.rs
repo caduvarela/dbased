@@ -6,11 +6,13 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dbased_commands::{SavedText, SessionLayout, StorageProblem};
+use dbased_commands::{SavedText, SessionLayout};
 
 use super::format;
 use crate::CoreError;
-use crate::files::{Access, create_private_directory, owner_only, replace_atomically};
+use crate::files::{
+    Access, create_private_directory, owner_only, replace_atomically, storage_problem,
+};
 
 const LIST: &str = "session.json";
 const TEXTS: &str = "tabs";
@@ -190,18 +192,7 @@ impl SessionDirectory {
 
 pub(super) fn storage_error(context: &str, error: &std::io::Error) -> CoreError {
     CoreError::SessionStorage {
-        problem: problem_of(error),
+        problem: storage_problem(error),
         context: format!("{context}: {error}"),
-    }
-}
-
-fn problem_of(error: &std::io::Error) -> StorageProblem {
-    match error.kind() {
-        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => StorageProblem::DiskFull,
-        ErrorKind::PermissionDenied => StorageProblem::PermissionDenied,
-        ErrorKind::ReadOnlyFilesystem => StorageProblem::ReadOnly,
-        _ => StorageProblem::Other {
-            code: error.raw_os_error(),
-        },
     }
 }

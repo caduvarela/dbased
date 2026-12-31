@@ -34,6 +34,7 @@ impl DriverConnector for CappedConnector {
         &self,
         settings: &ConnectionSettings,
         password: Option<SecretString>,
+        _timeout: std::time::Duration,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         let Endpoint::Server(server) = &settings.endpoint else {
             return Err(CoreError::Unsupported(
@@ -94,6 +95,7 @@ impl Service {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         // @NOTE: saved so that running connects on its own (11.2).
         let password = PasswordUpdate::Save(SecretString::from(PASSWORD));
@@ -130,6 +132,7 @@ impl Service {
             result,
             start: 0,
             count,
+            whole: true,
         })
         .await;
         loop {

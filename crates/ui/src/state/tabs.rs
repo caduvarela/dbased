@@ -1,9 +1,10 @@
 use dbased_commands::{
     ConnectionId, ConnectionState, ErrorInfo, ErrorKind, ExecutionStatus, RequestId, ResultId,
     SavedConnection, SavedTabId, SessionResetReason, SessionState, StatementSpan, TabId,
+    TransactionEnd, TransactionMode,
 };
 
-use super::connections::state_label;
+use super::{OpenTransaction, connections::state_label};
 
 /// Where a tab is in its run cycle. The request is the `Execute` being served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +176,13 @@ pub struct TabModel {
     /// Results of the current (or last) execution, in statement order.
     pub results: Vec<ResultId>,
     pub last_run: Option<LastRun>,
+    pub transaction: Option<OpenTransaction>,
+    /// This tab's own transaction mode; `None` follows the connection.
+    pub mode: Option<TransactionMode>,
+    /// The commit or rollback in flight, whose request `activity` holds.
+    pub ending: Option<TransactionEnd>,
+    /// The rows of a portion the user chose for this tab; `None` follows the setting.
+    pub portion_rows: Option<u64>,
 }
 
 impl TabModel {
@@ -191,16 +199,27 @@ impl TabModel {
             statements: Vec::new(),
             results: Vec::new(),
             last_run: None,
+            transaction: None,
+            mode: None,
+            ending: None,
+            portion_rows: None,
         }
     }
 
     /// Whether releasing the session would roll work back. An aborted transaction counts: a
     /// savepoint can still recover what it holds.
     pub fn in_transaction(&self) -> bool {
-        matches!(
-            self.session,
-            SessionState::InTransaction | SessionState::TransactionAborted
-        )
+        self.transaction.is_some()
+            || matches!(
+                self.session,
+                SessionState::InTransaction | SessionState::TransactionAborted
+            )
+    }
+
+    /// Only a rollback works.
+    pub fn is_aborted(&self) -> bool {
+        self.session == SessionState::TransactionAborted
+            || self.transaction.is_some_and(|open| open.info.aborted)
     }
 }
 
@@ -289,6 +308,10 @@ impl TabsModel {
         self.tabs.iter()
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut TabModel> {
+        self.tabs.iter_mut()
+    }
+
     pub fn iter_ids(&self) -> Vec<TabId> {
         self.tabs.iter().map(|tab| tab.id).collect()
     }
@@ -310,6 +333,9 @@ impl TabsModel {
         tab.statements.clear();
         tab.results.clear();
         tab.last_run = None;
+        tab.transaction = None;
+        tab.mode = None;
+        tab.ending = None;
         if self.active == Some(old) {
             self.active = Some(fresh);
         }

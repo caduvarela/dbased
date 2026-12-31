@@ -15,10 +15,10 @@ use dbased_commands::fake::FakeCore;
 use dbased_commands::fake::contract::{check_execution_order, check_one_terminal, event_shape};
 use dbased_commands::{
     BrowseId, ChangeSet, ColumnMeta, Command, ConnectionId, ConnectionSettings, CsvOptions,
-    Endpoint, Event, ExecuteTarget, FileEndpoint, FolderId, KeyMode, MetadataNode, ObjectNames,
-    PasswordSource, PasswordUpdate, RequestId, SavedEditor, SavedTab, SavedTabId, SavedText,
-    ServerEndpoint, ServerKind, SessionLayout, SettingValue, SettingsTable, TabId, TableName,
-    TlsMode, Value, bridge,
+    Endpoint, Event, ExecuteTarget, ExportFormat, FileEndpoint, FolderId, KeyMode, MetadataNode,
+    ObjectNames, PasswordSource, PasswordUpdate, RequestId, SavedEditor, SavedTab, SavedTabId,
+    SavedText, ServerEndpoint, ServerKind, SessionLayout, SettingValue, SettingsTable, TabId,
+    TableName, TlsMode, Value, bridge,
 };
 use dbased_core::{
     CancelHandle, Canceller, Column, CoreError, DatabaseErrorInfo, Driver, DriverConnector,
@@ -113,6 +113,7 @@ impl DriverConnector for ScriptedConnector {
         &self,
         _settings: &ConnectionSettings,
         _password: Option<SecretString>,
+        _timeout: std::time::Duration,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         Ok(Arc::new(ScriptedDriver))
     }
@@ -342,6 +343,7 @@ impl Harness {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         Self::real(Flavor::Scripted, Arc::new(ScriptedConnector), settings).await
     }
@@ -355,6 +357,7 @@ impl Harness {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         Self::real(
             Flavor::Sqlite,
@@ -647,6 +650,7 @@ async fn fetch_window(rig: &mut Harness) -> (u64, usize) {
         result,
         start: 1,
         count: 3,
+        whole: true,
     })
     .await;
     loop {
@@ -736,6 +740,7 @@ async fn the_sqlite_core_refuses_unconfirmed_writes_like_the_fake() {
     let mut real = Rig::start().await;
     let settings = ConnectionSettings {
         confirm_writes: true,
+        transaction_mode: Default::default(),
         ..ConnectionSettings::new(
             "guard",
             Endpoint::File(FileEndpoint {
@@ -823,12 +828,12 @@ async fn play_guard(
         })
         .await;
     let export = rig
-        .ask(|request| Command::ExportCsv {
+        .ask(|request| Command::Export {
             request,
             connection,
             sql: "delete from kept returning id".into(),
             path: csv.to_path_buf(),
-            options: CsvOptions::default(),
+            format: ExportFormat::Csv(CsvOptions::default()),
             confirmed: false,
             tab: None,
         })
@@ -878,6 +883,7 @@ async fn read_only_query(rig: &mut Rig, connection: ConnectionId, sql: &str) -> 
         result: *result,
         start: 0,
         count: 1,
+        whole: true,
     })
     .await;
     loop {
@@ -1019,6 +1025,7 @@ async fn the_postgres_core_matches_the_fake() {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     };
     let real = Harness::real(
         Flavor::Postgres,
@@ -1182,6 +1189,7 @@ mod browse {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         let save = ask(rig, |request| Command::SaveConnection {
             request,
@@ -1222,6 +1230,7 @@ mod browse {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         let mut real = Harness::real(
             Flavor::Postgres,

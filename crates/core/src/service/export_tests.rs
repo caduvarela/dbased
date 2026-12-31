@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ConnectionId, CsvOptions, ErrorKind, Event, ExportStatus, PasswordSource,
-    PasswordUpdate, RequestId, TabId,
+    Command, ConnectionId, CsvOptions, ErrorKind, Event, ExportFormat, ExportStatus,
+    PasswordSource, PasswordUpdate, RequestId, TabId,
 };
 use tempfile::TempDir;
 
@@ -49,13 +49,13 @@ impl Fixture {
 
     async fn start(&self, request: u64, sql: &str, path: &Path, options: CsvOptions) {
         self.harness
-            .send(Command::ExportCsv {
+            .send(Command::Export {
                 request: RequestId(request),
                 connection: self.connection,
                 tab: None,
                 sql: sql.to_owned(),
                 path: path.to_owned(),
-                options,
+                format: ExportFormat::Csv(options),
                 confirmed: false,
             })
             .await;
@@ -106,6 +106,7 @@ async fn a_completed_export_writes_the_file_atomically() {
             status: ExportStatus::Completed,
             rows_written: 3,
             bytes_written: 8,
+            notes: Vec::new(),
         })
     );
     assert_eq!(read(&path), "n\n0\n1\n2\n");
@@ -349,13 +350,13 @@ async fn an_unconfirmed_writing_export_from_a_tab_is_refused() {
 
     let events = harness
         .request(
-            Command::ExportCsv {
+            Command::Export {
                 request: RequestId(3),
                 connection,
                 tab: Some(tab),
                 sql: "delete from t returning *".to_owned(),
                 path: path.clone(),
-                options: CsvOptions::default(),
+                format: ExportFormat::Csv(CsvOptions::default()),
                 confirmed: false,
             },
             RequestId(3),
@@ -379,13 +380,13 @@ async fn export_needs_a_known_open_connection() {
 
     fixture
         .harness
-        .send(Command::ExportCsv {
+        .send(Command::Export {
             request: RequestId(11),
             connection: ConnectionId(99),
             tab: None,
             sql: "rows 1".into(),
             path: fixture.path("c.csv"),
-            options: CsvOptions::default(),
+            format: ExportFormat::Csv(CsvOptions::default()),
             confirmed: false,
         })
         .await;

@@ -1,6 +1,6 @@
 use dbased_commands::{ColumnMeta, CsvOptions, Value};
 
-use super::encoder::CsvEncoder;
+use crate::service::csv::CsvEncoder;
 
 fn encoder(delimiter: char) -> CsvEncoder {
     let options = CsvOptions {

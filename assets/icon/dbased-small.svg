@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <!-- Drawn on a 4-unit grid so that every edge lands on a pixel at 16 px. -->
-  <rect width="64" height="64" rx="12" fill="#E6B450"/>
-  <g fill="#10141C">
-    <rect x="12" y="8" width="40" height="12" rx="5"/>
-    <rect x="12" y="24" width="40" height="12" rx="4"/>
-    <rect x="12" y="40" width="40" height="16" rx="6"/>
-  </g>
+  <rect width="64" height="64" rx="12" fill="#F6F3EA"/>
+  <path fill="#E6B450" d="M12 8h40v4a4 4 0 0 1-4 4H16a4 4 0 0 1-4-4z"/>
+  <rect x="12" y="4" width="40" height="8" rx="4" fill="#F4D084"/>
+  <path fill="#10141C" d="M12 20h40v16H12z"/>
+  <path fill="#FFFDF6" d="M20 24h8v4h-4v4h-8v-4h4z"/>
+  <path fill="#E6B450" d="M12 40h40v14a6 6 0 0 1-6 6H18a6 6 0 0 1-6-6z"/>
+  <path fill="#CF972F" d="M44 40h8v14a6 6 0 0 1-6 6h-2z"/>
 </svg>

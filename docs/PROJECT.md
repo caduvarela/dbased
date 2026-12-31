@@ -166,6 +166,24 @@ reasoning kept, rather than deleted.
   loaded one by one. MySQL and SQLite return their own DDL; Postgres DDL is rebuilt from
   the catalog, lists what it could not represent, and is proven by a round trip judged by
   `pg_dump`. Three product calls are listed as OPEN-26 to OPEN-28.
+- **2026-12 — Query history.** For version 0.2. New Part 20 **(new 2026-12)**: a dialog
+  (`Ctrl+Shift+H`) finds past runs and reopens them in a new tab, never running them. One
+  entry per run, repeats merged, in a Core-owned SQLite file in the state directory
+  (5.2), searched with `LIKE`, written after the run without delaying it. Four product
+  calls are listed as OPEN-29 to OPEN-32; their recommendations apply meanwhile.
+- **2026-12 — Faster result grid.** For version 0.2. New Part 21 **(new 2026-12)**: a
+  profile of the grid's frames (cost grows with every visible cell, and the p95 is the frame
+  after a present), then honest numbers, cached window bars and a body that paints its own
+  cells, with a gate after each step. Two product calls are listed as OPEN-33 and OPEN-34.
+- **2026-12 — Grid selection and copy.** Product owner, for version 0.2. New Part 22
+  **(new 2026-12)**: ranges of cells, whole rows and columns, a row number gutter, and Copy As
+  (headers, CSV, JSON, Markdown, INSERT, IN list) built by the Core from its buffer, up to
+  10 MB. An INSERT never guesses its table. Selection waits for the painted body, so G3 and
+  G4 of Part 21 are now certain (21.4). Four product calls are listed as OPEN-35 to OPEN-38.
+- **2026-12 — Value viewer.** For version 0.2. New Part 23 **(new 2026-12)**: a panel at the
+  right of the grid (`F7`) shows the active cell laid out, as an image or as hex, always says
+  how, and saves or opens it. The grid stops loading whole values (23.4). Five product calls
+  are listed as OPEN-45 to OPEN-49.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -212,8 +230,12 @@ Part 9, Editor and Session UX · Part 10, Week-One Spike · Part 11, Core
 Service Layer · Part 12, SQLite Driver · Part 13, Simple Row Editing ·
 Part 14, Global Search · Part 15, Autocomplete · Part 16, Connection
 Environments · Part 17, Explorer Folders · Part 18, Saved Session ·
-Part 19, Table Details and DDL · Open Decisions · Part 8, Constitution and
-Philosophy Alignment
+Part 19, Table Details and DDL · Part 20, Query History · Part 21, Faster
+Result Grid · Part 22, Grid Selection and Copy · Part 23, Value Viewer ·
+Part 24, Configurable Numbers ·
+Part 25, Export Formats and the Result Bar ·
+Part 26, Loading a Result in Portions, and Totals ·
+Part 27, Transaction Modes · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -1667,7 +1689,7 @@ visible (No Magic). Table-browse pagination (2.4) re-queries per portion on the
 pool, an extra round trip per page versus a held cursor; cheap, and it frees
 connections.
 
-### 2.3 Result loading: ad-hoc queries *(revised 2026-11, spike)*
+### 2.3 Result loading: ad-hoc queries *(revised 2026-11, spike; 2026-12: portions, Part 26)*
 
 **Decision.** Running arbitrary SQL streams rows from `sqlx` into a **bounded**
 in-memory buffer inside the Core, then frees the session. The UI paginates
@@ -2112,8 +2134,8 @@ service-layer deviations found by the execution review are in 11.2):
 `spawn_blocking` writer using the `csv` crate over a buffered file. It never
 reuses the result buffer and never holds the whole file in memory. It is a Job,
 emits progress on a channel, and is cancellable like any other. The writer
-emits UTF-8 and offers an optional BOM for spreadsheet compatibility. JSON and
-NDJSON are cheap follow-ups through `serde_json`; Parquet is a later milestone.
+emits UTF-8 and offers an optional BOM for spreadsheet compatibility. JSON,
+JSON Lines, Excel and INSERT are in Part 25; Parquet is a later milestone.
 Export and large copy-to-clipboard are always Core jobs, never driven through
 the grid widget (its `dump` helpers call the delegate for every row, see 6.3).
 
@@ -2332,7 +2354,7 @@ verified when those targets are first built.
   pagination over a history that grows without bound. (`rusqlite` is the
   lighter alternative if sqlx is ever dropped.) *(Revised 2026-12.)* SQLite
   is now also a user-facing target database (Part 12). The two never mix:
-  the history store is a Core-owned file in the app data directory, opened
+  the history store is a Core-owned file in the state directory (20.4), opened
   by its own module with its own options (it may create its file and choose
   WAL), never listed as a connection and never reachable through the
   `Driver` trait or user SQL.
@@ -2347,14 +2369,14 @@ language = "system"        # "system", "en" or "pt-BR"
 
 [appearance]
 theme = "dark"             # "light", "dark" or "system"
-editor_font_size = 13      # 10 to 24
+editor_font_size = 13      # 8 to 40
 interface_size = "default" # "small", "default" or "large"
 ```
 
 A missing or unknown value is its default. A file that is not valid TOML is
 reported and left as it is; it never blocks startup. Part 16 adds two keys to
 `[[connections]]`, Part 17 adds `[[folders]]`, `folder` and `position`, and Part 18
-adds `[session] restore`. Custom themes read from files and custom shortcuts would
+adds `[session] restore`, Part 20 `[history] keep`. Custom themes read from files and custom shortcuts would
 each be a further table or file here.
 
 **One writer: the Core** *(revised 2026-12)*. Until now `ui` saved the settings and
@@ -2613,7 +2635,8 @@ virtualization mandate.
 change on minor versions. Contained to `ui` and pinned per 0.1. The grid's
 fixed per-frame cost is the tightest performance margin in the UI; the release
 build now draws it near the 6 ms of a 165 Hz frame on the CPU side
-(Performance Goals, Measured), with little to spare.
+(Performance Goals, Measured), with little to spare. *(2026-12.)* Part 21 measures where
+it goes and designs the custom body.
 
 ### 6.4 Theme and toolbars *(new 2026-12)*
 
@@ -2665,7 +2688,7 @@ the keyboard when the menu opened; on a grid only copy applies. Ctrl+C on a grid
 cell copies its whole value (asked from the Core, because the grid holds
 shortened text), NULL as empty text. For this the result grids select cells, as
 browse grids do. These six are not in the palette, which takes away the focus
-they act on.
+they act on. *(2026-12.)* Copying more than one cell, and other formats: Part 22.
 
 **Settings** (Ctrl+comma, File menu, palette): theme, interface size, editor
 font size and language, each applied and saved as it is picked. It is our own
@@ -2740,6 +2763,20 @@ is used and exists, and that no text is written straight into the code.
 
 ---
 
+### 6.7 Dialogs *(new 2026-12, product owner)*
+
+- **Motion.** Every dialog opens and closes the same way: a fade with a settle of a few pixels, 140 ms,
+  ease-out, the dim behind it fading along. The search box appears at once. All go through
+  `crate::modal`; a test refuses any other call.
+- *Why not upstream's own:* it slides from the top of the window in 250 ms and its dim appears at full
+  strength on the first frame. The workspace draws the dim, and the theme's `overlay` is transparent.
+- With an alert over a dialog, only the workspace is dimmed.
+- **The connection dialog has two tabs**, so that creating a connection stays simple. *Connection* has what
+  is needed to connect. *Environment* has the environment, the question before writes (Part 16) and
+  later the transaction mode (Part 27). Its label shows the environment chosen.
+  An error on the other tab brings that tab up, on its field. Switching never moves the buttons.
+- **History search:** Enter before the results of the typed text arrive opens the first one when they do.
+
 ## Part 7 — Testing *(revised 2026-11)*
 
 **Decision.** The Core is tested with (a) unit tests using a mock `Driver` impl
@@ -2777,6 +2814,9 @@ regressions cheaply. Serves Testing and Maintainability.
 4. **Automated tests never depend on a shared, long-lived database.** They use
    `testcontainers` exclusively: one container per test binary, one database
    per test.
+   *(2026-12, Postgres 18)* `DBASED_TEST_POSTGRES_IMAGE` overrides the Postgres image, so
+   that `.env` stays at 17 and the default run is not doubled. One more CI job runs the
+   Postgres suites on 18.
 5. **Podman is supported** through testcontainers (`DOCKER_HOST`); the project
    does not require Docker specifically.
 6. **Manual development environment.** A `compose.yaml` at the repository root
@@ -2830,7 +2870,8 @@ real graphics hardware, display scaling or keyboard layouts.
   the binaries.
 - **Version:** only `[workspace.package] version` in `Cargo.toml`.
 - **Icon:** `assets/icon/`; after changing a drawing run
-  `scripts/release/render-icons.py`.
+  `scripts/release/render-icons.py`. A database whose middle slice is a visor;
+  `variants/sunglasses*.svg` is the runner-up the product owner asked to keep *(2026-12)*.
 
 **Why Inno Setup and not WiX.** Inno Setup is free for any use, is on the Windows
 runner, installs per user naturally and is a first-class `winget` installer type.
@@ -2966,7 +3007,7 @@ unknown** (3.2.4, 12.5), and the tab actor emits it as
   will be rolled back. `TransactionAborted` counts too: a savepoint can still
   recover its work.
 
-The dock can forbid a close but not veto it, so a tab in a transaction turns
+*(2026-12: modes, Commit and Roll back buttons: Part 27.)* The dock can forbid a close but not veto it, so a tab in a transaction turns
 the built-in close button off and draws its own. Editing a connection asks
 nothing: saving settings leaves open sessions, and their transactions, as
 they are.
@@ -3095,13 +3136,15 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 |---|---|
 | Search everything (Part 14) | Ctrl+P, also Ctrl+K |
 | Command palette | Ctrl+Shift+P |
+| Zoom the query editor in / out / back to the default (editor focused; sets the editor font size) | Ctrl++ / Ctrl+- / Ctrl+0, also Ctrl+= and the keypad |
 | Focus explorer | Ctrl+Shift+E |
 | Focus editor | Ctrl+1 |
 | Focus results | Ctrl+2 |
 | Run current statement or selection | Ctrl+Enter |
 | Run all statements | Ctrl+Shift+Enter |
 | Cancel the running statement | Esc |
-| New tab / close tab | Ctrl+T / Ctrl+W |
+| New tab / close tab | Ctrl+T / Ctrl+W, also Ctrl+Shift+W |
+| Next / previous tab, in the order of the strip, wrapping | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl on macOS too |
 | New connection | Ctrl+Shift+N |
 | Connect / disconnect the selected connection | Ctrl+Shift+O / Ctrl+Alt+O |
 | Edit the selected connection | F4 |
@@ -3116,6 +3159,7 @@ Application shortcuts of the same default preset (macOS uses Cmd for Ctrl):
 | Quit | Ctrl+Q |
 | Edit cell | F2 |
 | Copy the selected cell | Ctrl+C |
+| Select in the grid, Copy As (Part 22) | 22.2 |
 | Set cell to NULL | Ctrl+Alt+N |
 | Add row / delete row | Alt+Insert / Alt+Delete |
 | Revert row | Ctrl+Alt+Z |
@@ -3328,6 +3372,9 @@ output on every machine.
   and keyword case; if not, it aborts and changes nothing. It does **not**
   print `sqlparser`'s AST back to text, which loses comments and layout. The
   `sqlformat` crate is only a baseline to compare against, not adopted.
+  *(Phase 1 placement)* The engine lives in the pure `dbased-sql` crate rather
+  than in `dbased-core`: it needs no I/O, and the UI may call it directly, as it
+  does for completion.
 - **Rules.** A small, deliberate set: keyword case, indentation, comma
   position, line breaks for `JOIN`, `AND` / `OR` and clauses, maximum width,
   plus dialect handling (dollar-quoted bodies, `DELIMITER`, MySQL `ON
@@ -3530,7 +3577,8 @@ expects an answer carries a `RequestId`, and **each request ends with exactly
 one terminal event**: its specific success event or `RequestFailed`.
 
 *(Revised 2026-12.)* Later additions are specified where they belong: settings in
-5.2, environments and `confirmed` in 16.6, folders in 17.3, the session in 18.7.
+5.2, environments and `confirmed` in 16.6, folders in 17.3, the session in 18.7,
+single values and the `whole` of `FetchRows` in 23.8.
 
 DTOs (connection settings never travel as a URL, 2.2; passwords only as
 `secrecy::SecretString`, 5.1):
@@ -4140,6 +4188,10 @@ Rules:
 - **Config file.** A `[[connections]]` record gains `kind = "sqlite"`,
   `path` and `read_only`; the server fields become optional in the record
   and required by kind when loading. Existing files load unchanged.
+- **A tunnel from a newer version** *(2026-12)*. A record with an `ssh` table was saved by a version
+  that has SSH tunnels. This one does not, so connecting would send the password straight to the
+  server. It loads and can be edited, but connecting and testing fail with `NeedsNewerVersion`
+  before the keychain is read, and the table stays in the file.
 
 Connection dialog (`ui`): the driver selector gains SQLite. For SQLite it
 shows a path field with **Browse…** (`App::prompt_for_paths`), a
@@ -6366,12 +6418,15 @@ connection's own checkbox, a deliberate act away from the moment of running.
 - Cancel changes nothing: the previous results, the cursor and the focus stay.
 
 *Library fact, verified.* gpui-base binds `Enter` to `Confirm` in every dialog, and the
-binding takes the key before the focused button sees it: `Enter` on a focused button does
-nothing by itself. `Space` presses it. So this dialog's `on_ok` answers `true`, closing,
-only while Cancel has the focus, and `false` otherwise; `Enter` never runs anything, from
-any focus. The preview (13.5) does the same with its Close button on such a connection,
-and the export dialog moves the focus to Cancel when it shows what must be accepted,
-because "Export anyway" appears where "Export" was.
+binding takes the key before the focused button sees it, so `Enter` on Cancel
+confirmed. `crates/ui/src/modal.rs` unbinds it, for every dialog of the app *(2026-12)*:
+
+- `Enter` presses the focused button. A text field still answers its dialog.
+- A question opens on Cancel (or Close), visibly; a dialog with one button opens on it,
+  except the news of lost changes, which opens by itself and must not vanish under an Enter being typed.
+  Settings closes with `Escape`.
+- Run, Run and save, Commit, Roll back, Apply on a confirming connection (13.5) and
+  "Export anyway" ignore `Enter`: they take a click or `Space`.
 
 ### 16.5 Where it is enforced: both sides
 
@@ -7156,8 +7211,30 @@ catalog" (Postgres), "From SHOW CREATE TABLE" (MySQL), "As stored in the file" (
 
 **Newer servers.** A new major version can add a property to an object the builder already
 handles, which `pg_depend` does not show. `NEWEST_PROVEN_MAJOR` is the highest version on
-which 19.9 passes, **17 today**. Above it every DDL has the gap "PostgreSQL 18 is newer
-than the versions this was checked on" (OPEN-27). Raising it is a test run, not an opinion.
+which 19.9 passes, **18 today** *(2026-12, Postgres 18)*. Above it every DDL has the gap
+"PostgreSQL 19 is newer than the versions this was checked on" (OPEN-27). Raising it is a
+test run, not an opinion, after reading that version's release notes.
+
+**What Postgres 18 changed** *(2026-12, Postgres 18)*. No new privileges, and nothing new
+for indexes, triggers or routines.
+
+| Change | DDL | Lists, grid, copies |
+|---|---|---|
+| `NOT NULL` is a constraint in `pg_constraint` | on the column, named only when the name is not `table_column_not_null`; `NO INHERIT`; a child's own on an inherited column in `CREATE`; `NOT VALID` by `ALTER TABLE` after it; comments | Columns says "not validated"; the grid treats such a column as nullable, so it identifies no row |
+| Virtual generated columns, now the default | `VIRTUAL` or `STORED` always written | Columns says which; read-only in the grid; left out of copied `INSERT`s |
+| `NOT ENFORCED` checks and foreign keys | printed by the server | Keys says "not enforced" only, though the catalog also says not validated |
+| `WITHOUT OVERLAPS`, `PERIOD` | printed by the server | Keys says "temporal"; "Referenced by" does not |
+
+Two new gaps, both about what a table only inherits:
+
+- a constraint whose name or validation `CREATE TABLE ... INHERITS` would not give again: a
+  `NOT NULL` named after a parent other than the first that has one, or left `NOT VALID`.
+  This also covers an inherited `CHECK` left `NOT VALID`, on every version;
+- a virtual column with another expression than its parent's, in a table with checks: the
+  server refuses `SET EXPRESSION` there.
+
+The catalog is read the same way on every version: what 18 added is either absent before it
+(`contype = 'n'`) or read through `to_jsonb` of the row.
 
 Line breaks in a name are replaced by spaces inside the comment: otherwise a hostile name
 would end the comment and become SQL.
@@ -7381,6 +7458,1655 @@ One pull request per step. After D1 everything but D7 and D8 can run in parallel
 
 ---
 
+## Part 20 — Query History *(new 2026-12)*
+
+For version 0.2: **find SQL I ran before, on any day, and have it back in a tab.** It is
+not an audit log (OPEN-29) and not a store of results. Serves UX First. Not in the first
+version: favorites and names, export, syncing, filters by date or outcome, results in
+the search box (14.2), clearing one connection.
+
+Everything not named here carries over: the state directory and privacy of Part 18, one
+terminal event per request (11.1), user SQL split in the Core (11.2). The SQL below was
+tried on SQLite 3.40.1 from Python; the bundled one is 3.51.3 (H3 checks it there).
+
+### 20.1 What an entry is
+
+**Decision.** One entry per **run** (one `Execute`), not per statement. A script comes back
+as the script it was, and one with 5,000 `INSERT`s is one entry.
+
+| Recorded | Not recorded |
+|---|---|
+| Run current: the statement. Selection and Run all: that text, trimmed | Row edits (13.6), browse, explorer, search and autocomplete queries: the user did not type them |
+| Completed, failed and cancelled runs, once a statement was sent | A run refused before that: no connection, not confirmed (16.3), cancelled first. Its text is still in the tab |
+| | CSV export: it repeats a statement that was run |
+| | Text over 256 KB, and SQL that seems to hold a password (20.5) |
+
+- **Never cut.** A text is kept whole or not at all: half a `DELETE` could lose its `WHERE`.
+- **Facts kept:** start time (UTC), connection id and name, database, duration of the
+  whole run, number of statements, outcome and, if it stopped, at which statement; the
+  error's message (no detail or hint, at most 1,000 characters). Rows only for a run of one
+  statement, returned or affected, as its result tab says.
+- **Database:** the connection's; on MySQL the tab's current one when the run starts (the
+  one 15.3 follows); on SQLite the file name without its path.
+- **Repeats are one entry.** The same text on the same connection (id and name) and
+  database updates it: the facts become those of the run that ended last, its count grows,
+  and it moves up. Comparison is exact, spaces included.
+
+**Trade-off.** An earlier failure of the same text is overwritten by the later success, and
+a statement inside a long script is found as that script, at its place (20.2).
+
+### 20.2 Where it is
+
+**Decision.** A dialog like the search box (14.1), opened with **`Ctrl+Shift+H`** (Cmd on
+macOS), the View menu after Search, or the palette ("Query History"). No panel and no
+toolbar button: it is used for seconds, and nothing is added to the idle screen.
+
+```
+ [ search…                                     ]  [ All connections v ]
+   select * from orders where status = 'late'    shop-prod [PROD]  14:03
+ ! update customers set region = …               shop-dev          13:58
+   -- monthly report  select …                   shop-prod [PROD]  2026-12-24 09:12
+ ──────────────────────────────────────────────────────────────────────
+   select * from orders
+   where status = 'late'
+   shop · 1,204 rows · 35 ms · run 12 times
+ ──────────────────────────────────────────────────────────────────────
+ [Open in New Query] [Copy] [Delete]                      Clear History…
+```
+
+- **One line per entry:** a mark only when it failed or was cancelled (with a tooltip), the
+  SQL with line breaks and runs of spaces as one space, the connection with its environment
+  (16.2), the time. Today shows only the time, other days date and time.
+- **Below the list, the highlighted entry:** at most eight lines in the code font, starting
+  at the first match, then one line of facts, or the error. A script says "12 statements",
+  or "stopped at statement 5 of 12". When a match is further in than the row shows, the
+  row starts at the matching line, after "…".
+- Width 860 px, limited to the window. The list is upstream's virtualized `List` (6.3),
+  with `load_more` for the next page.
+
+| Key | Does |
+|---|---|
+| typing | searches; the newest entry is highlighted |
+| `Up`, `Down` | move |
+| `Enter`, click | open in a new query tab, and close the dialog |
+| `Ctrl+Shift+C` | copy the whole SQL; the dialog stays |
+| `Shift+Delete` | delete the entry, without a question; the next one is highlighted |
+| `Tab` | to the connection filter, then the buttons |
+| `Esc` | clears the text, then closes |
+
+A right-click on a row has the same three actions. The two keys are bound in
+`HistoryDialog > Input`, deeper than the input's own `Shift+Delete`.
+`Ctrl+Shift+H` is free in the registry and in the pinned gpui-base and gpui-component;
+plain `Ctrl+H` is not, it is the editor's Replace.
+
+**Opening never runs and never connects.** It is `reopen_tab` of 18.4 with a new `SavedEditor`:
+the text, the cursor at the first match, else at the start. Running it then asks as any
+other run (16.3).
+
+- **The connection is matched by id and name,** the rule of 18.4. Without a match the tab
+  says "unknown connection" and the user picks one.
+- **Renamed** in DBased: the Core renames its entries too, so they still match. A run that
+  was going on meanwhile, or a rename by hand in the file, keeps the old name.
+- **Deleted:** its entries stay, muted, and the filter still lists it (OPEN-32).
+- **A MySQL `USE` is not repeated:** the tab starts on the connection's database. The line
+  of facts shows the one used.
+
+**States.** Empty: "Nothing yet. What you run appears here." No match: "No runs match".
+Off: "History is off", with a button to the settings. Failed: the reason and Retry.
+Clear History asks first; it is also in the settings, and is not a registry action.
+
+### 20.3 Search
+
+**Decision.** `LIKE`, not FTS5. The text is split at spaces and an entry must contain
+every word, anywhere, in any order. `%`, `_` and `\` are escaped; nothing has a special
+meaning. At most 500 characters are used. Newest first, always.
+
+| 10,000 entries, median of 7, warm | 5 MB of SQL | 51 MB of SQL |
+|---|---|---|
+| First or next page, 101 rows, also by connection | 0.1 ms | 0.2 ms |
+| One word that matches nothing (reads everything) | 5 ms | 22 ms |
+| Two words, the first common, no match | 10 ms | 39 ms |
+| Is it a repeat? | 0.01 ms | 0.01 ms |
+| Finding what is over the limits | 9 ms | 9 ms |
+| One write, p95 | 0.07 ms | 0.06 ms |
+
+An FTS5 index with `trigram`, the tokenizer that finds parts of `order_id`, took
+87 MB for 46 MB of text and 4 s to build, and cannot find two letters. The limits of 20.5
+make it unnecessary.
+
+**Trade-off.** Upper and lower case are the same only for ASCII letters: `AÇÃO` does not
+find `ação`.
+
+- **Pages** hold 100 entries or 1 MB of SQL, whichever comes first, at least one. The next
+  page starts after the last entry's (time, id), so entries added meanwhile shift nothing;
+  the UI drops an id it already has.
+- The UI searches 100 ms after the last key, with **one request at a time**: while one is in
+  flight only the newest text waits.
+
+### 20.4 Storage
+
+**Decision.** One SQLite file shared by all running copies of DBased:
+`<state dir>/dbased/history/history.db`, beside the session of 18.2. *(This replaces "app
+data directory" in 5.2: XDG names history as state, and Windows must not roam it.)*
+
+```sql
+create table runs (
+  id integer primary key autoincrement,
+  ran_at integer not null,               -- start, ms since 1970, UTC
+  run_count integer not null default 1,
+  connection_id integer not null,
+  connection_name text not null,
+  database_name text,
+  statements integer not null,
+  stopped_at integer,                    -- 1-based; null when it completed
+  elapsed_ms integer not null,
+  rows_returned integer,
+  rows_affected integer,
+  outcome integer not null,              -- 0 completed, 1 failed, 2 cancelled
+  error text,
+  size integer not null,                 -- bytes of sql
+  sql text not null
+) strict;
+create index runs_by_time on runs (ran_at desc, id desc, size);
+create index runs_by_connection on runs (connection_id, connection_name, ran_at desc, id desc);
+create index runs_by_text on runs (connection_id, size, substr(sql, 1, 64));
+```
+
+A repeat is found with `connection_id = ? and size = ? and substr(sql, 1, 64) = substr(?, 1, 64)`
+and then the full comparison (`database_name is ?`), so no hash is needed. Look-up and write
+are one `BEGIN IMMEDIATE` transaction, so two copies cannot both insert it.
+
+- **Pragmas:** `journal_mode = WAL`, `synchronous = NORMAL`, `secure_delete = ON`,
+  `busy_timeout` 2 s. WAL is asked for after opening; where the disk cannot do it
+  (some network homes) the answer or error is ignored and the default mode stays.
+- **Privacy of deletes.** Deleted text was still in the `-wal` file until a checkpoint:
+  delete and clear end with `wal_checkpoint(TRUNCATE)`, clear runs `VACUUM` before it.
+  In the trial no byte of a deleted text was left in any file after it. If another copy is reading, the checkpoint
+  stays incomplete; it is tried again after the next write and on closing.
+- **Migrations:** `user_version`, read inside `BEGIN IMMEDIATE`; each version is one step
+  forward, in that transaction. sqlx's `migrate` feature is not needed.
+- **Queries** use fixed text and bound values through sqlx's `QueryBuilder`, never
+  `AssertSqlSafe`. Statement logging is off (`disable_statement_logging`).
+- **Permissions:** the directory `0700`; the file is created empty with `0600` before SQLite
+  opens it, and `-wal` and `-shm` take the same. Windows: the profile's own, as in 18.6.
+- **Local time** comes from SQLite (`strftime(…, 'localtime')`): no date library.
+
+**One task in the Core,** like the session's, owns the only connection and takes jobs in
+order from one bounded channel (64). It opens the file at its first job, so startup does
+not wait for it.
+
+- **A run is written once, when it ends.** The tab copies the text and uses `try_send`
+  just before the terminal event, so a search sent after that event finds the run. It
+  never waits: with the channel full the entry is lost, and counts as not saved.
+- Waiting runs are written together in one transaction. A failed write is not repeated.
+- Everything else (the password check, the setting, the limits) happens in the task.
+- **Shutdown:** the dispatcher drops its sender first and each tab drops its own when it
+  has ended, so the runs cancelled by quitting are still written.
+
+**What is lost.** Kill DBased, and the runs in progress and those of the last few
+milliseconds are missing; nothing written before is. A power cut can also lose the last
+runs before a checkpoint, without damage (`NORMAL`). The text itself is in the saved
+session (18.3).
+
+**When something is wrong.** A query never fails or waits because of the history.
+
+| Found | Result |
+|---|---|
+| Damaged, or not a database (`CORRUPT`, `NOTADB`), at any moment | Closed, renamed to `history.broken-<time>.db` with its `-wal` and `-shm`, a new one started; once per run of the app. The dialog says so, with the path |
+| The same, but the rename fails (Windows, another copy has it open) | No history until the next start |
+| A newer `user_version` | Left untouched; no history in this run |
+| Locked for more than 2 s, disk full, no permission | These runs are not saved; a search or delete fails with the reason |
+| No state directory | No history; the dialog says why |
+
+A failed write shows only in the dialog, as one line: "The last runs were not saved: disk
+full", until a write works. No notice and no status bar text, unlike the session, since
+nothing typed is lost. The log gets the reason, never the SQL.
+
+### 20.5 Privacy and limits
+
+**Decision.** On by default, on this computer only, in plain text like the session (18.6).
+
+- **Settings, "Keep a history of what I run"** (`[history] keep`), next to the session's
+  switch, with the line "Up to a year. SQL that seems to hold a password is not kept." and
+  **Clear History…**. Turning it off says what will be deleted, then writes the setting
+  and deletes every entry and all `.broken` files. Clearing deletes the same.
+- **The task reads the setting before each write.** So a second copy of DBased, or an
+  edit by hand, stops recording at once. An edit by hand deletes nothing. An unreadable
+  file keeps the last known value, at first "on" as in 18.6.
+- The two switches are independent: a tab and a year of runs are different things to keep.
+- **Passwords.** `dbased_sql::may_hold_password(script, dialect)`, pure; comments do not
+  count, except MySQL's `/*! … */`, which the server runs; the body of `$$ … $$` is read as
+  SQL too. If any statement matches, the
+  whole run is left out (OPEN-30):
+
+  | Matches | For example |
+  |---|---|
+  | the word `IDENTIFIED` | MySQL `CREATE USER … IDENTIFIED BY '…'` |
+  | a word or quoted name ending in `PASSWORD`, then optionally `=` (`:=`, `==`) or `(`, then a string | `ALTER ROLE … PASSWORD '…'`, `SOURCE_PASSWORD = '…'`, `where password = '…'` |
+  | `SET PASSWORD FOR` an account, then `=` and a string | MySQL `SET PASSWORD FOR 'u'@'h' = '…'` |
+  | a string holding `password=` or `pwd=` (spaces allowed), or `://name:secret@` (the name may be empty) | `CREATE SUBSCRIPTION … CONNECTION '…'`, `dblink` |
+
+  *Honest limit:* `insert into users (password) values ('…')` is kept. It prevents
+  accidents, it does not find secrets.
+- SQL and error text have no `Debug` output but their length, and are never logged.
+- **Limits, fixed** (OPEN-31): 90 days since the last run (365 until 2026-12-27, product owner), 10,000 entries, 50 MB of SQL.
+  The oldest go first, at the first write after a start and then every 100 writes.
+
+**Why no setting for the limits.** Nobody should have to think about them. Simplicity.
+
+### 20.6 Contract additions (`commands`)
+
+```rust
+pub struct HistoryId(pub i64);
+
+/// In the computer's time zone; the UI writes it in the user's language.
+pub struct LocalTime { pub year: i32, pub month: u8, pub day: u8, pub hour: u8, pub minute: u8 }
+
+pub enum HistoryOutcome {
+    Completed,
+    Failed { statement: u32, message: String },    // 1-based
+    Cancelled { statement: u32 },
+}
+pub enum HistoryRows { Returned(u64), Affected(u64) }
+
+/// `Debug` prints only the length of the SQL and of the message.
+pub struct HistoryEntry {
+    pub id: HistoryId,
+    pub sql: Arc<str>,
+    pub ran_at: LocalTime,
+    pub run_count: u32,
+    pub connection: SavedConnection,               // 18.7
+    pub database: Option<String>,
+    pub statements: u32,
+    pub elapsed: Duration,
+    pub rows: Option<HistoryRows>,
+    pub outcome: HistoryOutcome,
+}
+
+pub struct HistoryCursor { pub ran_at_ms: i64, pub id: HistoryId }
+pub struct HistoryQuery {                          // `Debug` hides `text`
+    pub text: String,
+    pub connection: Option<SavedConnection>,
+    pub after: Option<HistoryCursor>,              // None: the first page
+}
+pub struct HistoryPage {
+    pub entries: Vec<HistoryEntry>,
+    pub next: Option<HistoryCursor>,               // None: the last page
+    pub connections: Vec<SavedConnection>,         // first page only: all, latest used first
+    pub now: LocalTime,
+    pub notice: Option<HistoryNotice>,
+}
+pub enum HistoryNotice { NotSaved(HistoryProblem), Replaced { broken: PathBuf } }
+pub enum HistoryProblem { Storage(StorageProblem), Busy, NewerVersion, Damaged }
+
+// Command; the last three end with RequestCompleted or RequestFailed:
+SearchHistory { request: RequestId, query: HistoryQuery },
+DeleteHistoryEntry { request: RequestId, id: HistoryId },   // an unknown id completes
+ClearHistory { request: RequestId },
+SetHistoryKeeping { request: RequestId, enabled: bool },    // off also clears
+// Event: the terminal event of SearchHistory when it did not fail
+HistoryLoaded { request: RequestId, page: HistoryPage },
+// ErrorKind gains HistoryStorage(HistoryProblem)
+```
+
+- No event announces a new entry: the dialog reads when it opens.
+- `Execute` is unchanged. In the Core `PendingExecute` gains what the entry needs
+  (connection name, database, the recorded range), filled by the dispatcher, which knows
+  the target; the tab adds time, rows and outcome.
+- `SetHistoryKeeping` writes the setting before deleting. If only the deletion fails, the
+  history is off and the request fails with the reason; the UI then says that the old
+  entries are still there and offers Clear.
+- The UI reads `[history] keep` itself before the first frame, like other settings (5.2).
+- `CoreDependencies` gains `history_directory: Option<PathBuf>`; `None` records nothing and
+  fails every search, so no test touches the user's file.
+- **FakeCore** keeps entries in memory by the same rules (repeats, order, words, password
+  check, rename, pages of 100). Its clock starts at 2026-12-26 09:00 and moves one minute
+  per run; a run takes 5 ms. `with_history()` has eight entries for screenshots: two days, a
+  failure, a cancelled run, a script, a repeat, a deleted connection, a production one.
+  `with_generated_history(count)`, `with_failing_history()`.
+
+### 20.7 Performance and acceptance
+
+**Budgets,** release build: recording adds under 0.1 ms to a run; a search of the full 50 MB
+answers within 100 ms; the dialog opens in one frame and shows the first page within 50 ms;
+scrolling it stays in the 6 ms of a frame. The two Core figures are ignored timed tests, like
+14.8's.
+
+**Acceptance tests** (FakeCore, UI, real keymap, unless marked):
+
+- Run, `Ctrl+Shift+H`: the run is first. `Enter`: a new tab has the exact text on the same
+  connection; no `Execute` and no `Connect` was sent.
+- From the editor, a grid and the explorer the shortcut opens it; not over another dialog.
+- The same text twice is one entry, "run 2 times"; with another space it is two.
+- A script of three that fails at the second: one entry, "stopped at statement 2 of 3", and
+  its message. Applying row edits, browsing and exporting add nothing.
+- `orders late` finds a text with both words in any order; `100%` finds only `100%`.
+- Typing five letters quickly sends at most two searches; a late answer never replaces a
+  newer one. Scrolling to the end of 250 entries shows each once.
+- Filter by a connection, also a deleted one. Its entry opens as "unknown connection". After
+  a rename in DBased an old entry opens bound.
+- `Ctrl+Shift+C` copies all lines; `Ctrl+C` still copies the search text. `Shift+Delete`
+  removes the entry, also after reopening.
+- Turning it off asks, clears and stops recording; the dialog says it is off.
+- Core, with temporary directories and the real SQLite: every row of the table in 20.4; the
+  permissions on Linux; each limit; a restart keeps all; a deleted, a cleared and a
+  password text are in no file of the directory, byte by byte; two tasks on one file, 1,000
+  runs each, lose none; one turns it off and the other stops; a process killed after a run
+  ended still has it; `Debug` of commands and events has no SQL.
+- Core: with the file locked by someone else, a run ends as fast as without history; runs
+  cancelled by a shutdown are written.
+- Both languages (6.6): every state, notice and problem has a text; pt-BR writes `24/12/2026`.
+- Manual, Windows: file under `%LOCALAPPDATA%`; two copies open; clear with both open; a
+  damaged file; local time.
+
+### 20.8 Implementation plan
+
+One pull request per step. "D" are the steps of 19.10.
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| H1 contract and fake | D1 merged: same files | D2 to D5, H2 |
+| H2 password check | nothing | everything |
+| H3 Core: the store | H1 | all D, H5, H6 |
+| H4 Core: recording and wiring | H2, H3 | D2 to D7, H5, H6 |
+| H5 UI: the dialog | H1 | D2 to D5, H3, H4; D6 with care |
+| H6 UI: the settings | H1 | all but H5's locale lines |
+| H7 proof | all H | D8 |
+
+1. **H1.** 20.6 in `commands/src/{history,command,event,error,lib}.rs`,
+   `fake/{history,mod,contract}.rs`; the arms the compiler asks for in
+   `core/service/dispatcher.rs` (`NotImplemented`) and `ui/state/ui_state.rs`. The fake uses
+   H2 when merged. *Tests:* one terminal event per request; the fake's rules.
+2. **H2.** `sql/src/password.rs`, `lib.rs`. *Tests:* a row per example and dialect, comments,
+   `password_hash = 1` and `order by password` do not match.
+3. **H3.** New `core/src/history/{mod,schema,queries}.rs`; `service/store/mod.rs` for the
+   setting. *Tests:* the Core list of 20.7 that needs no tab.
+4. **H4.** `core/service/history_task.rs`, `tab.rs`, `dispatcher.rs`,
+   `dispatcher/connections.rs` (rename), `service/mod.rs`, `app/src/main.rs`. *Tests:* the
+   rest of the Core list.
+5. **H5.** `ui/history_dialog.rs`, `state/history.rs` (pure: pages, one request at a time,
+   row text, first match), `registry.rs`, `actions.rs`, `menus.rs`, `workspace.rs`,
+   `workspace/palette_actions.rs`, `locales/*.yml`, a screenshot scenario.
+6. **H6.** `ui/settings_dialog.rs`, `settings/{mod,store}.rs`, `locales/*.yml`.
+7. **H7.** The contract test (11.4) on FakeCore and SQLite, the timed tests, the manual run.
+
+**Conflicts with Part 19:** D1 and H1 share `commands` and `fake/mod.rs`, hence the order.
+After them D2 to D5 stay in `drivers/`, where the history has nothing. D6 and D7 share with
+H5 only added lines in `registry.rs`, `actions.rs`, `menus.rs`, `palette_actions.rs` and
+the locales; `browse_panel` is not touched here. H5 and H6 may ship only with H4: until then
+the dialog would say "not implemented".
+
+---
+
+## Part 21 — Faster Result Grid *(new 2026-12)*
+
+For version 0.2: **scrolling the grid stays under 6 ms per frame at p95, whatever its
+height.** The body of the grid becomes one element of ours that paints its cells; the
+header, the scrollbars and the cell editor stay ordinary elements. A cheaper step comes
+first; after G4, work stops as soon as the goal is met. Serves Performance First. Nothing the
+user can do in the grid changes; Part 22 adds selection on top of it.
+
+### 21.1 Where the time goes
+
+Measured 2026-12-26 on the machine of "Measured", with the release benchmark and a sampler
+loaded into it that also timed each frame. Other builds were running. The times below are
+from the two quietest runs (load 3.5 to 6), which match the published figures; the shares
+are from busier ones, over 450 frames at 8 rows and 300 at 18.
+
+**1. The p95 is one kind of frame.** The benchmark lets the platform present once every 8
+frames. The frame drawn right after costs about 45% more, and those alone make the p95:
+
+| ms, p50 / p95 | 7 frames of 8 | The frame after a present |
+|---|---|---|
+| Grid, vertical | 4.1 / 4.8 to 4.9 | 5.8 to 6.1 / 7.2 to 9.3 |
+| Grid, horizontal | 4.0 / 4.9 to 5.0 | 5.8 to 6.5 / 6.6 to 7.5 |
+
+Both kinds spend their time in the same places in the same proportions, so it is no extra
+work: the likely cause is cold caches (not proven; the software rasterizer may make it
+worse than a GPU would). In real use **every** frame follows a present, so 6 ms, not 4, is the
+number to bring down.
+
+**2. The benchmark grid is small**: 8 rows by 11 columns on screen. With the divider dragged
+up to show 18 rows, frames took about 1.8 times as long (three alternated pairs, on a
+loaded machine). A table tab shows about 28.
+
+**3. Share of a frame, vertical scroll:**
+
+| | 8 rows | 18 rows |
+|---|---|---|
+| Cells | 37% | 53% |
+| of which shaping text that just came in, and painting glyphs | 10% | 11% |
+| of which our `render_td` | 0.6% | 0.9% |
+| Row shells | 4% | 6% |
+| Grid header, scrollbars, wrappers | 11% | 5% |
+| Rest of the window, redrawn with every scroll | 33% | 18% |
+| End of frame: freeing elements, sorting | 10% | 12% |
+| Input and notifying | 5% | 6% |
+
+A cell is three nested elements in gpui-component's `Table` (column wrapper, cell, text),
+with an id formatted as a string, a hitbox, two listeners, saved state and a layout pass.
+None of it is ours to trim: `TableDelegate` only supplies the innermost one, already bare
+text. The rest of the window is redrawn because notifying a view marks its ancestors too;
+only cached views (the explorer, the editor's content) are replayed, for about 1%.
+
+### 21.2 The decision
+
+| Option | Saves (estimated from the shares) | Verdict |
+|---|---|---|
+| Title bar and status bar as cached views | up to 15% at 8 rows, half that at 18 | yes, first: small, and the editor and explorer gain too |
+| A cache of shaped lines of our own | at most the few % of looking them up | no: GPUI keeps the previous frame's lines; only new text is shaped |
+| Less work in `render_td` | under 1% | no |
+| A patched copy of the library's `Table` | a guess: half of what painting saves | no: 3,200 lines to merge again at every upgrade (0.1) |
+| **Paint the body ourselves** | 35% at 8 rows, 55% at 18 | yes, second |
+
+**Why the big change is needed.** The cheap step may be enough for 8 rows and cannot be for
+18: cost grows with every visible cell. *(2026-12.)* Whatever OPEN-34 says, G4 is also needed to
+select ranges (Part 22).
+
+**What to expect.** For the frame after a present, at p50: from about 6 ms to 3 or 4 at 8
+rows, and from about 10.5 to 4 or 5 at 18. The p95 of a tall grid may still land close to
+6 ms, which is what G5 is held for.
+
+**Trade-off.** About 800 lines of ours replace a maintained component, and we own its
+details: hit testing, hover, resizing, accessibility. That is the trigger 6.3 named, and
+gridlines of text are the simple case: fixed row height, one line per cell.
+
+### 21.3 The painted body
+
+- **`Grid`**, an entity with what the panels use of `TableState` today and the same method
+  names (`selected_cell`, `set_selected_cell`, `selected_row`, `clear_selection`,
+  `scroll_to_row`, `fit_col`, `delegate`), emitting `DoubleClickedCell` and
+  `RightClickedCell`. `GridDelegate` keeps the window cache, fetching, staging and fitting.
+- **`GridBody`**, a GPUI `Element` as large as all the rows, inside a plain scrolling `div`
+  with one `ScrollHandle` for both axes. GPUI keeps the wheel, the clamping and the axis
+  lock; the scrollbar and `SmoothScroll` take that handle as they are.
+- **Prepaint:** visible rows by division, visible columns by binary search over running
+  widths; then `visible_rows_changed` and the load-more check, as the `Table` does. One
+  hitbox for the whole body. If the edited cell is on screen, its `Textarea` is laid out
+  at the cell's bounds.
+- **Paint**, clipped to the body: stripes, row colors and lines; then per cell its marks and
+  its text (`shape_line`, `ShapedLine::paint`), clipped to the cell only when wider than it;
+  then the selection; then the editor.
+- **Pure arithmetic** (cell under a point, bounds of a cell, visible columns, offset that
+  reveals a cell, page size) lives in `state/grid_layout.rs`, tested without a window.
+
+**What must survive, and how:**
+
+| Today | In the painted grid |
+|---|---|
+| Click selects a cell; again, its row; header click, its column | one listener finds the cell; same rules, press and release in the same cell |
+| Arrows, `Home`, `End`, page keys, `Escape` | same key context (`DataTable`) and library actions, so keymap, registry and menus do not change |
+| `Ctrl+C`, typing, `F2`, `Alt+Delete` and the other panel keys | untouched: they read the selected cell |
+| Double-click edits, right-click menu and its outline | the two events above, same panel code |
+| In-place editor; a blur stages the text | the same `Textarea` entity; not drawn when scrolled away, as today |
+| Staged, new, deleted and rejected colors | quads with the same theme colors; strike-through and italic in the text run |
+| NULL and DEFAULT in muted italic; numbers to the right | text run and alignment |
+| Loading cells | the same muted bar, no shift |
+| Row hover | redraw only when the hovered row changes |
+| Header, key mark and its tooltip | elements, visible columns only, reading the same offset |
+| Column resize with edge scrolling, double-click fits, "Autosize all" | handles stay elements in the header; `fit_column` unchanged |
+| Horizontal and smooth scrolling | the shared handle; 6.5 unchanged |
+| Fetching by window, load more, held while editing | same calls, same thresholds |
+| Truncation | cut at the cell's edge without a mark or tooltip, as today |
+| Long and multi-line values | unchanged: one line, 512 characters, control characters as spaces (`display_value`), whole value on copy |
+| Theme, font size, language | nothing is kept between frames, so the next one is right |
+| "No rows" | the same element |
+
+- **Hundreds of columns.** Rows cost only what is visible. The running widths are rebuilt when
+  a width changes, not on every frame as the `Table` header and rows do now.
+- **Very tall results** keep today's limit: offsets are `f32`, so positions get coarse past
+  about 16 million pixels (500,000 rows).
+
+**Accessibility, honestly.** Today a screen reader finds the grid, its rows and cells, but
+cells have no text (`cell_label` is not implemented). Painted cells are not elements, so the
+body reports them itself through `a11y_synthetic_children`, only while a screen reader is
+connected: visible cells, with text, row, column and selection. Text is more than today;
+structure is less, because GPUI takes such nodes only as a flat list, so cells hang from the
+grid and not from their row. It is only what is on screen, a click sent by a screen reader
+needs its own handler, and it must be tried with Orca and NVDA: no automated test proves it
+usable.
+
+**The structure lists of Part 19** stay on the library's `Table`: short, and with other needs
+(a tooltip per cell). They move only if one misses the goal.
+
+**Rollback.** G3 puts both versions behind the same `Grid`. Until 0.2 ships the old one can be
+built with the `table-grid` feature of `dbased-ui`, and the grid tests run on both. Going back
+is one line; after 0.2 the old one is deleted.
+
+### 21.4 Steps and gates
+
+One pull request per step. **The gate, after each:** `scripts/perf.sh frames` on a quiet
+machine (load under 2), old and new binaries alternated three times. Every grid case of G1
+under 6 ms at p95 ends the work, but not before G4, which Part 22 needs *(2026-12)*; a step that gains less than half its estimate is taken
+out, not built upon.
+
+| Step | Files | Parallel with D6 |
+|---|---|---|
+| G1 honest numbers | `workspace/perf.rs`, `scripts/perf.sh`, `dev/README.md` | yes |
+| G2 cached bars | `workspace.rs` (H5 of 20.8 adds lines there), `workspace/{title_bar,chrome}.rs` | yes |
+| G3 our `Grid` in front | `grid.rs` to `grid/{mod,delegate,library}.rs`, `cell_copy.rs`, `smooth_scroll.rs`, `results_panel.rs`, `workspace.rs`, `workspace/edit_menu.rs`, `browse_panel/{mod,editing,context_menu}.rs`, test helpers | **no**: same lines of `browse_panel` |
+| G4 painted body | `grid/{body,header}.rs`, `state/grid_layout.rs`, `Cargo.toml` of `ui` | yes, after G3 |
+| G5 only if needed: painted header, after S3 of 22.9 | `grid/header.rs` | yes |
+| G6 clean up, after 0.2 | `grid/library.rs` deleted, the feature, 6.3 | yes |
+
+1. **G1.** Report frames that follow a present apart, and make them the figure of the goal
+   (OPEN-33). Add cases: 18 rows, a table tab, 400 columns, a staged change on screen.
+2. **G2.** Two thin views that observe the workspace and draw its bars, cached like the
+   explorer. *Tests:* each thing the bars show (transaction, environment, export, window
+   buttons) still updates at once; scrolling the grid draws neither.
+   *Built (2026-12).* Rule for every bar: what it shows must notify the workspace when it
+   changes, or the cached bar keeps the old text. *Measured* on an idle machine, software rendering, three alternated
+   runs, median of frames after a present, p50 / p95 in ms: vertical 6.5 / 7.3 to 5.8 / 6.3; 18 rows
+   8.6 / 9.4 to 7.6 / 8.0; table tab 6.8 / 7.9 to 6.0 / 7.0. About a tenth, so still over the goal: G4.
+3. **G3.** No behavior change, so its gate is "not slower". Goes in before D6 starts or after it
+   merges. *Tests:* the ones below, written against the old grid first.
+4. **G4.** *Tests:* the same, on both. Screenshots of the scenarios (dev/README.md), old and
+   new, compared by eye in both themes and at three font sizes.
+5. **G5.** The header is about a tenth of a small frame. Its tooltip and handles would then need
+   hitboxes of their own.
+
+**Acceptance tests** (FakeCore, real keymap):
+
+- The existing grid tests (browse, editing, copy, menus, smooth scrolling, palette) pass with
+  only their helpers changed.
+- By position, through mouse events: click selects that cell after scrolling both ways, also at
+  a cell's edges; a second click selects the row; right-click on it opens the menu there; press
+  in one cell and release in another selects nothing. *(S3 of 22.9 replaces the second click
+  and the last rule.)*
+- Dragging a handle changes the width and moves the columns after it; double-click fits.
+- Editing, then scrolling away and back: the text is still there; `Enter` stages it; the field
+  sits on its cell after a column before it was resized and after a new row was added.
+- `End`, then `Home`, on 1,000 columns: the selected cell is on screen. Only visible cells ask
+  the delegate for text.
+- The same scroll sends the same `FetchRows` with both versions; an idle grid draws no frame.
+- With the accessibility tree on, a visible cell has its text and the selected one says so.
+- *Pure:* cell under a point and bounds of a cell are inverses, with zero rows, one column, and
+  the last partial row.
+- Manual: Orca and NVDA; the goal on a 165 Hz display with a GPU (dev/README.md).
+
+**Not verified.** The savings are estimates from shares of samples; no painted body was built.
+GPU time, presenting, Windows and fractional scaling are unmeasured.
+
+---
+
+## Part 22 — Grid Selection and Copy *(new 2026-12)*
+
+Product owner, for version 0.2: select more than one cell of a result or table, and copy it
+in the form it is needed in. The selection is only positions, so it costs the same for ten
+rows and five million; the text is built by the Core, from its own buffer. Serves UX First
+and Hidden Power. Not in this version: pasting into the grid, setting many cells at once,
+sums of the selection, custom formats, copying rows that are not loaded.
+
+**What others do** (documentation read 2026-12-26). DBeaver: `Ctrl+C` is tab separated;
+`Ctrl+Shift+C` opens a dialog of delimiters and quotes; "Copy as" has CSV, DbUnit, HTML,
+JSON, Markdown, SQL, source code, TXT and XML. DataGrip: one current "extractor" out of about
+fifteen, "Where clause" among them. TablePlus: CSV, CSV with header, JSON, HTML, Markdown and
+INSERT. We take what all of them share, plus the `IN` list, and no options dialog.
+
+### 22.1 What can be selected
+
+**Decision.** One selection per grid, always a full rectangle of values once copied:
+
+```rust
+// ui::state::grid_selection, pure; indexes are grid rows and columns
+pub enum GridSelection {
+    None,
+    Cells { anchor: (usize, usize), active: (usize, usize) },  // one cell when equal
+    Rows { ranges: Vec<Range<usize>>, active: (usize, usize) },     // sorted, never touching
+    Columns { ranges: Vec<Range<usize>>, active: (usize, usize) },
+    All { active: (usize, usize) },
+}
+```
+
+- **Several ranges: whole rows or whole columns only.** Picking rows 3, 7 and 9, or only `id`
+  and `email`, is daily work. Loose blocks of cells have no obvious shape when copied (Excel
+  refuses most of them), so `Ctrl+click` on a cell is a plain click.
+- **A row number gutter**, fixed at the left: the target for selecting rows, and the row's
+  number (OPEN-36). It shows the position in the loaded rows from 1, `+` on a new row, and is
+  as wide as the last number. Adding a row never renumbers the others.
+- **The active cell** is the one `F2`, typing and Set NULL act on, with the outline of today.
+  The rest of the selection is one translucent fill.
+- `Columns` and `All` mean every loaded row and grow as rows arrive; `Cells` and `Rows` do not.
+- **Rows outside the window cache** are selected like any other: nothing is fetched to select.
+  Rows not loaded cannot be selected. When a table or a truncated result has more, the
+  strip says so (22.3).
+
+**Changes under a selection.** Loading more keeps it. When new rows are added or removed the
+grid index of every loaded row shifts: the selection becomes its active cell, moved along, or
+nothing if that row is gone. A reload, an apply that reloaded, or a new result clears it.
+
+### 22.2 Gestures and keys
+
+| Gesture | Does |
+|---|---|
+| Press on a cell | selects it at once; dragging to another cell extends |
+| `Shift`+click on a cell | extends from the anchor |
+| Press or drag on row numbers, on headers | whole rows, whole columns; `Shift` extends, `Ctrl` adds or removes |
+| Click on the corner | everything loaded |
+| Double-click a cell | edits it, as today |
+| Right-click inside the selection | keeps it and opens the menu; outside, selects that cell, row or column first |
+
+| Key (macOS: Cmd for Ctrl) | Does |
+|---|---|
+| Arrows, `Home`, `End`, page keys | move the active cell, as today; a larger selection becomes that cell |
+| `Shift` with any of them | extends |
+| `Ctrl+Up` / `Ctrl+Down`, with or without `Shift` | first / last loaded row, same column |
+| `Ctrl+A` | everything loaded |
+| `Shift+Space` / `Ctrl+Space` | the rows / the columns of the selection |
+| `Ctrl+C` | copy |
+| `Ctrl+Shift+C` | the Copy As menu, last format highlighted: `Enter` repeats it |
+| `Escape` | clears the selection, as today |
+
+- **None of these is bound in the grid today** (`registry.rs`, `actions.rs`, the library's
+  `DataTable`). `Ctrl+Up/Down` and `Ctrl+Space` belong to the editor, in its own context. The new
+  ones are bound in `DataTable && !Input`, so the field of a cell being edited keeps its keys.
+  `Shift+Space` is taken before the panel can read it as typing.
+- `Ctrl+Space` can be taken by an input method, and by the system on macOS: "Select Rows" and
+  "Select Columns" are also actions of the Edit menu, after Select All, which now works on
+  grids.
+- **A second click on a cell no longer selects its row**; the gutter does. It would fight with
+  dragging and with double-click.
+- **Auto-scroll.** Dragging past an edge scrolls both axes by elapsed time: 12 px/s for each
+  pixel past the edge, 6,000 px/s at most, ending on release. It cancels a wheel glide, loads
+  more of a table as any scroll does, and follows the pointer outside the window.
+- **Resizing wins**: a press on a resize handle never selects. When sorting arrives (2.4) it
+  gets a button in the header; the click keeps selecting.
+
+**With row editing (Part 13):**
+
+- Pressing elsewhere stages the open field, as today, then selects. `F2`, `Enter` or typing on a
+  larger selection reduces it to the active cell and edits that.
+- **Delete Row and Revert Row act on every selected row** and their menu entries say how many
+  ("Delete 5 Rows", OPEN-37). More than 1,000 rows at once is refused with a notice.
+- Set NULL and Set to Default need one cell; with more they are disabled in the menus, and the
+  key shows "Select a single cell". Quietly changing only one of them would be worse.
+
+### 22.3 What the strip says
+
+After the row count, only when more than one cell is selected: "3 rows × 2 columns (6 cells)".
+With `Columns` or `All` over rows that are not all loaded: "200 loaded rows × 5 columns, more
+exist". After a copy, until the selection changes: "Copied 1,200 rows × 4 columns as JSON
+(310 KB)" and what was left out (22.5). "Copying…" appears if it takes over 200 ms. No sum,
+minimum, maximum or average (OPEN-35).
+
+### 22.4 Copy, and Copy As
+
+**`Ctrl+C`.** One cell: exactly today's behavior and code path (6.4), whole value and no
+quotes. More: tab separated without headers, which spreadsheets paste into cells.
+
+**Copy As** is one list: with Headers, CSV, JSON, Markdown Table, SQL INSERT, SQL IN List. It is
+a submenu of the right-click menu and of Edit, both right after Copy; `Ctrl+Shift+C` opens it at
+the active cell; and each entry is an action of its own, so the palette finds "Copy as JSON".
+From the palette it acts on the grid on screen, whose selection survives losing the focus.
+
+- `menus.rs` gains `Entry::Submenu(&MenuSpec)`; the test that every action is in one menu
+  counts its entries. IN List is disabled unless one column is selected.
+- The menu has no public way to start on an entry: after opening it, `SelectDown` is dispatched
+  to it as many times as needed.
+- **Remembered:** the last format, for all grids, until the app closes (`UiState`). At first it
+  is with Headers. Nothing is saved to disk and there is no setting.
+
+**Left out:** XML, DbUnit, HTML and source code (rare), `UPDATE` (needs a key, and the staged
+preview of 13.5 exists), pipes and fixed width (Markdown covers reading).
+
+### 22.5 The formats
+
+Common rules: columns in grid order; line breaks between rows are `\n` on every system and none
+follows the last; a value is what the server rendered, never reformatted, never cut; no
+protection against formulas, as in 3.3. **"Number"** below means text matching
+`-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`; `007` and `$1.00` are not numbers.
+
+| | Text, with Headers | CSV | JSON | Markdown |
+|---|---|---|---|---|
+| Shape | tabs | the writer of 3.3: comma, header, no BOM | `[`, one object per line, `]` | header, `---` (`---:` for numeric columns), rows |
+| NULL | empty | empty | `null` | `NULL` |
+| Empty text | empty | `""` | `""` | empty |
+| Number, float | as rendered | same | digits verbatim, also past 2^53; other text, `NaN` and infinities as strings | as rendered |
+| Boolean | `true`, `false` | same | `true`, `false` | same |
+| Date, UUID, other | as rendered | same | string | as rendered |
+| JSON value | as text | same | embedded as it is | as text |
+| Binary | `\x` and hex | same | the same, as a string | same |
+| Quoting | see below | 3.3 | `serde_json` | `\|` for a pipe, `&lt;` for `<` |
+| Line break in a value | kept, quoted | same | `\n` | `<br>` |
+
+- **Text** quotes a value (`"`, doubled inside) only if it has a tab or a line break or starts
+  with `"`, which is what spreadsheets need. NULL and empty text look the same there: use CSV
+  to tell them apart.
+- **JSON** keeps repeated column names apart: `id`, `id_2`, skipping names already taken.
+- **Markdown** escapes nothing else: `*` and `_` keep their meaning when rendered.
+
+**SQL literals** (INSERT and IN list), through `EditDialect::literal` (13.8):
+
+| | Postgres | MySQL | SQLite |
+|---|---|---|---|
+| NULL | `NULL` | `NULL` | `NULL` |
+| Number | bare | bare | bare |
+| Not finite | `'NaN'`, `'Infinity'` | none exist | `9e999` |
+| Boolean | `true` | `1` | none exist |
+| Binary | `'\x00ff'` | `X'00ff'` | `X'00ff'` |
+| All else, dates and JSON included | `'…'`, quotes doubled | also `\\`, `\0`, `\Z` | `'…'`, quotes doubled |
+
+They assume default server settings, like the preview of 13.5. INSERT opens with its MySQL
+comment when a literal has a backslash; an IN list has no room for one.
+
+**SQL IN list:** `(1, 2, 3)` with the parentheses, broken after 100 characters a line. Repeated
+values are written once. NULL is left out, because `IN (NULL)` matches nothing and `NOT IN`
+with a NULL rejects every row. The strip counts both ("2 repeated, 1 NULL left out"). With
+nothing left the clipboard is untouched and the strip says why.
+
+**SQL INSERT:** one statement per row, names always quoted and with their schema:
+`INSERT INTO "public"."users" ("id", "name") VALUES (1, 'Ana');`. One per row, because staged new
+rows can differ in columns and a single huge statement hits server limits.
+
+**The table's name is known or visibly missing, never guessed.**
+
+- *Table tab:* the table of the tab. Generated columns are left out and counted in the strip;
+  a Postgres identity `ALWAYS` column adds `OVERRIDING SYSTEM VALUE`.
+- *Query result:* what the server says each column comes from. All selected columns must come
+  from one table, each from a different column of it. The names used are the table's own, not
+  the aliases.
+- The server's answer is not enough, so the statement is checked too: it must have no `UNION`,
+  `INTERSECT` or `EXCEPT` (SQLite reports the first table of a union), and must name the table
+  exactly once, not counting `orders.` before a column (a self-join mixes two rows; a SQLite
+  view is reported as the table behind it).
+- *Anything else* (an expression, two tables, any doubt): `INSERT INTO <table> (…)` with the
+  result's column names, and "No single table: replace <table>" in the strip. `<table>` is a
+  syntax error in all three databases, so it cannot run by mistake (OPEN-38).
+
+- *SQLite, stricter (2026-12):* it reports the table behind a view, so any second source in the
+  statement (a join, a comma, a subquery, a `WITH`) gives `<table>`.
+- *Known gaps (2026-12):* MySQL and SQLite do not tell which columns are generated, so an INSERT of a
+  query result includes them and fails when run. A connection closed since gives `<table>` on Postgres.
+
+So `select o.* from orders o join customers c …` gives `orders` (not on SQLite), and adding `c.name` gives
+`<table>`.
+
+**Staged changes: what is on screen is what is copied.** Edited cells give their new value; rows
+marked for deletion are included, since they still exist; new rows come first, as shown. A cell
+at Default is empty in text, CSV and Markdown, absent from the JSON object and the INSERT
+(`default_values_insert` when all are), and left out of an IN list. Typed text counts as a number or
+a boolean only if the column's type is one and the text fits it, else as text.
+
+### 22.6 Where it runs, and its limits
+
+**The Core formats everything but one plain cell.** It already holds every loaded row; the grid
+holds shortened text of 4,800 of them. No query runs and no connection is needed, except to look
+up a Postgres table name.
+
+- One `spawn_blocking` task per request. It reads 1,024 rows at a time under the read lock,
+  writing straight into the text without cloning rows, so a running query keeps appending.
+- **Limit: 10 MB of text by default, configurable** (`copy_mb`, Part 24), checked before each value is written, so memory is at most that plus
+  one copy in the clipboard. Past it nothing is copied, and the strip says "Too large to copy
+  (over 10 MB)" with "Export to CSV" for a query result and "select fewer rows" for a table.
+  Never a part of it. *Why 10:* on X11 the toolkit answers a paste in a single request, and the
+  X server measured takes 16 MB; past that a paste fails without a word.
+- **No progress bar:** the limit bounds the work. A newer copy cancels the one running, and so
+  does closing its result.
+- **A reload cancels it.** The dispatcher cancels copies of a result before emptying its buffer,
+  and the task looks at its token after taking each lock, so old and new rows never mix.
+- The clipboard is written by the UI, when the text arrives. Text is never logged.
+- **Clipboards.** Windows replaces a NUL character with a space, and a clipboard held by another
+  program makes the write fail without an error we can see. On Linux the text can be lost when
+  DBased quits without a clipboard manager. Both are the toolkit's, as with one cell today.
+
+**Where a column comes from.** sqlx 0.9 reports it. The driver sends it once, in Core types only;
+`ColumnMeta` does not change:
+
+```rust
+RowSinkMessage::Origins(Vec<Option<ColumnSource>>),            // after Columns; optional
+pub struct ColumnSource { pub table: SourceTable, pub column: SourceColumn }
+pub enum SourceTable { Oid(u32), Named { schema: Option<String>, name: String } }
+pub enum SourceColumn { Number(i16), Named(String) }
+```
+
+- *Postgres:* `relation_id` and `relation_attribute_no`, turned into names on the pool only when
+  an INSERT is copied (`Driver::name_source`). A temporary table is `pg_temp`. No connection, or
+  no such table any more: `<table>`.
+- *MySQL, SQLite:* `Column::origin()`, which joins schema and table with a dot and no quotes. MySQL
+  is split at its only dot; more than one, or any dot on SQLite, counts as unknown.
+
+`StoredResult` keeps the columns, the sources, the statement and the `DatabaseKind`.
+
+### 22.7 Contract additions (`commands`)
+
+```rust
+pub enum CopyFormat { Text, TextWithHeaders, Csv, Json, Markdown, SqlInsert, SqlInList }
+pub struct CopySelection {
+    pub rows: Vec<Range<u64>>,        // loaded rows, ascending, not overlapping
+    pub columns: Vec<u32>,
+    /// Selected columns only: `Insert` per selected new row in grid order, then `Update`s of
+    /// selected rows. Never `Delete`.
+    pub staged: Vec<RowChange>,
+}
+pub enum CopyOutcome {
+    Ready(CopiedText),
+    Nothing { notes: Vec<CopyNote> },  // nothing left to write
+    TooLarge { limit: u64 },
+    Cancelled,
+}
+pub struct CopiedText { pub text: String, pub rows: u64, pub notes: Vec<CopyNote> }
+pub enum CopyNote { NoSingleTable, GeneratedLeftOut(u32), NullsLeftOut(u64), RepeatsLeftOut(u64) }
+
+// Commands
+CopyRows   { request: RequestId, result: ResultId, selection: CopySelection, format: CopyFormat },
+CancelCopy { request: RequestId },                  // no-op when not running
+// Event, terminal; or RequestFailed
+RowsCopied { request: RequestId, outcome: CopyOutcome },
+```
+
+`ErrorKind` and `CoreError` gain `UnknownResult` and `InvalidSelection` (no column, an index out of
+range, an IN list of several columns).
+
+**FakeCore** computes rows from their index as `FetchRows` does and answers with a first line
+`<format> <rows>x<columns>` and then tab separated values, at most 100 rows, staged values
+applied. Over 100,000 rows is `TooLarge`; exactly 77,777 stays in flight until `CancelCopy`.
+`SqlInsert` of a query result carries `NoSingleTable`. Real formats are tested in the Core only.
+
+### 22.8 Performance and accessibility
+
+- **Selecting changes only what is painted:** one fill per visible range and one outline. The
+  selection's edges are found by arithmetic or binary search; no cell is asked whether it is
+  selected. A drag notifies only when the cell under the pointer changes.
+- **Budget:** a frame of a drag, and a scroll with everything selected, stay under the 6 ms of
+  Part 21 and within 0.3 ms of the same frame without a selection. Both become cases of
+  `scripts/perf.sh`. `Ctrl+A` on 5,000,000 rows takes under 1 ms.
+- **Copying** 100,000 rows of 5 short columns takes under 300 ms, and the UI never waits for it.
+  Handing 10 MB to the clipboard, on the UI thread, stays under 50 ms.
+- **Accessibility:** everything has a key and a menu entry. The painted body already reports
+  visible cells (21.3); each says whether it is selected, the grid says it allows several, and
+  row numbers are reported as row headers. Fill, outline and gutter keep WCAG AA contrast for
+  the text on them, over staged colors too, in both themes.
+- Every text above exists in both languages (6.6), counts with `one` and `other`. Text put in
+  the clipboard is never translated.
+
+### 22.9 Implementation plan
+
+**Selection is built once, on the painted body of G4.** The library's `Table` knows one cell, row
+or column and offers no place to draw or drag a range, so building it there would be thrown
+away. Copying does not have to wait: G3's `Grid` answers `selection() -> GridSelection` in both
+versions, and the library one simply never returns more than one cell, row or column.
+
+**Part 21 changes:** G3 and G4 are now needed whatever G2 measures. A build with `table-grid`
+keeps Copy As and loses ranges and the gutter.
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| C1 contract and fake | nothing | G1 to G5, S1 |
+| C2 Core: formats | C1 | all G, S1, S2 |
+| C3 Core: where a column comes from | C2 | all G, S1 to S3 |
+| S1 UI: selection model | nothing | everything |
+| S2 UI: copy and Copy As | C1, S1, G3 | G4, C2, C3; not D6, D7 or H5: same registry, menus and locales |
+| S3 UI: ranges and gutter | S2, G4 | C3; not G5: same header |
+| S4 proof | all | |
+
+1. **C1.** `commands/src/{copy,command,event,error,lib}.rs`, `fake/{copy,mod,contract}.rs`; the arms
+   the compiler asks for in `core/service/dispatcher.rs` and `ui/state/ui_state.rs`. *Tests:* one
+   terminal event per request; the fake's rules.
+2. **C2.** `core/service/copy/{mod,text,json,markdown,sql}.rs`; `export/encoder.rs` moves to
+   `service/csv.rs`, shared; `service/results.rs`, `dispatcher.rs`, `dispatcher/browse.rs`. INSERT of
+   a query result is always `<table>` until C3. *Tests:* every cell of the tables of 22.5 as
+   literal text; the staged rules; the limit at the byte before and after, also with one huge
+   value; a reload and a newer copy during a copy; a copy while rows arrive.
+3. **C3.** `core/driver.rs`, `drivers/{postgres,mysql}/session.rs`, `drivers/sqlite/{session,values}.rs`,
+   `service/{tab,results}.rs`, `service/copy/sql.rs`, and `sql/src/source_table.rs` for the check of the
+   statement. *Tests:* alias, renamed column, join with one and with two tables selected,
+   self-join, union, view, subquery, CTE, expression, the same column twice, a dot in a name,
+   a temporary and a dropped table, per database. *Integration:* on the type matrix of 2.5,
+   running the copied INSERTs into an empty copy of the table gives equal rows, and each IN
+   list of keys finds its rows.
+4. **S1.** `ui/state/grid_selection.rs`. *Tests:* every gesture and key of 22.2 as a pure step, at
+   the edges, with zero rows, one column and shifting new rows; `CopySelection` from it.
+5. **S2.** `cell_copy.rs` becomes `grid_copy.rs`; `grid/{mod,library}.rs`, `registry.rs`, `actions.rs`,
+   `menus.rs`, `results_panel.rs`, `browse_panel/{mod,context_menu}.rs`,
+   `workspace/{edit_menu,palette_actions,menu_bar}.rs`, `state/ui_state.rs`, `locales/*.yml`.
+6. **S3.** `grid/{mod,body,header}.rs`, new `grid/{gutter,dragging}.rs`, `state/grid_layout.rs`,
+   `smooth_scroll.rs`, `browse_panel/{editing,context_menu}.rs`, `registry.rs`, `actions.rs`, `menus.rs`,
+   `workspace/{edit_menu,perf}.rs`, `locales/*.yml`, screenshot scenarios.
+7. **S4.** The contract test (11.4) with SQLite, and Postgres with `integration`; the manual list.
+
+**Acceptance tests** (FakeCore, real keymap, by mouse position where a mouse is named):
+
+- One cell, `Ctrl+C`: the same `FetchRows` and the same clipboard text as before this part.
+- Drag over 3 rows and 2 columns, `Ctrl+C`: one `CopyRows` with those ranges and `Text`. Dragging
+  back to the first cell leaves one cell.
+- `select 5000000`, `Ctrl+A`: no `FetchRows` is sent; `Ctrl+C` says too large and leaves the
+  clipboard as it was.
+- `Ctrl+Shift+C`, `Enter` twice in a row sends the same format; after "Copy as JSON" from the
+  palette it is JSON, also in another tab.
+- Row numbers 3, 7 and 9 with `Ctrl`: three ranges; `Ctrl` on 7 again: two.
+- Dragging below the last visible row scrolls and extends; releasing stops it, and an idle grid
+  draws no frame.
+- While a cell is edited, `Shift+Space`, `Ctrl+A` and `Shift+arrows` act on its text.
+- A new row, an edited cell and a deleted row in one range: `staged` holds the first two.
+- `Alt+Delete` on five rows stages five; `Ctrl+Alt+N` on two cells changes none and says why.
+- Pressing a resize handle selects nothing. Adding a row leaves one cell selected.
+- A late `RowsCopied`, after a newer copy or a closed tab, does not touch the clipboard.
+- Manual: paste into Excel, LibreOffice and Google Sheets on Windows and Linux (tabs, line
+  breaks, quotes, accents); X11 and Wayland with 9 MB; Orca and NVDA.
+
+**Checked for this design:** column sources by query on Postgres 17 and MySQL 8.4 (alias, union,
+view, subquery, CTE) and with the system's SQLite; the X11 request size on one server; keys, menu,
+clipboard and table code in the pinned versions. **Not verified:** the times of 22.8, none of
+which was measured; pasting into spreadsheets; the large paste on X11 and Wayland; the
+Windows clipboard, read but not run.
+
+---
+
+## Part 23 — Value Viewer *(new 2026-12)*
+
+Product owner, for version 0.2: see what is inside a cell without leaving the grid: JSON and XML
+laid out, images as images, bytes as the file they are, also when they come as Base64. One
+panel beside the grid follows the active cell. It only reads: it never changes a value, runs no
+query, and always says what it did to show what it shows. Serves UX First, Hidden Power and No
+Magic. Not in this version: editing in the panel, drawing SVG, HTML or PDF, maps, zoom, a tree of
+keys, comparing two values.
+
+**What others do** (documentation read 2026-12-26). DBeaver: a panel at the right of the grid,
+`F7`, that also edits, with a menu for Binary, XML, Text and JSON, save and open outside.
+TablePlus: a popover per cell (`Cmd+Return`) with Raw and Tree, images and PDF. DataGrip: a value
+editor (`Shift+Enter`) that also edits, and "Save LOB". We take DBeaver's place and key, and
+TablePlus's one step back to the raw value.
+
+### 23.1 Where it lives
+
+**Decision.** One panel at the right of the grid, inside the grid's own tab, for query results
+and for Data of a table tab. Closed by default.
+
+```
+ orders.sql · Result 1        3 rows · 12 ms                        [autosize] [export] [value]
+┌────┬──────┬────────────────────────┬──────────┃ payload  jsonb · 4.2 KB                    [x]
+│    │ id   │ payload                │ created  ┃ JSON, formatted
+│  1 │ 41   │ {"user":{"id":90071992…│ 2026-12-…┃ [View as: Auto v] [Stored]   [copy] [save] [open]
+│  2 │ 42   │▐{"user":{"id":12,"tags"│ 2026-12-…┃  1 v {
+│  3 │ 43   │ NULL                   │ 2026-12-…┃  2 v   "user": {
+│    │      │                        │          ┃  3       "id": 12,
+```
+
+| Key | Does |
+|---|---|
+| `F7` | opens or closes it; the keyboard stays where it was |
+| `Shift+F7` | puts the keyboard in it, opening it if needed |
+| `Escape` in it | closes its find box if open, else back to the grid |
+
+- **`F7` is free** in our registry, gpui-component and gpui-base; `F4` edits a connection, and
+  `Space` types into a cell. Both are registry actions, "Show Value" and "Go to Value", bound in
+  the whole workspace: View menu, palette, the button in the strip; "Show Value" also in the
+  right-click menu of both grids. `Escape` must win over "cancel the query" while one runs.
+- **It follows the active cell** (22.1), by mouse or key, and never takes the focus. With several
+  cells selected it shows the active one; with none, "Select a cell".
+- **Open or closed, and the width, are one state for every grid**, kept in the saved session as
+  the explorer's are (18.1). Default 360 px; both sides keep at least 240 px. Upstream's
+  `h_resizable` with a `ResizableState`.
+- **Narrow:** if the tab is under 560 px wide, it goes below the grid, at 40% of the height. If the
+  tab is also under 260 px high, it takes the grid's place until closed; arrows still move the
+  active cell and the header names the row. No setting.
+- **Closed costs nothing:** no entity, no command, no work per move. A hidden tab, or another view
+  of a table tab, drops its content and asks again when shown.
+
+**Why.** Reading a JSON column means going down it: a panel shows each value by pressing one
+arrow, and a popover has to be opened and closed for each. At the right because the results pane is wide
+and short and formatted text is tall and narrow (OPEN-45).
+
+**Trade-off.** It takes width from the grid while open, and one very long line reads better below.
+
+### 23.2 What it says
+
+- **Line 1:** column, type, size of the stored value, and "edited, not applied" for a staged one.
+- **Line 2, always there:** what is on screen and every step taken: "JSON, formatted"; "Text, as
+  stored"; "PNG image, 640 × 480, decoded from Base64"; "XML, formatted, unpacked from gzip";
+  "Hex, 12 MB, first 8 MB loaded"; "PDF document, shown as hex".
+- **`Stored`** is one switch: the stored text exactly, or hex for bytes. Off again returns.
+- **View as:** Auto, Text, JSON, XML, Image, Hex, and "Decode Base64". A choice holds for that
+  column of that result until the tab closes, so going down a column keeps it, and the menu's
+  label shows it. What cannot be done says why in line 2 ("Not JSON: line 3, column 8") above the text.
+- **Copy names its text.** The button copies what is on screen, whole even if the view is cut:
+  tooltip "Copy Formatted JSON" or "Copy Stored Value"; its menu has both; after it, line 2 says
+  "Copied formatted JSON (4.2 KB)". Hex and Image copy the stored value. `Ctrl+C` in the grid
+  is always the stored value (22.4); in the panel, the selected text. The limit is the 10 MB of 22.6.
+
+### 23.3 What is shown
+
+**Type first, content second.** The whole decision runs in the background, over loaded bytes only.
+
+| Value | Auto shows |
+|---|---|
+| NULL, empty text, Default | that, in words |
+| number, boolean, date, time, UUID | its text, nothing guessed (no "this may be a Unix time") |
+| `Value::Json` | JSON |
+| column type `xml` | XML |
+| Postgres arrays (`…[]` or `_…`), ranges, composites | Text |
+| text that is a whole JSON object or array | JSON |
+| text starting with `<`, well formed | XML |
+| text starting with `<!doctype html` or `<html` | HTML source: colored, never laid out or rendered |
+| `data:` URL, or Base64 by the rule below | what is inside, by this table |
+| other text | Text, wrapped |
+| bytes of a known file type | by the next table |
+| bytes that are all valid UTF-8 without control characters | as text above, "text in a binary column" |
+| 16 bytes | Hex, and a line with the same bytes written as a UUID |
+| other bytes | Hex |
+
+| First bytes say | Shown | Open outside |
+|---|---|---|
+| PNG, JPEG, GIF, WebP, BMP | Image | yes |
+| gzip, zlib (only if it unpacks to the end) | what is inside | by what is inside |
+| PDF, TIFF | Hex with its name | yes |
+| ZIP and Office, audio, video, SQLite, programs, others | Hex with its name | no, only Save |
+
+- **Base64 is decoded alone only when it is surely that:** 64 characters or more, only its alphabet
+  (either one, line breaks allowed), a right length, **and** the result is a known file type,
+  JSON, XML or printable text. A hash or a token stays text. The menu decodes anything that can be.
+- **At most two steps** (Base64, then gzip). What comes after is shown as it is.
+- **SVG** is shown as its XML source (OPEN-47).
+
+**JSON.** One pass over the text, no tree and no recursion: strings and numbers are copied byte by
+byte, and only the spaces between them change. So big integers, `1.0`, escapes, key order and repeated keys
+stay. Two spaces; `{}` and `[]` on one line. Colors and folding are the editor's.
+
+**XML.** Same idea. A line break is added only inside an element that has no text of its own;
+mixed text, CDATA, comments, `xml:space="preserve"` and attributes are copied. Entities are never
+expanded and nothing is fetched, so a "billion laughs" file is only its source.
+
+**Text, JSON, XML, HTML** use a read-only `EditorState`, as the DDL view does: selection, find,
+folding, line numbers, wrap always on. **Hex** is a `uniform_list` (offset, 16 bytes, ASCII; 8 bytes
+when narrow). **Invalid UTF-8** seen as Text shows `�` with a count, and is never what gets copied.
+
+**Images** fit the panel, never enlarged. We decode them with the `image` crate instead of handing the
+bytes to GPUI, whose loader allows 512 MB and decodes every frame of an animation. The
+size is read first; then one frame ("animation, first frame"), turned as its EXIF says, reduced to
+2,048 px a side at most ("6000 × 4000, shown reduced"). Drawn with `RenderImage` and freed
+with `drop_image` when it leaves the screen.
+
+### 23.4 Large values, and moving fast
+
+**What happens today.** The Core keeps whole values and `FetchRows` returns them whole; the grid
+then keeps 512 characters. So scrolling a table with 1 MB images copies about 200 MB per window.
+The viewer would make such tables common, so it is fixed first: `FetchRows` says whether it wants
+whole values. The grid does not, and gets each text cut at 2,052 bytes, which is always more than
+512 characters, so the "…" still appears; bytes are cut there too. Editing and copying one row do.
+
+| Limit | Value | Past it |
+|---|---|---|
+| loaded by itself | 8 MB | the first 8 MB, and **Load All (12 MB)** |
+| Load All | 64 MB | only Save |
+| formatted, unpacked or decoded | 8 MB of output | the stored value, and why |
+| on screen as text | 5,000 rows, wraps counted | cut there: "First 5,000 lines"; Copy and Save are whole |
+| nesting, for layout and colors | 256 levels | stored text without colors: the library folds by recursion |
+| image | 50 megapixels, 16,384 px a side, 256 MB to decode | its size, Save and Open |
+
+A cut value is never formatted or drawn as an image: it is Text or Hex, and says so.
+
+- **The 5,000 is a starting figure.** Wrapping runs on the UI thread and measures every line, so
+  V4 measures it and sets the largest value that keeps filling the editor and its first frame under
+  50 ms, for short lines and for one single line. The estimate of rows is made in the background.
+- **Moving.** 60 ms after the last change of cell, one `FetchValue` goes out. At the first change
+  the header moves on and the old content is dimmed, once, so it is never taken for the new one; it
+  stays until the new one is ready, so nothing flashes. "Loading…" appears after 200 ms.
+- **One request and one background job at a time.** A newer cell replaces the one waiting. Answers
+  are matched by `RequestId`; formatting looks at a stop flag every 64 KB; an image being
+  decoded finishes and is thrown away.
+- **Decoders run inside `catch_unwind`:** a panic in one shows "Cannot be shown" and never takes the
+  application, and the text in its tabs, with it.
+- **Memory:** one value for the whole application, with its text or image: nothing is kept for
+  cells already left.
+- **A staged value** (13.4) comes from the staging, without a request, and updates when staged. A
+  reload or an apply asks again for the cell.
+
+### 23.5 Save, and Open with the System's App
+
+**Save Value As…** (panel, right-click menu, palette) writes the data, never the layout: the
+decoded file when line 2 says decoded, else the stored bytes, or the text as UTF-8. The name offered
+is `<table or result>_<column>_<row>.<ext>`, the extension by content, characters and names Windows
+refuses replaced. The Core writes it (`files::replace_atomically`).
+
+**Open** hands a copy to the system's app (`App::open_with_system`), OPEN-48:
+
+- **Only the types of 23.3, chosen by content.** The extension comes from our list, never from
+  the data or a column. JSON, XML, HTML, SVG and any text open as `.txt`, so no browser runs them.
+  Nothing executable or with macros can be opened, and no file has the execute permission.
+- The Core writes the copy, read-only for the user alone, in `<cache dir>/dbased/opened/<random>/`
+  (0700; on Windows under `%LOCALAPPDATA%`). It is deleted when DBased quits, and leftovers older
+  than a day at the next start. One still held open on Windows waits for that.
+- A notice says "Opened a copy. Changes made there do not come back." The system does not
+  report a failure to open; the notice has "Show in Folder".
+
+### 23.6 Safety of what comes from a database
+
+| Risk | Answer |
+|---|---|
+| Image or gzip bomb | size read first; output counted while unpacking; the limits of 23.4 |
+| Entities, external references | never expanded, never followed: XML is only text here |
+| SVG | not drawn. GPUI's SVG loader opens files named in an image reference, which on Windows can reach a network share, and we cannot turn that off from outside; time is not bounded either |
+| `data:` or `http:` links | nothing is ever fetched from the network |
+| Deep nesting | no recursion in ours; 256 levels before the library's |
+| Damaged files | `catch_unwind`, and the error in words |
+| Privacy | values are never logged; `Debug` of the new types prints only sizes; nothing is saved to disk except by Save and Open |
+
+### 23.7 Dependencies
+
+| Choice | Decision |
+|---|---|
+| JSON, XML layout, Base64, file types | ours, about 600 lines. `serde_json` drops repeated keys and can change numbers; XML crates stop at what is not well formed |
+| Where | plain modules in `ui/src/value_view/` that never import `gpui`. Not a new crate: only `ui` uses them, unlike the scanner (1.3). They become one if the Core ever needs them |
+| `image` 0.25 | `ui` declares it on every system with png, jpeg, gif, webp and bmp. GPUI already builds all of them in |
+| `flate2` 1.1 | already in both release builds, through `image` |
+| JSON colors | already built in with gpui-component's `tree-sitter` |
+| XML and HTML colors | feature `tree-sitter-html` of gpui-component: the only new crate (`tree-sitter-html` 0.23, MIT). There is no XML grammar in the library; the HTML one colors and folds XML well enough. Left out if the binary grows by more than 500 KB |
+
+All licences are in `about.toml` already.
+
+### 23.8 Contract additions (`commands`)
+
+```rust
+/// A cell, or its first `limit` bytes. Text is cut between characters.
+pub struct ValuePart { pub value: Value, pub total_bytes: u64 }
+pub enum SaveSource {
+    Cell { result: ResultId, row: u64, column: u32 },   // the stored value, whole
+    Bytes(Arc<[u8]>),                                    // decoded, or staged
+}
+pub enum OpenAs { Png, Jpeg, Gif, Webp, Bmp, Tiff, Pdf, Text }
+pub enum SaveTarget { File(PathBuf), Opened { name: String, kind: OpenAs } }  // name without extension
+
+// Commands
+FetchRows  { result: ResultId, start: u64, count: u32, whole: bool },         // `whole` is new
+FetchValue { request: RequestId, result: ResultId, row: u64, column: u32, limit: u64 },
+SaveValue  { request: RequestId, source: SaveSource, target: SaveTarget },
+// Events, terminal; or RequestFailed
+ValueLoaded { request: RequestId, part: ValuePart },
+ValueSaved  { request: RequestId, path: PathBuf, bytes: u64 },
+
+SessionLayout { …, viewer: SavedPanel }     // absent in the file: closed
+```
+
+- `UnknownResult` and `InvalidSelection` are those of 22.7; NULL cannot be saved (`InvalidSelection`).
+  A write that fails is `Storage`.
+- The Core copies the cell under the read lock and works on the copy in `spawn_blocking`, so a
+  running query keeps appending. A limit over 64 MB is cut to it. No connection is needed.
+- **FakeCore** answers from its computed rows. A new table `public.samples` has one row per line of
+  the tables of 23.3 (with a tiny file of each type) and one value of 12 MB. `saved_values()` returns
+  what was saved, and nothing is written. A value in row 77 waits until `release_values()`.
+
+### 23.9 Performance, accessibility, languages
+
+- **Budget.** While the active cell moves, or the grid scrolls, with the panel open: at most 0.3 ms
+  more per frame than closed, within the 6 ms of Part 21. The panel is a cached view, like the
+  explorer: a scroll does not redraw it. A 64 KB value is on screen within 100 ms of the key, wait
+  included, and takes at most 8 ms of the UI thread. Two new cases of `scripts/perf.sh`: holding
+  `Down` over 2 KB JSON, and scrolling with the panel open.
+- **Accessibility.** The panel is a named group ("Value of payload, row 2") and line 2 its
+  description; the editor and each hex row have their text, an image its line 2. Moving
+  announces nothing: the grid already does. `Tab` goes through the buttons, all with tooltips.
+- Every text exists in both languages (6.6), sizes and counts with the language's separators.
+- **Later, editing here** (OPEN-46): it would edit the *stored* text and stage it with
+  `EditValue::Text` (13.4), so preview, conflicts and apply do not change; the laid out text is never
+  what is staged. Bytes wait for "load from file" (OPEN-16). Until then `F2` edits in the grid.
+
+**Where the panel is drawn** *(2026-12, built)*. A cached view inside another cached view is
+drawn again whenever the outer one is, and the dock caches each tab, so a panel inside the tab was
+built on every step of a scroll. The tab now keeps only the room, with its divider, and notes its
+bounds; the workspace draws the panel over that room, after the dock, from the bounds of the same
+frame. Dialogs and popups are deferred and stay above it. Following from this:
+
+- A tab reused from the cache keeps the bounds it last noted, so what stops the drawing is the
+  panel being dropped (tab hidden, another view) or the results dock being closed.
+- In the focus, key dispatch and accessibility trees the panel is a child of the workspace, not of
+  its tab, and `Tab` reaches its buttons after the dock's own stops.
+- While the cell moves the panel is drawn once, to dim the old value, and then once per value
+  shown. The first frame after its text first appears draws it once more.
+- The scroll case of `scripts/perf.sh` uses a table taller than the window.
+
+**Other differences from the design** *(2026-12, built)*.
+
+- `Event::RowsWindow` also says `whole`.
+- The 60 ms and 200 ms waits are constants, not settings (Part 24).
+- Load All is a setting of 8 to 256 MB, 64 MB by default, and the Core cuts at that value.
+- The side of an image (16,384 px), the memory to decode it (256 MB) and the nesting depth are
+  fixed ceilings.
+- Save Value As with the panel closed opens the panel first.
+- XML is colored with the HTML grammar (`tree-sitter-html` 0.23.2, MIT).
+- The result bar keeps room for three buttons.
+- Putting 5,000 lines or one 40 KB line on screen takes about 30 to 45 ms of the UI thread, over
+  the 8 ms of 23.9 and under the 50 ms of 23.4 (software rendering, loaded machine).
+- Not yet run: Windows, the manual list of 23.10, a screen reader.
+
+### 23.10 Implementation plan
+
+| Step | Needs | Parallel with |
+|---|---|---|
+| V1 contract, fake, `whole` | C1 of 22.9 merged: same files | all G, S1, V2 |
+| V2 pure: detect, lay out, decode | nothing | everything |
+| V3 Core: fetch and save | V1 | all G, S1 to S3, V2, V4; not C2, C3: `results.rs`, `dispatcher.rs` |
+| V4 UI: the panel, text and hex | V1, V2, G3 | G4, G5, C2, C3; not S2, S3, D6, D7, H5: registry, menus, locales, both grid panels |
+| V5 UI: images | V4 | everything but V6 |
+| V6 UI: save and open | V3, V4 | everything but V5, S2, S3 |
+| V7 proof | all | |
+
+The panel only needs "the active cell changed" from the grid. Before S3 that is `SelectCell` and
+`selected_cell()`, which G3 keeps; after it, `GridSelection::active`.
+
+1. **V1.** `commands/src/{value,command,event,session}.rs`, `fake/{mod,rows,browse_tables,contract}.rs`,
+   `core/session/format.rs`; `whole` in `core/service/results.rs`, `ui/{grid,cell_copy}.rs` and
+   `browse_panel/editing.rs`. *Tests:* a shortened window shows the same cells as a whole one, also
+   with 4-byte characters at the cut; edit and copy still get everything.
+2. **V2.** `ui/src/value_view/{mod,detect,json,xml,base64,unpack,hex,rows}.rs`. *Tests:* each row of
+   23.3; removing the spaces between tokens gives the same JSON before and after; numbers past
+   2^53, repeated keys, lone surrogates, 100,000 levels, every truncation of a sample; XML with mixed
+   text, CDATA, a DOCTYPE with entities; hashes, UUIDs, JWTs and words that are not Base64; a gzip of
+   1 GB of zeros stops at the limit; random bytes never panic.
+3. **V3.** `core/service/value.rs`, `opened_files.rs`, `results.rs`, `dispatcher.rs`. *Tests:* cut inside
+   a character; a released result; saving over a file and into a full or read-only directory; the
+   copy's permissions; deletion on quit and at start; a name such as `../x` or `CON`.
+4. **V4.** `ui/src/value_panel/{mod,header,text,hex}.rs`, `state/value_follow.rs` (pure: waiting, one in
+   flight, stale), `results_panel.rs`, `browse_panel/{mod,context_menu}.rs`, `workspace.rs`,
+   `workspace/session.rs`, `registry.rs`, `actions.rs`, `menus.rs`, `locales/*.yml`, `Cargo.toml` (`flate2`
+   and `tree-sitter-html`), scenarios. Sets the 5,000 of 23.4.
+5. **V5.** `value_panel/image.rs`, `value_view/picture.rs`, `Cargo.toml`. *Tests:* one file per format, turned
+   JPEG, animated GIF and WebP, a header that claims 60,000 × 60,000, a cut file.
+6. **V6.** `value_panel/save.rs`, the menus.
+7. **V7.** The contract test (11.4) with SQLite, and Postgres and MySQL with `integration` (`bytea`, `BLOB`,
+   `jsonb`, `json`, `xml`); the two perf cases; the manual list.
+
+**Acceptance tests** (FakeCore, real keymap):
+
+- Closed: moving over ten cells sends no `FetchValue`. `F7`: one; the grid still has the keyboard
+  and the next arrow moves the cell.
+- Holding `Down` over 50 rows and stopping: one or two requests in all, and the last row is shown.
+- The answer for row 77, released after moving on, or after the tab closed, changes nothing.
+- `{"a":9007199254740993,"a":1.0}`: both keys and both numbers as typed; `Stored` shows the original;
+  each Copy gives its own text; `Ctrl+C` in the grid gives the stored one.
+- A Base64 PNG says "decoded from Base64" and shows an image; Save gives the PNG, and with
+  `Stored` on, the Base64 text.
+- "View as: Hex", then `Down`: still hex; another column: Auto.
+- Edit a cell with `F2`: the panel shows the new text as "edited, not applied"; Discard brings the
+  old one back.
+- `Shift+F7`, `Escape`: back on the same cell, also while a query runs.
+- The 12 MB value says how much is loaded; Load All loads it; Copy stays off past 10 MB.
+- Leaving an image frees it (`has_image_atlas_entry`). An idle grid with the panel open draws no frame.
+- Open on a program, a ZIP or an Office file is not offered; on JSON the copy ends in `.txt`.
+- A window narrowed to 500 px moves the panel below, and back.
+- Restart: open, with the same width.
+- Manual: Open and Save on Windows and Linux, with a sandboxed viewer (Snap, Flatpak), which may not
+  read the cache directory; Orca and NVDA.
+
+**Checked for this design,** in the pinned sources: free keys; image decoding and its limits;
+SVG references; folding; freeing images; opening files; the languages and crates built in. **Not
+verified:** every time and limit of 23.4 and 23.9, none of which was measured; the size of the HTML
+grammar and how well it colors XML; that Windows really contacts a share named in an SVG (read, not
+run); memory given back by the graphics driver.
+
+---
+
+## Part 24 — Configurable Numbers *(new 2026-12)*
+
+**Rule.** Product owner: "whenever there is one of these arbitrary numbers, it must be
+configurable." A number that decides what the user can do or see (a limit, a size, a
+count, a wait) has a setting, a good default and a safe range. A design that adds one
+names all three. This replaces "fixed" limits in 20.5, 22 and 23.
+
+**Not included**, because no user can choose them better: channel capacities, retry
+pauses, parser depths, chunk sizes, error codes, animation curves. A real ceiling (the
+X11 clipboard, image bombs) stays, and the setting says so in one line.
+
+```toml
+[limits]                    # default    range
+rows_per_load = 200         # 50 to 5,000      rows a table tab loads at a time
+cell_characters = 512       # 64 to 4,096      drawn per cell
+copy_mb = 10                # 1 to 100         one copy; over 15, X11 may not paste it
+delete_rows = 1000          # 1 to 100,000     rows one Delete Row marks
+history_days = 90           # 1 to 3,650
+history_entries = 10000     # 100 to 1,000,000
+history_mb = 50             # 1 to 2,000
+history_entry_kb = 256      # 1 to 4,096       a longer text is not kept
+closed_tabs = 10            # 0 to 100         that can be reopened
+saved_tab_mb = 5            # 1 to 50          a longer text is not in the saved session
+search_results = 50         # 10 to 500
+suggestions = 100           # 10 to 1,000
+suggestion_rows = 8         # 4 to 20          visible at once
+indexed_objects = 100000    # 1,000 to 1,000,000   names searched and suggested
+connect_seconds = 15        # 1 to 300
+```
+
+Parts 23 and 26 add their own to the same table.
+
+- **Reading.** One pure type, `Limits`, in `commands`, with `Default` and one table of
+  (key, default, range) from which the file, the settings page and the tests are made. A
+  missing key is its default. A value out of range or of another type is replaced by the
+  nearest valid one, or the default, for this run; the file is not rewritten and the
+  settings page says which value is in force.
+- **Passing.** Code receives values, never reads the file or a global. The Core gets
+  `Limits` in `CoreDependencies` and again when they change (`SetLimits`, which also writes
+  them, as the single writer of 5.2); the UI reads them before the first frame. A change
+  applies to the next action, without a restart, except where the page says otherwise.
+- **Showing.** A page "Limits" in the settings: groups (Results, History, Editor and search,
+  Connections, Value viewer), one row each with name, field, unit and default, a reset per
+  row shown only when changed, and "Reset all". A filter field on top. It is one click away
+  and never in the way of the usual settings.
+- **Messages** that refuse something name the limit in force and where to change it.
+- Lowering a history limit deletes older entries, so the page says how many and asks.
+
+**Trade-off.** More settings than Simplicity would like. They sit on one page nobody has to
+open, and each has a default meant to be right.
+
+**Steps.** N1 `Limits`, reading, writing and passing (`commands`, `core`, `app`); N2 the
+values in use, replacing constants; N3 the settings page. N1 needs C1 of Part 22; N3 needs
+the settings changes of H6. *Tests:* the table drives a test per key (missing, low, high,
+wrong type); each limit changed at run time takes effect; both languages.
+
+---
+
+## Part 25 — Export Formats and the Result Bar *(new 2026-12)*
+
+Asked for by the product owner. Serves UX (one more row of data, the file people need) and
+Performance (every format streams, 3.3).
+
+### 25.1 The result bar joins the tab row
+
+**Decision.** The strip above a query result goes away. Its row count and its buttons (fit
+columns, export) sit at the right end of the tab row, through `Panel::title_suffix`, which
+`gpui-component` draws outside the scrolling part of the tab bar.
+
+- **Tabs give way, the bar does not.** With many tabs, the tabs scroll (wheel; the active one is
+  brought into view) and the count and buttons stay where they are, at full size.
+- The bar shows the active result only. A collapsed dock shows neither count nor buttons.
+- The short status stays there ("100 rows", "Cancelled"), colored as today. A long text (an
+  error, a truncated result, a rolled back transaction) is a band above the grid, present only
+  while there is something to say.
+- The tab row is drawn by the dock, not by the panel: a change of the count must redraw it.
+- The bar has a minimum width, also over the empty tab: the dock scrolls to a new tab by the width of
+  the frame before, so a bar that grows with it would cover the tab. A running result says "1,500
+  rows..."; the run toolbar already says that it is running.
+- A table tab keeps its own toolbar: its buttons need the room, and it has no row of result tabs.
+
+**Rejected.** The bottom: it would be a second bar right above the status bar.
+
+### 25.2 Formats
+
+| | CSV | Excel | JSON | JSON Lines | SQL INSERT |
+|---|---|---|---|---|---|
+| Extension | `.csv` | `.xlsx` | `.json` | `.jsonl` | `.sql` |
+| Options | as today | header row | none | none | table name |
+| Values | 3.3 | below | 22.5 | 22.5 | 22.5 |
+
+JSON, JSON Lines and INSERT use the writers of Part 22, so a copy and an export of the same
+rows agree. All formats keep the rules of 3.3: a fresh run, a temporary file renamed at the end,
+cancel, no whole result in memory.
+
+**Excel**, with `rust_xlsxwriter` (MIT or Apache-2.0, exact pin, no default features) and its
+`streaming` mode, which writes rows to the output as they come, without a second file.
+
+- *Exact or text.* A number is a number only if Excel keeps it: at most 15 significant digits.
+  Longer ones (large ids, long decimals), `NaN` and infinities are text.
+- *Dates* and timestamps without a zone, from 1900-03-01 to 9999, are Excel dates with an ISO
+  format; earlier ones, and any with a zone, are text. Fractions past milliseconds are text.
+- *Text is never a formula*, also when it starts with `=`. NULL is an empty cell.
+- *Rows:* a sheet holds 1,048,576 with its header; the rest goes on in "Result 2", and so on.
+- *Long values:* a cell holds 32,767 characters. A longer one is cut, and the end message counts
+  them: "3 values were cut: Excel holds 32,767 characters per cell". Never silently.
+- Over 16,384 columns the export is refused before the query runs again, when they are known.
+- Header bold and frozen; column widths from the header and the first 100 rows, or fewer once they take
+  4 MB, because they are held until the widths are known.
+- NULL and empty text are the same empty cell. Cut header names count too.
+
+**SQL INSERT.** The table name is a field, filled in when 22.5 knows it. Otherwise it is empty and
+Export waits for it: a file full of `<table>` helps nobody. The user's text is split at dots
+and quoted by the dialect, never pasted raw. A name that itself has a dot cannot be typed.
+
+- When the typed name is the table the columns come from, the file uses that table's column names and
+  leaves out generated columns, as a copy does; otherwise the names of the result.
+- MySQL's comment on backslashes stands before the first statement that has one: a stream cannot go
+  back to the top.
+- **JSON Lines:** a line break inside a JSON value becomes a space, so one row stays one line.
+
+*Contract:* `Command::Export { format: ExportFormat }` replaces `ExportCsv`; `ExportFinished` carries
+`notes` (values cut, generated columns left out); `LoadSourceTable` gives the name for the field. The
+dialog passes the result's column count, for the refusal before the query runs.
+
+### 25.3 The dialog
+
+- Format first, as one row of choices; only its own options show below. The last format is
+  remembered.
+- Changing the format changes the extension of the file if it was one of ours, and asks about
+  an existing file again (3.3).
+- **The statement** is there to be recognized, not read: its first 4 lines, small, with a fade
+  when there is more, and "3,214 lines · Show all" below. "Show all" opens it in place, in a
+  scrolling box of fixed height that draws only the visible lines; the dialog's buttons never
+  leave the screen. A short statement has no such line. Only the question of 16.5 starts open,
+  because there the user approves what will run.
+- "Export CSV" becomes "Export…" in menus, palette, tooltip and shortcut help; Ctrl+Shift+X stays.
+
+### 25.4 Steps
+
+| Step | Needs | Not parallel with |
+|---|---|---|
+| X1 UI: result bar in the tab row | G2 | G3, S2: same `results_panel.rs` |
+| X2 contract and Core: formats | C2 (C3 to fill in the table) | C3, V1 |
+| X3 UI: dialog | X2 | S2, N3: same registry and locales |
+
+*Tests.* X1: 30 tabs in a 700 px dock, the bar keeps its position and size and its clicks work;
+the count updates while rows load; both languages. X2: each cell of the tables above as literal
+bytes; the workbook read back by an independent reader in the integration job; the sheet break
+with a lowered limit; cancel and a full disk for each format; memory flat at a million rows. X3:
+format, extension and the existing-file question; a statement of 50,000 lines opens within a frame.
+
+---
+
+## Part 26 — Loading a Result in Portions, and Totals *(new 2026-12)*
+
+Asked for by the product owner: a query must not bring a huge table by accident, more rows must
+come N at a time, never only "all", and the total should be known if it is cheap. Revises 2.3 for
+statements typed by the user. Serves Performance and No Magic.
+
+### 26.1 Portions
+
+**Decision.** A clearly read-only statement stops after `rows_per_query` rows (default 1,000) and is
+**paused, not cancelled**: it stays open on the tab's own session (2.2), and the driver stops reading.
+
+- The bar (25.1) says "1,000+ rows" and offers **"Load 1,000 more"**. Reaching the end of the grid
+  does the same, as a table tab does. Its menu has 200, 1,000, 10,000 for this tab.
+- Continuing reads on from where it stopped: nothing runs again, and the rows belong to one run.
+- The caps of 2.3 (200,000 rows, 512 MB) stay above it, for the whole result, both configurable.
+- No `LIMIT` is ever added to the user's SQL.
+
+**A pause ends** when the tab runs something else, disconnects or closes, or after `pause_seconds`
+(default 120). Outside a transaction the statement is then cancelled. Inside one it is drained, as in
+3.2.4, because a cancel would abort the user's transaction; that wait can be cancelled by hand.
+
+**After a pause ended**, "Load 1,000 more" runs the statement again and reads what was loaded plus one
+portion, replacing all rows at once, so none is repeated or missing. The tooltip says it runs again.
+Scrolling never does that by itself.
+
+**Never paused:**
+
+- *A statement that may write* runs to its end, up to the caps.
+- *A script:* the next statement needs the session, so a result that is not the last is closed at its
+  portion, and continues only by running again.
+- *SQLite:* an open read blocks writers of the file outside WAL. It is local, so running again is cheap.
+
+**What an open statement costs the server.** Postgres keeps a snapshot and a shared lock on the tables,
+so an `ALTER TABLE` waits: hence the time limit. MySQL drops a client that does not read for
+`net_write_timeout` (60 s by default), so the driver raises it on its own sessions above
+`pause_seconds`, and a dropped session during a pause counts as a pause that ended.
+
+**Server time limits** *(2026-12, P1)*. A pause never makes a statement fail or a transaction abort.
+Proven on Postgres 17 and MySQL 8.4: `statement_timeout`, `transaction_timeout` (which also ends the
+session) and `max_execution_time` count the paused time; `idle_in_transaction_session_timeout` does
+not. So a statement is not kept open (`MoreRows`; in a transaction the rest is drained) when the
+session has one of the three. The driver asks just before a statement that could stay open and,
+outside a transaction, remembers the answer for the session: asking cost a round trip on every
+read, felt on a remote server *(2026-12, T1)*. It asks again after any statement that is not
+clearly read-only (which covers `SET`), after a server error that was not its own cancel, on a new
+session, and always inside a transaction, where a failure loses work. A function can still set a
+limit unseen: then loading more that fails on a limit (57014, 25P04, MySQL 3024) outside a
+transaction runs the statement again and never shows the error. Postgres asks with `SHOW`, which takes
+no snapshot. Also not kept open: a text with `set_config`; on MySQL, `SHOW`, a `MAX_EXECUTION_TIME`
+hint, and `ROW_COUNT`, `FOUND_ROWS` or a warning or error count, which the question would overwrite.
+Not covered in a transaction: a function that sets `transaction_timeout` while its own statement
+runs.
+
+**Decided in P1** *(2026-12, P1)*:
+
+- Disconnect and close cancel even inside a transaction, which ends with the session anyway.
+- Releasing the paused result, or exporting from its tab, also ends the pause.
+- History records a paused run when it pauses, without a row count. Loading more records nothing.
+- Loading more needs an open connection; it does not reconnect.
+- The contract has the portion per request (`LoadMore.rows`); a tab's own choice for new runs is P3.
+- The fake loads in portions only as `FakeCore::portioned()`.
+
+### 26.2 Totals
+
+| Where | At once, for free | On request |
+|---|---|---|
+| Table tab, Postgres and MySQL | the server's estimate: "about 1.2 million" | exact |
+| Table tab, SQLite, or no estimate | nothing | exact |
+| Table tab with a filter | nothing: the estimate is of the whole table | exact, with the filter |
+| Query result read to its end | exact | |
+| Query result with more rows | "1,000+" | exact, if clearly read-only |
+
+- **An exact count is never automatic.** On a large table it can read all of it. A click on the
+  number runs it as a Job, with a spinner in its place, and a second click cancels it.
+- An estimate always looks like one ("about"), is rounded, and is read from the statistics with the
+  table's details (19), never by another round trip per scroll.
+- The count of a query is `SELECT count(*) FROM (<statement>) AS t`, on a connection prepared like
+  the export's (3.3), with the same refusals. MySQL refuses two columns of one name in a subquery;
+  the error then says so.
+- A count is of its own moment: rows may have changed since. The tooltip gives the time.
+
+**Decided in P2** *(2026-12, P2)*:
+
+- `CountRows` takes a table tab or a statement (`CountTarget`) and ends in `RowsCounted`, cancelled by
+  `CancelCount`. `is_countable` in `sql` says when to offer it. The estimate comes with `BrowseInfo`.
+- MySQL reports 0 rows also for stale statistics, so 0 is no estimate. A partitioned Postgres table sums
+  its parts, and has no estimate when one was never analyzed.
+- Table tabs have no filter yet (Part 13), so their count is of the whole table.
+- Counting from a tab with a paused result ends the pause, as exporting does.
+
+**Decided in P3** *(2026-12, P3)*:
+
+- **The bar.** "Load 1,000 more" has its own slot of fixed width, also when empty, so the bar never
+  grows over a tab that was just opened. The count is the text of the rows, with a sigma. The "there are
+  more rows" band is gone: the text and the button say it.
+- **Sizes.** Choosing 200, 1,000 or 10,000 (and the setting's own) loads that many and keeps the size
+  for the tab, its new runs included: `SetPortionRows`. It is not saved.
+- **After a pause ended** the button has a reload icon and its tooltip says that it runs again.
+- **A load** keeps the tab busy, so Escape and Cancel stop it. A cancelled or failed one does not start
+  again by scrolling.
+- **Replaced rows** drop the cached ones, and late answers for them are skipped. The selection and the
+  scroll stay, unless they name rows that are gone.
+- **Totals.** A table shows "Total: about 1.2 million" in its strip, two digits, hidden below the rows
+  loaded; a click counts. A counted result reads "1,000 of 4,312 rows", with the time in the tooltip.
+  Applying changes or reloading drops a table's count. A new run or a closed tab cancels its counts.
+- **A count or an export that waits for a drain** cancels it with its own cancel.
+
+### 26.3 Settings and steps
+
+`[limits]` (Part 24): `rows_per_query = 1000` (50 to 100,000), `pause_seconds = 120` (5 to 3,600),
+`max_rows = 200000` (1,000 to 5,000,000), `max_result_mb = 512` (16 to 8,192).
+
+| Step | Needs | Not parallel with |
+|---|---|---|
+| P1 contract, fake, Core and drivers: pause, continue, end | C2, N1 | C3, V1 |
+| P2 Core: estimate and count | D2, D4 | P1 |
+| P3 UI: the bar, the end of the grid, totals | X1, P1, P2, G3 | S2, S3 |
+
+*Tests.* P1, per driver: the next portion holds the next rows, once each; a run, a disconnect, a close
+and a timeout during a pause; a transaction survives each of them; `ALTER TABLE` from another session
+goes on after the time limit; a MySQL pause longer than 60 s; memory flat while paused. P2: count with a
+filter, with staged changes, cancelled, duplicate names. P3: fast scrolling asks for one portion at a
+time; selection and scroll position stay when rows arrive.
+
+---
+
+## Part 27 — Transaction Modes *(new 2026-12)*
+
+Asked for by the product owner, as in DBeaver, and off by default. Extends 9.1. Serves UX (a way
+back from a wrong `UPDATE`) and No Magic (what is not saved yet is always in sight).
+
+| Mode | What happens |
+|---|---|
+| **Off** (default) | as today: DBased never opens a transaction; each statement is saved at once; the user may type `BEGIN` |
+| **Smart** | reading opens nothing; the first statement that is not clearly read-only opens a transaction, and the user saves or undoes it |
+| **Manual** | the first statement of any kind opens it |
+
+**Off is the default, confirmed by the product owner:** a transaction left open by plain queries holds
+locks and a connection on the server. The mode is called "Off", not "Automatic", because the latter
+reads as "opens transactions by itself".
+
+- **Where.** Per connection, on the Environment tab of its dialog, so Production can have it and the
+  others not. A tab can differ, from the mode's menu in its toolbar; that is not saved.
+- **What the user sees.** In Smart and Manual, an open transaction shows "Not saved: 3 statements, 4
+  min" with **Commit** and **Roll back** in the tab's toolbar. Both are also in the Query menu and the
+  palette. They show for a typed `BEGIN` too.
+- **DBased never commits or rolls back by itself.** After `transaction_reminder_minutes` (Part 24,
+  default 10, 0 to 1,440, 0 is off) the text turns to the warning color, because locks may hold others.
+- **Closing** a tab, connection or window with one open offers Commit, Roll back and Cancel, in
+  place of today's confirmation of 9.1. A failed commit keeps everything open and says why.
+- **An aborted transaction** (Postgres) offers only Roll back.
+
+**Statements that do not fit in a transaction:**
+
+- *MySQL* commits by itself before a DDL statement. With changes waiting, DBased asks first: "This
+  also saves the 3 statements before it". Without any, it runs without opening one.
+- *Postgres and SQLite* refuse some (`VACUUM`, `CREATE DATABASE`, `CREATE INDEX CONCURRENTLY`). A known
+  one runs outside when nothing is open; otherwise the server's error is shown as it is.
+- A statement with transaction control of its own (`BEGIN`, `COMMIT`, `SET autocommit`) is sent as
+  typed and only its effect is followed (3.2.4).
+
+**The opening is ours, not the user's SQL:** `BEGIN` on Postgres, `START TRANSACTION` on MySQL, `BEGIN` on
+SQLite, sent just before the statement and never shown as something the user ran in the history.
+A paused result (26.1) in a transaction is drained before Commit.
+
+**What each statement does** *(2026-12, T1)* is `transaction_effect` in `sql`; in doubt it says "may write".
+
+- Settings (`SET`, `USE`, `SHOW`, also `SET GLOBAL`) open nothing in Smart: there is no data to save, and
+  Roll back would undo the setting (Postgres) or could not (MySQL). `SET LOCAL` does open one.
+- SQLite runs `ATTACH` and `DETACH` inside a transaction, so they are not special.
+- "Does not fit" also covers forms the text cannot tell apart, such as every Postgres `REINDEX`: with one
+  open they are still sent, and the server's answer is shown.
+- After `CALL` and `EXECUTE` on MySQL the state is read again: they can commit unseen.
+- A typed `COMMIT`, or `SET autocommit = 1`, saves without a question: the user asked for it.
+
+**The contract and the Core** *(2026-12, T1)*
+
+- `ConnectionSettings.transaction_mode` is saved as `transaction_mode`; absent is Off, and a value
+  that is not understood is Manual, so nothing is saved unasked. `SetTransactionMode` is the tab's
+  override. `TransactionChanged` says since when, how many wait and whether it is aborted.
+- `EndTransaction` commits or rolls back. A refused commit that keeps the transaction is `Database`;
+  one the server undid (a Postgres deferred constraint) is `CommitRolledBack`. A connection gone
+  before the commit is `TransactionLost`; gone during it, `CommitUnknown`: nobody can tell.
+- `ChangesLost` is sent whenever a session ends with a transaction open. `CloseTab` and `Disconnect`
+  stay unconditional: the dialog sends `EndTransaction`, and closes only after it succeeded. A
+  settings change that reconnects and a deleted connection discard too, so the UI asks first.
+- The MySQL question is the typed refusal `ImplicitCommit { statements }`, given before anything of
+  the script runs; `AllowImplicitCommit` lets the next run through. `BEGIN` with changes waiting
+  asks too, as it saves them. Off with a typed `BEGIN` asks nothing.
+- DBased's `COMMIT` and `ROLLBACK` on MySQL say `AND NO CHAIN NO RELEASE`, whatever
+  `completion_type` is. They are not kept in the history.
+- Loading more by running the statement again opens a transaction in Manual, as any run.
+
+**Not affected:** saving a table tab's edits is one transaction of its own (Part 13); exports, counts and
+the explorer use other connections, so they do not see what is not saved, as 3.3 already warns.
+
+**The screens** *(2026-12, T2)*
+
+- The mode's menu is in the toolbar only when the mode is not Off, the tab differs or a transaction is
+  open. The Query menu and the search box always offer the three modes, so a tab of an Off connection can
+  turn one on. Commit and Roll back have no shortcut.
+- The minutes come from one timer per drawn tab, at its next whole minute; a hidden tab sets no other.
+- Leaving with transactions open is one dialog listing them, with Cancel, Roll back and Commit. It stays
+  while they end, where Cancel and `Esc` stop them; `Enter` never saves or undoes. Commit is left out
+  when one has failed or a statement is running: a running tab can only be rolled back, or waited for.
+- If one cannot be ended, nothing closes, and the others that did end stay ended.
+- Saving settings that connect elsewhere asks the same, in place of the earlier refusal.
+- Failed commits and lost changes are a dialog that only `Esc` or a click closes. A cancelled commit is a
+  line in the status bar.
+- On a connection that confirms writes, the question before writes also says what MySQL would save.
+
+**Steps.** T1 contract, fake, `sql` (which statements open one, which do not fit) and Core; T2 toolbar,
+menus, close dialog; T3 the choice per connection. T1 is not parallel with P1, C3 or V1; T2 not with S2
+or X3. *Tests:* per driver, each mode with a read, a write, a script that fails in the middle, a DDL, an
+aborted transaction, a lost connection and a close with each answer.
+
+---
+
 ## Open decisions
 
 ### Resolved
@@ -7555,13 +9281,66 @@ fallback paths (a wrapped or custom editor element) remain available.
     fail on a server without the same roles. *Recommendation:* always include them, as
     the last block under a comment line, easy to leave out when copying; hiding them would
     be a silent gap (19.5).
-  - **OPEN-27, Postgres versions to prove.** Only 17 is proven; on 18 every DDL would show
-    the "newer than checked" warning (19.5). *Recommendation:* add 18 to the test images
-    before 0.2 ships, and 14 to 16 as Part 7 already plans, so that the warning appears
-    only on versions that do not exist yet.
+  - **OPEN-27, Postgres versions to prove.** *Partly closed (2026-12, Postgres 18):* 17 and
+    18 pass every Postgres suite, and CI runs both (7.1). 14 to 16 are still to be added to
+    the test images, as Part 7 plans.
   - **OPEN-28, where a table opens.** Double-click could return to the view used last.
     *Recommendation:* always Data, with `Alt+Enter` for the structure (19.1): the same
     gesture then always does the same thing.
+- **Query history (Part 20), product calls** *(new 2026-12)*: the recommendations are
+  implemented until the product owner decides.
+  - **OPEN-29, repeats.** Running the same text 50 times can be 50 entries or one. One
+    keeps the list useful for finding SQL, but only the last run's time and outcome remain.
+    *Recommendation:* one entry with a count (20.1); a full log of runs would be another
+    feature.
+  - **OPEN-30, SQL with a password.** It can be kept, kept with the password masked, or
+    left out. Masked SQL looks runnable and is not. *Recommendation:* leave the whole run
+    out (20.5), as the `mysql` client does by default for statements with `IDENTIFIED` or
+    `PASSWORD`.
+  - **OPEN-31, on by default, and for how long.** *Recommendation:* on, with one switch that
+    also deletes; 365 days, 10,000 entries and 50 MB, without settings for them (20.5). A
+    history that must first be turned on is empty the day it is needed.
+  - **OPEN-32, history of a deleted connection.** Deleting it with the connection is
+    tidier and more private; keeping it saves SQL that exists nowhere else.
+    *Recommendation:* keep it (20.2); Clear History removes everything.
+- **Faster result grid (Part 21), product calls** *(new 2026-12)*:
+  - **OPEN-33, which frames the 6 ms goal counts.** All of them, as today, where most frames
+    follow no present and flatter the figure; or only those after a present, as in real use
+    (21.1). *Recommendation:* only those. The published p95 rises at first with nothing
+    having become slower.
+  - **OPEN-34, which grid must meet it.** The default pane of 8 rows, or also a tall one and a
+    table tab. The first may need only G2 (21.4), the second needs the painted body.
+    *Recommendation:* all of them: a table tab is where people scroll most.
+- **Grid selection and copy (Part 22), product calls** *(new 2026-12)*: the recommendations are
+  implemented until the product owner decides.
+  - **OPEN-35, sum, minimum, maximum and average of the selection.** DataGrip shows them, and
+    DBeaver has a panel. Exact sums of decimals need the Core to read every selected value each
+    time the selection changes. *Recommendation:* not in 0.2, only the count (22.3); a query
+    gives the exact answer.
+  - **OPEN-36, row numbers always visible.** They cost about 50 px of width. Without them rows
+    are selected only by key or menu. *Recommendation:* always, without a setting (22.1).
+  - **OPEN-37, Delete Row on several rows.** It can stage all the selected rows or only the
+    active one. *Recommendation:* all, up to 1,000 (22.2): the entry says how many, and nothing
+    is written before Apply.
+  - **OPEN-38, INSERT without a known table.** It can be refused, ask for a name, or carry a
+    marker. *Recommendation:* the marker `<table>` (22.5): no dialog, and it cannot run by
+    mistake.
+- **Value viewer (Part 23), product calls** *(new 2026-12)*: the recommendations are
+  implemented until the product owner decides.
+  - **OPEN-45, right or below.** At the right it takes width from the grid; below, height, which the
+    results pane has little of. *Recommendation:* right, and below by itself in a narrow window
+    (23.1), without a setting.
+  - **OPEN-46, editing in the panel.** DBeaver does. A comfortable place to edit long text, but it adds
+    a second editor for the same cell. *Recommendation:* not in 0.2; next, on the stored text
+    only and through the same staging (23.9).
+  - **OPEN-47, drawing SVG.** GPUI's own loader is not safe for files from a database (23.6). Drawing
+    them needs our own setup of `resvg`, already built in, and a limit on time. *Recommendation:*
+    show the source in 0.2; draw them later if missed.
+  - **OPEN-48, opening with the system's app.** It is the only way to see a PDF, and leaves a copy of
+    the value on disk until DBased quits. *Recommendation:* yes, on request and only for the listed
+    types (23.5).
+  - **OPEN-49, decoding Base64 by itself.** It is a guess, though a strict one. *Recommendation:*
+    yes: the panel always says so, and `Stored` is one click away (23.3).
 
 ---
 

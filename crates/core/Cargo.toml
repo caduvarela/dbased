@@ -10,6 +10,7 @@ dbased-commands.workspace = true
 dbased-sql.workspace = true
 async-trait.workspace = true
 keyring-core.workspace = true
+rust_xlsxwriter.workspace = true
 etcetera.workspace = true
 futures-util.workspace = true
 secrecy.workspace = true
@@ -33,6 +34,7 @@ apple-native-keyring-store.workspace = true
 windows-native-keyring-store.workspace = true
 
 [dev-dependencies]
+calamine.workspace = true
 # @NOTE: the contract test runs the FakeCore against the real Core (docs/PROJECT.md 11.4).
 dbased-commands = { workspace = true, features = ["fake"] }
 tempfile.workspace = true

@@ -40,6 +40,11 @@ pub enum CoreError {
     TlsUnsupported,
     #[error("timed out: {0}")]
     Timeout(&'static str),
+    /// The limit in force, in seconds, and where to change it (docs/PROJECT.md Part 24).
+    #[error(
+        "timed out: the server did not answer within {0} s while connecting (Settings > Limits)"
+    )]
+    ConnectTimeout(u64),
     #[error("invalid configuration: {0}")]
     Configuration(String),
     #[error("{} (SQLSTATE {})", .0.message, .0.sqlstate)]
@@ -56,6 +61,12 @@ pub enum CoreError {
     Unsupported(&'static str),
     #[error("a password is required")]
     PasswordRequired,
+    /// The saved connection has a part only a newer version understands.
+    #[error(
+        "this connection uses an SSH tunnel saved by a newer version of DBased; update DBased \
+         to use it"
+    )]
+    NeedsNewerVersion,
     #[error("unknown connection")]
     UnknownConnection,
     #[error("unknown tab")]
@@ -67,6 +78,23 @@ pub enum CoreError {
     /// A connection that confirms writes got a possible write without the confirmation.
     #[error("the statement may write and was not confirmed")]
     WriteNotConfirmed,
+    #[error("the statement commits by itself, which would save the {0} waiting statements")]
+    ImplicitCommit(u32),
+    #[error("there is no open transaction")]
+    NoTransaction,
+    #[error("the transaction has failed; it can only be rolled back")]
+    TransactionAborted,
+    #[error("the connection was lost before the commit: the changes are lost")]
+    TransactionLost,
+    #[error(
+        "the connection was lost during the commit: the database may or may not have saved \
+         the changes; check before running them again"
+    )]
+    CommitUnknown,
+    #[error("the commit failed and the database undid the changes: {}", .0.message)]
+    CommitRolledBack(DatabaseErrorInfo),
+    #[error("the commit was cancelled; nothing was saved")]
+    CommitCancelled,
     #[error("unknown browse")]
     UnknownBrowse,
     #[error("the browse already has a request in flight")]
@@ -77,10 +105,20 @@ pub enum CoreError {
     StaleBrowse,
     #[error("invalid change set: {0}")]
     InvalidChange(&'static str),
+    #[error("unknown result")]
+    UnknownResult,
+    #[error("invalid selection: {0}")]
+    InvalidSelection(&'static str),
     /// The saved session could not be read or written (18.3).
     #[error("storage failure: {context}")]
     SessionStorage {
         problem: dbased_commands::StorageProblem,
+        context: String,
+    },
+    /// The query history could not be read or written (20.4).
+    #[error("storage failure: {context}")]
+    HistoryStorage {
+        problem: dbased_commands::HistoryProblem,
         context: String,
     },
     #[error("storage failure: {0}")]

@@ -3,9 +3,13 @@
 //! streamed, pageable results.
 
 mod connector;
+pub(crate) mod copy;
+mod count;
+mod csv;
 mod dispatcher;
 mod error_info;
 mod export;
+mod history_task;
 mod keychain;
 mod results;
 mod secrets;
@@ -15,15 +19,23 @@ mod tab;
 mod write_check;
 
 #[cfg(test)]
+mod details_tests;
+#[cfg(test)]
 mod execution_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
 mod file_tests;
 #[cfg(test)]
+mod history_file_tests;
+#[cfg(test)]
+mod history_tests;
+#[cfg(test)]
 mod invalidation_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod limits_tests;
 #[cfg(test)]
 mod metadata_tests;
 #[cfg(test)]
@@ -38,10 +50,13 @@ mod session_tests;
 mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transaction_tests;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use dbased_commands::CoreLink;
+use dbased_commands::{CoreLink, Limits};
 
 use crate::session::SessionStore;
 
@@ -59,6 +74,12 @@ pub struct CoreDependencies {
     pub connector: Arc<dyn DriverConnector>,
     /// `None` refuses every save of the session.
     pub session_store: Option<SessionStore>,
+    /// `None` records nothing and fails every search.
+    pub history_directory: Option<PathBuf>,
+    /// Where the copies opened by other applications go; `None` refuses to open.
+    pub opened_directory: Option<PathBuf>,
+    /// The numbers in force at the start; `SetLimits` changes them (Part 24).
+    pub limits: Limits,
 }
 
 pub struct Core {

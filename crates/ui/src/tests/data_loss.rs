@@ -4,7 +4,9 @@
 use dbased_commands::{BrowseId, ConnectionId};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use super::{browse_ids, dialog_open, launch, open_public, open_with_enter, panel, run_script};
+use super::{
+    browse_ids, confirm_alert, dialog_open, launch, open_public, open_with_enter, panel, run_script,
+};
 use crate::{browse_panel::BrowsePanel, workspace::Workspace};
 
 const FIRST: ConnectionId = ConnectionId(1);
@@ -106,7 +108,7 @@ fn quitting_with_staged_changes_asks_and_names_the_table(cx: &mut TestAppContext
     assert!(only_one_dialog(cx));
 
     quit_asks(cx);
-    press("enter", cx);
+    confirm_alert(cx);
     assert!(cx.cx.windows().is_empty());
 }
 
@@ -142,9 +144,11 @@ fn quitting_with_changes_and_a_transaction_asks_once_about_both(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(
         warning(&workspace, cx),
-        "1 staged change in public.users has not been applied and will be lost. \
-         The open transaction will be rolled back."
+        "1 staged change in public.users has not been applied and will be lost."
     );
+    // The same dialog names the transaction and asks what to do with it.
+    assert!(cx.debug_bounds("leave-dialog").is_some());
+    assert!(cx.debug_bounds("leave-row").is_some());
     assert!(only_one_dialog(cx));
 }
 
@@ -171,10 +175,9 @@ fn deleting_a_connection_with_changes_and_a_transaction_asks_once(cx: &mut TestA
 
     confirm_delete(&workspace, cx);
 
-    assert!(delete_message(&workspace, cx).ends_with(
-        "has not been applied and will be lost. The open transaction will be rolled back."
-    ));
-    press("enter", cx);
+    assert!(delete_message(&workspace, cx).ends_with("has not been applied and will be lost."));
+    assert!(cx.debug_bounds("leave-row").is_some());
+    super::click("leave-rollback", cx);
     assert!(!dialog_open(cx));
     assert!(browse_ids(&workspace, cx).is_empty());
 }

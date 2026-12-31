@@ -79,7 +79,7 @@ fn reveal_row(editor: &mut EditorState, top: Pixels, cx: &mut Context<EditorStat
     editor.set_scroll_offset(offset, cx);
 }
 
-fn utf16_offset(text: &str, offset: usize) -> usize {
+pub(super) fn utf16_offset(text: &str, offset: usize) -> usize {
     text.get(..offset)
         .map_or(0, |before| before.encode_utf16().count())
 }

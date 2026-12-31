@@ -1,3 +1,4 @@
+use crate::value_panel::VALUE_PANEL_CONTEXT;
 use gpui::{App, KeyBinding, actions};
 
 use crate::registry::{ACTIONS, SUGGEST_NAMES_ALTERNATE};
@@ -10,11 +11,21 @@ actions!(
         RunCurrent,
         RunAll,
         CancelExecution,
-        ExportCsv,
+        CommitTransaction,
+        RollbackTransaction,
+        UseTransactionOff,
+        UseTransactionSmart,
+        UseTransactionManual,
+        ExportResult,
         AutosizeColumns,
         NewTab,
         CloseActiveTab,
         ReopenClosedTab,
+        NextTab,
+        PreviousTab,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom,
         NewConnection,
         EditSelectedConnection,
         DeleteSelectedConnection,
@@ -39,12 +50,17 @@ actions!(
         CopyLineUp,
         CopyLineDown,
         SuggestNames,
+        FormatSql,
         AcceptSuggestion,
         AcceptHighlightedSuggestion,
         PreviousSuggestion,
         NextSuggestion,
         CloseSuggestions,
         FocusResults,
+        ToggleValueViewer,
+        FocusValueViewer,
+        LeaveValueViewer,
+        SaveValueAs,
         EditCell,
         SetCellNull,
         SetCellDefault,
@@ -64,16 +80,48 @@ actions!(
         OpenMenuBar,
         PreviousMenu,
         NextMenu,
-        InsertSelectedName
+        InsertSelectedName,
+        // Table details (docs/PROJECT.md Part 19).
+        ShowStructure,
+        ViewData,
+        ViewColumns,
+        ViewIndexes,
+        ViewKeys,
+        ViewTriggers,
+        ViewDdl,
+        CopyDefinition,
+        CopyDdl,
+        OpenCopyAs,
+        CopyWithHeaders,
+        CopyAsCsv,
+        CopyAsJson,
+        CopyAsMarkdown,
+        CopyAsInsert,
+        CopyAsInList,
+        SelectRows,
+        SelectColumns,
+        OpenDdlInQuery,
+        FollowReference,
+        NextList,
+        // Query history (docs/PROJECT.md Part 20).
+        OpenHistory,
+        CopyHistoryEntry,
+        RemoveHistoryEntry
     ]
 );
 
+/// Around a query tab's editor, so that zoom keys do nothing in other inputs.
+pub const SQL_EDITOR_CONTEXT: &str = "SqlEditor";
 /// Around the search box, so that its own keys are deeper than its input's.
 pub const SEARCH_CONTEXT: &str = "SearchBox";
+/// Around the Query History dialog, for the same reason.
+pub const HISTORY_CONTEXT: &str = "HistoryDialog";
 pub const EXPLORER_CONTEXT: &str = "Explorer";
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
 /// Key context of the menu bar, around the menus it has open.
 pub const MENU_BAR_CONTEXT: &str = "MenuBar";
+/// Key context of the lists of a structure view.
+pub const DETAIL_LIST_CONTEXT: &str = "DetailList";
 /// Key context of a browse tab's grid, cell editor included.
 pub const BROWSE_GRID_CONTEXT: &str = "BrowseGrid";
 /// Added to the workspace context while the active tab runs, so Esc cancels only then.
@@ -89,6 +137,7 @@ pub const SUGGESTING_REASON_CONTEXT: &str = "SuggestingReason";
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(ACTIONS.iter().flat_map(|spec| spec.key_bindings()));
     bind_suggestion_keys(cx);
+    crate::grid_keys::bind(cx);
     // @NOTE: F2 is the registry's shortcut; Enter edits only with the grid focused, where
     // the cell editor's own Enter binding is deeper and wins.
     cx.bind_keys([KeyBinding::new(
@@ -96,6 +145,12 @@ pub fn bind_keys(cx: &mut App) {
         EditCell,
         Some(BROWSE_GRID_CONTEXT),
     )]);
+    // @NOTE: like the grid's Enter, a key of the list and not an action of its own.
+    cx.bind_keys([
+        KeyBinding::new("enter", FollowReference, Some(DETAIL_LIST_CONTEXT)),
+        KeyBinding::new("tab", NextList, Some("DetailList > DataTable")),
+        KeyBinding::new("shift-tab", NextList, Some("DetailList > DataTable")),
+    ]);
     // @NOTE: the menu bar is chrome, not an action of its own, so it is not in the registry.
     cx.bind_keys([
         KeyBinding::new("f10", OpenMenuBar, Some(WORKSPACE_CONTEXT)),
@@ -109,11 +164,30 @@ pub fn bind_keys(cx: &mut App) {
         InsertSelectedName,
         Some(&format!("{SEARCH_CONTEXT} > Input")),
     )]);
+    bind_history_keys(cx);
+}
+
+/// The dialog's own keys (docs/PROJECT.md 20.2), deeper than its input's `Shift+Delete`.
+fn bind_history_keys(cx: &mut App) {
+    let input = format!("{HISTORY_CONTEXT} > Input");
+    cx.bind_keys([
+        KeyBinding::new(
+            crate::registry::COPY_HISTORY_KEYS,
+            CopyHistoryEntry,
+            Some(&input),
+        ),
+        KeyBinding::new(
+            crate::registry::REMOVE_HISTORY_KEYS,
+            RemoveHistoryEntry,
+            Some(&input),
+        ),
+    ]);
 }
 
 /// After the registry's bindings: the popup's keys match as deep as the editor's own and as
 /// `Running > Input`, and the last one bound wins.
 fn bind_suggestion_keys(cx: &mut App) {
+    bind_value_viewer_keys(cx);
     let rows = Some("Suggesting > Input");
     cx.bind_keys([
         KeyBinding::new("tab", AcceptSuggestion, rows),
@@ -127,5 +201,13 @@ fn bind_suggestion_keys(cx: &mut App) {
             SuggestNames,
             Some("Workspace > Input"),
         ),
+    ]);
+}
+
+/// Deeper than `Running`, so that Escape leaves the panel before it cancels a query.
+fn bind_value_viewer_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("escape", LeaveValueViewer, Some(VALUE_PANEL_CONTEXT)),
+        KeyBinding::new("escape", LeaveValueViewer, Some("ValuePanel > Input")),
     ]);
 }

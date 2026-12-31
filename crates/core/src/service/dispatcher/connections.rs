@@ -2,13 +2,14 @@
 
 use dbased_commands::{
     ConnectionId, ConnectionSettings, Endpoint, Environment, Event, FileEndpoint, FolderId,
-    PasswordUpdate, RequestId,
+    PasswordUpdate, RequestId, SavedConnection,
 };
 
 use super::{ConnectionEntry, Dispatcher, blocking};
 use crate::CoreError;
 use crate::service::SecretStore;
 use crate::service::error_info::error_info;
+use crate::service::history_task::HistoryJob;
 use crate::service::store::{ConnectionChange, Snapshot};
 
 impl Dispatcher {
@@ -66,6 +67,14 @@ impl Dispatcher {
         };
         let (id, snapshot) = self.write_connection(change, password).await?;
 
+        let renamed = self
+            .connections
+            .get(&id)
+            .filter(|entry| entry.settings.name != settings.name)
+            .map(|entry| entry.settings.name.clone());
+        if let Some(old) = renamed {
+            self.rename_in_history(id, old, settings.name.clone());
+        }
         let repointed = self
             .connections
             .get(&id)
@@ -95,6 +104,13 @@ impl Dispatcher {
         }
         self.emit_connections_changed().await;
         Ok(id)
+    }
+
+    fn rename_in_history(&self, id: ConnectionId, old: String, new: String) {
+        let renamed = SavedConnection { id, name: old };
+        if let Some(history) = &self.history {
+            history.send(HistoryJob::Rename { renamed, new });
+        }
     }
 
     // @NOTE: the secret is written before the file, so a failure there leaves the file untouched.

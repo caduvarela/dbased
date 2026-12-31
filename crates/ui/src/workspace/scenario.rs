@@ -1,12 +1,13 @@
 //! Deterministic UI states for screenshots (dev/README.md). Compiled only with the
 //! `scenarios` feature; every step goes through the same paths a user would take.
 
+use super::scenario_value::{self, ValueShot, samples_table};
 use std::time::Duration;
 
-use dbased_commands::{ConnectionId, TableName};
+use dbased_commands::{ConnectionId, DatabaseKind, LimitKey, TableName};
 use gpui::{
     Action, AsyncWindowContext, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, Window, point, px,
+    MouseUpEvent, PlatformInput, Window, point, px, size,
 };
 
 use super::{
@@ -15,14 +16,14 @@ use super::{
 };
 use crate::{
     actions::{
-        ApplyChanges, CloseActiveTab, EditSelectedConnection, ExportCsv, MoveToFolder,
-        NewConnection, NewFolder, OpenCommandPalette, OpenSettings, Quit,
+        ApplyChanges, CloseActiveTab, EditSelectedConnection, MoveToFolder, NewConnection,
+        NewFolder, OpenCommandPalette, OpenSettings, Quit,
     },
-    connection_dialog::EnvironmentPick,
+    connection_dialog::{DialogTab, EnvironmentPick},
     editor_panel::RunMode,
     export_dialog,
     settings::{Language, Setting},
-    state::{EnvironmentChoice, ResultOrigin},
+    state::{EnvironmentChoice, ExportKind, ResultOrigin},
     theme::ThemeChoice,
 };
 
@@ -34,6 +35,7 @@ const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 143.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
 const ENVIRONMENT_PICKER: (f32, f32) = (640.0, 500.0);
 const CONNECTION_ROW: (f32, f32) = (100.0, 88.0);
+const LIMITS_BUTTON: (f32, f32) = (940.0, 670.0);
 const TABLE_ROW: (f32, f32) = (110.0, 146.0);
 const FOLDER_ROW: (f32, f32) = (90.0, 88.0);
 const FOLDERED_ROW: (f32, f32) = (100.0, 118.0);
@@ -41,8 +43,24 @@ const ROOT_ROW: (f32, f32) = (100.0, 238.0);
 const ABOVE_SECOND_CONNECTION: (f32, f32) = (140.0, 142.0);
 const BROWSE_CELL: (f32, f32) = (520.0, 204.0);
 const RESULT_CELL: (f32, f32) = (420.0, 700.0);
+const RESULT_CELL_BELOW: (f32, f32) = (640.0, 796.0);
+const THIRD_ROW_NUMBER: (f32, f32) = (292.0, 268.0);
+const SIXTH_ROW_NUMBER: (f32, f32) = (292.0, 364.0);
+
+use super::scenario_details::{self, DetailShot};
+use super::scenario_dialogs::{self, DialogShot};
+use super::scenario_export::ExportShot;
+use super::scenario_portions::{PortionShot, PortionStep};
+use super::scenario_questions::QuestionShot;
+use super::scenario_transactions::TransactionShot;
 
 const POSTGRES: ConnectionId = ConnectionId(1);
+// @NOTE: enough result tabs to overflow the tab row.
+const THIRTY_SELECTS: &str = concat!(
+    "select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;",
+    "select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;",
+    "select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;select 3;"
+);
 const STEP_PAUSE: Duration = Duration::from_millis(350);
 const SETTLE_PAUSE: Duration = Duration::from_millis(1200);
 
@@ -63,7 +81,10 @@ pub enum Scenario {
     SearchDisconnected,
     SearchReveal,
     ErrorUnderline,
-    ExportDialog,
+    Export(ExportShot),
+    Transaction(TransactionShot),
+    Portions(PortionShot),
+    Question(QuestionShot),
     ConnectedIdle,
     ConnectionPicker,
     InTransaction,
@@ -80,6 +101,7 @@ pub enum Scenario {
     MenuQuery,
     MenuHelp,
     Settings,
+    SettingsLimits,
     TreeColumns,
     IconTooltip,
     KeyTooltip,
@@ -104,6 +126,13 @@ pub enum Scenario {
     SuggestTables,
     SuggestColumns,
     SuggestMissing,
+    ResultMany,
+    ResultTruncated,
+    SelectionRange,
+    SelectionRows,
+    SelectionColumn,
+    SelectionCopyAs,
+    SelectionNumbers,
     SessionRestored,
     SessionUnknown,
     SessionNotLoaded,
@@ -112,6 +141,17 @@ pub enum Scenario {
     SessionQuit,
     SessionTurnOff,
     SessionProduction,
+    Details(DetailShot),
+    Value(ValueShot),
+    History,
+    HistoryFailed,
+    HistoryScript,
+    HistoryFilter,
+    HistoryEmpty,
+    HistoryNoMatch,
+    HistoryDamaged,
+    HistoryOff,
+    Dialog(DialogShot),
 }
 
 impl Scenario {
@@ -122,6 +162,17 @@ impl Scenario {
         "browse",
         "browse-editing",
         "dialog-connection",
+        "dialog-mysql",
+        "dialog-sqlite",
+        "dialog-environment",
+        "dialog-mysql-environment",
+        "dialog-sqlite-environment",
+        "dialog-production",
+        "dialog-production-environment",
+        "dialog-custom-environment",
+        "dialog-errors",
+        "dialog-environment-error",
+        "dialog-tab-focus",
         "palette",
         "search",
         "search-query",
@@ -129,6 +180,14 @@ impl Scenario {
         "search-reveal",
         "error-underline",
         "export-dialog",
+        "export-excel",
+        "export-json",
+        "export-json-lines",
+        "export-insert",
+        "export-insert-named",
+        "export-long",
+        "export-long-open",
+        "export-production",
         "connected-idle",
         "connection-picker",
         "in-transaction",
@@ -145,6 +204,7 @@ impl Scenario {
         "menu-query",
         "menu-help",
         "settings",
+        "settings-limits",
         "tree-columns",
         "icon-tooltip",
         "key-tooltip",
@@ -169,6 +229,13 @@ impl Scenario {
         "suggest-tables",
         "suggest-columns",
         "suggest-missing",
+        "result-many",
+        "result-truncated",
+        "selection-range",
+        "selection-rows",
+        "selection-column",
+        "selection-copy-as",
+        "selection-numbers",
         "session-restored",
         "session-unknown",
         "session-not-loaded",
@@ -177,6 +244,51 @@ impl Scenario {
         "session-quit",
         "session-turn-off",
         "session-production",
+        "details-columns",
+        "details-indexes",
+        "details-keys",
+        "details-triggers",
+        "details-ddl",
+        "details-ddl-incomplete",
+        "details-routine",
+        "details-unavailable",
+        "details-narrow-420",
+        "details-narrow-520",
+        "details-narrow-700",
+        "details-narrow-ddl-420",
+        "details-narrow-ddl-520",
+        "details-narrow-ddl-700",
+        "history",
+        "history-failed",
+        "history-script",
+        "history-filter",
+        "history-empty",
+        "history-no-match",
+        "history-damaged",
+        "history-off",
+        "value-json",
+        "value-xml",
+        "value-hex",
+        "value-image",
+        "value-cut",
+        "value-narrow",
+        "transaction-open",
+        "transaction-old",
+        "transaction-aborted",
+        "transaction-mode-menu",
+        "transaction-settings",
+        "transaction-close",
+        "transaction-close-several",
+        "transaction-implicit",
+        "transaction-narrow",
+        "portion-more",
+        "portion-loading",
+        "portion-runs-again",
+        "portion-all",
+        "portion-counting",
+        "table-estimate",
+        "table-counted",
+        "portion-narrow",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -193,7 +305,6 @@ impl Scenario {
             "search-disconnected" => Self::SearchDisconnected,
             "search-reveal" => Self::SearchReveal,
             "error-underline" => Self::ErrorUnderline,
-            "export-dialog" => Self::ExportDialog,
             "connected-idle" => Self::ConnectedIdle,
             "connection-picker" => Self::ConnectionPicker,
             "in-transaction" => Self::InTransaction,
@@ -210,6 +321,7 @@ impl Scenario {
             "menu-query" => Self::MenuQuery,
             "menu-help" => Self::MenuHelp,
             "settings" => Self::Settings,
+            "settings-limits" => Self::SettingsLimits,
             "tree-columns" => Self::TreeColumns,
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
@@ -234,6 +346,13 @@ impl Scenario {
             "suggest-tables" => Self::SuggestTables,
             "suggest-columns" => Self::SuggestColumns,
             "suggest-missing" => Self::SuggestMissing,
+            "result-many" => Self::ResultMany,
+            "result-truncated" => Self::ResultTruncated,
+            "selection-range" => Self::SelectionRange,
+            "selection-rows" => Self::SelectionRows,
+            "selection-column" => Self::SelectionColumn,
+            "selection-copy-as" => Self::SelectionCopyAs,
+            "selection-numbers" => Self::SelectionNumbers,
             "session-restored" => Self::SessionRestored,
             "session-unknown" => Self::SessionUnknown,
             "session-not-loaded" => Self::SessionNotLoaded,
@@ -242,7 +361,27 @@ impl Scenario {
             "session-quit" => Self::SessionQuit,
             "session-turn-off" => Self::SessionTurnOff,
             "session-production" => Self::SessionProduction,
-            _ => return None,
+            "history" => Self::History,
+            "history-failed" => Self::HistoryFailed,
+            "history-script" => Self::HistoryScript,
+            "history-filter" => Self::HistoryFilter,
+            "history-empty" => Self::HistoryEmpty,
+            "history-no-match" => Self::HistoryNoMatch,
+            "history-damaged" => Self::HistoryDamaged,
+            "history-off" => Self::HistoryOff,
+            _ if name.starts_with("transaction-") => {
+                Self::Transaction(TransactionShot::parse(name)?)
+            }
+            _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
+            _ if let Some(shot) = QuestionShot::parse(name) => Self::Question(shot),
+            _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
+                (Some(shot), _) => Self::Dialog(shot),
+                (None, Some(shot)) => Self::Export(shot),
+                (None, None) => match scenario_value::parse(name) {
+                    Some(shot) => Self::Value(shot),
+                    None => Self::Details(scenario_details::parse(name)?),
+                },
+            },
         };
         Some(scenario)
     }
@@ -250,6 +389,11 @@ impl Scenario {
     /// Whether the scenario starts on a Core without saved connections.
     pub fn starts_empty(self) -> bool {
         self == Self::Empty
+    }
+
+    /// Whether the Core loads results in portions.
+    pub fn loads_in_portions(self) -> bool {
+        matches!(self, Self::Portions(_))
     }
 
     /// Restored before the first event, as a real start would be.
@@ -260,7 +404,9 @@ impl Scenario {
             Self::SessionNotLoaded => restored::table(),
             Self::SessionProduction => restored::production(),
             Self::SessionNotSaving => return Some(restored::saving_nothing()),
-            Self::SessionTooLarge | Self::SessionQuit | Self::Settings => restored::empty(),
+            Self::SessionTooLarge | Self::SessionQuit | Self::Settings | Self::SettingsLimits => {
+                restored::empty()
+            }
             _ => return None,
         };
         Some(ScenarioSession {
@@ -272,6 +418,24 @@ impl Scenario {
     /// Whether the scenario runs on a Core that refuses to save.
     pub fn saving_fails(self) -> bool {
         self.session().is_some_and(|session| session.saving_fails)
+    }
+
+    /// Whether the Core starts with the sample query history.
+    pub fn has_history(self) -> bool {
+        matches!(
+            self,
+            Self::History
+                | Self::HistoryFailed
+                | Self::HistoryScript
+                | Self::HistoryFilter
+                | Self::HistoryNoMatch
+                | Self::HistoryDamaged
+        )
+    }
+
+    /// Whether the history says that its file was damaged.
+    pub fn history_was_damaged(self) -> bool {
+        self == Self::HistoryDamaged
     }
 
     /// Whether the connections have environments: the first Production, the second Staging.
@@ -290,7 +454,8 @@ impl Scenario {
                 | Self::FolderSearch
                 | Self::FolderPicker
                 | Self::SessionProduction
-        )
+        ) || matches!(self, Self::Dialog(shot) if shot.production())
+            || matches!(self, Self::Export(shot) if shot.production())
     }
 
     /// Whether the connections are in folders: two in the first, the second one empty.
@@ -312,8 +477,28 @@ impl Scenario {
     fn steps(self) -> Vec<Step> {
         use Step::*;
         match self {
+            Self::Portions(shot) => shot.steps(),
+            Self::Question(shot) => {
+                let mut staged = Self::BrowseEditing.steps();
+                // @NOTE: the conflicting edit of that scenario is not needed here.
+                staged.truncate(5);
+                shot.steps(staged)
+            }
             Self::SessionProduction => Vec::new(),
+            Self::Value(shot) => shot.steps(),
+            Self::Details(shot) => vec![Connect, ExpandPublic, OpenDetails(shot)],
             Self::Empty => vec![],
+            Self::History | Self::HistoryEmpty | Self::HistoryDamaged => history(vec![]),
+            Self::HistoryOff => {
+                let mut steps = vec![Step::TurnHistoryOff];
+                steps.extend(history(vec![]));
+                steps
+            }
+            Self::HistoryFailed => history(vec![Key("down")]),
+            Self::HistoryScript => history(vec![Key("down"), Key("down"), Key("down")]),
+            Self::HistoryFilter => history(vec![ShowHistoryFilter]),
+            Self::HistoryNoMatch => history(vec![TypeHistory("invoices")]),
+            Self::Dialog(shot) => shot.steps(),
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
             Self::Browse => vec![Connect, ExpandPublic, OpenUsers],
@@ -363,12 +548,8 @@ impl Scenario {
                 Sql("select 1;\nselect 2;\nfail nonexistent_column"),
                 RunAll,
             ],
-            Self::ExportDialog => vec![
-                Connect,
-                Sql("select 3"),
-                RunAll,
-                Do(|window, cx| window.dispatch_action(ExportCsv.boxed_clone(), cx)),
-            ],
+            Self::Export(shot) => shot.steps(),
+            Self::Transaction(shot) => shot.steps(),
             Self::ConnectedIdle => vec![Connect, ExpandPublic, Sql("select * from users")],
             Self::ConnectionPicker => vec![Connect, Sql("select 1"), Click(CONNECTION_SELECTOR)],
             Self::InTransaction => vec![
@@ -424,6 +605,12 @@ impl Scenario {
                 Connect,
                 Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
             ],
+            Self::SettingsLimits => vec![
+                Connect,
+                ChangeLimits,
+                Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
+                Click(LIMITS_BUTTON),
+            ],
             Self::TreeColumns => tree_columns(),
             Self::IconTooltip => {
                 let mut steps = tree_columns();
@@ -467,10 +654,12 @@ impl Scenario {
             Self::ProductionBrowse => vec![Connect, ExpandPublic, OpenUsers],
             Self::EnvironmentForm => vec![
                 Do(|window, cx| window.dispatch_action(EditSelectedConnection.boxed_clone(), cx)),
+                Step::ShowTab(DialogTab::Environment),
                 PickEnvironment(EnvironmentChoice::Custom),
             ],
             Self::EnvironmentMenu => vec![
                 Do(|window, cx| window.dispatch_action(NewConnection.boxed_clone(), cx)),
+                Step::ShowTab(DialogTab::Environment),
                 Click(ENVIRONMENT_PICKER),
             ],
             Self::KeyTooltip => vec![Connect, ExpandPublic, OpenUsers, Hover(KEY_COLUMN_HEADER)],
@@ -493,8 +682,49 @@ impl Scenario {
             Self::SuggestTables => typing("select * from u"),
             Self::SuggestColumns => typing("select * from users u where u."),
             Self::SuggestMissing => typing("select * from tmp_x t where t."),
+            Self::ResultMany => vec![Connect, ExpandPublic, Sql(THIRTY_SELECTS), RunAll],
+            Self::ResultTruncated => vec![Connect, Sql("select 9000000"), RunAll],
+            Self::SelectionRange => vec![
+                Connect,
+                Sql("select 40 6"),
+                RunAll,
+                Drag(RESULT_CELL, RESULT_CELL_BELOW),
+            ],
+            Self::SelectionRows => vec![
+                Connect,
+                ExpandPublic,
+                OpenUsers,
+                Drag(THIRD_ROW_NUMBER, SIXTH_ROW_NUMBER),
+            ],
+            Self::SelectionColumn => vec![
+                Connect,
+                ExpandPublic,
+                OpenUsers,
+                Click(KEY_COLUMN_HEADER),
+                Key("ctrl-c"),
+            ],
+            Self::SelectionCopyAs => vec![
+                Connect,
+                Sql("select 40 6"),
+                RunAll,
+                Drag(RESULT_CELL, RESULT_CELL_BELOW),
+                Key("ctrl-shift-c"),
+            ],
+            Self::SelectionNumbers => vec![
+                Connect,
+                ExpandPublic,
+                OpenUsers,
+                Key("alt-insert"),
+                Drag(THIRD_ROW_NUMBER, SIXTH_ROW_NUMBER),
+            ],
         }
     }
+}
+
+fn history(then: Vec<Step>) -> Vec<Step> {
+    let mut steps = vec![Step::Key("ctrl-shift-h")];
+    steps.extend(then);
+    steps
 }
 
 // @NOTE: typed key by key, since only typing opens the suggestions.
@@ -525,14 +755,25 @@ fn tree_columns() -> Vec<Step> {
     ]
 }
 
-enum Step {
+pub(super) enum Step {
     Connect,
     ExpandPublic,
     OpenUsers,
+    OpenSamples,
+    ShowValue(ValueShot),
+    OpenDetails(DetailShot),
     PickEnvironment(EnvironmentChoice),
+    Environment(EnvironmentPick),
+    DialogKind(DatabaseKind),
+    ShowTab(DialogTab),
+    SubmitDialog,
     /// The export dialog for a statement no fake result comes from.
     OpenExport(&'static str),
+    /// The format the next export dialog opens with.
+    ExportAs(ExportKind),
     Sql(&'static str),
+    /// Two limits off their defaults, one of them past what X11 pastes.
+    ChangeLimits,
     RunAll,
     Edit {
         row: usize,
@@ -551,6 +792,16 @@ enum Step {
     Type(&'static str),
     TooLargeText,
     TurnSavingOff,
+    TypeHistory(&'static str),
+    ShowHistoryFilter,
+    TurnHistoryOff,
+    /// The active tab's transaction, as if it had opened this many minutes ago.
+    AgeTransaction(u64),
+    UseConnection(ConnectionId),
+    Resize(f32),
+    Portion(PortionStep),
+    /// What no key or action reaches.
+    Workspace(fn(&mut super::Workspace, &mut Window, &mut Context<super::Workspace>)),
 }
 
 impl Workspace {
@@ -608,6 +859,18 @@ impl Workspace {
             Step::Connect => self.connect(POSTGRES, cx),
             Step::ExpandPublic => self.expand_first_row(window, cx),
             Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
+            Step::OpenSamples => self.open_table(POSTGRES, samples_table(), window, cx),
+            Step::ShowValue(shot) => self.show_sample_value(*shot, window, cx),
+            Step::OpenDetails(shot) => {
+                if let Some(width) = shot.tab_width() {
+                    let width = width + self.session.explorer_width;
+                    window.resize(size(px(width), px(900.0)));
+                }
+                match shot.target() {
+                    Some((table, view)) => self.open_table_on(POSTGRES, table, view, window, cx),
+                    None => self.open_routine(POSTGRES, scenario_details::routine(), window, cx),
+                }
+            }
             Step::OpenExport(sql) => {
                 let origin = ResultOrigin {
                     connection: POSTGRES,
@@ -615,13 +878,20 @@ impl Workspace {
                     sql: (*sql).to_string(),
                 };
                 let (state, sink) = (self.state.clone(), self.sink.clone());
-                export_dialog::open(state, sink, origin, window, cx);
+                export_dialog::open(state, sink, origin, None, window, cx);
+            }
+            Step::ExportAs(kind) => {
+                self.state
+                    .update(cx, |state, _| state.export_format = *kind);
             }
             Step::PickEnvironment(choice) => {
                 if let Some(dialog) = self.connection_dialog() {
                     let pick = EnvironmentPick::Choice(*choice);
                     dialog.update(cx, |dialog, cx| dialog.pick_environment(pick, window, cx));
                 }
+            }
+            Step::Environment(_) | Step::DialogKind(_) | Step::ShowTab(_) | Step::SubmitDialog => {
+                self.apply_dialog_step(step, window, cx)
             }
             Step::Sql(script) => {
                 if let Some(editor) = self.active_editor(cx) {
@@ -631,6 +901,10 @@ impl Workspace {
                     });
                 }
             }
+            Step::ChangeLimits => self.change_limits(
+                vec![(LimitKey::RowsPerLoad, 500), (LimitKey::CopyMb, 20)],
+                cx,
+            ),
             Step::RunAll => self.run(RunMode::All, window, cx),
             Step::Edit { row, text } => self.edit_users_cell(*row, text, window, cx),
             Step::CommitEdit => {
@@ -651,6 +925,25 @@ impl Workspace {
                 }
             }
             Step::TurnSavingOff => self.ask_to_set_session_saving(false, window, cx),
+            Step::TypeHistory(text) => {
+                if let Some(dialog) = self.history_dialog.upgrade() {
+                    dialog.update(cx, |dialog, cx| dialog.type_text(text, window, cx));
+                }
+            }
+            Step::TurnHistoryOff => {
+                self.state
+                    .update(cx, |state, _| state.history.set_keeping(false));
+            }
+            Step::ShowHistoryFilter => {
+                if let Some(dialog) = self.history_dialog.upgrade() {
+                    dialog.update(cx, |dialog, cx| dialog.show_filter(window, cx));
+                }
+            }
+            Step::AgeTransaction(minutes) => self.age_transaction(*minutes, window, cx),
+            Step::UseConnection(connection) => self.use_connection(*connection, cx),
+            Step::Resize(width) => window.resize(size(px(*width), px(900.0))),
+            Step::Portion(step) => self.apply_portion_step(*step, window, cx),
+            Step::Workspace(run) => run(self, window, cx),
             Step::Do(_)
             | Step::Click(_)
             | Step::RightClick(_)
@@ -659,6 +952,19 @@ impl Workspace {
             | Step::Key(_)
             | Step::Type(_) => {}
         }
+    }
+
+    fn apply_dialog_step(&mut self, step: &Step, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = self.connection_dialog() else {
+            return;
+        };
+        dialog.update(cx, |dialog, cx| match step {
+            Step::Environment(pick) => dialog.pick_environment(pick.clone(), window, cx),
+            Step::DialogKind(kind) => dialog.set_kind(*kind, window, cx),
+            Step::ShowTab(tab) => dialog.show_tab(*tab, window, cx),
+            Step::SubmitDialog => dialog.submit(window, cx),
+            _ => {}
+        });
     }
 
     /// Expands the first connection and its first schema, as the arrow keys would.
@@ -670,7 +976,7 @@ impl Workspace {
         });
     }
 
-    fn edit_users_cell(
+    pub(super) fn edit_users_cell(
         &mut self,
         row: usize,
         text: &str,
@@ -783,7 +1089,7 @@ fn click(target: (f32, f32), button: MouseButton, window: &mut Window, cx: &mut 
     window.dispatch_event(PlatformInput::MouseUp(up), cx);
 }
 
-fn users_table() -> TableName {
+pub(super) fn users_table() -> TableName {
     TableName {
         schema: "public".to_string(),
         name: "users".to_string(),

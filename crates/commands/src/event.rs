@@ -1,8 +1,11 @@
+use std::path::PathBuf;
+
 use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
-    ConnectionSummary, ErrorInfo, ExecutionStatus, ExportStatus, FolderSummary, LoadedRows,
-    MetadataItem, MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState,
-    StatementSpan, TabId, TableColumns, Value,
+    ConnectionSummary, CopyOutcome, CountOutcome, Details, ErrorInfo, ExecutionStatus, ExportNote,
+    ExportStatus, FolderSummary, HistoryPage, LoadedRows, MetadataItem, MetadataNode, ObjectNames,
+    RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId, TableColumns,
+    TransactionInfo, Value, ValuePart,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -37,6 +40,18 @@ pub enum Event {
         tab: TabId,
         state: SessionState,
     },
+    /// A tab's transaction opened, changed or ended (`None`). Not a request's answer.
+    TransactionChanged {
+        tab: TabId,
+        transaction: Option<TransactionInfo>,
+    },
+    /// The session ended with a transaction open and nobody committing or rolling it back:
+    /// the database discarded those changes. Sent for a lost connection, and also when a tab,
+    /// a connection or a changed setting closes it.
+    ChangesLost {
+        tab: TabId,
+        statements: u32,
+    },
     ExecutionStarted {
         request: RequestId,
         tab: TabId,
@@ -54,6 +69,16 @@ pub enum Event {
         result: ResultId,
         outcome: ResultOutcome,
     },
+    /// A `Paused` result is now `MoreRows`: its statement is no longer open.
+    PauseEnded {
+        result: ResultId,
+    },
+    /// The statement ran again: every row of the result was replaced at once, so rows fetched
+    /// before are stale.
+    RowsReplaced {
+        result: ResultId,
+        columns: Vec<ColumnMeta>,
+    },
     ExecutionFinished {
         request: RequestId,
         status: ExecutionStatus,
@@ -62,6 +87,29 @@ pub enum Event {
         result: ResultId,
         start: u64,
         rows: Vec<Vec<Value>>,
+        /// As `FetchRows` asked.
+        whole: bool,
+    },
+    /// Terminal event of a `FetchValue` that did not fail.
+    ValueLoaded {
+        request: RequestId,
+        part: ValuePart,
+    },
+    /// Terminal event of a `SaveValue` that did not fail.
+    ValueSaved {
+        request: RequestId,
+        path: PathBuf,
+        bytes: u64,
+    },
+    /// Terminal event of a `CopyRows` that did not fail.
+    RowsCopied {
+        request: RequestId,
+        outcome: CopyOutcome,
+    },
+    /// Terminal event of a `CountRows` that did not fail.
+    RowsCounted {
+        request: RequestId,
+        outcome: CountOutcome,
     },
     ChildrenLoaded {
         request: RequestId,
@@ -80,6 +128,11 @@ pub enum Event {
         request: RequestId,
         connection: ConnectionId,
         tables: Vec<TableColumns>,
+    },
+    /// Terminal event of a `LoadDetails` that did not fail.
+    DetailsLoaded {
+        request: RequestId,
+        details: Details,
     },
     /// The statements of a tab may have changed where its session finds unqualified names. Not
     /// a request's answer; sent before `ExecutionFinished`. A session that closes or resets is
@@ -133,12 +186,30 @@ pub enum Event {
         status: ExportStatus,
         rows_written: u64,
         bytes_written: u64,
+        notes: Vec<ExportNote>,
+    },
+    /// Terminal event of a `LoadSourceTable` that did not fail.
+    SourceTableLoaded {
+        request: RequestId,
+        /// `schema.name` as `ExportFormat::SqlInsert` takes it; `None` when no single table
+        /// is certain.
+        table: Option<String>,
     },
     /// Statements run on the connection may have changed its schema, so metadata loaded
     /// before is stale. At most one per execution, sent before `ExecutionFinished`; also sent
     /// when a commit publishes a change made earlier in the same tab (docs/PROJECT.md 4.2).
     MetadataInvalidated {
         connection: ConnectionId,
+    },
+    /// Terminal event of a `CountHistoryOverLimits` that did not fail.
+    HistoryOverLimits {
+        request: RequestId,
+        entries: u64,
+    },
+    /// Terminal event of a `SearchHistory` that did not fail.
+    HistoryLoaded {
+        request: RequestId,
+        page: HistoryPage,
     },
     /// Not tied to a request (startup, config file).
     Error {

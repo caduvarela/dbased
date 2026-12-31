@@ -6,7 +6,7 @@ use dbased_commands::{
 };
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use super::{dialog_open, launch, open_dialog, set_text};
+use super::{confirm_alert, dialog_open, launch, open_dialog, set_text};
 use crate::{
     connection_dialog::{ConnectionDialog, Field},
     explorer_panel::ExplorerEvent,
@@ -90,7 +90,7 @@ fn a_port_the_user_typed_survives_a_driver_change(cx: &mut TestAppContext) {
 fn an_invalid_form_shows_errors_and_sends_nothing(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
     let dialog = open_dialog(&workspace, None, cx);
-    dialog.update(cx, |dialog, cx| dialog.test(cx));
+    dialog.update_in(cx, |dialog, window, cx| dialog.test(window, cx));
     cx.run_until_parked();
     let errors = dialog.read_with(cx, |dialog, _| dialog.errors().cloned());
     assert!(errors.expect("errors shown").name.is_some());
@@ -105,7 +105,7 @@ fn testing_the_connection_reports_success_from_the_core(cx: &mut TestAppContext)
     let (workspace, cx) = launch(cx);
     let dialog = open_dialog(&workspace, None, cx);
     fill_required(&dialog, cx);
-    dialog.update(cx, |dialog, cx| dialog.test(cx));
+    dialog.update_in(cx, |dialog, window, cx| dialog.test(window, cx));
     cx.run_until_parked();
     let test = workspace.read_with(cx, |workspace, cx| {
         workspace.state().read(cx).flow.test.clone()
@@ -256,8 +256,7 @@ fn deleting_asks_first_then_closes_the_open_tabs(cx: &mut TestAppContext) {
     let tabs = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len());
     assert_eq!(tabs, 1);
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(connection_count(&workspace, cx), 2);
     let tabs = workspace.read_with(cx, |workspace, cx| workspace.state().read(cx).tabs.len());
     assert_eq!(tabs, 0, "its tabs closed with it");
@@ -376,7 +375,7 @@ fn tested_against_the_no_tls_host(
     let dialog = open_dialog(workspace, None, cx);
     fill_required(&dialog, cx);
     set_text(&dialog, Field::Host, NO_TLS_HOST, cx);
-    dialog.update(cx, |dialog, cx| dialog.test(cx));
+    dialog.update_in(cx, |dialog, window, cx| dialog.test(window, cx));
     cx.run_until_parked();
     dialog
 }
@@ -400,8 +399,7 @@ fn a_test_against_a_server_without_tls_offers_the_unencrypted_retry(cx: &mut Tes
         "nothing changes before the user confirms"
     );
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(tls_of_form(&dialog, cx), TlsMode::Disable);
     assert_eq!(test_status(&workspace, cx), TestStatus::Success);
     assert_eq!(
@@ -463,8 +461,7 @@ fn a_connect_failure_notice_offers_the_retry_and_confirming_connects(cx: &mut Te
     };
     assert_eq!(tls(&workspace, cx), TlsMode::Require, "still asking");
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(tls(&workspace, cx), TlsMode::Disable);
     let connected = workspace.read_with(cx, |workspace, cx| {
         workspace

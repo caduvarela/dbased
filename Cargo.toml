@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/commands", "crates/core", "crates/sql", "crates/ui", "crates/app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
@@ -16,10 +16,15 @@ dbased-ui = { path = "crates/ui" }
 
 async-channel = "2"
 async-trait = "0.1"
+# @NOTE: tests only: reads exported workbooks back.
+calamine = "0.41"
 etcetera = "0.11"
+flate2 = "1.1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 keyring-core = "1.0"
+# @NOTE: `streaming` writes a workbook as its rows come, without a temporary file of its own.
+rust_xlsxwriter = { version = "=0.107.0", default-features = false, features = ["streaming"] }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -52,7 +57,7 @@ gpui-platform = { version = "=0.3.12", package = "gpui-pre-platform" }
 # @NOTE: stops sqlx from forcing `DateStyle` and `TimeZone` on every session. Upgrading sqlx
 # needs that repository updated first: see its README.
 [patch.crates-io]
-sqlx-postgres = { git = "https://github.com/caduvarela/sqlx-postgres-dbased", rev = "e36e0c60b3526a0e64f68c7d49028c8946fb3a2d" }
+sqlx-postgres = { git = "https://github.com/caduvarela/sqlx-postgres-dbased", rev = "abf99294f1a0d14c82ef6e28119acfedc0ffe3b9" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

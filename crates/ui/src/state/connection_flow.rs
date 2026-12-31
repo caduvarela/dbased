@@ -49,6 +49,8 @@ pub struct PendingExecute {
     pub target: ExecuteTarget,
     /// Whether the user agreed to what it writes; a replay after a password keeps it.
     pub confirmed: bool,
+    /// The waiting statements the user agreed MySQL may save by itself (Part 27).
+    pub allowed_commit: Option<u32>,
 }
 
 /// What to carry on with once a connection that needed a password is open.

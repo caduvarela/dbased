@@ -207,6 +207,10 @@ impl Overlay {
         }
     }
 
+    pub(super) fn is_created(&self, schema: &str, name: &str) -> bool {
+        self.tables_of(schema).any(|known| known == name)
+    }
+
     fn tables_of(&self, schema: &str) -> impl Iterator<Item = &str> {
         self.created
             .iter()

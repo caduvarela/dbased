@@ -24,8 +24,22 @@ impl Popup {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> Self {
+        let build = |menu, _: &mut Window, _: &mut Context<PopupMenu>| build(menu);
+        Self::open_with(previous_focus, build, on_dismiss, window, cx)
+    }
+
+    /// The same for a menu with a submenu, which is built with the window.
+    pub fn open_with<V: 'static>(
+        previous_focus: FocusHandle,
+        build: impl FnOnce(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu,
+        on_dismiss: impl Fn(&mut V, &mut Context<V>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Self {
         let focus = previous_focus.clone();
-        let menu = PopupMenu::build(window, cx, |menu, _, _| build(menu.action_context(focus)));
+        let menu = PopupMenu::build(window, cx, |menu, window, cx| {
+            build(menu.action_context(focus), window, cx)
+        });
         let dismiss = cx.subscribe(&menu, move |view, _, _: &DismissEvent, cx| {
             on_dismiss(view, cx);
         });
@@ -51,6 +65,8 @@ impl Popup {
         if let Some(position) = self.position {
             anchor = anchor.position(position);
         }
-        deferred(anchor.child(div().occlude().child(self.menu.clone()))).with_priority(1)
+        // @NOTE: above the dialogs, one of which opens menus of its own.
+        deferred(anchor.child(div().occlude().child(self.menu.clone())))
+            .with_priority(gpui_base::POPUP_PRIORITY)
     }
 }

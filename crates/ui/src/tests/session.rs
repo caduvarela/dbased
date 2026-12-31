@@ -16,7 +16,8 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use gpui_component::Root;
 
 use super::{
-    active_editor, browse_ids, click, dialog_open, open_dialog, panel, set_text, settle, tab_count,
+    active_editor, browse_ids, click, confirm_alert, dialog_open, open_dialog, panel, set_text,
+    settle, tab_count,
 };
 use crate::{connection_dialog::Field, init, workspace::Workspace};
 
@@ -466,6 +467,31 @@ fn enter_loads_a_restored_browse_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_table_passed_over_by_ctrl_tab_is_neither_loaded_nor_connected(cx: &mut TestAppContext) {
+    let mut session = session_of(vec![(editor_tab(1, None), "")], 0);
+    session.layout.tabs.extend(browse_session().layout.tabs);
+    let (workspace, core, cx) = start(FakeCore::new(), session, cx);
+    settle(cx);
+
+    for keys in ["ctrl-tab", "ctrl-tab", "ctrl-shift-tab"] {
+        cx.simulate_keystrokes(keys);
+    }
+    settle(cx);
+
+    assert!(workspace.read_with(cx, |workspace, cx| {
+        workspace.state().read(cx).browses.active().is_some()
+    }));
+    let asks_data = |command: &Command| {
+        matches!(
+            command,
+            Command::Connect { .. } | Command::OpenBrowse { .. }
+        )
+    };
+    assert_eq!(core.sent(asks_data), 0);
+    assert!(cx.debug_bounds("browse-load").is_some());
+}
+
+#[gpui::test]
 fn a_closed_tab_reopens_also_after_a_restart(cx: &mut TestAppContext) {
     let (workspace, core, cx) = start(FakeCore::new(), fresh(), cx);
     cx.simulate_input("select 4;\nselect 5");
@@ -559,8 +585,7 @@ fn quitting_while_saving_fails_asks_first(cx: &mut TestAppContext) {
     settle(cx);
 
     assert!(dialog_open(cx));
-    cx.simulate_keystrokes("enter");
-    cx.cx.run_until_parked();
+    confirm_alert(cx);
     assert_eq!(windows_open(cx), 0);
 }
 
@@ -609,8 +634,7 @@ fn turning_saving_off_asks_and_then_quitting_with_text_asks(cx: &mut TestAppCont
         core.sent(|command| matches!(command, Command::SetSessionSaving { .. })),
         0
     );
-    cx.simulate_keystrokes("enter");
-    settle(cx);
+    confirm_alert(cx);
 
     assert!(!workspace.read_with(cx, |workspace, _| workspace.session_saving()));
     assert!(core.next_start().texts.is_empty());

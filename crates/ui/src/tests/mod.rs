@@ -1,33 +1,56 @@
 //! Interaction tests (docs/PROJECT.md 7.1, layer 2): the real UI over `FakeCore`, driven
 //! with simulated keystrokes, no display and no GPU. The helpers they share live here.
 
+mod bars;
 mod browse;
 mod browse_edit;
 mod confirm_write;
 mod connection;
+mod connection_tabs;
 mod connection_target;
 mod data_loss;
+mod details;
+mod dialog_enter;
+mod dialogs;
 mod edit_menu;
 mod editor_keys;
 mod environments;
 mod error_underline;
 mod export;
+mod export_formats;
 mod folders;
+mod format;
+mod grid;
+mod grid_copy;
 mod hints;
+mod history;
+mod history_settings;
 mod i18n;
+mod indentation;
+mod limits;
 mod menu;
 mod metadata;
 mod palette;
+mod portions;
+mod result_bar;
 mod search;
+// @NOTE: the library's table has neither ranges nor row numbers.
+#[cfg(not(feature = "table-grid"))]
+mod selection;
 mod session;
 mod settings;
 mod smooth_scroll;
 mod sqlite;
 mod suggestions;
+mod tab_keys;
 mod theme_choice;
 mod title_bar;
+mod totals;
 mod transaction;
+mod value_drawing;
+mod value_viewer;
 mod workspace;
+mod zoom;
 
 use std::{
     sync::{Arc, Mutex},
@@ -38,7 +61,9 @@ use dbased_commands::{
     BrowseId, COMMAND_CAPACITY, Command, ConnectionId, ConnectionState, CoreLink, EVENT_CAPACITY,
     UiLink, bridge, fake::FakeCore,
 };
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext as _, Entity, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
+};
 use gpui_component::{Root, WindowExt as _};
 
 use crate::{
@@ -126,6 +151,26 @@ fn click(selector: &'static str, cx: &mut VisualTestContext) {
         .unwrap_or_else(|| panic!("{selector} is not on screen"));
     cx.simulate_click(bounds.center(), Modifiers::none());
     settle(cx);
+}
+
+/// A key pressed and released: a focused button is clicked on the release.
+fn press_key(typed: &'static str, cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes(typed);
+    // @NOTE: Enter can close the last window.
+    if cx.cx.windows().is_empty() {
+        return;
+    }
+    if let Ok(keystroke) = Keystroke::parse(typed) {
+        cx.simulate_event(KeyUpEvent { keystroke });
+    }
+    settle(cx);
+}
+
+/// Says yes to the open alert from the keyboard: from its Cancel to the other button.
+fn confirm_alert(cx: &mut VisualTestContext) {
+    for typed in ["tab", "enter"] {
+        press_key(typed, cx);
+    }
 }
 
 fn dialog_open(cx: &mut VisualTestContext) -> bool {
@@ -263,7 +308,7 @@ fn grid_rows(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> u64 {
             .table()
             .expect("a grid")
             .read(cx)
-            .delegate()
+            .delegate(cx)
             .total_rows()
     })
 }

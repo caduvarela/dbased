@@ -55,7 +55,8 @@ fn read_sources(directory: &Path, found: &mut Vec<(String, String, String)>) {
         let test_code = name == "tests"
             || name.ends_with("tests.rs")
             || name == "scenario_sessions.rs"
-            || name == "scenario.rs";
+            || name == "scenario.rs"
+            || name == "scenario_dialogs.rs";
         if test_code {
             continue;
         }
@@ -186,14 +187,26 @@ fn no_text_is_written_into_the_code() {
         "PopupMenuItem::new(",
     ];
     // Names that are the same in every language, and messages for the log.
-    const ALLOWED: [&str; 7] = [
+    const ALLOWED: [&str; 16] = [
         "DBased",
         "Ayu Light",
         "Ayu Dark",
         "Português (Brasil)",
+        "JSON Lines",
+        "SQL INSERT",
         "failed to open window: {error}",
         "failed to load the Ayu themes: {error}",
         "×",
+        // SQL keywords of the structure views.
+        "NO ACTION",
+        "SET NULL",
+        "SET DEFAULT",
+        "INSTEAD OF",
+        "UPDATE OF {}",
+        // What MySQL puts in the detail of a lock timeout.
+        "MySQL error 1205",
+        // A key context, not a text.
+        "DataTable && !Input",
     ];
     // The core's own prefixes, matched in order to translate them.
     let prefixes = |file: &str| file.ends_with("i18n.rs");

@@ -1,0 +1,31 @@
+# Fails on a dependency with a known advisory (docs/PROJECT.md 28.2): russh is young and
+# publishes many, and one can appear without any push of ours.
+name: Audit
+
+on:
+  push:
+    branches: [master, "ci/**"]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Known advisories
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    env:
+      CARGO_AUDIT: cargo-audit-x86_64-unknown-linux-musl-v0.23.0
+      CARGO_AUDIT_SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cargo-audit
+        run: |
+          curl -sSfLO "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/$CARGO_AUDIT.tgz"
+          echo "$CARGO_AUDIT_SHA256  $CARGO_AUDIT.tgz" | sha256sum -c
+          tar -xzf "$CARGO_AUDIT.tgz" -C "$RUNNER_TEMP"
+      - run: '"$RUNNER_TEMP/$CARGO_AUDIT/cargo-audit" audit'

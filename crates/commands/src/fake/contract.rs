@@ -4,7 +4,10 @@
 
 use async_channel::{Receiver, Sender};
 
-use crate::{ApplyOutcome, ChangeRejection, Command, Event, RequestId, ResultId};
+use crate::{
+    ApplyOutcome, ChangeRejection, Command, CopyOutcome, CountOutcome, Details, Event, RequestId,
+    ResultId,
+};
 
 /// True when `event` is the terminal event of `request` (docs/PROJECT.md 11.1).
 pub fn is_terminal(event: &Event, request: RequestId) -> bool {
@@ -15,8 +18,16 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::ChildrenLoaded { request: other, .. }
         | Event::ObjectNamesLoaded { request: other, .. }
         | Event::ColumnsLoaded { request: other, .. }
+        | Event::DetailsLoaded { request: other, .. }
+        | Event::RowsCopied { request: other, .. }
+        | Event::RowsCounted { request: other, .. }
+        | Event::HistoryLoaded { request: other, .. }
+        | Event::HistoryOverLimits { request: other, .. }
         | Event::ExecutionFinished { request: other, .. }
         | Event::ExportFinished { request: other, .. }
+        | Event::SourceTableLoaded { request: other, .. }
+        | Event::ValueLoaded { request: other, .. }
+        | Event::ValueSaved { request: other, .. }
         | Event::BrowseOpened { request: other, .. }
         | Event::BrowseRows { request: other, .. }
         | Event::ChangesPreview { request: other, .. }
@@ -135,11 +146,21 @@ pub fn event_shape(event: &Event) -> String {
         }
         Event::ResultStarted { .. } => "ResultStarted".to_string(),
         Event::ResultProgress { .. } => "ResultProgress".to_string(),
+        Event::PauseEnded { .. } => "PauseEnded".to_string(),
+        Event::RowsReplaced { .. } => "RowsReplaced".to_string(),
         Event::ResultFinished { outcome, .. } => format!("ResultFinished({:?})", outcome.status),
         Event::ExecutionFinished { status, .. } => format!("ExecutionFinished({status:?})"),
         Event::RowsWindow { .. } => "RowsWindow".to_string(),
+        Event::ValueLoaded { .. } => "ValueLoaded".to_string(),
+        Event::ValueSaved { .. } => "ValueSaved".to_string(),
+        Event::RowsCopied { outcome, .. } => format!("RowsCopied({})", copy_shape(outcome)),
         Event::ExportProgress { .. } => "ExportProgress".to_string(),
+        Event::SourceTableLoaded { .. } => "SourceTableLoaded".to_string(),
         Event::ExportFinished { status, .. } => format!("ExportFinished({status:?})"),
+        Event::RowsCounted { outcome, .. } => match outcome {
+            CountOutcome::Counted(_) => "RowsCounted(Counted)".to_string(),
+            CountOutcome::Cancelled => "RowsCounted(Cancelled)".to_string(),
+        },
         Event::ChildrenLoaded { .. } => "ChildrenLoaded".to_string(),
         Event::MetadataInvalidated { .. } => "MetadataInvalidated".to_string(),
         Event::ObjectNamesLoaded { names, .. } => format!(
@@ -148,9 +169,12 @@ pub fn event_shape(event: &Event) -> String {
             names.routines_error.is_some()
         ),
         Event::ColumnsLoaded { tables, .. } => format!("ColumnsLoaded({})", tables.len()),
+        Event::DetailsLoaded { details, .. } => format!("DetailsLoaded({})", detail_shape(details)),
         Event::SearchPathChanged { schemas, .. } => {
             format!("SearchPathChanged({})", schemas.join(","))
         }
+        Event::HistoryLoaded { page, .. } => format!("HistoryLoaded({})", page.entries.len()),
+        Event::HistoryOverLimits { entries, .. } => format!("HistoryOverLimits({entries})"),
         Event::Error { error } => format!("Error({:?})", error.kind),
         Event::BrowseOpened { rows, .. } => format!("BrowseOpened({:?})", rows.end),
         Event::BrowseRows { rows, .. } => format!("BrowseRows({:?})", rows.end),
@@ -167,5 +191,33 @@ pub fn event_shape(event: &Event) -> String {
         },
         Event::BrowseStale { .. } => "BrowseStale".to_string(),
         Event::BrowseClosed { .. } => "BrowseClosed".to_string(),
+        Event::TransactionChanged { transaction, .. } => match transaction {
+            Some(open) => format!(
+                "TransactionChanged({}, aborted: {})",
+                open.statements, open.aborted
+            ),
+            None => "TransactionChanged(none)".to_string(),
+        },
+        Event::ChangesLost { statements, .. } => format!("ChangesLost({statements})"),
+    }
+}
+
+fn copy_shape(outcome: &CopyOutcome) -> &'static str {
+    match outcome {
+        CopyOutcome::Ready(_) => "Ready",
+        CopyOutcome::Nothing { .. } => "Nothing",
+        CopyOutcome::TooLarge { .. } => "TooLarge",
+        CopyOutcome::Cancelled => "Cancelled",
+    }
+}
+
+fn detail_shape(details: &Details) -> String {
+    match details {
+        Details::Columns { .. } => "Columns".to_string(),
+        Details::Indexes(_) => "Indexes".to_string(),
+        Details::Keys { .. } => "Keys".to_string(),
+        Details::Triggers(_) => "Triggers".to_string(),
+        Details::Ddl(ddl) => format!("Ddl(gaps: {})", ddl.gaps.len()),
+        Details::Unavailable(reason) => format!("Unavailable({reason:?})"),
     }
 }

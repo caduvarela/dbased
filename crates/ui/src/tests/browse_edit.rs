@@ -3,9 +3,11 @@
 
 use dbased_commands::{BrowseId, ConnectionId, ConnectionState, EditValue, Event};
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use gpui_component::{WindowExt as _, table::TableDelegate as _};
+use gpui_component::WindowExt as _;
 
-use super::{browse_ids, grid_rows, launch, open_public, open_with_enter, panel};
+use super::{
+    browse_ids, click, confirm_alert, grid_rows, launch, open_public, open_with_enter, panel,
+};
 use crate::{browse_panel::BrowsePanel, state::RowRef, workspace::Workspace};
 
 /// Opens `public.users` and returns its browse and panel.
@@ -58,7 +60,7 @@ fn cell_text(
             .table()
             .expect("a grid")
             .read(cx)
-            .delegate()
+            .delegate(cx)
             .cell_text(row, column, cx)
     })
 }
@@ -255,7 +257,7 @@ fn a_new_row_sits_on_top_takes_values_and_is_inserted(cx: &mut TestAppContext) {
             .table()
             .expect("a grid")
             .read(cx)
-            .delegate()
+            .delegate(cx)
             .rows_count(cx)
     });
     assert_eq!(table_rows as u64, before + 1);
@@ -361,8 +363,7 @@ fn closing_with_staged_changes_asks_first(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("ctrl-w");
     cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    confirm_alert(cx);
     assert!(browse_ids(&workspace, cx).is_empty());
 }
 
@@ -385,8 +386,7 @@ fn preview_shows_the_core_sql_and_apply_from_it_commits(cx: &mut TestAppContext)
     });
     assert!(sql.is_some());
 
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    click("preview-apply", cx);
     assert_eq!(pending(&workspace, browse, cx), 0);
     assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
 }

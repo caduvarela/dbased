@@ -176,13 +176,18 @@ impl UiState {
         request: RequestId,
         id: BrowseId,
         outcome: ApplyOutcome,
-    ) {
+    ) -> Vec<Command> {
         let Some(browse) = self.browses.get_mut(id) else {
-            return;
+            return Vec::new();
         };
         if browse.request != Some(BrowseRequest::Applying(request)) {
-            return;
+            return Vec::new();
         }
+        let rows_kept = matches!(outcome, ApplyOutcome::RolledBack { .. });
         browse.applied(outcome);
+        if rows_kept {
+            return Vec::new();
+        }
+        self.drop_table_count(id)
     }
 }

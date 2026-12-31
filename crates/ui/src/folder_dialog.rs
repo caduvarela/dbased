@@ -20,6 +20,7 @@ use gpui_component::{
 
 use crate::{
     client::{self, CommandSink},
+    modal,
     state::{FolderSaveStatus, UiState},
     toolbar,
 };
@@ -63,7 +64,7 @@ pub fn open_name(
     let content = dialog.clone();
     let on_ok = dialog.clone();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             let content = content.clone();
             window.defer(cx, move |window, cx| {
@@ -176,7 +177,7 @@ impl Render for FolderNameDialog {
             .outline()
             .small()
             .on_click(|_, window, cx| window.close_dialog(cx));
-        v_flex()
+        modal::answer_from_fields(v_flex())
             .gap_3()
             .child(
                 v_flex()
@@ -225,7 +226,7 @@ pub fn open_move(
     let content = dialog.clone();
     let on_ok = dialog.clone();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             let focus = content.read(cx).focus_handle.clone();
             window.defer(cx, move |window, cx| focus.focus(window, cx));
@@ -331,6 +332,7 @@ impl Render for MoveDialog {
             })
             .collect();
         v_flex()
+            .key_context(modal::ANSWERS_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key))
             .children(rows)

@@ -5,7 +5,6 @@ use dbased_commands::{BrowseEnd, BrowseId, ConnectionId, TableName};
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
 };
-use gpui_component::table::TableDelegate as _;
 
 use super::{browse_ids, grid_rows, labels, launch, open_public, open_with_enter, panel, select};
 use crate::{browse_panel::BrowsePanel, registry::ActionId, workspace::Workspace};
@@ -51,7 +50,7 @@ fn enter_on_a_table_opens_a_browse_tab_with_its_rows(cx: &mut TestAppContext) {
     let panel = panel(&workspace, ids[0], cx);
     assert_eq!(grid_rows(&panel, cx), 200);
     let (id_cell, email_cell, null_cell) = panel.read_with(cx, |panel, cx| {
-        let delegate = panel.table().expect("a grid").read(cx).delegate();
+        let delegate = panel.table().expect("a grid").read(cx).delegate(cx);
         (
             delegate.cell_text(2, 0, cx),
             delegate.cell_text(2, 1, cx),
@@ -282,9 +281,9 @@ fn key_columns_are_marked_in_the_header(cx: &mut TestAppContext) {
     open_with_enter(&workspace, "users", cx);
     let browse = browse_ids(&workspace, cx)[0];
     let names = panel(&workspace, browse, cx).read_with(cx, |panel, cx| {
-        let delegate = panel.table().expect("a grid").read(cx).delegate();
+        let delegate = panel.table().expect("a grid").read(cx).delegate(cx);
         (0..3)
-            .map(|index| delegate.column(index, cx).name.to_string())
+            .map(|index| delegate.column(index).name.to_string())
             .collect::<Vec<_>>()
     });
     assert_eq!(names, vec!["◆ id", "email", "nickname"]);
@@ -309,7 +308,7 @@ fn refreshing_reloads_from_the_first_portion(cx: &mut TestAppContext) {
             .table()
             .expect("a grid")
             .read(cx)
-            .delegate()
+            .delegate(cx)
             .cell_text(0, 1, cx)
     });
     assert_eq!(first_cell, "user1@example.com");

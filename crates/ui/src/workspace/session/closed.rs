@@ -1,5 +1,7 @@
 //! Closed tabs: kept with their text, and reopened with `Ctrl+Shift+T`.
 
+use std::sync::Arc;
+
 use dbased_commands::SavedEditor;
 use gpui::{Context, Entity, Window};
 
@@ -47,24 +49,35 @@ impl Workspace {
         let Some(closed) = self.session.tracker.reopen() else {
             return;
         };
+        self.show_reopened(&closed.editor, closed.text, window, cx);
+    }
+
+    /// Adds an editor tab holding `text`, bound if its connection is there. Nothing runs
+    /// and nothing connects.
+    pub(in crate::workspace) fn show_reopened(
+        &mut self,
+        editor: &SavedEditor,
+        text: Arc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<EditorPanel>> {
         let (tab, commands) = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.reopen_tab(&closed.editor)
+            state.reopen_tab(editor)
         });
         self.sync_panels(window, cx);
         self.dispatch(commands, cx);
-        let Some(panel) = self.editor_for(tab, cx) else {
-            return;
-        };
+        let panel = self.editor_for(tab, cx)?;
         let view = EditorView {
-            anchor: closed.editor.anchor,
-            cursor: closed.editor.cursor,
-            scroll: closed.editor.scroll,
+            anchor: editor.anchor,
+            cursor: editor.cursor,
+            scroll: editor.scroll,
         };
         panel.update(cx, |panel, cx| {
-            panel.restore_content(closed.text, view, cx);
+            panel.restore_content(text, view, cx);
             panel.focus(window, cx);
         });
         self.observe_session(window, cx);
+        Some(panel)
     }
 }

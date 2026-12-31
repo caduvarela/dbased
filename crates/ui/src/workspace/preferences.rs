@@ -5,7 +5,7 @@ use gpui_component::WindowExt as _;
 
 use super::Workspace;
 use crate::{
-    i18n,
+    i18n, modal,
     settings::{Setting, Settings, SettingsStore},
     settings_dialog,
     startup::StartupNotice,
@@ -26,6 +26,13 @@ impl Workspace {
     ) {
         let loaded = store.load();
         self.settings = loaded.settings;
+        self.limit_corrections = loaded.corrections;
+        self.session.tracker.set_limits(loaded.limits);
+        self.state.update(cx, |state, _| {
+            state.export_format = loaded.export_format;
+            state.history.set_keeping(loaded.keep_history);
+            state.limits = loaded.limits;
+        });
         self.apply_settings(window.appearance(), cx);
         if let Some(problem) = loaded.problem {
             self.notify_user(tr!("settings.not_loaded", problem = problem), cx);
@@ -56,6 +63,14 @@ impl Workspace {
     ) {
         self.settings.apply(setting);
         self.apply_settings(window.appearance(), cx);
+        // @NOTE: a zoom still waiting would write its older size over this one.
+        if matches!(setting, Setting::EditorFontSize(_)) {
+            self.pending_zoom_save = None;
+        }
+        self.save_setting(setting, cx);
+    }
+
+    pub(super) fn save_setting(&mut self, setting: Setting, cx: &mut Context<Self>) {
         let command = self
             .state
             .update(cx, |state, _| state.save_setting(setting));
@@ -74,7 +89,18 @@ impl Workspace {
     pub(crate) fn apply_settings(&mut self, system: WindowAppearance, cx: &mut Context<Self>) {
         self.apply_language(cx);
         theme::apply(self.settings, system, cx);
+        self.apply_indentation(cx);
         cx.notify();
+    }
+
+    fn apply_indentation(&mut self, cx: &mut Context<Self>) {
+        let indentation = self.settings.indentation();
+        self.state.update(cx, |state, cx| {
+            if state.indentation != indentation {
+                state.indentation = indentation;
+                cx.notify();
+            }
+        });
     }
 
     /// Switches the texts, and writes again the ones that are kept rather than drawn.
@@ -106,7 +132,7 @@ impl Workspace {
     }
 
     pub(super) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.open_alert_dialog(cx, |alert, _, _| {
+        modal::message(window, cx, |alert, _, _| {
             alert
                 .title(crate::i18n::text("action.about"))
                 .description(tr!("about.text", version = env!("CARGO_PKG_VERSION")))

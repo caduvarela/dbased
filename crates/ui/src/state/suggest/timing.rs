@@ -114,6 +114,8 @@ fn measure(case: &Case<'_>) -> (Duration, Duration) {
         names_error: None,
         columns: case.columns,
         search_path: &search_path,
+        row_limit: 100,
+        object_limit: 100_000,
     };
     let mut statement_start = None;
     let mut times: Vec<Duration> = (0..EDITS)

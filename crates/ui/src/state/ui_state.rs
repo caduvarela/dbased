@@ -1,14 +1,19 @@
 mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
+mod copy_intents;
+mod detail_intents;
 mod export_intents;
 mod folder_intents;
+mod history_intents;
 mod name_intents;
+mod portion_intents;
 mod restore_intents;
 mod reveal_intents;
 mod search_sources;
 mod setting_intents;
 mod suggest_intents;
+mod transaction_intents;
 mod write_intents;
 
 #[cfg(test)]
@@ -29,24 +34,29 @@ use std::collections::{HashMap, HashSet};
 use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
-    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, MetadataItem, MetadataNode,
-    RequestId, ResultId, ResultOutcome, SavedNode, SessionState, StatementSpan, TabId,
+    DatabaseKind, ErrorInfo, ErrorKind, Event, ExecutionStatus, Limits, MetadataItem, MetadataNode,
+    RequestId, ResultId, ResultOutcome, ResultStatus, SavedNode, SessionState, StatementSpan,
+    TabId,
 };
 use dbased_sql::Dialect;
 
 use super::{
+    CopyModel, ViewerState,
     browse::BrowsesModel,
     connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
+    connection_form::ConnectionForm,
     connections::{ConnectionsModel, kind_label},
     error_marker::ErrorMarkers,
     explorer::{ExplorerModel, LoadFailure, NodeKey},
-    export::{ExportsModel, ResultOrigin},
+    export::{ExportKind, ExportsModel, ResultOrigin},
+    history::HistoryModel,
     ids::IdAllocator,
     name_indexes::NameIndexes,
     results::ResultModel,
     search::RecentObject,
     tabs::{Activity, LastRun, NO_CONNECTION, TabModel, TabStatus, TabsModel},
     tracked::Tracked,
+    transaction::{ImplicitQuestion, Leaving, TransactionNotice},
 };
 
 pub use folder_intents::{Direction, ExplorerItem, FolderRequests, FolderSaveStatus};
@@ -70,8 +80,14 @@ pub struct UiState {
     pub flow: ConnectionFlow,
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
+    /// The format of the last export, which the dialog opens with.
+    pub export_format: ExportKind,
+    table_lookup: Option<export_intents::TableLookup>,
+    /// The latest copy of a grid selection.
+    pub copy: CopyModel,
     pub browses: BrowsesModel,
     pub names: NameIndexes,
+    pub history: HistoryModel,
     suggest: suggest_intents::SuggestData,
     results: HashMap<ResultId, ResultModel>,
     /// Objects opened or picked during this session, newest first.
@@ -92,6 +108,22 @@ pub struct UiState {
     connections_listed: bool,
     setting_saves: HashSet<RequestId>,
     pub folder_requests: FolderRequests,
+    /// The settings the editor tabs indent by.
+    pub indentation: crate::settings::IndentPreference,
+    /// The numbers in force (docs/PROJECT.md Part 24).
+    pub limits: Limits,
+    /// The value viewer, one for every grid.
+    pub viewer: ViewerState,
+    /// A departure waiting for its transactions to end (Part 27).
+    pub leaving: Option<Leaving>,
+    pub transaction_notices: Vec<TransactionNotice>,
+    pub implicit_question: Option<ImplicitQuestion>,
+    /// A save of other settings that waits for the user to end transactions.
+    pub save_to_confirm: Option<Box<ConnectionForm>>,
+    /// Tabs whose session the UI asked to release.
+    releasing: HashSet<TabId>,
+    /// Running tabs the user chose to roll back by closing them.
+    abandoned: HashSet<TabId>,
 }
 
 impl UiState {
@@ -157,6 +189,11 @@ impl UiState {
             let status = TabStatus::derive(Activity::Idle, SessionState::NotOpen, connection);
             let name = self.browse_connection_name(browse);
             return format!("{name} · {}", status.label());
+        }
+        if let Some(connection) = self.browses.active_connection() {
+            let state = self.connections.state_of(Some(connection));
+            let status = TabStatus::derive(Activity::Idle, SessionState::NotOpen, state);
+            return format!("{} · {}", self.connections.name(connection), status.label());
         }
         let shown = self.tabs.active().and_then(|tab| {
             let status = self.tab_status(tab.id)?;
@@ -231,6 +268,10 @@ impl UiState {
 
     pub fn core_stopped(&mut self) {
         self.core_stopped = true;
+        if let Some(leaving) = &mut self.leaving {
+            leaving.pending.clear();
+            leaving.failed = true;
+        }
         self.exports
             .fail_active(crate::i18n::text("core.stopped_reason"));
         self.show_notice(tr!("core.stopped"));
@@ -247,11 +288,10 @@ impl UiState {
 
     /// The connection of the tab on screen, query or table.
     pub fn active_connection(&self) -> Option<ConnectionId> {
-        let browse = self.browses.active().and_then(|id| self.browses.get(id));
-        let connection = match browse {
-            Some(browse) => Some(browse.connection),
-            None => self.tabs.active().map(|tab| tab.connection),
-        };
+        let connection = self
+            .browses
+            .active_connection()
+            .or_else(|| self.tabs.active().map(|tab| tab.connection));
         connection.filter(|connection| *connection != NO_CONNECTION)
     }
 
@@ -269,16 +309,15 @@ impl UiState {
             return Vec::new();
         };
         self.remember_closing(&closed);
-        for result in closed.results {
-            self.results.remove(&result);
-        }
+        let mut commands = self.forget_results(closed.results);
         self.markers.forget(tab);
         self.forget_search_path(tab);
         // @NOTE: the Core was never told about an unbound tab.
-        if closed.unbound.is_some() {
-            return Vec::new();
+        if closed.unbound.is_none() {
+            self.released(tab);
+            commands.push(Command::CloseTab { tab });
         }
-        vec![Command::CloseTab { tab }]
+        commands
     }
 
     /// Moves a tab to another connection. The tab gets a new id because the Core binds a
@@ -297,17 +336,21 @@ impl UiState {
         let old = self.tabs.rebind(tab, fresh, connection)?;
         self.markers.forget(tab);
         self.forget_search_path(tab);
-        for result in old.results {
-            self.results.remove(&result);
-        }
-        let mut commands = Vec::new();
+        let mut commands = self.forget_results(old.results);
         if old.unbound.is_none() {
+            self.released(tab);
             commands.push(Command::CloseTab { tab });
         }
         commands.push(Command::OpenTab {
             tab: fresh,
             connection,
         });
+        if old.portion_rows.is_some() {
+            commands.push(Command::SetPortionRows {
+                tab: fresh,
+                rows: old.portion_rows,
+            });
+        }
         Some((fresh, commands))
     }
 
@@ -319,6 +362,7 @@ impl UiState {
             script,
             target,
             confirmed: false,
+            allowed_commit: None,
         })
     }
 
@@ -328,6 +372,7 @@ impl UiState {
             ref script,
             target,
             confirmed,
+            allowed_commit,
         } = run;
         let script = script.clone();
         let request = self.ids.request();
@@ -337,17 +382,19 @@ impl UiState {
         if model.activity.is_busy() {
             return Vec::new();
         }
+        self.releasing.remove(&tab);
         self.flow.track_execute(request, run);
         self.markers.submitted(request, tab, script.clone());
         let stale = std::mem::take(&mut model.results);
         model.statements.clear();
         model.last_run = None;
         model.activity = Activity::Starting(request);
-        let mut commands = Vec::new();
-        for result in stale {
-            self.results.remove(&result);
-            commands.push(Command::ReleaseResult { result });
-        }
+        let released = stale.clone().into_iter();
+        let mut commands = self.forget_results(stale);
+        commands.extend(released.map(|result| Command::ReleaseResult { result }));
+        commands.extend(
+            allowed_commit.map(|statements| Command::AllowImplicitCommit { tab, statements }),
+        );
         commands.push(Command::Execute {
             request,
             tab,
@@ -367,20 +414,32 @@ impl UiState {
             Activity::Idle | Activity::Cancelling(_) => return Vec::new(),
         };
         model.activity = Activity::Cancelling(request);
+        self.block_scroll_loading(request);
         vec![Command::Cancel { tab, request }]
+    }
+
+    /// Drops results that are going away, stopping what still counts their rows.
+    fn forget_results(&mut self, results: Vec<ResultId>) -> Vec<Command> {
+        results
+            .into_iter()
+            .filter_map(|result| self.results.remove(&result))
+            .filter_map(|mut model| portion_intents::cancelled_count(&mut model))
+            .collect()
     }
 
     /// The user closed a result panel.
     pub fn release_result(&mut self, result: ResultId) -> Vec<Command> {
-        if self.results.remove(&result).is_none() {
+        if !self.results.contains_key(&result) {
             return Vec::new();
         }
+        let mut commands = self.forget_results(vec![result]);
         for tab in self.tabs.iter_ids() {
             if let Some(model) = self.tabs.get_mut(tab) {
                 model.results.retain(|known| *known != result);
             }
         }
-        vec![Command::ReleaseResult { result }]
+        commands.push(Command::ReleaseResult { result });
+        commands
     }
 
     pub fn toggle_node(&mut self, key: &NodeKey) -> Vec<Command> {
@@ -409,7 +468,9 @@ impl UiState {
         }
         self.names.mark_stale(connection);
         self.mark_columns_stale(connection);
-        self.explorer.invalidate(connection, &mut self.ids)
+        let mut commands = self.explorer.invalidate(connection, &mut self.ids);
+        commands.extend(self.invalidate_details(connection));
+        commands
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
@@ -424,6 +485,12 @@ impl UiState {
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
             Event::RequestCompleted { request } => {
+                if self.transaction_ended(request, None) || self.load_ended(request, None) {
+                    return Vec::new();
+                }
+                if let Some(commands) = self.history_completed(request) {
+                    return commands;
+                }
                 if self.end_setting_save(request) {
                     return Vec::new();
                 }
@@ -449,7 +516,18 @@ impl UiState {
             Event::ConnectionStateChanged { id, state } => {
                 return self.connection_state_changed(id, state);
             }
-            Event::RequestFailed { request, error } => self.request_failed(request, error),
+            Event::RequestFailed { request, error } => {
+                if self.transaction_ended(request, Some(&error)) {
+                    return Vec::new();
+                }
+                if let Some(commands) = self.history_failed(request, &error) {
+                    return commands;
+                }
+                if self.viewer.failed(request, &error) {
+                    return Vec::new();
+                }
+                self.request_failed(request, error);
+            }
             // @NOTE: a close the UI asked for was already applied when it was sent.
             Event::TabClosed { tab } => {
                 self.close_tab(tab);
@@ -466,6 +544,8 @@ impl UiState {
                 rows_buffered,
             } => self.result_progress(result, rows_buffered),
             Event::ResultFinished { result, outcome } => self.result_finished(result, outcome),
+            Event::PauseEnded { result } => self.pause_ended(result),
+            Event::RowsReplaced { result, columns } => self.rows_replaced(result, columns),
             Event::ExecutionFinished { request, status } => {
                 self.execution_finished(request, status);
             }
@@ -480,7 +560,7 @@ impl UiState {
                 browse,
                 rows,
             } => self.browse_rows(request, browse, rows),
-            Event::BrowseStale { browse } => self.browse_stale(browse),
+            Event::BrowseStale { browse } => return self.browse_stale(browse),
             Event::BrowseClosed { browse } => {
                 self.browses.close(browse);
             }
@@ -493,17 +573,34 @@ impl UiState {
                 request,
                 browse,
                 outcome,
-            } => self.changes_applied(request, browse, outcome),
+            } => return self.changes_applied(request, browse, outcome),
             // @NOTE: rows belong to the grid, which pulled them; the view layer routes them.
             Event::RowsWindow { .. } => {}
+            // @NOTE: answered by the value panel, which the workspace hands them to.
+            Event::ValueLoaded { .. } => {}
+            Event::ValueSaved {
+                request,
+                path,
+                bytes,
+            } => self.viewer.saved(request, path, bytes),
+            // @NOTE: the view layer writes the clipboard.
+            Event::RowsCopied { .. } => {}
             // @NOTE: the view layer builds the index off the UI thread and installs it.
             Event::ObjectNamesLoaded { .. } => {}
+            // @NOTE: the view layer asks before it deletes anything.
+            Event::HistoryOverLimits { .. } => {}
             Event::ColumnsLoaded {
                 request,
                 connection,
                 tables,
             } => return self.columns_loaded(request, connection, tables),
+            Event::DetailsLoaded { request, details } => self.details_loaded(request, details),
+            Event::HistoryLoaded { request, page } => return self.history_loaded(request, page),
             Event::SearchPathChanged { tab, schemas } => self.set_search_path(tab, schemas),
+            Event::TransactionChanged { tab, transaction } => {
+                self.transaction_changed(tab, transaction);
+            }
+            Event::ChangesLost { tab, statements } => self.changes_lost(tab, statements),
             Event::ExportProgress {
                 request,
                 rows_written,
@@ -514,9 +611,12 @@ impl UiState {
                 status,
                 rows_written,
                 bytes_written,
+                notes,
             } => self
                 .exports
-                .finished(request, status, rows_written, bytes_written),
+                .finished(request, status, rows_written, bytes_written, notes),
+            Event::SourceTableLoaded { request, table } => self.source_table_loaded(request, table),
+            Event::RowsCounted { request, outcome } => self.rows_counted(request, outcome),
             Event::Error { error } => self.show_notice(crate::i18n::error_message(&error)),
         }
         Vec::new()
@@ -540,11 +640,14 @@ impl UiState {
             self.names.forget(id);
             self.forget_columns(id);
             self.suggestion_data_changed();
+            self.mark_details_stale(id);
         }
         if state != ConnectionState::Connected {
             return Vec::new();
         }
-        self.explorer.open_remembered(id, &mut self.ids)
+        let mut commands = self.explorer.open_remembered(id, &mut self.ids);
+        commands.extend(self.reload_active(id));
+        commands
     }
 
     fn children_loaded(
@@ -591,7 +694,29 @@ impl UiState {
             self.mark_error(result, error);
         }
         if let Some(model) = self.results.get_mut(&result) {
+            model.had_more |= matches!(
+                outcome.status,
+                ResultStatus::Paused | ResultStatus::MoreRows
+            );
             model.outcome = Some(outcome);
+        }
+    }
+
+    fn pause_ended(&mut self, result: ResultId) {
+        let outcome = self
+            .results
+            .get_mut(&result)
+            .and_then(|model| model.outcome.as_mut());
+        if let Some(outcome) = outcome {
+            outcome.status = ResultStatus::MoreRows;
+        }
+    }
+
+    // @NOTE: the outcome stays until the one of the new run follows.
+    fn rows_replaced(&mut self, result: ResultId, columns: Vec<ColumnMeta>) {
+        if let Some(model) = self.results.get_mut(&result) {
+            model.columns = columns;
+            model.replaced += 1;
         }
     }
 
@@ -637,6 +762,22 @@ impl UiState {
         {
             return;
         }
+        if self.end_table_lookup(request) {
+            return;
+        }
+        let message = crate::i18n::error_message(&error);
+        if self.load_ended(request, Some(message.clone())) || self.count_failed(request, message) {
+            return;
+        }
+        if self
+            .copy
+            .failed(request, crate::i18n::error_message(&error))
+        {
+            return;
+        }
+        if self.detail_request_failed(request, &error) {
+            return;
+        }
         if self.browse_request_failed(request, &error) {
             return;
         }
@@ -671,6 +812,15 @@ impl UiState {
     fn execution_request_failed(&mut self, request: RequestId, error: ErrorInfo) {
         let execute = self.flow.take_execute(request);
         self.markers.finished(request);
+        if let ErrorKind::ImplicitCommit { statements } = error.kind
+            && let Some(run) = execute.clone()
+        {
+            if let Some(model) = self.tabs.by_request_mut(request) {
+                model.activity = Activity::Idle;
+            }
+            self.ask_about_implicit_commit(run, statements);
+            return;
+        }
         if let Some(model) = self.tabs.by_request_mut(request) {
             if error.kind == ErrorKind::PasswordRequired
                 && let Some(execute) = execute
@@ -739,6 +889,9 @@ impl UiState {
         let mut model = ResultModel::new(result, tab.id, columns);
         model.origin = result_origin(tab, &self.flow, result);
         tab.results.push(result);
+        let origin = model.origin.as_ref();
+        model.countable =
+            origin.is_some_and(|origin| self.result_countable(model.tab, &origin.sql));
         self.results.insert(result, model);
     }
 }

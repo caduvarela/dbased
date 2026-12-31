@@ -15,7 +15,6 @@ use crate::registry::ActionId;
 
 /// The most rows a query shows: the list lays out every row it has, so this is not to be
 /// raised without measuring.
-pub const RESULT_LIMIT: usize = 50;
 const RECENT_SHOWN: usize = 5;
 const OPEN_TABS_SHOWN: usize = 10;
 const CONNECTIONS_SHOWN: usize = 10;
@@ -88,6 +87,8 @@ pub struct SearchSources {
     pub active: Option<ConnectionId>,
     /// Newest first.
     pub recents: Vec<RecentObject>,
+    /// `search_results`: how many matches are listed.
+    pub result_limit: usize,
 }
 
 /// What a row stands for, whatever its position.
@@ -308,7 +309,7 @@ impl<'a> Hits<'a> {
 }
 
 fn search_everything(sources: &SearchSources, query: &str) -> SearchResults {
-    let mut hits = Hits::new(RESULT_LIMIT, sources.active);
+    let mut hits = Hits::new(sources.result_limit, sources.active);
     let qualified = query.split_once('.');
     for tab in &sources.tabs {
         let matched = match &tab.id {

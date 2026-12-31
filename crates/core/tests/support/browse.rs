@@ -61,6 +61,7 @@ impl Rig {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         self.connect(settings, password).await
     }
@@ -74,6 +75,7 @@ impl Rig {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         self.connect(settings, "").await
     }
@@ -183,6 +185,7 @@ impl Rig {
                 result,
                 start,
                 count,
+                whole: true,
             })
             .await
             .unwrap();

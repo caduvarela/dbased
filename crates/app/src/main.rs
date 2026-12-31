@@ -46,6 +46,9 @@ fn main() -> ExitCode {
         production: scenario.uses_production(),
         folders: scenario.uses_folders(),
         saving_fails: scenario.saving_fails(),
+        history: scenario.has_history(),
+        damaged_history: scenario.history_was_damaged(),
+        portions: scenario.loads_in_portions(),
     });
     #[cfg(not(feature = "fake-core"))]
     let fixture = Fixture::default();
@@ -111,6 +114,9 @@ struct Fixture {
     production: bool,
     folders: bool,
     saving_fails: bool,
+    history: bool,
+    damaged_history: bool,
+    portions: bool,
 }
 
 #[cfg(feature = "fake-core")]
@@ -121,13 +127,22 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, fixture: Fixture) -> Start
         FakeCore::without_connections()
     } else if fixture.saving_fails {
         FakeCore::with_failing_session()
+    } else if fixture.history {
+        FakeCore::with_history()
     } else if fixture.folders {
         FakeCore::with_folders()
     } else {
         FakeCore::new()
     };
+    if fixture.portions {
+        core = core.portioned();
+    }
     if fixture.production {
         core = core.marked_production();
+    }
+    if fixture.damaged_history {
+        let broken = "~/.local/state/dbased/history/history.broken-20261226.db".into();
+        core = core.with_history_notice(dbased_commands::HistoryNotice::Replaced { broken });
     }
     let restored = core.saved_session();
     Started {
@@ -175,7 +190,7 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
     use dbased_commands::{SessionNotice, StorageProblem};
     use dbased_core::{
         ConnectionStore, Core, CoreDependencies, DefaultConnector, InMemorySecretStore,
-        KeychainSecretStore, SecretStore, session,
+        KeychainSecretStore, SecretStore, history, opened_files, session,
     };
 
     let _runtime_guard = runtime.enter();
@@ -204,6 +219,7 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
     };
 
     let restore = connection_store.restores_session();
+    let limits = connection_store.limits();
     let (session_store, restored) = match session::default_directory() {
         Ok(directory) => {
             let (store, restored) = session::open(directory, restore);
@@ -222,11 +238,20 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, _fixture: Fixture) -> Star
         }
     };
 
+    let history_directory = history::default_directory()
+        .inspect_err(|error| eprintln!("the history cannot be saved: {error}"))
+        .ok();
+
     let core = Core::new(CoreDependencies {
         connection_store,
         secret_store,
         connector: Arc::new(DefaultConnector),
         session_store,
+        history_directory,
+        opened_directory: opened_files::default_directory()
+            .inspect_err(|error| eprintln!("values cannot be opened elsewhere: {error}"))
+            .ok(),
+        limits,
     });
     Started {
         core_task: runtime.spawn(core.run(core_link)),

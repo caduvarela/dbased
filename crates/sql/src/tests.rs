@@ -591,3 +591,11 @@ fn statement_at_keeps_compound_bodies_whole() {
         Some("create function f() returns int as $$ begin; select 1; end $$ language sql")
     );
 }
+
+#[test]
+fn a_rule_with_several_commands_is_one_statement() {
+    let rule = "CREATE OR REPLACE RULE log AS\n    ON INSERT TO public.t DO ALSO ( INSERT INTO a (x) VALUES (1);\n\n INSERT INTO b VALUES (2);\n)";
+    let script = format!("{rule};\nselect (1); select 2;");
+
+    assert_eq!(split(&script, Postgres), [rule, "select (1)", "select 2"]);
+}

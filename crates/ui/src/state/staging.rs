@@ -13,6 +13,16 @@ pub enum RowRef {
     New(usize),
 }
 
+impl RowRef {
+    /// The buffer index; `None` for a new row.
+    pub fn loaded_index(self) -> Option<u64> {
+        match self {
+            Self::Loaded(index) => Some(index),
+            Self::New(_) => None,
+        }
+    }
+}
+
 /// How many rows of each kind are staged.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StagedCounts {
@@ -75,6 +85,11 @@ impl StagedChanges {
 
     pub fn new_row_count(&self) -> usize {
         self.new_rows.len()
+    }
+
+    /// The loaded rows with staged values, in row order.
+    pub fn edited_rows(&self) -> impl Iterator<Item = u64> + '_ {
+        self.edits.keys().copied()
     }
 
     pub fn is_deleted(&self, row: u64) -> bool {

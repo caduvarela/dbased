@@ -1,22 +1,25 @@
 //! What the workspace does for the actions that arrived with the command palette.
 
-use dbased_commands::{ConnectionId, ConnectionState};
+use dbased_commands::{ConnectionId, ConnectionState, CopyFormat};
 use gpui::{App, Context, Entity, InteractiveElement, Window};
 use gpui_component::ActiveTheme as _;
 
-use super::Workspace;
+use super::{Workspace, zoom::Zoom};
 use crate::{
     actions::{
         AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, CopyLineDown, CopyLineUp,
         DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
-        EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer, FocusResults, MoveLineDown,
-        MoveLineUp, NewConnection, OpenCommandPalette, OpenSearch, OpenSelectedTable, OpenSettings,
-        PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab, RevertRow, SelectNextStatement,
-        SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer,
-        ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
+        EditSelectedConnection, ExportResult, FocusEditor, FocusExplorer, FocusResults, FormatSql,
+        MoveLineDown, MoveLineUp, NewConnection, OpenCommandPalette, OpenHistory, OpenSearch,
+        OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab,
+        RevertRow, SelectColumns, SelectNextStatement, SelectPreviousStatement, SelectRows,
+        SetCellDefault, SetCellNull, ShowAbout, ToggleExplorer, ToggleTheme, UseDarkTheme,
+        UseLightTheme, UseSystemTheme,
     },
     browse_panel::BrowsePanel,
     editor_panel::{EditorPanel, LineCommand, Step},
+    grid::Grid,
+    grid_copy::listen_to_copy_as,
     registry::ActionId,
     results_panel::ResultPanel,
     state::{COMMAND_PREFIX, Direction},
@@ -28,7 +31,8 @@ impl Workspace {
         element: E,
         cx: &mut Context<Self>,
     ) -> E {
-        element
+        let element = Self::register_transaction_actions(element, cx);
+        Self::register_grid_actions(element, cx)
             .on_action(
                 cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
                     workspace.open_search(&COMMAND_PREFIX.to_string(), window, cx);
@@ -36,6 +40,9 @@ impl Workspace {
             )
             .on_action(cx.listener(|workspace, _: &OpenSearch, window, cx| {
                 workspace.open_search("", window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &OpenHistory, window, cx| {
+                workspace.open_history(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NewConnection, window, cx| {
                 workspace.open_connection_dialog(None, window, cx);
@@ -70,7 +77,9 @@ impl Workspace {
                 let table = workspace.explorer.read(cx).selected_table(cx);
                 let Some((connection, table)) = table else {
                     // @NOTE: Enter on any other row is left to whoever else binds it.
-                    cx.propagate();
+                    if !workspace.open_selected_routine(window, cx) {
+                        cx.propagate();
+                    }
                     return;
                 };
                 workspace.open_table(connection, table, window, cx);
@@ -78,13 +87,13 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &RefreshMetadata, _, cx| {
                 workspace.refresh_metadata(cx);
             }))
-            .on_action(cx.listener(|workspace, _: &ExportCsv, window, cx| {
+            .on_action(cx.listener(|workspace, _: &ExportResult, window, cx| {
                 if let Some(panel) = workspace.shown_result(cx) {
                     panel.update(cx, |panel, cx| panel.open_export(window, cx));
                 }
             }))
             .on_action(cx.listener(|workspace, _: &AutosizeColumns, window, cx| {
-                if let Some(panel) = workspace.active_browse(cx) {
+                if let Some(panel) = workspace.browse_on_data(cx) {
                     panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
                 } else if let Some(panel) = workspace.shown_result(cx) {
                     panel.update(cx, |panel, cx| panel.autosize_columns(window, cx));
@@ -152,9 +161,10 @@ impl Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &FocusEditor, window, cx| {
                 // @NOTE: a browse tab hides the editor, which could not take the keyboard.
-                if let Some(browse) = workspace.active_browse(cx) {
-                    browse.update(cx, |browse, cx| browse.focus(window, cx));
-                } else if let Some(editor) = workspace.active_editor(cx) {
+                if workspace.focus_object_tab(window, cx) {
+                    return;
+                }
+                if let Some(editor) = workspace.active_editor(cx) {
                     editor.update(cx, |editor, cx| editor.focus(window, cx));
                 }
             }))
@@ -180,9 +190,69 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &CopyLineDown, window, cx| {
                 workspace.run_line_command(LineCommand::CopyDown, window, cx);
             }))
+            .on_action(cx.listener(|workspace, _: &FormatSql, window, cx| {
+                if let Some(editor) = workspace.editor_on_screen(cx) {
+                    editor.update(cx, |editor, cx| editor.format_sql(window, cx));
+                }
+            }))
             .on_action(cx.listener(|workspace, _: &FocusResults, window, cx| {
                 workspace.focus_results(window, cx);
             }))
+    }
+
+    /// What reaches the workspace acts on the grid on screen: the palette and the menus, when
+    /// no grid has the keyboard.
+    fn register_grid_actions<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
+        let element = listen_to_copy_as(element, cx, Self::copy_as, Self::open_copy_menu);
+        element
+            .on_action(cx.listener(|workspace, _: &SelectRows, _, cx| {
+                if let Some(table) = workspace.grid_on_screen(cx) {
+                    table.update(cx, |table, cx| table.select_rows(cx));
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &SelectColumns, _, cx| {
+                if let Some(table) = workspace.grid_on_screen(cx) {
+                    table.update(cx, |table, cx| table.select_columns(cx));
+                }
+            }))
+    }
+
+    /// The grid of the tab on screen: a table's Data, or else the result shown.
+    pub(super) fn grid_on_screen(&self, cx: &App) -> Option<Entity<Grid>> {
+        if self.active_browse(cx).is_some() {
+            return self.browse_on_data(cx)?.read(cx).table().cloned();
+        }
+        self.shown_result(cx)?.read(cx).table().cloned()
+    }
+
+    fn copy_as(&mut self, format: CopyFormat, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(panel) = self.browse_on_data(cx) {
+            panel.update(cx, |panel, cx| panel.copy_as(format, window, cx));
+        } else if self.active_browse(cx).is_none()
+            && let Some(panel) = self.shown_result(cx)
+        {
+            panel.update(cx, |panel, cx| panel.copy_as(format, window, cx));
+        }
+    }
+
+    fn open_copy_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(panel) = self.browse_on_data(cx) {
+            panel.update(cx, |panel, cx| panel.open_copy_menu(window, cx));
+        } else if self.active_browse(cx).is_none()
+            && let Some(panel) = self.shown_result(cx)
+        {
+            panel.update(cx, |panel, cx| panel.open_copy_menu(window, cx));
+        }
+    }
+
+    /// How many columns the grid on screen has selected.
+    fn columns_selected_on_screen(&self, cx: &App) -> usize {
+        let Some(table) = self.grid_on_screen(cx) else {
+            return 0;
+        };
+        let grid = table.read(cx);
+        grid.selection(cx)
+            .column_count(grid.delegate(cx).extent(cx))
     }
 
     fn select_statement(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
@@ -206,7 +276,7 @@ impl Workspace {
 
     /// The editor an editing command acts on; none while a browse tab is in front, whose
     /// cell editor binds the same keys.
-    fn editor_on_screen(&self, cx: &App) -> Option<Entity<EditorPanel>> {
+    pub(super) fn editor_on_screen(&self, cx: &App) -> Option<Entity<EditorPanel>> {
         if self.state.read(cx).browses.active().is_some() {
             return None;
         }
@@ -222,7 +292,7 @@ impl Workspace {
         self.choose_theme(next, window, cx);
     }
 
-    pub(super) fn is_available(&self, id: ActionId, cx: &App) -> bool {
+    pub(crate) fn is_available(&self, id: ActionId, cx: &App) -> bool {
         let state = self.state.read(cx);
         let active = state.tabs.active_id();
         let editing = state.browses.active().is_none();
@@ -231,6 +301,7 @@ impl Workspace {
         match id {
             ActionId::CommandPalette
             | ActionId::Search
+            | ActionId::History
             | ActionId::NewFolder
             | ActionId::NewConnection
             | ActionId::ToggleTheme
@@ -258,6 +329,10 @@ impl Workspace {
             ActionId::NewTab => state.default_connection().is_some(),
             ActionId::CloseTab => active.is_some() || !editing,
             ActionId::ReopenTab => self.has_closed_tabs(),
+            ActionId::NextTab | ActionId::PreviousTab => self.can_cycle_tabs(),
+            ActionId::ZoomIn => self.can_zoom(Zoom::In, cx),
+            ActionId::ZoomOut => self.can_zoom(Zoom::Out, cx),
+            ActionId::ResetZoom => self.can_zoom(Zoom::Reset, cx),
             ActionId::FocusEditor => active.is_some(),
             ActionId::SelectPreviousStatement
             | ActionId::SelectNextStatement
@@ -265,11 +340,17 @@ impl Workspace {
             | ActionId::MoveLineDown
             | ActionId::CopyLineUp
             | ActionId::CopyLineDown
-            | ActionId::SuggestNames => editing && active.is_some(),
+            | ActionId::SuggestNames
+            | ActionId::FormatSql => editing && active.is_some(),
             ActionId::RunCurrent | ActionId::RunAll => {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }
             ActionId::Cancel => editing && active.is_some_and(|tab| state.can_cancel(tab)),
+            ActionId::Commit => editing && active.is_some_and(|tab| state.can_commit(tab)),
+            ActionId::Rollback => editing && active.is_some_and(|tab| state.can_roll_back(tab)),
+            ActionId::TransactionOff | ActionId::TransactionSmart | ActionId::TransactionManual => {
+                editing && active.is_some()
+            }
             ActionId::OpenTable => {
                 let table = self.explorer.read(cx).selected_table(cx);
                 table.is_some_and(|(connection, _)| {
@@ -287,26 +368,60 @@ impl Workspace {
             }
             ActionId::FocusResults => !self.results.is_empty(),
             ActionId::AutosizeColumns => match self.active_browse(cx) {
-                Some(panel) => panel.read(cx).has_grid(),
+                Some(_) => self
+                    .browse_on_data(cx)
+                    .is_some_and(|panel| panel.read(cx).has_grid()),
                 None => self
                     .shown_result(cx)
                     .is_some_and(|panel| panel.read(cx).has_grid()),
             },
-            ActionId::EditCell
-            | ActionId::SetCellNull
-            | ActionId::SetCellDefault
-            | ActionId::AddRow
-            | ActionId::DeleteRow
-            | ActionId::RevertRow => self.browse_can_edit(cx),
+            ActionId::ViewData
+            | ActionId::ViewColumns
+            | ActionId::ViewIndexes
+            | ActionId::ViewKeys
+            | ActionId::ViewTriggers
+            | ActionId::ViewDdl => self.active_browse(cx).is_some(),
+            ActionId::ShowStructure => {
+                let routine = self.explorer.read(cx).selected_routine(cx);
+                routine.is_some() || self.is_available(ActionId::OpenTable, cx)
+            }
+            ActionId::CopyDefinition => self
+                .active_details(cx)
+                .is_some_and(|details| details.read(cx).has_definition(cx)),
+            ActionId::CopyDdl | ActionId::OpenDdlInQuery => self
+                .active_details(cx)
+                .is_some_and(|details| details.read(cx).shown_ddl(cx).is_some()),
+            ActionId::SetCellNull | ActionId::SetCellDefault => {
+                let several = self
+                    .browse_on_data(cx)
+                    .is_some_and(|panel| panel.read(cx).has_several_cells(cx));
+                self.browse_can_edit(cx) && !several
+            }
+            ActionId::EditCell | ActionId::AddRow | ActionId::DeleteRow | ActionId::RevertRow => {
+                self.browse_can_edit(cx)
+            }
             ActionId::DiscardChanges | ActionId::PreviewChanges | ActionId::ApplyChanges => {
-                let Some(browse) = state.browses.active() else {
+                let on_data = self.browse_on_data(cx).map(|_| ());
+                let Some(browse) = on_data.and(state.browses.active()) else {
                     return false;
                 };
                 let staged = state.staged_change_count(browse) > 0;
                 let can_send = id == ActionId::DiscardChanges || self.browse_can_edit(cx);
                 staged && can_send && !state.browse(browse).is_some_and(|model| model.is_busy())
             }
-            ActionId::ExportCsv => self
+            ActionId::ShowValue => true,
+            ActionId::GoToValue | ActionId::SaveValueAs => self.has_value_grid(cx),
+            ActionId::CopyAs
+            | ActionId::CopyWithHeaders
+            | ActionId::CopyAsCsv
+            | ActionId::CopyAsJson
+            | ActionId::CopyAsMarkdown
+            | ActionId::CopyAsInsert => self.columns_selected_on_screen(cx) > 0,
+            ActionId::CopyAsInList => self.columns_selected_on_screen(cx) == 1,
+            ActionId::SelectRows | ActionId::SelectColumns => {
+                !cfg!(feature = "table-grid") && self.columns_selected_on_screen(cx) > 0
+            }
+            ActionId::ExportResult => self
                 .shown_result(cx)
                 .is_some_and(|panel| panel.read(cx).can_export(cx)),
         }
@@ -318,12 +433,16 @@ impl Workspace {
         cx: &mut Context<Self>,
         act: impl FnOnce(&mut BrowsePanel, &mut Context<BrowsePanel>),
     ) {
-        if let Some(panel) = self.active_browse(cx) {
+        // @NOTE: the keys of row editing work only in Data.
+        if let Some(panel) = self.browse_on_data(cx) {
             panel.update(cx, act);
         }
     }
 
     fn browse_can_edit(&self, cx: &App) -> bool {
+        if self.browse_on_data(cx).is_none() {
+            return false;
+        }
         let state = self.state.read(cx);
         state
             .browses
@@ -352,7 +471,7 @@ impl Workspace {
         self.dispatch(commands, cx);
     }
 
-    fn shown_result(&self, cx: &App) -> Option<Entity<ResultPanel>> {
+    pub(super) fn shown_result(&self, cx: &App) -> Option<Entity<ResultPanel>> {
         self.results
             .iter()
             .find(|panel| panel.read(cx).is_shown())

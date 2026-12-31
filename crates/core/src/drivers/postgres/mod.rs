@@ -4,12 +4,21 @@ mod browse;
 mod canceller;
 mod config;
 mod context;
+mod count;
+mod ddl;
+mod details;
+mod details_columns;
+mod details_indexes;
+mod details_keys;
+mod details_triggers;
 mod dialect;
 mod errors;
 mod metadata;
 mod search_path;
 mod session;
+mod source;
 mod sql;
+mod timeouts;
 mod transaction;
 mod values;
 
@@ -18,7 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::ObjectNames;
+use dbased_commands::{DetailObject, DetailSection, Details, ObjectNames};
 use sqlx::PgConnection;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use sqlx::{Connection, postgres::PgConnectOptions};
@@ -28,6 +37,7 @@ use self::canceller::PostgresCanceller;
 use self::errors::map_sqlx_error;
 use self::session::PostgresSession;
 use super::session_support::{SessionSettings, close_connection, within};
+use crate::NamedSource;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::{
     CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId,
@@ -187,6 +197,22 @@ impl Driver for PostgresDriver {
         metadata::object_names(&self.pool, limit).await
     }
 
+    async fn details(
+        &self,
+        object: &DetailObject,
+        section: DetailSection,
+    ) -> Result<Details, CoreError> {
+        details::details(&self.pool, object, section).await
+    }
+
+    async fn name_source(
+        &self,
+        table: u32,
+        numbers: &[i16],
+    ) -> Result<Option<NamedSource>, CoreError> {
+        source::name_source(&self.pool, table, numbers).await
+    }
+
     async fn describe_table(&self, table: &TableRef) -> Result<TableShape, CoreError> {
         browse::describe_table(&self.pool, table).await
     }
@@ -213,6 +239,14 @@ impl Driver for PostgresDriver {
         browse::fetch_page(&self.pool, canceller, shape, cursor, limit, stop).await
     }
 
+    async fn count_table(
+        &self,
+        table: &TableRef,
+        stop: &CancellationToken,
+    ) -> Result<Option<u64>, CoreError> {
+        count::count_table(&self.pool, self.canceller.as_ref(), table, stop).await
+    }
+
     async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {
         browse::apply_edits(&self.pool, plan).await
     }
@@ -232,6 +266,11 @@ impl Driver for PostgresDriver {
 
 fn quote_identifier(identifier: &str) -> String {
     format!("\"{}\"", identifier.replace('"', "\"\""))
+}
+
+#[cfg(test)]
+pub(crate) fn test_dialect() -> &'static dyn crate::browse::EditDialect {
+    &dialect::DIALECT
 }
 
 #[cfg(test)]

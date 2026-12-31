@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 
 use dbased_commands::{
-    Command, ConnectionId, CsvOptions, ExecuteTarget, MetadataNode, ResultId, ResultStatus,
-    SessionState, TabId, fake::FakeCore,
+    Command, ConnectionId, CsvOptions, ExecuteTarget, ExportFormat, MetadataNode, ResultId,
+    ResultStatus, SessionState, TabId, fake::FakeCore,
 };
 
 use super::*;
@@ -127,7 +127,8 @@ fn a_failing_statement_stops_the_run_and_keeps_the_error() {
     assert_eq!(model.results.len(), 2);
     let failed = harness.state.result(model.results[1]).expect("result");
     assert_eq!(failed.status(), Some(ResultStatus::Failed));
-    assert!(failed.status_line().starts_with("Failed: syntax error"));
+    let notice = failed.notice().expect("the error");
+    assert!(notice.starts_with("Failed: syntax error"));
 }
 
 #[test]
@@ -382,6 +383,7 @@ mod connections {
             script: "delete from users".to_string(),
             target: ExecuteTarget::All,
             confirmed: true,
+            allowed_commit: None,
         });
         let [Command::Execute { request, .. }] = commands.as_slice() else {
             panic!("{commands:?}");
@@ -729,11 +731,13 @@ fn an_export_runs_the_origin_again_and_finishes() {
     let tab = harness.execute("select 3");
     let result = harness.state.tabs.get(tab).expect("tab").results[0];
     let origin = harness.state.export_origin(result).expect("origin").clone();
-    let (_, command) =
-        harness
-            .state
-            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
-    assert!(matches!(&command, Command::ExportCsv { sql, .. } if sql == "select 3"));
+    let (_, command) = harness.state.start_export(
+        origin,
+        "/tmp/a.csv".into(),
+        ExportFormat::Csv(CsvOptions::default()),
+        false,
+    );
+    assert!(matches!(&command, Command::Export { sql, .. } if sql == "select 3"));
     harness.run(vec![command]);
     let job = &harness.state.exports.jobs()[0];
     assert_eq!(job.phase, ExportPhase::Completed);
@@ -749,10 +753,12 @@ fn a_running_export_can_be_cancelled() {
         tab: None,
         sql: "sleep".to_string(),
     };
-    let (request, command) =
-        harness
-            .state
-            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
+    let (request, command) = harness.state.start_export(
+        origin,
+        "/tmp/a.csv".into(),
+        ExportFormat::Csv(CsvOptions::default()),
+        false,
+    );
     harness.run(vec![command]);
     assert_eq!(harness.state.exports.jobs()[0].phase, ExportPhase::Running);
     let commands = harness.state.cancel_export(request);
@@ -773,10 +779,12 @@ fn a_refused_export_fails_without_a_status_bar_notice() {
         tab: None,
         sql: "select 1".to_string(),
     };
-    let (_, command) =
-        harness
-            .state
-            .start_export(origin, "/tmp/a.csv".into(), CsvOptions::default(), false);
+    let (_, command) = harness.state.start_export(
+        origin,
+        "/tmp/a.csv".into(),
+        ExportFormat::Csv(CsvOptions::default()),
+        false,
+    );
     harness.run(vec![command]);
     assert_eq!(
         harness.state.exports.jobs()[0].phase,
@@ -1063,6 +1071,7 @@ mod unencrypted_fallback {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         harness.run(vec![Command::SaveConnection {
             request: RequestId(9000),
@@ -1214,7 +1223,24 @@ fn an_open_transaction_blocks_pointing_the_connection_elsewhere() {
     let commands = harness.state.save_connection(&form);
 
     assert!(commands.is_ok_and(|commands| commands.is_empty()));
-    assert!(harness.state.notice.is_some());
+    assert!(harness.state.save_to_confirm.is_some(), "the user is asked");
+}
+
+#[test]
+fn a_loss_the_user_caused_with_nothing_waiting_is_not_announced() {
+    let mut harness = Harness::new();
+    let tab = harness.execute("select 1");
+    let lost = |statements| Event::ChangesLost { tab, statements };
+
+    let _ = harness.state.disconnect(ConnectionId(1));
+    harness.state.apply(lost(0));
+    assert!(harness.state.transaction_notices.is_empty());
+
+    // Only that release was the user's, and waiting statements are always told.
+    harness.state.apply(lost(0));
+    let _ = harness.state.disconnect(ConnectionId(1));
+    harness.state.apply(lost(2));
+    assert_eq!(harness.state.transaction_notices.len(), 2);
 }
 
 #[test]
@@ -1246,7 +1272,7 @@ fn an_open_transaction_blocks_changing_the_connections_tls_mode() {
     let commands = harness.state.save_connection(&form);
 
     assert!(commands.is_ok_and(|commands| commands.is_empty()));
-    assert!(harness.state.notice.is_some());
+    assert!(harness.state.save_to_confirm.is_some(), "the user is asked");
 }
 
 mod write_questions {

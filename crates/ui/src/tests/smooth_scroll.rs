@@ -7,14 +7,13 @@ use gpui::{
     Entity, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point, px, size,
 };
-use gpui_component::table::TableState;
 
 use super::{browse_ids, grid_rows, launch, open_public, open_with_enter, panel, run_script};
-use crate::{browse_panel::BrowsePanel, grid::GridDelegate, workspace::Workspace};
+use crate::{browse_panel::BrowsePanel, grid::Grid as DataGrid, workspace::Workspace};
 
 const FRAME: Duration = Duration::from_millis(16);
 
-type Grid = Entity<TableState<GridDelegate>>;
+type Grid = Entity<DataGrid>;
 
 /// Opens `public.users` in a window small enough for its grid to scroll both ways.
 fn users(
@@ -38,22 +37,11 @@ fn grid(panel: &Entity<BrowsePanel>, cx: &mut VisualTestContext) -> Grid {
 }
 
 fn offset(table: &Grid, cx: &mut VisualTestContext) -> Point<Pixels> {
-    table.read_with(cx, |table, _| {
-        let vertical = table.vertical_scroll_handle.0.borrow().base_handle.offset();
-        point(table.horizontal_scroll_handle.offset().x, vertical.y)
-    })
+    table.read_with(cx, |table, cx| table.scroll_position(cx))
 }
 
 fn center(table: &Grid, cx: &mut VisualTestContext) -> Point<Pixels> {
-    table.read_with(cx, |table, _| {
-        table
-            .vertical_scroll_handle
-            .0
-            .borrow()
-            .base_handle
-            .bounds()
-            .center()
-    })
+    table.read_with(cx, |table, cx| table.viewport(cx).center())
 }
 
 fn wheel(table: &Grid, delta: ScrollDelta, cx: &mut VisualTestContext) {
@@ -153,7 +141,7 @@ fn a_sideways_notch_is_animated_and_clamped(cx: &mut TestAppContext) {
     }
     run_frames(cx);
 
-    let hidden = table.read_with(cx, |table, _| table.horizontal_scroll_handle.max_offset().x);
+    let hidden = table.read_with(cx, |table, cx| table.hidden_width(cx));
     assert!(hidden > px(0.));
     assert!((offset(&table, cx).x + hidden).abs() < px(1.));
     assert_eq!(offset(&table, cx).y, px(0.));

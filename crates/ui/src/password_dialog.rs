@@ -16,6 +16,7 @@ use secrecy::SecretString;
 
 use crate::{
     client::{self, CommandSink},
+    modal,
     state::UiState,
 };
 
@@ -44,7 +45,7 @@ pub fn open(
     let on_ok = dialog.clone();
     let on_cancel = dialog.clone();
     let initial_focus = Cell::new(true);
-    window.open_dialog(cx, move |shell, window, cx| {
+    modal::open(window, cx, move |shell, window, cx| {
         if initial_focus.replace(false) {
             content.update(cx, |dialog, cx| dialog.focus(window, cx));
         }
@@ -127,7 +128,7 @@ impl Render for PasswordDialog {
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_save(*checked, cx);
             }));
-        v_flex()
+        modal::answer_from_fields(v_flex())
             .gap_3()
             .child(
                 div()

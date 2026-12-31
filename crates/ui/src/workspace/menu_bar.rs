@@ -22,6 +22,13 @@ use crate::{
     theme::ThemeChoice,
 };
 
+/// One entry of a menu, as it stood when the menu opened.
+enum Shown {
+    Entry(EntryState),
+    Separator,
+    Submenu(EntryState, Vec<EntryState>),
+}
+
 /// The menu that is down.
 pub(super) struct OpenMenu {
     index: usize,
@@ -55,32 +62,39 @@ impl Workspace {
                 (focused.unwrap_or_else(|| self.focus_handle.clone()), edit)
             }
         };
-        let entries: Vec<(Entry, Option<EntryState>)> = spec
+        let entries: Vec<Shown> = spec
             .entries
             .iter()
             .map(|entry| match entry {
-                Entry::Action(id) => (*entry, Some(self.entry_state(*id, edit, cx))),
-                Entry::Separator => (*entry, None),
+                Entry::Action(id) => Shown::Entry(self.entry_state(*id, edit, cx)),
+                Entry::Separator => Shown::Separator,
+                Entry::Submenu(opener, _) => Shown::Submenu(
+                    self.entry_state(*opener, edit, cx),
+                    self.copy_as_states(previous_focus.clone(), cx),
+                ),
             })
             .collect();
         let target = self.focus_handle(cx);
         let edit_target = previous_focus.clone();
-        let popup = Popup::open(
+        let popup = Popup::open_with(
             previous_focus,
-            move |menu| {
-                entries
-                    .into_iter()
-                    .fold(menu, |menu, (_, state)| match state {
-                        Some(state) => {
-                            // @NOTE: text and cell actions go back to where the keyboard was.
-                            let target = match edit.allows(state.id) {
-                                Some(_) => &edit_target,
-                                None => &target,
-                            };
-                            menus::entry(menu, state, target)
-                        }
-                        None => menu.separator(),
-                    })
+            move |menu, window, cx| {
+                // @NOTE: text and cell actions go back to where the keyboard was.
+                let target_of = |id| match edit.allows(id) {
+                    Some(_) => &edit_target,
+                    None => &target,
+                };
+                entries.into_iter().fold(menu, |menu, shown| match shown {
+                    Shown::Entry(state) => {
+                        let target = target_of(state.id);
+                        menus::entry(menu, state, target)
+                    }
+                    Shown::Separator => menu.separator(),
+                    Shown::Submenu(opener, states) => {
+                        let target = target_of(opener.id);
+                        menus::submenu(menu, opener, states, target, window, cx)
+                    }
+                })
             },
             |workspace: &mut Self, cx| {
                 workspace.menu = None;
@@ -114,6 +128,16 @@ impl Workspace {
             ActionId::DarkTheme => self.settings.theme == ThemeChoice::Dark,
             ActionId::SystemTheme => self.settings.theme == ThemeChoice::System,
             ActionId::ToggleExplorer => self.explorer_shown,
+            ActionId::ShowValue => self.state.read(cx).viewer.open,
+            ActionId::ViewData
+            | ActionId::ViewColumns
+            | ActionId::ViewIndexes
+            | ActionId::ViewKeys
+            | ActionId::ViewTriggers
+            | ActionId::ViewDdl => self.shown_view_is(id, cx),
+            ActionId::TransactionOff | ActionId::TransactionSmart | ActionId::TransactionManual => {
+                self.tab_mode_is(id, cx)
+            }
             _ => false,
         };
         EntryState {
@@ -126,6 +150,9 @@ impl Workspace {
 
     /// The connection entries name the connection they will act on.
     fn connection_entry_title(&self, id: ActionId, cx: &App) -> Option<SharedString> {
+        if matches!(id, ActionId::DeleteRow | ActionId::RevertRow) {
+            return self.browse_on_data(cx)?.read(cx).rows_title(id, cx);
+        }
         let key = match id {
             ActionId::DeleteFolder => {
                 let folder = self.selected_folder(cx)?;
@@ -243,23 +270,26 @@ impl Workspace {
     }
 }
 
+fn native_menu(spec: &menus::MenuSpec) -> gpui::Menu {
+    let items = spec.entries.iter().filter_map(|entry| match entry {
+        Entry::Action(id) => crate::registry::find(*id).map(|spec| gpui::MenuItem::Action {
+            name: spec.title().into(),
+            action: spec.action(),
+            os_action: None,
+            checked: false,
+            disabled: false,
+        }),
+        Entry::Separator => Some(gpui::MenuItem::Separator),
+        Entry::Submenu(_, submenu) => Some(gpui::MenuItem::submenu(native_menu(submenu))),
+    });
+    gpui::Menu::new(spec.title()).items(items)
+}
+
 /// Puts the same menus in the macOS menu bar, which draws its own shortcuts and states.
 pub fn install_native_menus(cx: &mut App) {
     if !cfg!(target_os = "macos") {
         return;
     }
-    let menus = MENUS.iter().map(|spec| {
-        let items = spec.entries.iter().filter_map(|entry| match entry {
-            Entry::Action(id) => crate::registry::find(*id).map(|spec| gpui::MenuItem::Action {
-                name: spec.title().into(),
-                action: spec.action(),
-                os_action: None,
-                checked: false,
-                disabled: false,
-            }),
-            Entry::Separator => Some(gpui::MenuItem::Separator),
-        });
-        gpui::Menu::new(spec.title()).items(items)
-    });
+    let menus = MENUS.iter().map(native_menu);
     cx.set_menus(menus.collect::<Vec<_>>());
 }

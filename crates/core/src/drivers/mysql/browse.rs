@@ -29,16 +29,16 @@ pub(super) async fn describe_table(
     pool: &MySqlPool,
     table: &TableRef,
 ) -> Result<TableShape, CoreError> {
-    let found = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT CAST(TABLE_TYPE AS CHAR), CAST(ENGINE AS CHAR) FROM information_schema.TABLES \
-         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+    let found = sqlx::query_as::<_, (String, Option<String>, Option<u64>)>(
+        "SELECT CAST(TABLE_TYPE AS CHAR), CAST(ENGINE AS CHAR), CAST(TABLE_ROWS AS UNSIGNED) \
+         FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
     )
     .bind(&table.schema)
     .bind(&table.name)
     .fetch_optional(pool)
     .await
     .map_err(map_sqlx_error)?;
-    let Some((table_type, engine)) = found else {
+    let Some((table_type, engine, table_rows)) = found else {
         return Err(missing_table(table));
     };
     let kind = if table_type == "BASE TABLE" {
@@ -90,6 +90,9 @@ pub(super) async fn describe_table(
         identity,
         read_only,
         rows_from_children: false,
+        // @NOTE: 0 is also what statistics not yet gathered or still cached say, and a table
+        // that is really empty is known from its first page.
+        row_estimate: table_rows.filter(|rows| *rows > 0),
     })
 }
 
@@ -134,7 +137,7 @@ fn zone_is_fixed(zone: &str, system_zone: &str) -> bool {
     is_utc || zone.starts_with(['+', '-'])
 }
 
-fn missing_table(table: &TableRef) -> CoreError {
+pub(super) fn missing_table(table: &TableRef) -> CoreError {
     CoreError::Database(DatabaseErrorInfo::new(
         NO_SUCH_TABLE,
         format!(

@@ -54,9 +54,7 @@ impl Workspace {
             }
             Target::EditorTab(tab) => self.show_editor(*tab, window, cx),
             Target::BrowseTab(browse) => {
-                if let Some(panel) = self.browse_panel(*browse, cx) {
-                    self.show_browse(&panel, window, cx);
-                }
+                self.show_object_tab(*browse, window, cx);
             }
             Target::Connection(connection) => {
                 self.reveal(RevealTarget::Connection(*connection), window, cx);

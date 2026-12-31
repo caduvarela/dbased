@@ -12,14 +12,29 @@ use gpui_component::{
 use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
     CopyLineDown, CopyLineUp, DeleteFolder, DeleteRow, DeleteSelectedConnection, DiscardChanges,
-    DisconnectSelected, EditCell, EditSelectedConnection, ExportCsv, FocusEditor, FocusExplorer,
-    FocusResults, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder, NewConnection,
-    NewConnectionHere, NewFolder, NewTab, OpenCommandPalette, OpenSearch, OpenSelectedTable,
-    OpenSettings, PreviewChanges, Quit, RUNNING_CONTEXT, RefreshMetadata, RenameFolder,
-    ReopenClosedTab, RevertRow, RunAll, RunCurrent, SelectNextStatement, SelectPreviousStatement,
-    SetCellDefault, SetCellNull, ShowAbout, SuggestNames, ToggleExplorer, ToggleTheme,
-    UseDarkTheme, UseLightTheme, UseSystemTheme, WORKSPACE_CONTEXT,
+    DisconnectSelected, EditCell, EditSelectedConnection, ExportResult, FocusEditor, FocusExplorer,
+    FocusResults, FormatSql, MoveLineDown, MoveLineUp, MoveRowDown, MoveRowUp, MoveToFolder,
+    NewConnection, NewConnectionHere, NewFolder, NewTab, NextTab, OpenCommandPalette, OpenHistory,
+    OpenSearch, OpenSelectedTable, OpenSettings, PreviewChanges, PreviousTab, Quit,
+    RUNNING_CONTEXT, RefreshMetadata, RenameFolder, ReopenClosedTab, RevertRow, RunAll, RunCurrent,
+    SelectNextStatement, SelectPreviousStatement, SetCellDefault, SetCellNull, ShowAbout,
+    SuggestNames, ToggleExplorer, ToggleTheme, UseDarkTheme, UseLightTheme, UseSystemTheme,
+    WORKSPACE_CONTEXT,
 };
+use crate::actions::{
+    CommitTransaction, RollbackTransaction, UseTransactionManual, UseTransactionOff,
+    UseTransactionSmart,
+};
+use crate::actions::{
+    CopyAsCsv, CopyAsInList, CopyAsInsert, CopyAsJson, CopyAsMarkdown, CopyWithHeaders, OpenCopyAs,
+    SelectColumns, SelectRows,
+};
+use crate::actions::{
+    CopyDdl, CopyDefinition, OpenDdlInQuery, ShowStructure, ViewColumns, ViewData, ViewDdl,
+    ViewIndexes, ViewKeys, ViewTriggers,
+};
+use crate::actions::{FocusValueViewer, SaveValueAs, ToggleValueViewer};
+use crate::actions::{ResetZoom, ZoomIn, ZoomOut};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionId {
@@ -28,9 +43,20 @@ pub enum ActionId {
     NewTab,
     CloseTab,
     ReopenTab,
+    History,
+    NextTab,
+    PreviousTab,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
     RunCurrent,
     RunAll,
     Cancel,
+    Commit,
+    Rollback,
+    TransactionOff,
+    TransactionSmart,
+    TransactionManual,
     SelectPreviousStatement,
     SelectNextStatement,
     MoveLineUp,
@@ -43,8 +69,18 @@ pub enum ActionId {
     Copy,
     Paste,
     SelectAll,
+    SelectRows,
+    SelectColumns,
+    CopyAs,
+    CopyWithHeaders,
+    CopyAsCsv,
+    CopyAsJson,
+    CopyAsMarkdown,
+    CopyAsInsert,
+    CopyAsInList,
     SuggestNames,
-    ExportCsv,
+    FormatSql,
+    ExportResult,
     AutosizeColumns,
     NewConnection,
     EditConnection,
@@ -80,6 +116,19 @@ pub enum ActionId {
     DarkTheme,
     SystemTheme,
     ToggleExplorer,
+    ShowValue,
+    GoToValue,
+    SaveValueAs,
+    ShowStructure,
+    ViewData,
+    ViewColumns,
+    ViewIndexes,
+    ViewKeys,
+    ViewTriggers,
+    ViewDdl,
+    CopyDefinition,
+    CopyDdl,
+    OpenDdlInQuery,
 }
 
 /// The platform's main modifier in front of `keys`: Cmd on macOS, Ctrl elsewhere.
@@ -107,11 +156,29 @@ const MOVE_LINE_UP: &str = "ctrl-up";
 #[cfg(not(target_os = "macos"))]
 const MOVE_LINE_DOWN: &str = "ctrl-down";
 
+// @NOTE: on macOS Alt+digit types a symbol; Cmd+1 and Cmd+2 already move the focus.
+#[cfg(target_os = "macos")]
+macro_rules! view_keys {
+    ($digit:literal) => {
+        concat!("ctrl-", $digit)
+    };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! view_keys {
+    ($digit:literal) => {
+        concat!("alt-", $digit)
+    };
+}
+
 /// The second binding of "Suggest names": input methods often take Ctrl+Space.
 pub const SUGGEST_NAMES_ALTERNATE: &str = secondary!("i");
 
 /// The search box's second way to act on a row (docs/PROJECT.md 14.5).
 pub const INSERT_NAME_KEYS: &str = secondary!("enter");
+
+/// The Query History's keys for the highlighted entry.
+pub const COPY_HISTORY_KEYS: &str = secondary!("shift-c");
+pub const REMOVE_HISTORY_KEYS: &str = "shift-delete";
 
 #[cfg(target_os = "macos")]
 const REDO: &str = "cmd-shift-z";
@@ -183,6 +250,7 @@ impl ActionSpec {
                 | ActionId::Copy
                 | ActionId::Paste
                 | ActionId::SelectAll
+                | ActionId::CopyDefinition
         )
     }
 }
@@ -207,11 +275,14 @@ const WORKSPACE: &[&str] = &[WORKSPACE_CONTEXT];
 const BOUND_BY_INPUTS: &[&str] = &[];
 // @NOTE: the cell editor's own binding is deeper and wins while a cell is being edited.
 const IN_GRID: &[&str] = &["DataTable"];
+// @NOTE: the field of a cell being edited keeps its own keys.
+const IN_GRID_NOT_EDITING: &[&str] = &["DataTable && !Input"];
 // @NOTE: the editor owns some keys in its "Input" context, so they are bound there too.
 const EDITOR_AND_WORKSPACE: &[&str] = &["Input", WORKSPACE_CONTEXT];
 // @NOTE: scoped to inputs inside the workspace, so dialog inputs keep their own keys.
 const ANYWHERE_IN_WORKSPACE: &[&str] = &["Workspace > Input", WORKSPACE_CONTEXT];
 const IN_EDITOR: &[&str] = &["Workspace > Input"];
+const IN_SQL_EDITOR: &[&str] = &["SqlEditor > Input"];
 // @NOTE: deeper than the tree's own "Tree" context, so Enter reaches this action first; it
 // passes the key on when the selected row is not a table.
 const IN_EXPLORER_TREE: &[&str] = &["Explorer > Tree"];
@@ -283,12 +354,49 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec::<CloseActiveTab>(
         ActionId::CloseTab,
         "action.close_tab",
-        bound(secondary!("w"), WORKSPACE),
+        bound_also(secondary!("w"), &[secondary!("shift-w")], WORKSPACE),
     ),
     spec::<ReopenClosedTab>(
         ActionId::ReopenTab,
         "action.reopen_tab",
         bound(secondary!("shift-t"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<OpenHistory>(
+        ActionId::History,
+        "action.history",
+        bound(secondary!("shift-h"), ANYWHERE_IN_WORKSPACE),
+    ),
+    // @NOTE: Ctrl on macOS too, where Cmd+Tab switches applications.
+    spec::<NextTab>(
+        ActionId::NextTab,
+        "action.next_tab",
+        bound("ctrl-tab", ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<PreviousTab>(
+        ActionId::PreviousTab,
+        "action.previous_tab",
+        bound("ctrl-shift-tab", ANYWHERE_IN_WORKSPACE),
+    ),
+    // @NOTE: "+" is shifted on US and ABNT2, and arrives as "+" or "=" without the shift;
+    // Windows calls the keypad keys by their characters, Linux "add" and "subtract".
+    spec::<ZoomIn>(
+        ActionId::ZoomIn,
+        "action.zoom_in",
+        bound_also(
+            secondary!("+"),
+            &[secondary!("="), secondary!("shift-+"), secondary!("add")],
+            IN_SQL_EDITOR,
+        ),
+    ),
+    spec::<ZoomOut>(
+        ActionId::ZoomOut,
+        "action.zoom_out",
+        bound_also(secondary!("-"), &[secondary!("subtract")], IN_SQL_EDITOR),
+    ),
+    spec::<ResetZoom>(
+        ActionId::ResetZoom,
+        "action.reset_zoom",
+        bound(secondary!("0"), IN_SQL_EDITOR),
     ),
     spec::<RunCurrent>(
         ActionId::RunCurrent,
@@ -304,6 +412,16 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::Cancel,
         "action.cancel",
         bound("escape", WHILE_RUNNING),
+    ),
+    // @NOTE: no keys, so that nothing is saved or undone by a slip of the hand.
+    spec::<CommitTransaction>(ActionId::Commit, "action.commit", None),
+    spec::<RollbackTransaction>(ActionId::Rollback, "action.rollback", None),
+    spec::<UseTransactionOff>(ActionId::TransactionOff, "action.transaction_off", None),
+    spec::<UseTransactionSmart>(ActionId::TransactionSmart, "action.transaction_smart", None),
+    spec::<UseTransactionManual>(
+        ActionId::TransactionManual,
+        "action.transaction_manual",
+        None,
     ),
     spec::<SelectPreviousStatement>(
         ActionId::SelectPreviousStatement,
@@ -359,16 +477,42 @@ pub const ACTIONS: &[ActionSpec] = &[
     spec::<SelectAll>(
         ActionId::SelectAll,
         "action.select_all",
-        bound(secondary!("a"), BOUND_BY_INPUTS),
+        bound(secondary!("a"), IN_GRID_NOT_EDITING),
     ),
+    spec::<SelectRows>(
+        ActionId::SelectRows,
+        "action.select_rows",
+        bound("shift-space", IN_GRID_NOT_EDITING),
+    ),
+    spec::<SelectColumns>(
+        ActionId::SelectColumns,
+        "action.select_columns",
+        bound(secondary!("space"), IN_GRID_NOT_EDITING),
+    ),
+    spec::<OpenCopyAs>(
+        ActionId::CopyAs,
+        "action.copy_as",
+        bound(secondary!("shift-c"), IN_GRID_NOT_EDITING),
+    ),
+    spec::<CopyWithHeaders>(ActionId::CopyWithHeaders, "action.copy_with_headers", None),
+    spec::<CopyAsCsv>(ActionId::CopyAsCsv, "action.copy_as_csv", None),
+    spec::<CopyAsJson>(ActionId::CopyAsJson, "action.copy_as_json", None),
+    spec::<CopyAsMarkdown>(ActionId::CopyAsMarkdown, "action.copy_as_markdown", None),
+    spec::<CopyAsInsert>(ActionId::CopyAsInsert, "action.copy_as_insert", None),
+    spec::<CopyAsInList>(ActionId::CopyAsInList, "action.copy_as_in_list", None),
     spec::<SuggestNames>(
         ActionId::SuggestNames,
         "action.suggest_names",
         bound("ctrl-space", IN_EDITOR),
     ),
-    spec::<ExportCsv>(
-        ActionId::ExportCsv,
-        "action.export_csv",
+    spec::<FormatSql>(
+        ActionId::FormatSql,
+        "action.format_sql",
+        bound("shift-alt-f", IN_EDITOR),
+    ),
+    spec::<ExportResult>(
+        ActionId::ExportResult,
+        "action.export",
         bound(secondary!("shift-x"), WORKSPACE),
     ),
     spec::<AutosizeColumns>(ActionId::AutosizeColumns, "action.autosize_columns", None),
@@ -462,6 +606,17 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.focus_results",
         bound(secondary!("2"), ANYWHERE_IN_WORKSPACE),
     ),
+    spec::<ToggleValueViewer>(
+        ActionId::ShowValue,
+        "action.show_value",
+        bound("f7", ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<FocusValueViewer>(
+        ActionId::GoToValue,
+        "action.go_to_value",
+        bound("shift-f7", ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<SaveValueAs>(ActionId::SaveValueAs, "action.save_value_as", None),
     spec::<ToggleExplorer>(
         ActionId::ToggleExplorer,
         "action.toggle_explorer",
@@ -508,6 +663,45 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.apply_changes",
         bound(secondary!("s"), WORKSPACE),
     ),
+    // Table details (docs/PROJECT.md Part 19).
+    spec::<ShowStructure>(
+        ActionId::ShowStructure,
+        "action.show_structure",
+        bound("alt-enter", IN_EXPLORER_TREE),
+    ),
+    spec::<ViewData>(
+        ActionId::ViewData,
+        "action.view_data",
+        bound(view_keys!("1"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewColumns>(
+        ActionId::ViewColumns,
+        "action.view_columns",
+        bound(view_keys!("2"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewIndexes>(
+        ActionId::ViewIndexes,
+        "action.view_indexes",
+        bound(view_keys!("3"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewKeys>(
+        ActionId::ViewKeys,
+        "action.view_keys",
+        bound(view_keys!("4"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewTriggers>(
+        ActionId::ViewTriggers,
+        "action.view_triggers",
+        bound(view_keys!("5"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<ViewDdl>(
+        ActionId::ViewDdl,
+        "action.view_ddl",
+        bound(view_keys!("6"), ANYWHERE_IN_WORKSPACE),
+    ),
+    spec::<CopyDefinition>(ActionId::CopyDefinition, "action.copy_definition", None),
+    spec::<CopyDdl>(ActionId::CopyDdl, "action.copy_ddl", None),
+    spec::<OpenDdlInQuery>(ActionId::OpenDdlInQuery, "action.open_ddl_in_query", None),
     spec::<ShowAbout>(ActionId::About, "action.about", None),
     spec::<Quit>(
         ActionId::Quit,
@@ -564,6 +758,8 @@ mod tests {
             "Run current statement  Ctrl+Enter"
         );
         assert_eq!(tooltip(ActionId::AddRow), "Add row  Alt+Insert");
+        assert_eq!(tooltip(ActionId::ZoomIn), "Zoom in editor  Ctrl++");
+        assert_eq!(tooltip(ActionId::ZoomOut), "Zoom out editor  Ctrl+-");
         assert_eq!(tooltip(ActionId::AutosizeColumns), "Autosize all columns");
     }
 
@@ -583,6 +779,7 @@ mod tests {
             ActionId::Copy,
             ActionId::Paste,
             ActionId::SelectAll,
+            ActionId::CopyDefinition,
         ];
         assert_eq!(hidden, expected);
     }

@@ -222,6 +222,7 @@ impl ConnectionDialog {
             .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
                 dialog.set_confirm_writes(*checked, cx);
             }));
+        let modes = self.render_mode_fields(cx);
         fields
             .child(
                 div()
@@ -235,6 +236,7 @@ impl ConnectionDialog {
                     .text_color(cx.theme().muted_foreground)
                     .child(crate::i18n::text("environment.confirm_writes_help")),
             )
+            .child(modes)
             .into_any_element()
     }
 }

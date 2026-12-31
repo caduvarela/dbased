@@ -9,12 +9,17 @@ use super::{FakeCore, error_info, failed, guard, unknown_connection};
 use crate::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts, ChangeKind,
     ChangeRejection, ChangeSet, ConnectionId, ConnectionState, DatabaseError, EditValue, ErrorInfo,
-    ErrorKind, Event, KeyMode, LoadedRows, RequestId, ResultId, RowChange, RowIdentity, TableName,
-    Value,
+    ErrorKind, Event, KeyMode, LimitKey, LoadedRows, RequestId, ResultId, RowChange, RowIdentity,
+    TableName, Value,
 };
 
 /// Rows per portion (docs/PROJECT.md 2.4).
 pub const BROWSE_PORTION: usize = 200;
+
+pub(super) struct BrowseCount {
+    pub connection: ConnectionId,
+    pub rows: Option<u64>,
+}
 
 struct Browse {
     connection: ConnectionId,
@@ -74,6 +79,16 @@ impl BrowseStore {
         Some(rows)
     }
 
+    /// The loaded rows and the columns of a browse buffer.
+    pub fn size(&self, result: ResultId) -> Option<(u64, usize)> {
+        let browse = self
+            .browses
+            .values()
+            .find(|browse| browse.result == result)?;
+        let columns = browse.table.shape().columns.len();
+        Some((browse.rows.len() as u64, columns))
+    }
+
     fn ids_of(&self, connection: ConnectionId) -> Vec<BrowseId> {
         let mut ids: Vec<BrowseId> = self
             .browses
@@ -121,6 +136,7 @@ impl FakeCore {
         connection: ConnectionId,
         name: TableName,
     ) -> Vec<Event> {
+        let portion = self.limits.count(LimitKey::RowsPerLoad);
         let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
             return vec![unknown_connection(request)];
         };
@@ -130,11 +146,13 @@ impl FakeCore {
         let Some(table) = FakeTable::find(known.settings.kind(), &name) else {
             return vec![missing_table(request)];
         };
+        let kind = known.settings.kind();
         let mut events: Vec<Event> = self
             .browsing
             .close(id, "the browse was replaced")
             .into_iter()
             .collect();
+        events.extend(self.cancel_counts_of_browse(id));
         let result = ResultId {
             request,
             statement: 0,
@@ -154,7 +172,7 @@ impl FakeCore {
             .tables
             .entry((connection, table))
             .or_insert_with(|| TableData::new(table));
-        browse.load(data, BROWSE_PORTION);
+        browse.load(data, portion);
         let Shape {
             columns,
             identity,
@@ -168,6 +186,7 @@ impl FakeCore {
                 columns,
                 identity,
                 read_only,
+                row_estimate: table.row_estimate(kind),
             },
             rows: browse.loaded(),
         });
@@ -176,6 +195,7 @@ impl FakeCore {
     }
 
     pub(super) fn browse_more(&mut self, request: RequestId, id: BrowseId) -> Vec<Event> {
+        let portion = self.limits.count(LimitKey::RowsPerLoad);
         let connected = self.browse_is_connected(id);
         let browse = match idle(&mut self.browsing.browses, id) {
             Ok(browse) => browse,
@@ -191,7 +211,7 @@ impl FakeCore {
         let Some(data) = self.browsing.tables.get(&(browse.connection, browse.table)) else {
             return vec![missing_table(request)];
         };
-        browse.load(data, BROWSE_PORTION);
+        browse.load(data, portion);
         vec![Event::BrowseRows {
             request,
             browse: id,
@@ -200,10 +220,40 @@ impl FakeCore {
     }
 
     pub(super) fn close_browse(&mut self, id: BrowseId) -> Vec<Event> {
-        self.browsing
+        let mut events: Vec<Event> = self
+            .browsing
             .close(id, "the browse was closed")
             .into_iter()
-            .collect()
+            .collect();
+        events.extend(self.cancel_counts_of_browse(id));
+        events
+    }
+
+    /// The table of a browse to count; no rows for the one whose queries never end.
+    pub(super) fn browse_to_count(
+        &self,
+        id: BrowseId,
+    ) -> Result<BrowseCount, (ErrorKind, &'static str)> {
+        let Some(browse) = self.browsing.browses.get(&id) else {
+            return Err((ErrorKind::UnknownBrowse, "unknown browse"));
+        };
+        if browse.stale {
+            return Err((
+                ErrorKind::StaleBrowse,
+                "the browse is out of date; refresh it",
+            ));
+        }
+        if !self.browse_is_connected(id) {
+            return Err((ErrorKind::Connection, "the connection is not open"));
+        }
+        let data = self.browsing.tables.get(&(browse.connection, browse.table));
+        let rows = data
+            .filter(|_| browse.table != FakeTable::Sleep)
+            .map(|data| data.rows_after(None, usize::MAX).len() as u64);
+        Ok(BrowseCount {
+            connection: browse.connection,
+            rows,
+        })
     }
 
     pub(super) fn preview_changes(
@@ -233,6 +283,7 @@ impl FakeCore {
         changes: &ChangeSet,
         confirmed: bool,
     ) -> Vec<Event> {
+        let portion = self.limits.count(LimitKey::RowsPerLoad);
         if !confirmed && self.browse_asks_before_writing(id) {
             return vec![guard::Refusal::UNCONFIRMED.into_event(request)];
         }
@@ -251,19 +302,26 @@ impl FakeCore {
         let Some(data) = self.browsing.tables.get_mut(&key) else {
             return vec![missing_table(request)];
         };
+        let result = browse.result;
         let outcome = if loses_the_answer(changes) {
             browse.stale = true;
             ApplyOutcome::Unknown {
                 error: error_info(ErrorKind::Connection, "the connection was lost"),
             }
         } else {
-            apply(browse, data, changes)
+            apply(browse, data, changes, portion)
         };
-        vec![Event::ChangesApplied {
+        // @NOTE: an apply reloads the buffer, so a copy of the old rows ends first.
+        let mut events = match outcome {
+            ApplyOutcome::Applied { .. } => self.cancel_copy_of(result),
+            _ => Vec::new(),
+        };
+        events.push(Event::ChangesApplied {
             request,
             browse: id,
             outcome,
-        }]
+        });
+        events
     }
 
     fn browse_asks_before_writing(&self, id: BrowseId) -> bool {
@@ -405,7 +463,12 @@ fn loses_the_answer(changes: &ChangeSet) -> bool {
 }
 
 /// All or nothing: every change is checked before the first one is written.
-fn apply(browse: &mut Browse, data: &mut TableData, changes: &ChangeSet) -> ApplyOutcome {
+fn apply(
+    browse: &mut Browse,
+    data: &mut TableData,
+    changes: &ChangeSet,
+    portion: usize,
+) -> ApplyOutcome {
     let order = execution_order(&changes.changes);
     let ordered = || {
         order
@@ -442,7 +505,7 @@ fn apply(browse: &mut Browse, data: &mut TableData, changes: &ChangeSet) -> Appl
         }
     }
     // @NOTE: the reload covers what was loaded, and at least the first portion.
-    let reload = browse.rows.len().max(BROWSE_PORTION);
+    let reload = browse.rows.len().max(portion);
     browse.rows.clear();
     browse.load(data, reload);
     ApplyOutcome::Applied {
@@ -567,11 +630,11 @@ fn literal(value: &EditValue) -> String {
     }
 }
 
-fn not_open(request: RequestId) -> Event {
+pub(super) fn not_open(request: RequestId) -> Event {
     failed(request, ErrorKind::Connection, "the connection is not open")
 }
 
-fn missing_table(request: RequestId) -> Event {
+pub(super) fn missing_table(request: RequestId) -> Event {
     let message = "the table does not exist";
     let database = DatabaseError {
         sqlstate: "42P01".to_string(),

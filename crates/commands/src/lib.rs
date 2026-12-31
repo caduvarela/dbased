@@ -4,16 +4,24 @@
 mod bridge;
 mod browse;
 mod command;
+mod copy;
+mod count;
+mod details;
 mod dto;
 mod environment;
 mod error;
 mod event;
+mod export;
 mod folder;
+mod history;
 mod ids;
+mod limits;
 mod object_names;
 mod session;
 mod setting;
+mod transaction;
 mod value;
+mod viewer;
 
 #[cfg(feature = "fake")]
 pub mod fake;
@@ -25,6 +33,15 @@ pub use browse::{
     LoadedRows, RowChange, RowIdentity, TableName,
 };
 pub use command::Command;
+pub use copy::{CopiedText, CopyFormat, CopyNote, CopyOutcome, CopySelection};
+pub use count::{CountOutcome, CountTarget, RowCount};
+pub use details::{
+    ColumnDetail, ColumnExtra, Ddl, DdlGap, DdlNote, DdlOrigin, DetailLimit, DetailObject,
+    DetailSection, DetailUnavailable, Details, IndexColumn, IndexCondition, IndexDetail,
+    IndexKeyKind, IndexState, KeyDetail, KeyKind, KeyState, ObjectSize, ObjectSummary,
+    ReferenceDetail, ReferentialAction, RelationKind, RowEstimate, TriggerDetail, TriggerEnabled,
+    TriggerEvent, TriggerTiming,
+};
 pub use dto::{
     ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions, DatabaseKind, Endpoint,
     ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, MetadataItem, MetadataItemKind,
@@ -34,17 +51,30 @@ pub use dto::{
 pub use environment::{ENVIRONMENT_NAME_LIMIT, Environment, EnvironmentColor};
 pub use error::{DatabaseError, ErrorInfo, ErrorKind};
 pub use event::Event;
+pub use export::{EXCEL_MAX_COLUMNS, ExportFormat, ExportNote, table_name_parts};
 pub use folder::{FOLDER_NAME_LIMIT, FolderSummary, check_folder_name};
+pub use history::{
+    HistoryCursor, HistoryEntry, HistoryId, HistoryNotice, HistoryOutcome, HistoryPage,
+    HistoryProblem, HistoryQuery, HistoryRows, LocalTime,
+};
 pub use ids::{ConnectionId, FolderId, RequestId, ResultId, SavedTabId, TabId};
+pub use limits::{
+    Correction, FileValue, LIMIT_SPECS, LIMITS_TABLE, LimitGroup, LimitKey, LimitSpec, LimitUnit,
+    Limits,
+};
 pub use object_names::{
-    ColumnInfo, OBJECT_NAME_LIMIT, ObjectKind, ObjectName, ObjectNames, SchemaObjects, TableColumns,
+    ColumnInfo, ObjectKind, ObjectName, ObjectNames, SchemaObjects, TableColumns,
 };
 pub use session::{
     CLOSED_TAB_LIMIT, RestoredSession, SavedConnection, SavedEditor, SavedNode, SavedPanel,
     SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice, StorageProblem,
 };
 pub use setting::{SettingValue, SettingsTable};
+pub use transaction::{TransactionEnd, TransactionInfo, TransactionMode};
 pub use value::{ColumnMeta, Value};
+pub use viewer::{
+    OpenAs, SaveSource, SaveTarget, ValuePart, file_stem, safe_file_stem, shortened, stored_bytes,
+};
 
 /// Channel capacities from docs/PROJECT.md 11.1.
 pub const COMMAND_CAPACITY: usize = 256;

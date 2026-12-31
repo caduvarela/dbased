@@ -34,6 +34,8 @@ impl Workspace {
             .collect();
         self.session.started = true;
         self.session.tracker = SessionTracker::new(saving);
+        let limits = self.state.read(cx).limits;
+        self.session.tracker.set_limits(limits);
         self.restore_sizes(&layout, window, cx);
         self.restore_closed(&layout, &texts, cx);
         self.restore_tabs(&layout, &texts, window, cx);
@@ -66,6 +68,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.explorer_shown = layout.explorer.open;
+        let viewer = layout.viewer;
+        self.state.update(cx, |state, cx| {
+            state.viewer.open = viewer.open;
+            if viewer.size > 0.0 {
+                state.viewer.width = viewer.size;
+            }
+            cx.notify();
+        });
         if layout.explorer.size > 0.0 {
             self.session.explorer_width = layout
                 .explorer

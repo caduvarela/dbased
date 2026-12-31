@@ -5,10 +5,9 @@ use std::{ops::Range, sync::Arc};
 
 use dbased_commands::SavedTabId;
 use gpui::{App, Context, Pixels, Point, Window, point, px};
-use gpui_component::{Rope, input::EditorState};
+use gpui_component::{Rope, RopeExt as _, input::EditorState};
 
 use super::{EditorPanel, EditorPanelEvent};
-use crate::state::TEXT_LIMIT;
 
 /// A tab's text without copying it: making a string of it is left to whoever saves it.
 #[derive(Debug, Clone)]
@@ -97,9 +96,24 @@ impl EditorPanel {
 
     /// Holds `text` until the tab is first shown, so that restoring many stays quick.
     pub fn restore_content(&mut self, text: Arc<str>, view: EditorView, cx: &mut Context<Self>) {
-        self.oversized = text.len() > TEXT_LIMIT;
+        self.oversized = text.len() > self.state.read(cx).limits.saved_tab_bytes();
         self.unfilled = Some((text, view));
         cx.notify();
+    }
+
+    /// Scrolls to the cursor once the text is on screen; only then is it known where.
+    pub fn reveal_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.clone();
+        cx.on_next_frame(window, move |panel, window, cx| {
+            // @NOTE: the next frame fills and lays out the text, the one after can scroll.
+            panel.fill(window, cx);
+            cx.on_next_frame(window, move |_, window, cx| {
+                editor.update(cx, |editor, cx| {
+                    let position = editor.text().offset_to_position(editor.cursor());
+                    editor.set_cursor_position(position, window, cx);
+                });
+            });
+        });
     }
 
     #[cfg(test)]
@@ -111,6 +125,7 @@ impl EditorPanel {
         let Some((text, view)) = self.unfilled.take() else {
             return;
         };
+        self.adopt_indentation(&text, cx);
         self.editor.update(cx, |editor, cx| {
             editor.set_value(text.to_string(), window, cx);
             let length = editor.text().len();
@@ -123,7 +138,8 @@ impl EditorPanel {
 
     /// Tells the workspace that the text changed.
     pub(super) fn text_was_edited(&mut self, cx: &mut Context<Self>) {
-        let oversized = self.editor.read(cx).text().len() > TEXT_LIMIT;
+        let limit = self.state.read(cx).limits.saved_tab_bytes();
+        let oversized = self.editor.read(cx).text().len() > limit;
         if oversized != self.oversized {
             self.oversized = oversized;
             cx.notify();

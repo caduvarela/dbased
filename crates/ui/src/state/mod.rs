@@ -6,11 +6,17 @@ mod column_fit;
 mod connection_flow;
 mod connection_form;
 mod connections;
+mod copy;
+mod details;
 mod error_marker;
 mod explorer;
 mod export;
 mod format;
 mod glide;
+#[cfg(not(feature = "table-grid"))]
+mod grid_layout;
+mod grid_selection;
+mod history;
 mod ids;
 mod matcher;
 mod name_index;
@@ -21,32 +27,52 @@ mod session;
 mod staging;
 pub mod suggest;
 mod tabs;
+mod total;
 mod tracked;
+mod transaction;
 mod ui_state;
+mod value_follow;
+mod value_viewer;
 mod window_cache;
 
-pub use at_risk::{WorkAtRisk, rollback_consequence, staged_consequence};
+pub use at_risk::{WorkAtRisk, staged_consequence};
 pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
 pub use connection_flow::{CreateFileStatus, PendingExecute, SaveStatus, TestStatus};
 pub use connection_form::{
     ConnectionForm, EnvironmentChoice, FormErrors, may_be_unencrypted, tls_explanation, tls_label,
 };
 pub use connections::{kind_label, state_label};
+pub use copy::{CopyModel, CopyStatus, copy_line, copy_problem, copy_selection, selection_text};
+pub use details::{DetailView, Routine, table_is_locked};
 pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind, RevealTarget};
-pub use export::{Delimiter, ExportForm, ExportJob, ExportPhase, ResultOrigin};
-pub use format::{copy_text, display_edit_value, format_count, is_numeric_type};
+pub use export::{
+    Delimiter, ExportForm, ExportJob, ExportKind, ExportPhase, ResultOrigin, with_extension,
+};
+pub use format::{copy_text, display_edit_value, format_bytes, format_count, is_numeric_type};
 pub use glide::Glide;
+#[cfg(not(feature = "table-grid"))]
+pub use grid_layout::edge_speed;
+#[cfg(not(feature = "table-grid"))]
+pub use grid_layout::{GridHit, GridLayout, RowAlign, fitted_width};
+pub use grid_selection::{Extent, GridSelection};
+#[cfg(not(feature = "table-grid"))]
+pub use grid_selection::{GridMove, GridTarget, SelectModifiers, SelectionDrag};
+pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
 pub use name_index::{NameIndex, is_routine};
 pub use results::ResultModel;
 pub use search::{
     COMMAND_PREFIX, CommandSource, RecentObject, RowKind, SearchResults, SearchRow, SearchSources,
     SectionTitle, Target, search,
 };
-pub use session::{ClosedTab, SaveFailure, SessionTracker, TEXT_LIMIT, TextToSend};
+pub use session::{ClosedTab, SaveFailure, SessionTracker, TextToSend};
 pub use staging::{RowRef, original_row};
-pub use tabs::TabStatus;
+pub use tabs::{Activity, TabStatus};
+pub use total::{Total, counted_tooltip, estimate_text};
+pub use transaction::{Departure, ImplicitQuestion, Leaving, OpenTransaction, TransactionNotice};
 pub use ui_state::{
     Direction, ExplorerItem, FolderSaveStatus, SearchStatus, SendFailure, UiState, WriteQuestion,
     WriteStatement,
 };
+pub use value_follow::{CellKey, ValueFollow};
+pub use value_viewer::{SaveKind, VIEWER_WIDTH, ValueNotice, ViewerState};
 pub use window_cache::{CellLookup, FetchRequest, WindowCache};

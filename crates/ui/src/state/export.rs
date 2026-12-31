@@ -1,11 +1,18 @@
-//! CSV export view models (docs/PROJECT.md 3.3): the dialog's choices and the exports in
+//! Export view models (docs/PROJECT.md 3.3, Part 25): the dialog's choices and the exports in
 //! progress or just ended.
 
 use std::path::PathBuf;
 
-use dbased_commands::{ConnectionId, CsvOptions, ExportStatus, RequestId, TabId};
+use dbased_commands::{
+    ConnectionId, CsvOptions, ExportFormat, ExportNote, ExportStatus, RequestId, TabId,
+    table_name_parts,
+};
 
 use super::format::format_bytes;
+
+mod kind;
+
+pub use kind::{ExportKind, with_extension};
 
 /// The statement behind a result and where it ran: what an export runs again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,9 +63,12 @@ impl Delimiter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportForm {
     pub path: String,
+    pub kind: ExportKind,
     pub delimiter: Delimiter,
     pub header: bool,
     pub bom: bool,
+    /// The table an `INSERT` writes into, as typed.
+    pub table: String,
 }
 
 impl ExportForm {
@@ -66,18 +76,44 @@ impl ExportForm {
         let defaults = CsvOptions::default();
         Self {
             path,
+            kind: ExportKind::default(),
             delimiter: Delimiter::default(),
             header: defaults.header,
             bom: defaults.bom,
+            table: String::new(),
         }
     }
 
-    pub fn options(&self) -> CsvOptions {
-        CsvOptions {
-            delimiter: self.delimiter.character(),
-            header: self.header,
-            bom: self.bom,
+    /// What the Core is asked to write; `columns` is the result's count, for Excel's limit.
+    pub fn format(&self, columns: Option<u32>) -> ExportFormat {
+        match self.kind {
+            ExportKind::Csv => ExportFormat::Csv(CsvOptions {
+                delimiter: self.delimiter.character(),
+                header: self.header,
+                bom: self.bom,
+            }),
+            ExportKind::Excel => ExportFormat::Excel {
+                header: self.header,
+                columns,
+            },
+            ExportKind::Json => ExportFormat::Json,
+            ExportKind::JsonLines => ExportFormat::JsonLines,
+            ExportKind::SqlInsert => ExportFormat::SqlInsert {
+                table: self.table.trim().to_string(),
+            },
         }
+    }
+
+    /// Why the table name cannot be used, when the format needs one.
+    pub fn table_problem(&self) -> Option<&'static str> {
+        if self.kind != ExportKind::SqlInsert || table_name_parts(&self.table).is_some() {
+            return None;
+        }
+        Some(if self.table.trim().is_empty() {
+            crate::i18n::text("export.table_missing")
+        } else {
+            crate::i18n::text("export.table_incomplete")
+        })
     }
 
     /// The destination, or why it cannot be used.
@@ -115,11 +151,17 @@ pub struct ExportJob {
     pub rows_written: u64,
     pub bytes_written: u64,
     pub phase: ExportPhase,
+    /// What the file could not say by itself.
+    pub notes: Vec<ExportNote>,
 }
 
 impl ExportJob {
     pub fn is_active(&self) -> bool {
         matches!(self.phase, ExportPhase::Running | ExportPhase::Cancelling)
+    }
+
+    pub fn note_lines(&self) -> Vec<String> {
+        self.notes.iter().map(|note| note_line(*note)).collect()
     }
 
     pub fn message(&self) -> String {
@@ -147,6 +189,15 @@ impl ExportJob {
     }
 }
 
+fn note_line(note: ExportNote) -> String {
+    match note {
+        ExportNote::ValuesCut(count) => tr_count!("export.values_cut", count),
+        ExportNote::GeneratedLeftOut(count) => {
+            tr_count!("export.generated_left_out", u64::from(count))
+        }
+    }
+}
+
 /// Exports in the order they started. An ended one stays until dismissed.
 #[derive(Debug, Default)]
 pub struct ExportsModel {
@@ -165,6 +216,7 @@ impl ExportsModel {
             rows_written: 0,
             bytes_written: 0,
             phase: ExportPhase::Running,
+            notes: Vec::new(),
         });
     }
 
@@ -181,12 +233,14 @@ impl ExportsModel {
         status: ExportStatus,
         rows_written: u64,
         bytes_written: u64,
+        notes: Vec<ExportNote>,
     ) {
         let Some(job) = self.active_mut(request) else {
             return;
         };
         job.rows_written = rows_written;
         job.bytes_written = bytes_written;
+        job.notes = notes;
         job.phase = match status {
             ExportStatus::Completed => ExportPhase::Completed,
             ExportStatus::Cancelled => ExportPhase::Cancelled,

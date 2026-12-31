@@ -44,6 +44,7 @@ impl Service {
             }),
             environment: None,
             confirm_writes: false,
+            transaction_mode: Default::default(),
         };
         let event = self
             .request(
@@ -280,6 +281,7 @@ async fn test_connection_succeeds_and_leaves_nothing_open() {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     };
     let event = service
         .request(

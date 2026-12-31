@@ -1,46 +1,51 @@
-use dbased_commands::{ResultId, ResultStatus, Value};
+use dbased_commands::{CopyFormat, LimitKey, ResultId, ResultStatus, Value};
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Subscription, WeakEntity, Window, div,
 };
 use gpui_component::{
-    ActiveTheme as _, FocusableExt as _, Sizable as _,
+    ActiveTheme as _,
     dock::{BasePanel, Panel, PanelEvent},
-    h_flex,
     input::Copy,
-    table::{DataTable, TableDelegate as _, TableEvent, TableState},
     v_flex,
 };
-use gpui_kit_assets::IconName;
 
+use crate::value_panel::{Host, Source, ValuePanel, ViewerSlot};
 use crate::{
-    cell_copy::CellCopy,
     client::{self, CommandSink},
     export_dialog::{self, ExportDialog},
-    grid::GridDelegate,
+    grid::{Grid, GridDelegate},
+    grid_copy::{self, GridCopy, StripTexts, copy_as_entries},
     menus::{self, EntryState},
     popup::Popup,
     registry::{self, ActionId},
-    smooth_scroll::{Scrolled, SmoothScroll},
+    smooth_scroll::SmoothScroll,
     state::{ResultModel, UiState},
-    toolbar,
 };
 
-/// One result tab: a status strip over a virtual grid, or a message for statements
-/// that return no rows (docs/PROJECT.md 9.2).
+mod result_bar;
+mod rows;
+
+use rows::listen_to;
+
+/// One result tab: a virtual grid, or a message for statements that return no rows
+/// (docs/PROJECT.md 9.2). Its status and buttons sit in the tab row (25.1).
 pub struct ResultPanel {
     result: ResultId,
     state: Entity<UiState>,
     sink: CommandSink,
-    table: Option<Entity<TableState<GridDelegate>>>,
+    table: Option<Entity<Grid>>,
+    /// How many replacements of the rows the grid has taken in.
+    seen_replaced: u64,
     focus_handle: FocusHandle,
     smooth_scroll: SmoothScroll,
     /// Whether this is the displayed tab of its dock group.
     shown: bool,
     export_dialog: WeakEntity<ExportDialog>,
-    copy: CellCopy,
+    copy: GridCopy,
     context_menu: Option<Popup>,
+    viewer: ViewerSlot,
     _observe_state: Subscription,
     _observe_table: Option<Subscription>,
 }
@@ -53,30 +58,28 @@ impl ResultPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observe_state = cx.observe(&state, |panel, _, cx| panel.sync_from_state(cx));
-        let table = grid_for(result, &state, &sink, window, cx);
-        let observe_table = table.as_ref().map(|table| {
-            cx.subscribe_in(table, window, |panel, _, event: &TableEvent, window, cx| {
-                if let TableEvent::RightClickedCell(row, column) = *event {
-                    panel.open_context_menu(row, column, window, cx);
-                }
-            })
+        let observe_state = cx.observe_in(&state, window, |panel, _, window, cx| {
+            panel.sync_from_state(window, cx);
         });
+        let table = grid_for(result, &state, &sink, window, cx);
+        let observe_table = table.as_ref().map(|table| listen_to(table, window, cx));
         let mut panel = Self {
             result,
             state,
             sink,
             table,
+            seen_replaced: 0,
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
             shown: false,
             export_dialog: WeakEntity::new_invalid(),
-            copy: CellCopy::default(),
+            copy: GridCopy::default(),
             context_menu: None,
+            viewer: ViewerSlot::default(),
             _observe_state: observe_state,
             _observe_table: observe_table,
         };
-        panel.sync_from_state(cx);
+        panel.sync_from_state(window, cx);
         panel
     }
 
@@ -92,7 +95,7 @@ impl ResultPanel {
         self.table.is_some()
     }
 
-    pub fn table(&self) -> Option<&Entity<TableState<GridDelegate>>> {
+    pub fn table(&self) -> Option<&Entity<Grid>> {
         self.table.as_ref()
     }
 
@@ -101,12 +104,7 @@ impl ResultPanel {
         let Some(table) = &self.table else {
             return;
         };
-        table.update(cx, |table, cx| {
-            let column_count = table.delegate().columns_count(cx);
-            for column_index in 0..column_count {
-                table.fit_col(column_index, window, cx);
-            }
-        });
+        table.update(cx, |table, cx| table.autosize_columns(window, cx));
     }
 
     pub fn can_export(&self, cx: &App) -> bool {
@@ -120,7 +118,7 @@ impl ResultPanel {
         };
         let state = self.state.clone();
         let sink = self.sink.clone();
-        let dialog = export_dialog::open(state, sink, origin, window, cx);
+        let dialog = export_dialog::open(state, sink, origin, Some(self.result), window, cx);
         self.export_dialog = dialog.downgrade();
     }
 
@@ -152,18 +150,27 @@ impl ResultPanel {
     }
 
     /// Stores a window the Core sent in answer to a `FetchRows`.
-    pub fn apply_window(&mut self, start: u64, rows: Vec<Vec<Value>>, cx: &mut Context<Self>) {
+    pub fn apply_window(
+        &mut self,
+        start: u64,
+        rows: Vec<Vec<Value>>,
+        whole: bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(table) = &self.table else {
             return;
         };
-        let copied = self.copy.take(start, &rows, cx);
+        // @NOTE: a copy asks for the whole row; the grid's windows come cut.
+        let copied = whole && self.copy.take(start, &rows, cx);
         // @NOTE: a one-row fetch of a window's first row would shrink that window in the cache.
-        if copied && table.read(cx).delegate().total_rows() > 1 {
+        if copied && table.read(cx).delegate(cx).total_rows() > 1 {
             return;
         }
         table.update(cx, |table, cx| {
-            table.delegate_mut().apply_window(start, rows);
-            cx.notify();
+            let characters = self.state.read(cx).limits.count(LimitKey::CellCharacters);
+            table.update_delegate(cx, |delegate, _| {
+                delegate.apply_window(start, rows, characters)
+            });
         });
     }
 
@@ -173,29 +180,58 @@ impl ResultPanel {
         }
     }
 
-    /// Selects the cell under the pointer and offers what can be done with the result.
-    fn open_context_menu(
-        &mut self,
-        row: usize,
-        column: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn copy_as(&mut self, format: CopyFormat, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(table) = &self.table {
+            self.copy
+                .copy_as(table, format, &self.sink, &self.state, cx);
+        }
+    }
+
+    pub fn open_copy_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(table) = &self.table else {
             return;
         };
-        table.update(cx, |table, cx| table.set_selected_cell(row, column, cx));
+        let close = |panel: &mut Self, cx: &mut Context<Self>| {
+            panel.context_menu = None;
+            cx.notify();
+        };
+        self.context_menu = grid_copy::open_copy_menu(table, &self.state, close, window, cx);
+        cx.notify();
+    }
+
+    /// What the strip says about the selection of the grid.
+    pub fn strip_texts(&self, cx: &App) -> StripTexts {
+        let Some(table) = &self.table else {
+            return StripTexts::default();
+        };
+        let model = self.state.read(cx).result(self.result);
+        let truncated = model.is_some_and(|model| model.status() == Some(ResultStatus::Truncated));
+        grid_copy::strip_texts(table, truncated, false, cx)
+    }
+
+    /// Offers what can be done with the selection and the result.
+    fn open_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = &self.table else {
+            return;
+        };
         let focus = table.focus_handle(cx);
-        let entries = [
-            EntryState::new(ActionId::Copy, true),
+        let others = [
             EntryState::new(ActionId::AutosizeColumns, true),
-            EntryState::new(ActionId::ExportCsv, self.can_export(cx)),
+            EntryState::new(ActionId::ExportResult, self.can_export(cx)),
+            EntryState::new(ActionId::ShowValue, true),
+            EntryState::new(ActionId::SaveValueAs, true),
         ];
+        let grid = table.read(cx);
+        let formats = copy_as_entries(&grid.selection(cx), grid.delegate(cx).extent(cx));
         let target = focus.clone();
-        let popup = Popup::open(
+        let popup = Popup::open_with(
             focus,
-            move |menu| {
-                entries
+            move |menu, window, cx| {
+                let copy = EntryState::new(ActionId::Copy, true);
+                let menu = menus::entry(menu, copy, &target);
+                let opener = EntryState::new(ActionId::CopyAs, true);
+                let menu = menus::submenu(menu, opener, formats, &target, window, cx);
+                others
                     .into_iter()
                     .fold(menu, |menu, state| menus::entry(menu, state, &target))
             },
@@ -207,27 +243,6 @@ impl ResultPanel {
             cx,
         );
         self.context_menu = Some(popup.at(window.mouse_position()));
-        cx.notify();
-    }
-
-    fn sync_from_state(&mut self, cx: &mut Context<Self>) {
-        let Some(total) = self
-            .state
-            .read(cx)
-            .result(self.result)
-            .map(ResultModel::row_count)
-        else {
-            return;
-        };
-        if let Some(table) = &self.table {
-            table.update(cx, |table, cx| {
-                if table.delegate().total_rows() == total {
-                    return;
-                }
-                table.delegate_mut().set_total_rows(total, cx);
-                cx.notify();
-            });
-        }
         cx.notify();
     }
 
@@ -245,36 +260,13 @@ impl ResultPanel {
     }
 }
 
-impl ResultPanel {
-    fn render_actions(&self, exportable: bool, cx: &mut Context<Self>) -> Div {
-        let export = exportable.then(|| {
-            toolbar::tagged(
-                "export-csv",
-                toolbar::icon_button("export-csv", IconName::Download, ActionId::ExportCsv)
-                    .xsmall()
-                    .on_click(cx.listener(|panel, _, window, cx| panel.open_export(window, cx))),
-            )
-        });
-        let autosize = self.has_grid().then(|| {
-            toolbar::icon_button(
-                "autosize-columns",
-                IconName::MoveHorizontal,
-                ActionId::AutosizeColumns,
-            )
-            .xsmall()
-            .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx)))
-        });
-        h_flex().gap_1().children(autosize).children(export)
-    }
-}
-
 fn grid_for(
     result: ResultId,
     state: &Entity<UiState>,
     sink: &CommandSink,
     window: &mut Window,
     cx: &mut Context<ResultPanel>,
-) -> Option<Entity<TableState<GridDelegate>>> {
+) -> Option<Entity<Grid>> {
     let columns = {
         let model = state.read(cx).result(result)?;
         if !model.has_grid() {
@@ -283,14 +275,7 @@ fn grid_for(
         model.columns.clone()
     };
     let delegate = GridDelegate::new(result, &columns, sink.clone(), state.clone());
-    Some(cx.new(|cx| {
-        TableState::new(delegate, window, cx)
-            .sortable(false)
-            .col_movable(false)
-            .loop_selection(false)
-            .cell_selectable(true)
-            .row_header(false)
-    }))
+    Some(cx.new(|cx| Grid::new(delegate, window, cx)))
 }
 
 impl EventEmitter<PanelEvent> for ResultPanel {}
@@ -310,8 +295,11 @@ impl BasePanel for ResultPanel {
         false
     }
 
-    fn set_active(&mut self, active: bool, _window: &mut Window, _cx: &mut Context<Self>) {
+    fn set_active(&mut self, active: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.shown = active;
+        if !active {
+            self.viewer.drop_panel(window, cx);
+        }
     }
 
     fn on_removed(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
@@ -331,73 +319,103 @@ impl Panel for ResultPanel {
         SharedString::from(self.tab_title(cx))
     }
 
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        self.render_bar(cx)
+    }
+
     fn inner_padding(&self, _cx: &App) -> bool {
         false
     }
 }
 
 impl Render for ResultPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(model) = self.state.read(cx).result(self.result).cloned() else {
             return v_flex().size_full().into_any_element();
         };
-        let status_color = match model.status() {
-            Some(ResultStatus::Failed) => cx.theme().danger,
-            Some(ResultStatus::Cancelled | ResultStatus::Truncated) => cx.theme().warning,
-            _ => cx.theme().muted_foreground,
-        };
-        let strip = toolbar::strip(cx)
-            .h(px(30.0))
-            .px_2()
-            .text_color(status_color)
-            .justify_between()
-            .child(SharedString::from(model.status_line()))
-            .child(self.render_actions(model.exportable_origin().is_some(), cx));
         let body = match &self.table {
-            Some(table) => div()
-                .flex_1()
-                .min_h_0()
-                .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
-                .child(
-                    self.smooth_scroll.wrap(
-                        Scrolled::table(table, cx),
-                        table.entity_id(),
-                        DataTable::new(table)
-                            .stripe(true)
-                            .bordered(false)
-                            .focus_ring(false),
-                    ),
-                )
-                .into_any_element(),
+            Some(table) => {
+                grid_copy::listen_to_copy_as(div(), cx, Self::copy_as, Self::open_copy_menu)
+                    .flex_1()
+                    .min_h_0()
+                    .on_action(cx.listener(|panel, _: &Copy, _, cx| panel.copy_cell(cx)))
+                    .child(self.smooth_scroll.wrap(
+                        table.read(cx).scrolled(cx),
+                        table.read(cx).view_id(),
+                        table.read(cx).element(),
+                    ))
+                    .into_any_element()
+            }
             None => message_body(&model, cx).into_any_element(),
         };
-        let rollback = self
-            .state
-            .read(cx)
-            .rollback_notice(self.result)
-            .map(|notice| {
-                div()
-                    .debug_selector(|| "rolled-back-notice".to_string())
-                    .px_3()
-                    .py_1()
-                    .flex_shrink_0()
-                    .text_xs()
-                    .text_color(cx.theme().warning)
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(SharedString::from(notice))
-            });
+        let body = self.beside_value(body, window, cx);
+        let notices = self.render_notices(&model, cx);
         let mut root = v_flex().size_full().bg(cx.theme().background);
         // @NOTE: a grid tracks its own focus; without one the panel has to.
         if self.table.is_none() {
             root = root.track_focus(&self.focus_handle);
         }
         let context_menu = self.context_menu.as_ref().map(|popup| popup.element(cx));
-        root.child(strip)
-            .children(rollback)
+        root.children(notices)
             .child(body)
             .children(context_menu)
             .into_any_element()
+    }
+}
+
+impl ResultPanel {
+    fn beside_value(
+        &mut self,
+        body: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(grid) = &self.table else {
+            self.viewer.drop_panel(window, cx);
+            return body;
+        };
+        let host = Host {
+            source: Source::Result(self.result),
+            grid,
+            state: &self.state,
+            sink: &self.sink,
+        };
+        self.viewer.wrap(host, body, window, cx)
+    }
+
+    pub(super) fn toggle_value(&mut self, cx: &mut Context<Self>) {
+        self.state
+            .update(cx, |state, cx| state.toggle_value_viewer(cx));
+    }
+
+    pub fn value_panel(&self) -> Option<&Entity<ValuePanel>> {
+        self.viewer.panel()
+    }
+
+    pub fn placed_value(&self) -> Option<(Entity<ValuePanel>, Bounds<Pixels>)> {
+        self.viewer.placed()
+    }
+
+    pub fn focus_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel
+                .clone()
+                .update(cx, |panel, cx| panel.focus(window, cx)),
+            None => self.viewer.focus_when_shown(),
+        }
+        cx.notify();
+    }
+
+    pub fn save_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.viewer.panel() {
+            Some(panel) => panel.update(cx, |panel, cx| panel.save_when_ready(window, cx)),
+            None => self.viewer.save_when_shown(),
+        }
+        cx.notify();
     }
 }
 
@@ -408,7 +426,8 @@ fn message_body(model: &ResultModel, cx: &App) -> impl IntoElement {
         .as_ref()
         .and_then(|outcome| outcome.error.as_ref())
     {
-        lines.push(error.message.clone());
+        // @NOTE: the whole line, since the tab row only says that it failed.
+        lines.push(model.notice().unwrap_or_else(|| error.message.clone()));
         lines.extend(error.detail.clone());
         lines.extend(
             error
@@ -471,6 +490,14 @@ impl Panel for ResultsPlaceholder {
 
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         crate::i18n::text("result.panel")
+    }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(result_bar::empty_bar())
     }
 }
 

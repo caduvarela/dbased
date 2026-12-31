@@ -13,7 +13,8 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 use dbased_commands::{
-    ConnectionId, ConnectionSettings, FolderId, FolderSummary, SettingValue, SettingsTable,
+    ConnectionId, ConnectionSettings, FileValue, FolderId, FolderSummary, LIMITS_TABLE, LimitKey,
+    Limits, SettingValue, SettingsTable,
 };
 use etcetera::BaseStrategy;
 use toml_edit::{DocumentMut, Value};
@@ -25,6 +26,8 @@ use crate::files::{Access, replace_atomically};
 
 const SESSION: &str = "session";
 const RESTORE: &str = "restore";
+const HISTORY: &str = "history";
+const KEEP: &str = "keep";
 /// Where earlier versions kept the theme choice.
 const LEGACY_THEME_FILE: &str = "theme";
 
@@ -36,6 +39,8 @@ pub struct StoredConnection {
     pub password_saved: bool,
     /// `None` is the root.
     pub folder: Option<FolderId>,
+    /// A newer version saved an SSH tunnel with it, which this one cannot open.
+    pub has_tunnel: bool,
 }
 
 /// The folders and connections of the file, both in display order.
@@ -146,6 +151,41 @@ impl ConnectionStore {
         self.edit(|document| edit::put_in_table(document, table.name(), key, value))
     }
 
+    /// `[limits]`, the defaults where the file says nothing valid or cannot be read.
+    pub fn limits(&self) -> Limits {
+        let document = self
+            .read()
+            .ok()
+            .and_then(|text| text.parse::<DocumentMut>().ok());
+        let table = document
+            .as_ref()
+            .and_then(|document| document.get(LIMITS_TABLE)?.as_table_like());
+        let (limits, _) = Limits::read(|name| match table.and_then(|table| table.get(name)) {
+            None => FileValue::Missing,
+            Some(item) => item
+                .as_integer()
+                .map_or(FileValue::Other, FileValue::Integer),
+        });
+        limits
+    }
+
+    /// Writes the values that changed. A default is left out of the file.
+    pub fn save_limits(&self, changes: &[(LimitKey, u64)]) -> Result<(), CoreError> {
+        self.edit(|document| {
+            for (key, value) in changes {
+                let spec = key.spec();
+                if *value == spec.default {
+                    edit::remove_from_table(document, LIMITS_TABLE, spec.name);
+                    continue;
+                }
+                let number = i64::try_from(*value)
+                    .map_err(|_| CoreError::Storage(format!("{value} is too large")))?;
+                edit::put_in_table(document, LIMITS_TABLE, spec.name, number.into())?;
+            }
+            Ok(())
+        })
+    }
+
     /// `[session] restore`, true unless the file says otherwise (docs/PROJECT.md 18.6).
     pub fn restores_session(&self) -> bool {
         let document = self
@@ -160,6 +200,20 @@ impl ConnectionStore {
 
     pub fn set_session_restore(&self, restore: bool) -> Result<(), CoreError> {
         self.edit(|document| edit::put_in_table(document, SESSION, RESTORE, restore.into()))
+    }
+
+    /// `[history] keep`, true unless the file says otherwise (docs/PROJECT.md 20.5). `None`
+    /// when the file cannot be read, so the caller keeps the value it last saw.
+    pub fn keeps_history(&self) -> Option<bool> {
+        let document = self.read().ok()?.parse::<DocumentMut>().ok()?;
+        let keep = document
+            .get(HISTORY)
+            .and_then(|table| table.get(KEEP)?.as_bool());
+        Some(keep.unwrap_or(true))
+    }
+
+    pub fn set_history_keep(&self, keep: bool) -> Result<(), CoreError> {
+        self.edit(|document| edit::put_in_table(document, HISTORY, KEEP, keep.into()))
     }
 
     /// Moves the earlier `theme` file into `[appearance]`. The old file goes only once the

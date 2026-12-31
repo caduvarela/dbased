@@ -6,7 +6,6 @@ rust_i18n::i18n!("locales", fallback = "en");
 mod i18n;
 mod actions;
 mod browse_panel;
-mod cell_copy;
 mod client;
 mod confirm_write;
 mod connection_dialog;
@@ -17,12 +16,19 @@ mod explorer_panel;
 mod export_dialog;
 mod folder_dialog;
 mod grid;
+mod grid_copy;
+mod grid_keys;
+mod history_dialog;
 mod icons;
+mod leave_dialog;
+mod limits_page;
 mod menus;
+mod modal;
 mod password_dialog;
 mod popup;
 mod registry;
 mod results_panel;
+mod routine_panel;
 mod search_box;
 mod settings;
 mod settings_dialog;
@@ -32,7 +38,12 @@ mod startup;
 mod state;
 mod theme;
 mod toolbar;
+mod toolbar_actions;
+mod transaction_dialogs;
+mod transaction_texts;
 mod unencrypted_alert;
+mod value_panel;
+mod value_view;
 mod workspace;
 
 #[cfg(test)]
@@ -55,6 +66,7 @@ fn init(cx: &mut gpui::App) {
     gpui_component::init(cx);
     sql_highlight::install();
     theme::install(cx);
+    modal::install(cx);
     actions::bind_keys(cx);
     workspace::install_native_menus(cx);
 }

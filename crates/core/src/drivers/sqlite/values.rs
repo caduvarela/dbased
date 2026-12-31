@@ -2,7 +2,7 @@ use dbased_commands::{ColumnMeta, Value};
 use sqlx::sqlite::{SqliteColumn, SqliteRow};
 use sqlx::{Column as _, Row as _, TypeInfo as _, ValueRef as _};
 
-use crate::CoreError;
+use crate::{ColumnSource, CoreError, SourceColumn, SourceTable};
 
 /// The declared type as sqlx coarsely derives it; empty for expressions and unrecognized types.
 pub(super) fn column_metadata(columns: &[SqliteColumn]) -> Vec<ColumnMeta> {
@@ -71,4 +71,26 @@ pub(super) fn estimated_size(row: &[Value]) -> usize {
                 }
         })
         .sum()
+}
+
+/// SQLite says the table and column behind a column, also through a view.
+pub(super) fn column_origins(columns: &[SqliteColumn]) -> Vec<Option<ColumnSource>> {
+    columns.iter().map(column_origin).collect()
+}
+
+fn column_origin(column: &SqliteColumn) -> Option<ColumnSource> {
+    let origin = column.origin();
+    let table_column = origin.table_column()?;
+    // @NOTE: a dot is an attached database joined to the table, or part of a name, so it
+    // cannot be read.
+    if table_column.table.contains('.') {
+        return None;
+    }
+    Some(ColumnSource {
+        table: SourceTable::Named {
+            schema: None,
+            name: table_column.table.to_string(),
+        },
+        column: SourceColumn::Named(table_column.name.to_string()),
+    })
 }

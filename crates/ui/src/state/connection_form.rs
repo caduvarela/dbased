@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use dbased_commands::{
     ConnectionId, ConnectionSettings, ConnectionSummary, DatabaseKind, ENVIRONMENT_NAME_LIMIT,
     Endpoint, Environment, EnvironmentColor, FileEndpoint, FolderId, PasswordSource,
-    PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode,
+    PasswordUpdate, PathProblem, ServerEndpoint, ServerKind, TlsMode, TransactionMode,
 };
 use secrecy::{ExposeSecret as _, SecretString};
 
@@ -81,6 +81,8 @@ pub struct ConnectionForm {
     pub custom_name: String,
     pub custom_color: EnvironmentColor,
     pub confirm_writes: bool,
+    // @TODO: the dialog does not show it yet; kept so saving does not erase it.
+    pub transaction_mode: TransactionMode,
     loaded_environment: Option<Environment>,
 }
 
@@ -131,6 +133,7 @@ impl ConnectionForm {
             custom_name: String::new(),
             custom_color: EnvironmentColor::Blue,
             confirm_writes: false,
+            transaction_mode: TransactionMode::Off,
             loaded_environment: None,
         }
     }
@@ -147,6 +150,7 @@ impl ConnectionForm {
             folder: summary.folder,
             password_was_saved: summary.password_saved,
             confirm_writes: settings.confirm_writes,
+            transaction_mode: settings.transaction_mode,
             loaded_environment: settings.environment.clone(),
             ..Self::new()
         };
@@ -331,6 +335,7 @@ impl ConnectionForm {
             endpoint,
             environment: self.chosen_environment(),
             confirm_writes: self.confirm_writes,
+            transaction_mode: self.transaction_mode,
         })
     }
 

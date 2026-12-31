@@ -2,7 +2,8 @@
 //! action of the registry, so its title and shortcut are the ones the palette shows.
 
 use gpui::{
-    FocusHandle, ParentElement as _, SharedString, Styled as _, div, prelude::FluentBuilder as _,
+    Context, FocusHandle, ParentElement as _, SharedString, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{
     ActiveTheme as _, h_flex,
@@ -16,8 +17,11 @@ use crate::registry::{self, ActionId};
 pub enum Entry {
     Action(ActionId),
     Separator,
+    /// A list of its own, opened by the action too.
+    Submenu(ActionId, &'static MenuSpec),
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct MenuSpec {
     /// Where the menu's name is in the locale files.
     pub key: &'static str,
@@ -36,7 +40,20 @@ impl MenuSpec {
 const DISABLED_OPACITY: f32 = 0.5;
 
 use ActionId as Id;
-use Entry::{Action, Separator};
+use Entry::{Action, Separator, Submenu};
+
+pub const COPY_AS: MenuSpec = MenuSpec {
+    key: "menu.copy_as",
+    selector: "menu-copy-as",
+    entries: &[
+        Action(Id::CopyWithHeaders),
+        Action(Id::CopyAsCsv),
+        Action(Id::CopyAsJson),
+        Action(Id::CopyAsMarkdown),
+        Action(Id::CopyAsInsert),
+        Action(Id::CopyAsInList),
+    ],
+};
 
 pub const MENUS: &[MenuSpec] = &[
     MenuSpec {
@@ -47,7 +64,8 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::CloseTab),
             Action(Id::ReopenTab),
             Separator,
-            Action(Id::ExportCsv),
+            Action(Id::ExportResult),
+            Action(Id::SaveValueAs),
             Separator,
             Action(Id::Settings),
             Separator,
@@ -63,8 +81,14 @@ pub const MENUS: &[MenuSpec] = &[
             Separator,
             Action(Id::Cut),
             Action(Id::Copy),
+            Submenu(Id::CopyAs, &COPY_AS),
             Action(Id::Paste),
             Action(Id::SelectAll),
+            Action(Id::SelectRows),
+            Action(Id::SelectColumns),
+            Action(Id::CopyDefinition),
+            Action(Id::CopyDdl),
+            Action(Id::OpenDdlInQuery),
             Separator,
             Action(Id::MoveLineUp),
             Action(Id::MoveLineDown),
@@ -72,6 +96,7 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::CopyLineDown),
             Separator,
             Action(Id::SuggestNames),
+            Action(Id::FormatSql),
             Separator,
             Action(Id::EditCell),
             Action(Id::SetCellNull),
@@ -91,12 +116,29 @@ pub const MENUS: &[MenuSpec] = &[
         selector: "menu-view",
         entries: &[
             Action(Id::Search),
+            Action(Id::History),
             Separator,
             Action(Id::ToggleExplorer),
+            Action(Id::ShowValue),
+            Separator,
+            Action(Id::ViewData),
+            Action(Id::ViewColumns),
+            Action(Id::ViewIndexes),
+            Action(Id::ViewKeys),
+            Action(Id::ViewTriggers),
+            Action(Id::ViewDdl),
             Separator,
             Action(Id::FocusExplorer),
             Action(Id::FocusEditor),
             Action(Id::FocusResults),
+            Action(Id::GoToValue),
+            Separator,
+            Action(Id::ZoomIn),
+            Action(Id::ZoomOut),
+            Action(Id::ResetZoom),
+            Separator,
+            Action(Id::NextTab),
+            Action(Id::PreviousTab),
             Separator,
             Action(Id::AutosizeColumns),
             Separator,
@@ -125,6 +167,7 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::MoveRowDown),
             Separator,
             Action(Id::OpenTable),
+            Action(Id::ShowStructure),
             Action(Id::RefreshMetadata),
         ],
     },
@@ -135,6 +178,13 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::RunCurrent),
             Action(Id::RunAll),
             Action(Id::Cancel),
+            Separator,
+            Action(Id::Commit),
+            Action(Id::Rollback),
+            Separator,
+            Action(Id::TransactionOff),
+            Action(Id::TransactionSmart),
+            Action(Id::TransactionManual),
             Separator,
             Action(Id::SelectPreviousStatement),
             Action(Id::SelectNextStatement),
@@ -166,6 +216,29 @@ impl EntryState {
             title: None,
         }
     }
+}
+
+/// Adds `opener`'s submenu, or its plain disabled entry when nothing in it applies.
+pub fn submenu(
+    menu: PopupMenu,
+    opener: EntryState,
+    entries: Vec<EntryState>,
+    target: &FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let Some(spec) = registry::find(opener.id) else {
+        return menu;
+    };
+    if !opener.enabled {
+        return entry(menu, opener, target);
+    }
+    let target = target.clone();
+    menu.submenu(spec.title(), window, cx, move |submenu, _, _| {
+        entries
+            .iter()
+            .fold(submenu, |menu, state| entry(menu, state.clone(), &target))
+    })
 }
 
 /// Adds the entry for an action: title, shortcut and, on click, the action sent to `target`.
@@ -213,12 +286,19 @@ mod tests {
     #[test]
     fn every_action_but_the_theme_toggle_is_in_exactly_one_menu() {
         let mut listed = HashSet::new();
-        for menu in MENUS {
+        let mut pending: Vec<&MenuSpec> = MENUS.iter().collect();
+        while let Some(menu) = pending.pop() {
             for item in menu.entries {
-                if let Action(id) = item {
-                    let title = registry::find(*id).map(|spec| spec.title());
-                    assert!(listed.insert(title), "{title:?} is in two menus");
-                }
+                let id = match item {
+                    Action(id) => *id,
+                    Submenu(id, submenu) => {
+                        pending.push(submenu);
+                        *id
+                    }
+                    Separator => continue,
+                };
+                let title = registry::find(id).map(|spec| spec.title());
+                assert!(listed.insert(title), "{title:?} is in two menus");
             }
         }
         // @NOTE: the three theme entries are enough; the toggle is its shortcut, shown by the

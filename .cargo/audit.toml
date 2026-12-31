@@ -1,0 +1,3 @@
+# Known advisories accepted for now, each with its reason and when to look again.
+[advisories]
+ignore = []

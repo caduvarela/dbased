@@ -6,7 +6,7 @@ use crate::{CoreError, DatabaseErrorInfo};
 /// Messages come from `Display`, which never includes secrets or user SQL.
 pub fn error_info(error: &CoreError) -> ErrorInfo {
     let database = match error {
-        CoreError::Database(info) => Some(database_error(info)),
+        CoreError::Database(info) | CoreError::CommitRolledBack(info) => Some(database_error(info)),
         _ => None,
     };
     ErrorInfo {
@@ -32,7 +32,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::Authentication(_) => ErrorKind::Authentication,
         CoreError::Tls(_) => ErrorKind::Tls,
         CoreError::TlsUnsupported => ErrorKind::TlsUnsupported,
-        CoreError::Timeout(_) => ErrorKind::Timeout,
+        CoreError::Timeout(_) | CoreError::ConnectTimeout(_) => ErrorKind::Timeout,
         CoreError::Configuration(_) => ErrorKind::Configuration,
         CoreError::Database(_) => ErrorKind::Database,
         CoreError::Protocol(_) => ErrorKind::Protocol,
@@ -41,17 +41,30 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::NotImplemented(_) => ErrorKind::NotImplemented,
         CoreError::Unsupported(_) => ErrorKind::Unsupported,
         CoreError::PasswordRequired => ErrorKind::PasswordRequired,
+        CoreError::NeedsNewerVersion => ErrorKind::NeedsNewerVersion,
         CoreError::UnknownConnection => ErrorKind::UnknownConnection,
         CoreError::UnknownTab => ErrorKind::UnknownTab,
         CoreError::TabBusy => ErrorKind::TabBusy,
         CoreError::EmptyScript => ErrorKind::EmptyScript,
         CoreError::WriteNotConfirmed => ErrorKind::WriteNotConfirmed,
+        CoreError::ImplicitCommit(statements) => ErrorKind::ImplicitCommit {
+            statements: *statements,
+        },
+        CoreError::NoTransaction => ErrorKind::NoTransaction,
+        CoreError::TransactionAborted => ErrorKind::TransactionAborted,
+        CoreError::TransactionLost => ErrorKind::TransactionLost,
+        CoreError::CommitUnknown => ErrorKind::CommitUnknown,
+        CoreError::CommitRolledBack(_) => ErrorKind::CommitRolledBack,
+        CoreError::CommitCancelled => ErrorKind::CommitCancelled,
         CoreError::UnknownBrowse => ErrorKind::UnknownBrowse,
         CoreError::BrowseBusy => ErrorKind::BrowseBusy,
         CoreError::StaleBrowse => ErrorKind::StaleBrowse,
         CoreError::InvalidChange(_) => ErrorKind::InvalidChange,
+        CoreError::UnknownResult => ErrorKind::UnknownResult,
+        CoreError::InvalidSelection(_) => ErrorKind::InvalidSelection,
         CoreError::Storage(_) => ErrorKind::Storage,
         CoreError::SessionStorage { problem, .. } => ErrorKind::SessionStorage(*problem),
+        CoreError::HistoryStorage { problem, .. } => ErrorKind::HistoryStorage(*problem),
         CoreError::SecretStore(_) => ErrorKind::SecretStore,
         CoreError::Internal(_) => ErrorKind::Internal,
     }

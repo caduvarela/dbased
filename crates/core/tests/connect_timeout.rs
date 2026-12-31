@@ -32,7 +32,7 @@ async fn connecting_to_a_silent_postgres_times_out() {
         .await
         .expect("the attempt ends by itself");
 
-    assert!(matches!(connected, Err(CoreError::Timeout(_))));
+    assert!(matches!(connected, Err(CoreError::ConnectTimeout(_))));
 }
 
 #[tokio::test]
@@ -47,5 +47,5 @@ async fn connecting_to_a_silent_mysql_times_out() {
         .await
         .expect("the attempt ends by itself");
 
-    assert!(matches!(connected, Err(CoreError::Timeout(_))));
+    assert!(matches!(connected, Err(CoreError::ConnectTimeout(_))));
 }

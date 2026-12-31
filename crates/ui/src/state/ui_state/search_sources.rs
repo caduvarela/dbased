@@ -1,6 +1,6 @@
 //! What the search box reads from the state (docs/PROJECT.md 14.2, 14.7).
 
-use dbased_commands::{ConnectionId, ConnectionState, ConnectionSummary};
+use dbased_commands::{ConnectionId, ConnectionState, ConnectionSummary, LimitKey, TableName};
 
 use super::UiState;
 use crate::state::{
@@ -21,7 +21,7 @@ pub enum SearchStatus {
     Failed { connection: String, message: String },
     Outdated { connection: String, message: String },
     RoutinesFailed { connection: String, message: String },
-    Truncated(String),
+    Truncated(String, u64),
     NotConnected(usize),
 }
 
@@ -41,6 +41,7 @@ impl UiState {
             indexes: self.index_sources(),
             active: self.active_connection(),
             recents: self.recents.clone(),
+            result_limit: self.limits.count(LimitKey::SearchResults),
         }
     }
 
@@ -57,7 +58,19 @@ impl UiState {
             connection: browse.connection,
             connection_name: self.browse_connection_name(browse),
         });
-        editors.chain(browses).collect()
+        let routines = self.browses.routines().map(|open| TabSource {
+            id: TabKind::Browse(
+                open.id,
+                TableName {
+                    schema: open.routine.schema.clone(),
+                    name: open.routine.name.clone(),
+                },
+            ),
+            title: open.routine.title(),
+            connection: open.connection,
+            connection_name: self.connections.name(open.connection),
+        });
+        editors.chain(browses).chain(routines).collect()
     }
 
     fn index_sources(&self) -> Vec<IndexSource> {
@@ -127,7 +140,10 @@ impl UiState {
         .or_else(|| {
             first(&|id, connection| {
                 let truncated = names.index(id)?.truncated;
-                truncated.then_some(SearchStatus::Truncated(connection))
+                truncated.then_some(SearchStatus::Truncated(
+                    connection,
+                    self.limits.get(LimitKey::IndexedObjects),
+                ))
             })
         })
         .or_else(|| {

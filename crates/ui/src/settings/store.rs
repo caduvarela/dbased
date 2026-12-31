@@ -6,17 +6,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use dbased_commands::SettingsTable;
+use dbased_commands::{Correction, FileValue, LIMITS_TABLE, Limits, SettingsTable};
 use etcetera::BaseStrategy as _;
 use toml_edit::{DocumentMut, Item};
 
 use super::{
-    EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize, LANGUAGE, Language, Settings, THEME,
-    clamp_editor_font_size,
+    ADAPT_INDENTATION, EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize, LANGUAGE, Language,
+    Settings, TAB_SIZE, THEME, clamp_editor_font_size, clamp_tab_size,
 };
-use crate::theme::ThemeChoice;
+use crate::{state::ExportKind, theme::ThemeChoice};
 
 const FILE_NAME: &str = "config.toml";
+const HISTORY_TABLE: &str = "history";
+const HISTORY_KEEP: &str = "keep";
+/// In `[general]`, written when an export starts.
+const EXPORT_FORMAT: &str = "export_format";
 /// Where earlier versions kept the theme choice.
 const LEGACY_THEME_FILE: &str = "theme";
 #[derive(Debug)]
@@ -40,6 +44,13 @@ impl std::fmt::Display for SettingsError {
 /// What was read, and why it may be incomplete.
 pub struct Loaded {
     pub settings: Settings,
+    /// `[history] keep`: the Core owns it, the UI only has to know it before the first frame.
+    pub keep_history: bool,
+    pub export_format: ExportKind,
+    /// `[limits]`: written by the Core, needed here before the first frame.
+    pub limits: Limits,
+    /// The keys of `[limits]` that are not used as the file writes them.
+    pub corrections: Vec<Correction>,
     pub problem: Option<SettingsError>,
 }
 
@@ -75,7 +86,15 @@ impl SettingsStore {
         if let Some(theme) = legacy.filter(|_| !has_theme) {
             settings.theme = theme;
         }
-        Loaded { settings, problem }
+        let (limits, corrections) = limits_in(&document);
+        Loaded {
+            settings,
+            keep_history: keeps_history(&document),
+            export_format: export_format(&document),
+            limits,
+            corrections,
+            problem,
+        }
     }
 
     fn path(&self) -> PathBuf {
@@ -96,6 +115,35 @@ impl SettingsStore {
         let saved = std::fs::read_to_string(self.directory.join(LEGACY_THEME_FILE)).ok()?;
         ThemeChoice::from_name(saved.trim())
     }
+}
+
+fn keeps_history(document: &DocumentMut) -> bool {
+    document
+        .get(HISTORY_TABLE)
+        .and_then(Item::as_table_like)
+        .and_then(|history| history.get(HISTORY_KEEP))
+        .and_then(Item::as_bool)
+        .unwrap_or(true)
+}
+
+fn export_format(document: &DocumentMut) -> ExportKind {
+    document
+        .get(SettingsTable::General.name())
+        .and_then(Item::as_table_like)
+        .and_then(|general| general.get(EXPORT_FORMAT))
+        .and_then(Item::as_str)
+        .and_then(ExportKind::from_name)
+        .unwrap_or_default()
+}
+
+fn limits_in(document: &DocumentMut) -> (Limits, Vec<Correction>) {
+    let table = document.get(LIMITS_TABLE).and_then(Item::as_table_like);
+    Limits::read(|name| match table.and_then(|table| table.get(name)) {
+        None => FileValue::Missing,
+        Some(item) => item
+            .as_integer()
+            .map_or(FileValue::Other, FileValue::Integer),
+    })
 }
 
 fn appearance<'a>(document: &'a DocumentMut, key: &str) -> Option<&'a Item> {
@@ -121,6 +169,11 @@ fn settings_in(document: &DocumentMut) -> Settings {
                 .into_iter()
                 .find(|size| size.name() == name)
         });
+    let tab_size = appearance(document, TAB_SIZE)
+        .and_then(Item::as_integer)
+        .and_then(|size| u8::try_from(size).ok())
+        .map(clamp_tab_size);
+    let adapt_indentation = appearance(document, ADAPT_INDENTATION).and_then(Item::as_bool);
     let language = document
         .get(SettingsTable::General.name())
         .and_then(Item::as_table_like)
@@ -136,6 +189,8 @@ fn settings_in(document: &DocumentMut) -> Settings {
         theme: theme.unwrap_or(defaults.theme),
         editor_font_size: editor_font_size.unwrap_or(defaults.editor_font_size),
         interface_size: interface_size.unwrap_or(defaults.interface_size),
+        tab_size: tab_size.unwrap_or(defaults.tab_size),
+        adapt_indentation: adapt_indentation.unwrap_or(defaults.adapt_indentation),
     }
 }
 
@@ -143,7 +198,7 @@ fn settings_in(document: &DocumentMut) -> Settings {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use dbased_commands::SettingValue;
+    use dbased_commands::{LimitKey, SettingValue};
 
     use super::super::Setting;
     use super::*;
@@ -179,6 +234,8 @@ mod tests {
             Setting::Theme(ThemeChoice::System),
             Setting::EditorFontSize(18),
             Setting::InterfaceSize(InterfaceSize::Large),
+            Setting::TabSize(2),
+            Setting::AdaptIndentation(false),
         ];
         let mut document = DocumentMut::new();
         let mut expected = Settings::default();
@@ -201,6 +258,52 @@ mod tests {
 
     // @NOTE: older Windows editors save both.
     #[test]
+    fn the_history_is_kept_unless_the_file_says_no() {
+        for (config, keep) in [
+            ("", true),
+            ("[history]\nkeep = false\n", false),
+            ("history = { keep = false }\n", false),
+            ("[history]\nkeep = \"no\"\n", true),
+        ] {
+            let (_directory, store) = store_with(config);
+
+            assert_eq!(store.load().keep_history, keep, "{config}");
+        }
+    }
+
+    #[test]
+    fn the_last_export_format_is_read_and_an_unknown_one_is_csv() {
+        for (config, expected) in [
+            ("", ExportKind::Csv),
+            (
+                "[general]\nexport_format = \"json_lines\"\n",
+                ExportKind::JsonLines,
+            ),
+            ("[general]\nexport_format = \"parquet\"\n", ExportKind::Csv),
+        ] {
+            let (_directory, store) = store_with(config);
+
+            assert_eq!(store.load().export_format, expected, "{config}");
+        }
+    }
+
+    // @NOTE: the Core reads and writes the same section; this is the reading side.
+    #[test]
+    fn the_limits_are_read_and_a_bad_one_is_told_without_touching_the_file() {
+        let config = "[limits]\ncopy_mb = 25\nmax_rows = 1\nsearch_results = \"many\"\n";
+        let (_directory, store) = store_with(config);
+
+        let loaded = store.load();
+
+        assert_eq!(loaded.limits.get(LimitKey::CopyMb), 25);
+        assert_eq!(loaded.limits.get(LimitKey::MaxRows), 1_000);
+        assert_eq!(loaded.limits.get(LimitKey::SearchResults), 50);
+        let told: Vec<_> = loaded.corrections.iter().map(|one| one.key).collect();
+        assert_eq!(told, [LimitKey::MaxRows, LimitKey::SearchResults]);
+        assert_eq!(text(&store), config);
+    }
+
+    #[test]
     fn a_byte_order_mark_and_windows_line_breaks_are_read() {
         let (_directory, store) = store_with("\u{feff}[appearance]\r\ntheme = \"light\"\r\n");
 
@@ -216,9 +319,32 @@ mod tests {
         let loaded = store.load();
 
         assert_eq!(loaded.settings.theme, ThemeChoice::Dark);
-        assert_eq!(loaded.settings.editor_font_size, 24);
+        assert_eq!(loaded.settings.editor_font_size, 40);
         assert!(loaded.problem.is_none());
         assert_eq!(text(&store), config);
+    }
+
+    #[test]
+    fn a_tab_size_out_of_range_is_clamped_and_a_wrong_type_is_the_default() {
+        let table = [
+            ("tab_size = 0", 1, true),
+            ("tab_size = 1", 1, true),
+            ("tab_size = 5", 5, true),
+            ("tab_size = 90", 8, true),
+            ("tab_size = -2", 4, true),
+            ("tab_size = 1000", 4, true),
+            ("tab_size = \"2\"", 4, true),
+            ("adapt_indentation = \"no\"", 4, true),
+            ("adapt_indentation = false", 4, false),
+        ];
+        for (line, tab_size, adapt) in table {
+            let (_directory, store) = store_with(&format!("[appearance]\n{line}\n"));
+
+            let settings = store.load().settings;
+
+            assert_eq!(settings.tab_size, tab_size, "{line}");
+            assert_eq!(settings.adapt_indentation, adapt, "{line}");
+        }
     }
 
     #[test]

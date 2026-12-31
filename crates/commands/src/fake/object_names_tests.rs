@@ -1,8 +1,8 @@
 use super::FakeCore;
 use super::contract::check_one_terminal;
 use crate::{
-    Command, ConnectionId, ErrorKind, Event, ExecuteTarget, MetadataNode, OBJECT_NAME_LIMIT,
-    ObjectKind, ObjectNames, PasswordSource, RequestId, TabId,
+    Command, ConnectionId, ErrorKind, Event, ExecuteTarget, MetadataNode, ObjectKind, ObjectNames,
+    PasswordSource, RequestId, TabId,
 };
 
 const POSTGRES: ConnectionId = ConnectionId(1);
@@ -150,7 +150,7 @@ fn generated_tables_show_in_the_explorer_and_the_names() {
 
 #[test]
 fn generated_tables_past_the_cap_are_truncated() {
-    let mut core = FakeCore::with_generated_tables(OBJECT_NAME_LIMIT);
+    let mut core = FakeCore::with_generated_tables(default_limit());
     connect(&mut core, POSTGRES);
 
     let names = names(&mut core, POSTGRES);
@@ -160,7 +160,7 @@ fn generated_tables_past_the_cap_are_truncated() {
         .iter()
         .map(|schema| schema.objects.len())
         .sum();
-    assert_eq!(total, OBJECT_NAME_LIMIT);
+    assert_eq!(total, default_limit());
     assert!(names.truncated);
 }
 
@@ -189,4 +189,8 @@ fn a_failing_connection_answers_with_a_failure() {
 
     assert_eq!(failure(load(&mut core, POSTGRES)), ErrorKind::Database);
     assert!(!names(&mut core, SQLITE).schemas.is_empty());
+}
+
+fn default_limit() -> usize {
+    crate::Limits::default().count(crate::LimitKey::IndexedObjects)
 }

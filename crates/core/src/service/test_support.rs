@@ -8,9 +8,9 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use async_trait::async_trait;
 use dbased_commands::{
-    Command, ConnectionId, ConnectionSettings, ConnectionSummary, Endpoint, ErrorKind, Event,
-    ObjectNames, PasswordSource, PasswordUpdate, RequestId, ServerEndpoint, ServerKind, TlsMode,
-    bridge,
+    Command, ConnectionId, ConnectionSettings, ConnectionSummary, DetailObject, DetailSection,
+    Details, Endpoint, ErrorKind, Event, ObjectNames, PasswordSource, PasswordUpdate, RequestId,
+    ServerEndpoint, ServerKind, TlsMode, bridge,
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::task::JoinHandle;
@@ -36,6 +36,7 @@ pub(super) struct ScriptedNames {
 
 struct ScriptedDriver {
     names: ScriptedNames,
+    details: Option<Details>,
     panic_on_close: bool,
     closes: Arc<AtomicUsize>,
     sessions: Arc<SessionLog>,
@@ -125,6 +126,17 @@ impl Driver for ScriptedDriver {
         Ok(self.names.answer.clone())
     }
 
+    async fn details(
+        &self,
+        _object: &DetailObject,
+        _section: DetailSection,
+    ) -> Result<Details, CoreError> {
+        match &self.details {
+            Some(details) => Ok(details.clone()),
+            None => Err(CoreError::NotImplemented("details")),
+        }
+    }
+
     async fn close(&self) {
         assert!(!self.panic_on_close, "scripted panic on driver close");
         self.sessions.order.lock().unwrap().push("driver_close");
@@ -143,6 +155,10 @@ pub(super) struct ScriptedConnector {
     pub(super) panic_on_connect: bool,
     pub(super) panic_on_close: bool,
     pub(super) names: ScriptedNames,
+    /// `None` leaves the driver without details, like one that has not implemented them.
+    pub(super) details: Option<Details>,
+    /// One entry per connect: how long it was given.
+    pub(super) timeouts_given: Mutex<Vec<Duration>>,
     /// One entry per connect: whether a password came with it.
     pub(super) passwords_given: Mutex<Vec<bool>>,
 }
@@ -153,11 +169,13 @@ impl DriverConnector for ScriptedConnector {
         &self,
         _settings: &ConnectionSettings,
         password: Option<SecretString>,
+        timeout: Duration,
     ) -> Result<Arc<dyn Driver>, CoreError> {
         self.passwords_given
             .lock()
             .unwrap()
             .push(password.is_some());
+        self.timeouts_given.lock().unwrap().push(timeout);
         self.connects.fetch_add(1, Ordering::SeqCst);
         tokio::time::sleep(self.connect_delay).await;
         assert!(!self.panic_on_connect, "scripted panic on connect");
@@ -168,6 +186,7 @@ impl DriverConnector for ScriptedConnector {
         }
         Ok(Arc::new(ScriptedDriver {
             names: self.names.clone(),
+            details: self.details.clone(),
             panic_on_close: self.panic_on_close,
             closes: self.closes.clone(),
             sessions: self.sessions.clone(),
@@ -238,12 +257,53 @@ impl Harness {
         connector: Arc<ScriptedConnector>,
         event_capacity: usize,
     ) -> Self {
+        Self::launch(
+            config_path,
+            secrets,
+            secret_store,
+            connector,
+            event_capacity,
+            None,
+        )
+        .await
+    }
+
+    /// A Core that records into `history_directory`.
+    pub(super) async fn start_recording(
+        config_path: PathBuf,
+        connector: Arc<ScriptedConnector>,
+        history_directory: PathBuf,
+    ) -> Self {
+        let secrets = Arc::new(InMemorySecretStore::default());
+        let history = Some(history_directory);
+        Self::launch(
+            config_path,
+            secrets.clone(),
+            secrets,
+            connector,
+            1024,
+            history,
+        )
+        .await
+    }
+
+    async fn launch(
+        config_path: PathBuf,
+        secrets: Arc<InMemorySecretStore>,
+        secret_store: Arc<dyn SecretStore>,
+        connector: Arc<ScriptedConnector>,
+        event_capacity: usize,
+        history_directory: Option<PathBuf>,
+    ) -> Self {
         let (ui, link) = bridge(256, event_capacity);
         let core = Core::new(CoreDependencies {
             connection_store: ConnectionStore::new(config_path.clone()),
             secret_store,
             connector: connector.clone(),
             session_store: None,
+            history_directory,
+            opened_directory: None,
+            limits: Default::default(),
         });
         let core = tokio::spawn(core.run(link));
         let mut harness = Self {
@@ -363,6 +423,7 @@ pub(super) fn settings(name: &str) -> ConnectionSettings {
         }),
         environment: None,
         confirm_writes: false,
+        transaction_mode: Default::default(),
     }
 }
 
@@ -374,8 +435,14 @@ pub(super) fn terminal_request(event: &Event) -> Option<RequestId> {
         | Event::ChildrenLoaded { request, .. }
         | Event::ObjectNamesLoaded { request, .. }
         | Event::ColumnsLoaded { request, .. }
+        | Event::DetailsLoaded { request, .. }
+        | Event::HistoryLoaded { request, .. }
+        | Event::SourceTableLoaded { request, .. }
+        | Event::HistoryOverLimits { request, .. }
         | Event::ExecutionFinished { request, .. }
-        | Event::ExportFinished { request, .. } => Some(*request),
+        | Event::ExportFinished { request, .. }
+        | Event::RowsCopied { request, .. }
+        | Event::RowsCounted { request, .. } => Some(*request),
         _ => None,
     }
 }

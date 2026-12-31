@@ -3,9 +3,6 @@
 
 use crate::{ErrorInfo, TableName};
 
-/// How many tables, views and routines one connection's answer holds at most.
-pub const OBJECT_NAME_LIMIT: usize = 100_000;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObjectKind {
     /// Materialized views count as views, partitioned tables as tables.

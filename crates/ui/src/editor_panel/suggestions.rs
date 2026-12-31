@@ -2,6 +2,7 @@
 //! the upstream menu, so that it opens in the frame of the edit and only takes keys the user
 //! can predict. Focus never leaves the editor.
 
+use dbased_commands::LimitKey;
 use std::ops::Range;
 
 use gpui::{
@@ -31,7 +32,6 @@ use crate::{
 
 const WIDTH: f32 = 420.0;
 const ROW_HEIGHT: f32 = 24.0;
-const VISIBLE_ROWS: usize = 8;
 const MARGIN: f32 = 4.0;
 
 /// The popup while it is open.
@@ -457,7 +457,8 @@ impl EditorPanel {
         }
         let window_size = window.viewport_size();
         if !self.side_is_chosen {
-            let tallest = px(ROW_HEIGHT) * (VISIBLE_ROWS + 1) as f32;
+            let visible = self.state.read(cx).limits.count(LimitKey::SuggestionRows);
+            let tallest = px(ROW_HEIGHT) * (visible + 1) as f32;
             popup.above = window_size.height - word.bottom() < tallest && word.top() > tallest;
             self.side_is_chosen = true;
         }
@@ -511,7 +512,8 @@ impl EditorPanel {
     fn render_rows(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let popup = self.popup.as_ref()?;
         let count = popup.suggestions.rows.len();
-        let height = px(ROW_HEIGHT) * count.min(VISIBLE_ROWS) as f32;
+        let visible = self.state.read(cx).limits.count(LimitKey::SuggestionRows);
+        let height = px(ROW_HEIGHT) * count.min(visible) as f32;
         let list = uniform_list(
             "suggestion-rows",
             count,

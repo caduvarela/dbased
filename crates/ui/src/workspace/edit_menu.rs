@@ -1,11 +1,11 @@
 //! What the clipboard and history entries of the Edit menu would act on: whatever had the
 //! keyboard when the menu opened.
 
-use gpui::{App, FocusHandle, Focusable as _, Window};
+use gpui::{App, Entity, FocusHandle, Focusable as _, Window};
 use gpui_component::{WindowExt as _, input::AnyInputState};
 
 use super::Workspace;
-use crate::registry::ActionId;
+use crate::{grid::Grid, grid_copy::copy_as_entries, menus::EntryState, registry::ActionId};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct EditTargets {
@@ -14,6 +14,10 @@ pub struct EditTargets {
     copy: bool,
     paste: bool,
     select_all: bool,
+    /// A grid with a selection has the keyboard.
+    grid: bool,
+    /// And that selection is of one column.
+    one_column: bool,
 }
 
 impl EditTargets {
@@ -25,6 +29,16 @@ impl EditTargets {
             ActionId::Copy => Some(self.copy),
             ActionId::Paste => Some(self.paste),
             ActionId::SelectAll => Some(self.select_all),
+            // @NOTE: otherwise these act on the grid on screen, as from the palette.
+            ActionId::SelectRows
+            | ActionId::SelectColumns
+            | ActionId::CopyAs
+            | ActionId::CopyWithHeaders
+            | ActionId::CopyAsCsv
+            | ActionId::CopyAsJson
+            | ActionId::CopyAsMarkdown
+            | ActionId::CopyAsInsert => self.grid.then_some(true),
+            ActionId::CopyAsInList => self.grid.then_some(self.one_column),
             _ => None,
         }
     }
@@ -36,13 +50,26 @@ impl Workspace {
             return input_targets(&input, cx);
         }
         let focused = window.focused(cx);
+        let Some(focused) = focused else {
+            return EditTargets::default();
+        };
+        let table = self.focused_grid(&focused, cx);
+        let columns = table
+            .as_ref()
+            .map_or(0, |table| selected_columns(table, cx));
+        let mut lists = self.all_details(cx);
+        let in_list = lists.any(|details| details.read(cx).has_cell(&focused, cx));
         EditTargets {
-            copy: focused.is_some_and(|focused| self.grid_has_cell(&focused, cx)),
+            copy: columns > 0 || in_list,
+            // @NOTE: the library's table selects no more than one of anything.
+            select_all: table.is_some() && !cfg!(feature = "table-grid"),
+            grid: columns > 0,
+            one_column: columns == 1,
             ..EditTargets::default()
         }
     }
 
-    fn grid_has_cell(&self, focused: &FocusHandle, cx: &App) -> bool {
+    fn focused_grid(&self, focused: &FocusHandle, cx: &App) -> Option<Entity<Grid>> {
         let results = self
             .results
             .iter()
@@ -51,10 +78,29 @@ impl Workspace {
             .browses
             .iter()
             .filter_map(|panel| panel.read(cx).table());
-        results.chain(browses).any(|table| {
-            table.focus_handle(cx) == *focused && table.read(cx).selected_cell().is_some()
-        })
+        results
+            .chain(browses)
+            .find(|table| table.focus_handle(cx) == *focused)
+            .cloned()
     }
+
+    /// The entries of `Copy As`, for the grid that has the keyboard or else the one on screen.
+    pub(crate) fn copy_as_states(&self, focused: FocusHandle, cx: &App) -> Vec<EntryState> {
+        let table = self
+            .focused_grid(&focused, cx)
+            .or_else(|| self.grid_on_screen(cx));
+        let Some(table) = table else {
+            return Vec::new();
+        };
+        let grid = table.read(cx);
+        copy_as_entries(&grid.selection(cx), grid.delegate(cx).extent(cx))
+    }
+}
+
+fn selected_columns(table: &Entity<Grid>, cx: &App) -> usize {
+    let grid = table.read(cx);
+    grid.selection(cx)
+        .column_count(grid.delegate(cx).extent(cx))
 }
 
 fn input_targets(input: &AnyInputState, cx: &App) -> EditTargets {
@@ -73,5 +119,6 @@ fn input_targets(input: &AnyInputState, cx: &App) -> EditTargets {
         copy: capabilities.is_copyable(),
         paste: editable && clipboard_text.is_some(),
         select_all: !input.value(cx).is_empty(),
+        ..EditTargets::default()
     }
 }

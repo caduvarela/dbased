@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use dbased_commands::{ErrorInfo, ErrorKind, StorageProblem};
+use dbased_commands::{ErrorInfo, ErrorKind, HistoryProblem, StorageProblem};
 
 pub const ENGLISH: &str = "en";
 pub const PORTUGUESE: &str = "pt-BR";
@@ -103,25 +103,58 @@ pub fn error_message(error: &ErrorInfo) -> String {
             "operation not supported by this driver: ",
         ),
         ErrorKind::InvalidChange => ("error.invalid_change", "invalid change set: "),
+        ErrorKind::InvalidSelection => ("error.invalid_selection", "invalid selection: "),
         ErrorKind::Storage => ("error.storage", "storage failure: "),
         ErrorKind::SessionStorage(problem) => return storage_problem(problem),
+        ErrorKind::HistoryStorage(problem) => return history_problem(problem),
         ErrorKind::SecretStore => ("error.secret_store", "secret store failure: "),
         ErrorKind::Internal => ("error.internal", "internal error: "),
         ErrorKind::TlsUnsupported => return fixed(error, "error.tls_unsupported"),
         ErrorKind::PasswordRequired => return fixed(error, "error.password_required"),
+        ErrorKind::NeedsNewerVersion => return fixed(error, "error.needs_newer_version"),
         ErrorKind::UnknownConnection => return fixed(error, "error.unknown_connection"),
         ErrorKind::UnknownTab => return fixed(error, "error.unknown_tab"),
+        ErrorKind::UnknownResult => return fixed(error, "error.unknown_result"),
         ErrorKind::TabBusy => return fixed(error, "error.tab_busy"),
         ErrorKind::EmptyScript => return fixed(error, "error.empty_script"),
         ErrorKind::UnknownBrowse => return fixed(error, "error.unknown_browse"),
         ErrorKind::BrowseBusy => return fixed(error, "error.browse_busy"),
         ErrorKind::StaleBrowse => return fixed(error, "error.stale_browse"),
         ErrorKind::WriteNotConfirmed => return fixed(error, "error.write_not_confirmed"),
+        ErrorKind::ImplicitCommit { statements } => {
+            return tr_count!("error.implicit_commit", statements);
+        }
+        ErrorKind::NoTransaction => return fixed(error, "error.no_transaction"),
+        ErrorKind::TransactionAborted => return fixed(error, "error.transaction_aborted"),
+        ErrorKind::TransactionLost => return fixed(error, "error.transaction_lost"),
+        ErrorKind::CommitUnknown => return fixed(error, "error.commit_unknown"),
+        ErrorKind::CommitRolledBack => (
+            "error.commit_rolled_back",
+            "the commit failed and the database undid the changes: ",
+        ),
+        ErrorKind::CommitCancelled => return fixed(error, "error.commit_cancelled"),
         ErrorKind::Database => return error.message.clone(),
     };
     match error.message.strip_prefix(prefix) {
         Some(detail) => tr!(key, detail = detail),
         None => error.message.clone(),
+    }
+}
+
+/// Why the query history cannot be read or written.
+pub fn history_problem(problem: HistoryProblem) -> String {
+    match problem {
+        HistoryProblem::Storage(StorageProblem::PermissionDenied) => {
+            tr!("history.problem.permission_denied")
+        }
+        HistoryProblem::Storage(StorageProblem::NoDirectory) => {
+            tr!("history.problem.no_directory")
+        }
+        // @NOTE: the other reasons read the same as the session's.
+        HistoryProblem::Storage(problem) => storage_problem(problem),
+        HistoryProblem::Busy => tr!("history.problem.busy"),
+        HistoryProblem::NewerVersion => tr!("history.problem.newer_version"),
+        HistoryProblem::Damaged => tr!("history.problem.damaged"),
     }
 }
 

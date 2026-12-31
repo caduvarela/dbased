@@ -14,7 +14,6 @@ use crate::state::{
     name_index::{NameIndex, is_routine},
 };
 
-pub const ROW_LIMIT: usize = 100;
 /// Candidates kept before the worst are thrown away, so that a letter matching every name
 /// does not hold them all.
 const KEPT_LIMIT: usize = 1_024;
@@ -89,6 +88,7 @@ struct Collected<'a> {
     found: Vec<Candidate<'a>>,
     /// How many relations in scope have a column of each name.
     column_counts: HashMap<String, usize>,
+    row_limit: usize,
 }
 
 impl<'a> Collected<'a> {
@@ -115,7 +115,7 @@ impl<'a> Collected<'a> {
             name,
             item,
         });
-        if self.found.len() >= KEPT_LIMIT {
+        if self.found.len() >= KEPT_LIMIT.max(self.row_limit * 2) {
             self.prune();
         }
     }
@@ -129,9 +129,10 @@ impl<'a> Collected<'a> {
         {
             found.retain(|candidate| candidate.tier != Tier::Scattered);
         }
-        if found.len() > ROW_LIMIT {
-            found.select_nth_unstable_by(ROW_LIMIT, |left, right| left.key().cmp(&right.key()));
-            found.truncate(ROW_LIMIT);
+        let limit = self.row_limit;
+        if found.len() > limit {
+            found.select_nth_unstable_by(limit, |left, right| left.key().cmp(&right.key()));
+            found.truncate(limit);
         }
     }
 
@@ -154,6 +155,7 @@ pub(super) fn offer<'a>(binder: &mut Binder<'a>) -> Offered {
         query: normalize_query(&context.typed),
         found: Vec::new(),
         column_counts: HashMap::new(),
+        row_limit: binder.sources.row_limit,
     };
     if context.qualifier.is_empty() {
         unqualified(binder, &mut collected);
