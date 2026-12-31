@@ -10,7 +10,7 @@ use sqlx::sqlite::SqlitePool;
 
 use super::browse::{ColumnRecord, column_records, is_without_rowid, never_null, table_kind};
 use super::errors::map_sqlx_error;
-use super::{details_keys, details_triggers};
+use super::{details_keys, details_triggers, objects};
 use crate::browse::TableKind;
 use crate::{CoreError, TableRef};
 
@@ -20,9 +20,13 @@ pub(super) async fn load(
     section: DetailSection,
 ) -> Result<Details, CoreError> {
     let not_applicable = Details::Unavailable(DetailUnavailable::NotApplicable);
-    // @NOTE: SQLite has no stored routines.
-    let DetailObject::Relation(name) = object else {
-        return Ok(not_applicable);
+    // @NOTE: SQLite has no stored routines, sequences, events or roles.
+    let name = match object {
+        DetailObject::Relation(name) => name,
+        DetailObject::Trigger { table, name } if section == DetailSection::Ddl => {
+            return objects::trigger(pool, table, name).await;
+        }
+        _ => return Ok(not_applicable),
     };
     let table = TableRef {
         schema: name.schema.clone(),
@@ -133,7 +137,7 @@ async fn ddl(pool: &SqlitePool, table: &TableRef) -> Result<Details, CoreError> 
 }
 
 /// Adds the `;` where a comment at the end of the stored text cannot swallow it.
-fn terminated(sql: &str) -> String {
+pub(super) fn terminated(sql: &str) -> String {
     let tokens = tokenize(sql, Dialect::Sqlite);
     let last = tokens
         .iter()
