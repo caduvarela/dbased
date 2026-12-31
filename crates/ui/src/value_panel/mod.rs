@@ -61,6 +61,8 @@ pub struct ValuePanel {
     shown: Option<follow::Shown>,
     /// The stored text or hex, exactly.
     stored: bool,
+    /// How many levels of JSON inside strings the user opened in this cell.
+    json_level: u8,
     /// The user asked for all of a value longer than what is loaded by itself.
     load_all: bool,
     error: Option<String>,
@@ -124,6 +126,7 @@ impl ValuePanel {
             loaded: None,
             shown: None,
             stored: false,
+            json_level: 0,
             load_all: false,
             error: None,
             note: None,

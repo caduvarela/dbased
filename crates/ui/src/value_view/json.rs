@@ -1,6 +1,10 @@
 //! JSON read as tokens, never as a tree: numbers, escapes, key order and repeated keys stay
 //! exactly as stored, and only the space between tokens changes.
 
+mod nested;
+
+pub use nested::{holds_json, open_strings};
+
 use super::{LayoutError, Limits, Pacer, Position, Stop};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
