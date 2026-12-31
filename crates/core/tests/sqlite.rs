@@ -5,6 +5,7 @@ mod support;
 
 use std::path::Path;
 
+use dbased_commands::CoreSentence;
 use dbased_commands::Value;
 use dbased_core::drivers::sqlite::{SqliteConfig, SqliteDriver};
 use dbased_core::{CoreError, DriverFactory, SessionHealth, StatementStatus, TableRef};
@@ -62,7 +63,8 @@ async fn a_read_only_connection_rejects_writes() {
     assert_eq!(result.outcome.status, StatementStatus::Failed);
     let error = result.outcome.server_error.clone().unwrap();
     assert_eq!(error.sqlstate, "8", "{error:?}");
-    assert!(error.hint.unwrap().contains("read-only"));
+    let setting = CoreSentence::ReadOnlySetting.english();
+    assert_eq!(error.hint.as_deref(), Some(setting));
     assert_eq!(result.outcome.session, SessionHealth::Healthy);
     assert_eq!(count(&mut session, "t").await, 0);
     session.close().await;
