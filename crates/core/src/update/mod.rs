@@ -5,6 +5,7 @@
 mod check;
 mod download;
 mod install;
+mod outcome;
 mod verify;
 
 #[cfg(test)]
@@ -27,6 +28,7 @@ use ureq::{Agent, Body};
 
 use self::check::{Release, ReleaseList};
 use self::install::Machine;
+pub use self::outcome::FailedUpdate;
 
 const RELEASES_URL: &str = "https://api.github.com/repos/caduvarela/dbased/releases?per_page=100";
 const FILES_URL: &str = "https://github.com/caduvarela/dbased/releases/download";
@@ -188,6 +190,22 @@ struct State {
     ready: Option<Ready>,
 }
 
+fn downloads_directory() -> Option<PathBuf> {
+    let strategy = etcetera::choose_base_strategy().ok()?;
+    Some(strategy.cache_dir().join("dbased").join("updates"))
+}
+
+// @NOTE: a version that cannot be read is taken as newer than any, so nothing is offered.
+fn running_version() -> Version {
+    Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(u64::MAX, 0, 0))
+}
+
+/// The installer of the last run that did not install its version, told once. For the start
+/// of the app.
+pub fn take_failed_update() -> Option<FailedUpdate> {
+    outcome::take(&downloads_directory()?, &running_version())
+}
+
 pub(crate) struct Updater {
     source: Source,
     keys: Vec<String>,
@@ -205,12 +223,8 @@ pub(crate) struct Updater {
 impl Updater {
     /// The one the app uses; it reads and writes nothing until it is asked to.
     pub(crate) fn official() -> Self {
-        let downloads = etcetera::choose_base_strategy()
-            .ok()
-            .map(|strategy| strategy.cache_dir().join("dbased").join("updates"));
-        // @NOTE: a version that cannot be read is taken as newer than any, so nothing is offered.
-        let running = Version::parse(env!("CARGO_PKG_VERSION"))
-            .unwrap_or_else(|_| Version::new(u64::MAX, 0, 0));
+        let downloads = downloads_directory();
+        let running = running_version();
         let keys = verify::PUBLIC_KEYS.iter().map(|&key| key.to_owned());
         Self {
             source: Source::github(),
@@ -253,7 +267,8 @@ impl Updater {
             version: release.version.to_string(),
             notes: release.notes.clone(),
             page: format!("{PAGE_URL}/{}", release.tag),
-            bytes: release.file_size(kind),
+            // @NOTE: without a key nothing could be verified, so nothing is offered.
+            bytes: release.file_size(kind).filter(|_| !self.keys.is_empty()),
             install: kind,
         });
         self.state().found = found;

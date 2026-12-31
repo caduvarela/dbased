@@ -32,4 +32,5 @@ pub use service::{
     StoredConnection, connect_in, error_info,
 };
 pub use transaction::{ControlReport, TransactionControl};
+pub use update::{FailedUpdate, take_failed_update};
 pub use user_sql::UserSql;

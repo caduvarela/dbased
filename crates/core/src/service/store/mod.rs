@@ -6,6 +6,7 @@ mod decode;
 mod edit;
 mod layout;
 mod lock;
+mod previous;
 mod ssh;
 #[cfg(test)]
 mod ssh_tests;

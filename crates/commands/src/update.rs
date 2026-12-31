@@ -21,7 +21,8 @@ pub struct AvailableUpdate {
     /// Plain text, as the release has it.
     pub notes: String,
     pub page: String,
-    /// The bytes to download; `None` when there is no file for this installation.
+    /// The bytes to download; `None` when there is no file for this installation or this
+    /// build cannot verify one, so only the page is offered.
     pub bytes: Option<u64>,
     pub install: InstallKind,
 }
