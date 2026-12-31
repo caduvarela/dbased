@@ -253,15 +253,10 @@ fn a_name_is_inserted_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn folding_is_back_with_one_cursor(cx: &mut TestAppContext) {
+fn folding_is_back_with_one_cursor_and_untouched_blocks_follow_the_text(cx: &mut TestAppContext) {
     let (workspace, cx) = launch(cx);
-    let script = "select (\n  select id\n) as a;\nselect (\n  select id\n) as b;";
-    let editor = write(
-        &workspace,
-        script,
-        script.find("id").unwrap_or_default(),
-        cx,
-    );
+    let script = "-- id\n\n-- id\n\nselect (\n  select 2\n) as b;";
+    let editor = write(&workspace, script, 3, cx);
     settle(cx);
     let blocks = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| {
@@ -278,11 +273,13 @@ fn folding_is_back_with_one_cursor(cx: &mut TestAppContext) {
     press("ctrl-d", cx);
     press("ctrl-d", cx);
     assert_eq!(count(&editor, cx), 2);
-    type_text("name", cx);
+    press("end", cx);
+    press("enter", cx);
     press("escape", cx);
     settle(cx);
 
-    assert_eq!(blocks(cx), before);
+    let moved: Vec<_> = before.iter().map(|(from, to)| (from + 2, to + 2)).collect();
+    assert_eq!(blocks(cx), moved);
 }
 
 fn statements_run(sent: &Sent) -> Vec<(String, ExecuteTarget, bool)> {

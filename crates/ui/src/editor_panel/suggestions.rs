@@ -224,7 +224,7 @@ impl EditorPanel {
             editor.marked_text_range(window, cx).is_some()
         });
         let may_open = continued || (typed && !quiet && !self.has_several_cursors(cx));
-        self.forget_occurrences(cx);
+        self.forget_occurrences();
         self.refresh_suggestions(may_open, cx);
         if let Some(popup) = self.popup.as_mut() {
             popup.composing = composing;

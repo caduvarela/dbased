@@ -33,8 +33,6 @@ pub(super) struct Cursors {
     occurrences: Occurrences,
     /// As last seen; zero before the editor was looked at.
     count: usize,
-    /// The text was edited while folding was off.
-    folds_are_stale: bool,
 }
 
 impl EditorPanel {
@@ -60,11 +58,8 @@ impl EditorPanel {
     }
 
     /// To be called on every edit.
-    pub(super) fn forget_occurrences(&mut self, cx: &gpui::App) {
+    pub(super) fn forget_occurrences(&mut self) {
         self.cursors.occurrences.forget();
-        if self.has_several_cursors(cx) {
-            self.cursors.folds_are_stale = true;
-        }
     }
 
     pub fn run_cursor_command(
@@ -149,7 +144,8 @@ impl EditorPanel {
     /// Runs when the editor changes: a new number of cursors is shown, and folding is off
     /// while there are several.
     // @NOTE: the library looks for blocks to fold once per cursor on each edit, and no
-    // cursor may hide in a closed one.
+    // cursor may hide in a closed one. Blocks edited meanwhile get their fold mark back at
+    // the next edit of their lines: asking sooner takes a new highlighter, a long frame.
     pub(super) fn follow_cursors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.editor.read(cx).selections().len();
         if count == self.cursors.count {
@@ -158,13 +154,8 @@ impl EditorPanel {
         let was_several = self.cursors.count > 1;
         self.cursors.count = count;
         if was_several != (count > 1) {
-            let stale = count == 1 && std::mem::take(&mut self.cursors.folds_are_stale);
             self.editor.update(cx, |editor, cx| {
-                editor.set_folding(count == 1, window, cx);
-                if stale {
-                    // @NOTE: a new highlighter finds the blocks of the whole text again.
-                    editor.set_highlighter("sql", cx);
-                }
+                editor.set_folding(count <= 1, window, cx);
             });
         }
         cx.notify();
