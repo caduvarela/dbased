@@ -19,6 +19,7 @@ pub mod identity;
 mod identity_tests;
 mod limits;
 mod object_names;
+mod objects;
 mod parameters;
 mod portions;
 mod query_files;
@@ -54,6 +55,8 @@ mod folder_tests;
 mod history_tests;
 #[cfg(test)]
 mod object_names_tests;
+#[cfg(test)]
+mod objects_tests;
 #[cfg(test)]
 mod parameters_tests;
 #[cfg(test)]
@@ -989,13 +992,15 @@ impl FakeCore {
             let message = "the connection is not open";
             return vec![failed(request, ErrorKind::Connection, message)];
         }
-        let items = self.catalog_children(connection, known.settings.kind(), &node);
+        let kind = known.settings.kind();
+        let items = self.catalog_children(connection, kind, &node);
+        let limits = objects::limits(kind, &node);
         vec![Event::ChildrenLoaded {
             request,
             connection,
             node,
             items,
-            limits: Vec::new(),
+            limits,
         }]
     }
 }

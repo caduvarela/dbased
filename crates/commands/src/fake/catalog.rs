@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use super::objects;
 use crate::{
     ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, DatabaseKind, Endpoint,
     FileEndpoint, MetadataItem, MetadataItemKind, MetadataNode, ServerEndpoint, ServerKind,
@@ -87,6 +88,13 @@ fn procedure(name: &str, arguments: &str) -> MetadataItem {
 
 /// A small fixed catalog: one for the fake servers, one for the fake SQLite file.
 pub fn children(kind: DatabaseKind, node: &MetadataNode) -> Vec<MetadataItem> {
+    match node {
+        MetadataNode::Triggers { .. }
+        | MetadataNode::Sequences { .. }
+        | MetadataNode::Events { .. }
+        | MetadataNode::Roles => return objects::children(kind, node),
+        _ => {}
+    }
     match kind {
         DatabaseKind::Postgres | DatabaseKind::MySql => server_children(node),
         DatabaseKind::Sqlite => sqlite_children(node),

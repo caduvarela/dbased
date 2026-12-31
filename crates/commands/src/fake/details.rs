@@ -3,6 +3,7 @@
 
 use super::browse::{missing_table, not_open};
 use super::details_catalog::{self as fixed, Known};
+use super::objects;
 use super::{FakeCore, failed, unknown_connection};
 use crate::{
     ConnectionId, ConnectionState, DatabaseKind, DetailObject, DetailSection, DetailUnavailable,
@@ -53,9 +54,7 @@ impl FakeCore {
             DetailObject::Trigger { .. }
             | DetailObject::Sequence { .. }
             | DetailObject::Event { .. }
-            | DetailObject::Role { .. } => {
-                Some(Details::Unavailable(DetailUnavailable::NotApplicable))
-            }
+            | DetailObject::Role { .. } => objects::details(kind, &object, section),
             DetailObject::Relation(table) if is_sleep(kind, table) => {
                 self.sleeping_details.push((request, connection));
                 return Vec::new();
