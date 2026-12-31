@@ -41,6 +41,18 @@ pub fn names_table_once(statement: &str, table: &str, dialect: Dialect) -> bool 
     mentions == 1
 }
 
+/// True when `statement` may put the rows of several queries in one result, where the server
+/// reports the table of the first only. Doubt is true.
+pub fn combines_result_sets(statement: &str, dialect: Dialect) -> bool {
+    tokenize(statement, dialect)
+        .iter()
+        .any(|token| match token.kind {
+            TokenKind::ExecutableComment => true,
+            TokenKind::Word => combines_queries(token.text(statement)),
+            _ => false,
+        })
+}
+
 /// SQLite reports the table behind a view, so with a second source in the statement the table
 /// it names may be that other source.
 fn reads_several_sources<'a>(words: impl Iterator<Item = &'a str>) -> bool {

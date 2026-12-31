@@ -50,7 +50,7 @@ pub use scanner::{Scanner, tokenize};
 pub use schema_effect::{SchemaChangeTracker, SchemaEffect, schema_effect};
 pub use search_path::{SearchPathChange, SearchPathTracker};
 pub use session_trace::{SessionTrace, session_trace};
-pub use source_table::names_table_once;
+pub use source_table::{combines_result_sets, names_table_once};
 pub use split::{Statement, split_statements, statement_at, statement_from};
 pub use token::{Dialect, ParameterKind, Span, Token, TokenKind};
 pub use transaction_effect::{TransactionEffect, transaction_effect};
