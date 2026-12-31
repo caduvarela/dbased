@@ -11079,6 +11079,30 @@ Texts: "Format style" / "Estilo de formatação" · "Standard" / "Padrão" · "R
 second time, no line over 100 that could be broken. A table test for each row above. Speed within 20% of the
 standard style on the largest test file.
 
+### 33.7 Left over from 0.3
+
+**Splits come back.** `session.json` keeps one flat list of tabs. It gains an optional `layout`: a tree of splits
+(direction, share of each side) and groups (indexes into the list, active one). The library has what is needed:
+`DockArea::layout` to read it, `DockLayout` and `set_center` to build it, and `tab_cycle.rs` already walks the tree.
+Sizes are shares, not pixels, so another window size works. An older version ignores the field and shows one group.
+An index twice, missing or out of range, a share out of 5-95% or a depth over 8: one group, all tabs, nothing lost.
+*Files:* `ui/src/workspace/session/{restore,quit}.rs`, `state/session.rs`, the session types. *Acceptance:* three
+groups, a restart, the same three with the same active tabs; a damaged `layout` keeps every tab and its text; 0.3
+opens the file of 0.4.
+
+**A 2 px focus ring.** Library 1.1.0 and 1.2.0 (2026-12-28) offer an outer band of 3 px or a line of 1 px, with no
+width to choose.
+
+| Option | Verdict |
+|---|---|
+| Turn the library's band on | no: the dark gap and the cut ring of 32.6 |
+| Patch our copy of the library | no: a copy to maintain for one line |
+| **A width option upstream** | yes, proposed by us once approved (OPEN-73) |
+| **Meanwhile, `show_focus` at our own buttons** | yes: `modal.rs` already draws 2 px there; it moves to `look.rs` and covers the toolbar, tab bar and dialogs, on keyboard focus |
+
+Inputs keep the tinted 1 px border until the option exists: they also have a caret. *Acceptance:* Tab through the
+main window and each dialog, in both themes: focus is always visible, no control changes size, no ring is cut.
+
 ---
 
 ## Part 8 — Constitution and philosophy alignment
