@@ -386,3 +386,18 @@ fn typing_over_a_selection_undoes_in_the_same_steps_with_one_cursor(cx: &mut Tes
     press("ctrl-z", cx);
     assert_eq!(text(&editor, cx), "id");
 }
+
+#[gpui::test]
+fn the_palette_runs_them_on_the_editor(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, "id id id", 0, cx);
+
+    press("ctrl-shift-p", cx);
+    type_text("select all occurrences", cx);
+    press("enter", cx);
+    settle(cx);
+
+    assert_eq!(starts(&editor, cx), [0, 3, 6]);
+    let panel = active_editor(&workspace, cx);
+    assert!(panel.update_in(cx, |panel, window, cx| panel.is_focused(window, cx)));
+}

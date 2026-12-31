@@ -10040,6 +10040,9 @@ Release build, headless, whole layout but no GPU, on a **loaded** machine, so on
   again: the only way to ask for it is a new highlighter, which costs 0.1 to 0.3 s. Other blocks keep theirs.
 - Up to about 100 cursors add 2 ms or less to a letter. Beyond that a letter takes more than a frame,
   which a deliberate mass edit can afford. Moving 1,000 cursors took 7 ms.
+- *(2026-12, M2)* Built, same kind of measure, p50 at 1 / 10 / 100 cursors, load about 10 (`tests/several_cursors_timing.rs`,
+  release without LTO): a letter 3.2 / 3.3 / 3.5 ms in 1,000 lines and 10 / 9 / 11 ms in 10,000; undo of nine
+  letters 3.6 / 3.7 / 7.8 ms and 10 / 10 / 15 ms; back to one cursor under 6 ms.
 
 ### 30.7 Steps
 
