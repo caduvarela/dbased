@@ -11,7 +11,9 @@ use super::{
     },
     launch, launch_on, press_key, run_script, settle,
 };
-use crate::workspace::Workspace;
+use gpui_component::ActiveTheme as _;
+
+use crate::{settings::Setting, theme::ThemeChoice, workspace::Workspace};
 
 const SMALL_WINDOWS: [(f32, f32); 2] = [(1280., 720.), (1024., 640.)];
 const MENU_WORDS: [&str; 8] = [
@@ -254,4 +256,18 @@ fn opening_the_picker_sends_nothing(cx: &mut TestAppContext) {
             .into_iter()
             .any(|command| matches!(command, Command::OpenTab { .. }))
     );
+}
+
+#[gpui::test]
+fn focus_is_drawn_on_the_control_and_never_around_it(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let outer_band = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.theme().focus_ring);
+    assert!(!outer_band(cx));
+
+    workspace.update_in(cx, |workspace, window, cx| {
+        workspace.change_setting(Setting::Theme(ThemeChoice::Light), window, cx);
+    });
+    settle(cx);
+
+    assert!(!outer_band(cx), "loading a theme again keeps it off");
 }

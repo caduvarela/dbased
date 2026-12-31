@@ -28,6 +28,9 @@ pub fn install(cx: &mut App) {
             theme.apply_config(config);
         }
         theme.cursor_blink = CursorBlink::default().with_idle_timeout(CARET_BLINKS_FOR);
+        // @NOTE: the library's outer band leaves a dark gap inside and is cut by scroll
+        // areas and dialog bodies. Off, a bordered control tints its own border.
+        theme.focus_ring = false;
     });
     show(ThemeMode::Dark, cx);
 }

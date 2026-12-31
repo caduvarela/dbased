@@ -112,6 +112,15 @@ pub fn run(link: UiLink, notices: Vec<StartupNotice>, restored: RestoredSession)
     );
 }
 
+/// The window size `scripts/ui-shots.sh` asks for, as `1024x640`.
+#[cfg(feature = "scenarios")]
+fn shot_size() -> Option<gpui::Size<gpui::Pixels>> {
+    let asked = std::env::var("DBASED_SHOT_SIZE").ok()?;
+    let (width, height) = asked.split_once('x')?;
+    let pixels = |side: &str| side.parse().ok().map(gpui::px);
+    Some(gpui::size(pixels(width)?, pixels(height)?))
+}
+
 /// Runs a screenshot scenario at a fixed window size (docs: dev/README.md).
 #[cfg(feature = "scenarios")]
 pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool, portuguese: bool) {
@@ -119,7 +128,7 @@ pub fn run_scenario(link: UiLink, scenario: Scenario, dark: bool, portuguese: bo
         link,
         |options, _| {
             let origin = gpui::point(gpui::px(0.0), gpui::px(0.0));
-            let size = gpui::size(gpui::px(1440.0), gpui::px(900.0));
+            let size = shot_size().unwrap_or(gpui::size(gpui::px(1440.0), gpui::px(900.0)));
             options.window_bounds = Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
                 origin, size,
             )));

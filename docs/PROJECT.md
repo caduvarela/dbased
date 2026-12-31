@@ -10530,13 +10530,17 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 ### 32.6 Menus, dialogs and texts
 
 - No menu passes the window's edge: it scrolls inside, at any size. Edit keeps undo, redo, clipboard, select all,
-  comment and format; grid and row commands move to a "Data" menu, tab and focus commands to a "Go" menu.
-- The dock's lone "Zoom in" menu goes away. While Settings is open the window can still be moved, minimized and maximized.
+  comment, format and find; grid and row commands move to a "Data" menu, tab and focus commands to a "Go" menu. Moving
+  and copying lines are in the palette only.
+- The dock's lone "Zoom in" menu goes away. While a dialog is open the window can still be moved, minimized, maximized
+  and closed: our title bar draws its buttons and drag area again above the dialog.
 - Limits: the default is not written beside each field. A changed field has a reset button whose tooltip says it.
-- Focus ring: one 2 px ring, no dark gap, never cut by a neighbor.
+- Focus ring: the library's outer band (`Theme::focus_ring`) is off, as it leaves a dark gap and is cut by dialog
+  bodies. A bordered control tints its own 1 px border; a filled button draws the library's line inside its edge. A 2 px
+  ring needs a wrapper at every control, or an option upstream, and is open.
 - Texts are read again in both languages: short, natural, naming the thing. "Guardar histórico de execução".
 - The error in the status bar leaves on the next run of that tab, on the next success, with Escape or its own X.
-- Transaction modes have the description of each in the menu.
+- Transaction modes have the description of each in the menu. There is no isolation option to describe.
 
 ### 32.7 Keys and saving
 
@@ -10546,20 +10550,23 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 | Ctrl+[ | New query on the current connection |
 | Ctrl+\ | Run into a new result tab |
 | Ctrl+1, Ctrl+2, Ctrl+Shift+E | Editor, results, explorer (exist; shown in the Go menu and tooltips) |
-| Ctrl+Shift+O | Connect (no key opens the tab's connection picker; its tooltip names this one) |
+| Ctrl+Shift+O | Connect |
+| Ctrl+L | The tab's connection picker, with its search focused; Escape goes back to the editor |
 
 - Ctrl+S saves without a question, in the folder of the settings (default: `DBased` in the user's documents), named after
   the tab and never over another file. "Rename" changes it. Setting "Ask for a name when saving", off.
 - The list of Ctrl+K scrolls as smoothly as the grids.
 - The current connection of Ctrl+[ is the active tab's, else the one selected in the explorer. Ctrl+[ also outdents in
   the input library; ours wins and Shift+Tab outdents. Both `[` and `\` are unshifted keys of ABNT2 on Linux and Windows.
-- Ctrl+\ numbers its results after the ones kept. A plain run still replaces them all.
+- Ctrl+\ numbers its results after the ones kept. A plain run replaces only the results of the last plain run.
 - A middle click closes through the same path as the close button. On a tab that asks before closing, it works over the
   tab's label.
 - Ctrl+S names a new file after the tab, as `name.sql`, then `name (2).sql`; the name is made safe for both systems. A tab
-  with a file writes over it, also when something else changed it. A tab saves once at a time: a save asked for during a
-  write is made after it.
-- "Rename" renames the tab, and its file when it has one. The name and the file are kept with the session.
+  with a file writes over it; when something else changed or deleted it since the tab wrote it (compared by content, the
+  stamp is kept with the session), it asks: Overwrite, Save as a copy or Cancel, on Cancel. A tab saves once at a time: a
+  save asked for during a write is made after it.
+- "Rename" renames the tab, and its file when it has one. The name and the file are kept with the session. A refused name
+  is told in the dialog, which stays open.
 - The default folder follows `XDG_DOCUMENTS_DIR` on Linux. On Windows it is `%USERPROFILE%\Documents`; a Documents
   folder moved elsewhere (OneDrive) is not followed. Settings: `[general] query_folder`, `ask_query_name`.
 - Deleting by word at several cursors follows the rules of one cursor at each. Linux binds Ctrl+Alt+Up/Down to add a

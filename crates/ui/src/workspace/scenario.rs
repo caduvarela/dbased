@@ -103,8 +103,11 @@ pub enum Scenario {
     MenuFile,
     MenuEdit,
     MenuView,
+    MenuGo,
     MenuConnection,
     MenuQuery,
+    MenuData,
+    SaveConflict,
     MenuHelp,
     Settings,
     SettingsLimits,
@@ -253,9 +256,12 @@ impl Scenario {
         "menu-file",
         "menu-edit",
         "menu-view",
+        "menu-go",
         "menu-connection",
         "menu-query",
+        "menu-data",
         "menu-help",
+        "save-conflict",
         "settings",
         "settings-limits",
         "tree-columns",
@@ -373,8 +379,11 @@ impl Scenario {
             "menu-file" => Self::MenuFile,
             "menu-edit" => Self::MenuEdit,
             "menu-view" => Self::MenuView,
+            "menu-go" => Self::MenuGo,
             "menu-connection" => Self::MenuConnection,
             "menu-query" => Self::MenuQuery,
+            "menu-data" => Self::MenuData,
+            "save-conflict" => Self::SaveConflict,
             "menu-help" => Self::MenuHelp,
             "settings" => Self::Settings,
             "settings-limits" => Self::SettingsLimits,
@@ -655,9 +664,16 @@ impl Scenario {
                 steps
             }
             Self::MenuView => menu(2),
-            Self::MenuConnection => menu(3),
-            Self::MenuQuery => menu(4),
-            Self::MenuHelp => menu(5),
+            Self::MenuGo => menu(3),
+            Self::MenuConnection => menu(4),
+            Self::MenuQuery => menu(5),
+            Self::MenuData => {
+                let mut steps = vec![Connect, ExpandPublic, OpenUsers];
+                steps.extend(menu(6));
+                steps
+            }
+            Self::MenuHelp => menu(7),
+            Self::SaveConflict => vec![Connect, Sql("select 1"), SaveConflict],
             Self::SessionRestored | Self::SessionUnknown => vec![Connect],
             Self::SessionNotLoaded | Self::SessionNotSaving => vec![],
             Self::SessionTooLarge => vec![Connect, TooLargeText],
@@ -853,6 +869,8 @@ pub(super) enum Step {
     FillParameter(usize, &'static str),
     /// The export dialog for a statement no fake result comes from.
     OpenExport(&'static str),
+    /// A save that found its file changed.
+    SaveConflict,
     /// The format the next export dialog opens with.
     ExportAs(ExportKind),
     Sql(&'static str),
@@ -956,6 +974,7 @@ impl Workspace {
                     None => self.open_routine(POSTGRES, scenario_details::routine(), window, cx),
                 }
             }
+            Step::SaveConflict => self.show_save_conflict(cx),
             Step::OpenExport(sql) => {
                 let origin = ResultOrigin {
                     connection: POSTGRES,
@@ -1187,4 +1206,20 @@ pub(super) fn users_table() -> TableName {
 
 async fn pause(cx: &mut AsyncWindowContext, duration: Duration) {
     cx.background_executor().timer(duration).await;
+}
+
+impl Workspace {
+    fn show_save_conflict(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            let Some(tab) = state.tabs.active() else {
+                return;
+            };
+            state.query_conflict = Some(crate::state::Conflict {
+                tab: tab.saved,
+                file: std::path::PathBuf::from("/home/user/Documents/DBased/Query 1.sql"),
+                problem: dbased_commands::FileConflict::Changed,
+            });
+            cx.notify();
+        });
+    }
 }
