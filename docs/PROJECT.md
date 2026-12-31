@@ -2414,6 +2414,8 @@ language = "system"        # "system", "en" or "pt-BR"
 theme = "dark"             # "light", "dark" or "system"
 editor_font_size = 13      # 8 to 40
 interface_size = "default" # "small", "default" or "large"
+format_style = "standard"  # "standard" or "river" (33.6)
+format_keywords = "upper"  # "upper", "lower" or "keep"
 ```
 
 A missing or unknown value is its default. A file that is not valid TOML is
@@ -11161,6 +11163,10 @@ starts at the edge (`returning`, `intersect`, `natural`), and its content follow
 
 Texts: "Format style" / "Estilo de formatação" · "Standard" / "Padrão" · "River (aligned)" / "Rio (alinhado)" ·
 "Keywords" / "Palavras-chave" · "UPPER, lower, as typed" / "MAIÚSCULAS, minúsculas, como digitado".
+
+**How the settings came out.** Both keys are in `[appearance]`, beside `tab_size`, so the Core needed no change. The
+dialog shows the two choices under Editor with a fixed statement formatted as chosen. The settings are now taller
+than a 900 px window and scroll there.
 
 **Acceptance.** The whole corpus of today's formatter tests, in both styles and three cases: same tokens, stable the
 second time, no line over 100 that could be broken. A table test for each row above. Speed within 20% of the
