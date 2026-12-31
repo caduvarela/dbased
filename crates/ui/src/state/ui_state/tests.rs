@@ -575,7 +575,7 @@ mod connections {
         harness.state.apply(Event::SessionReplaced { tab });
 
         let notice = harness.state.notice.clone().expect("a notice");
-        assert!(notice.contains("temporary tables started over"), "{notice}");
+        assert!(notice.contains("temporary tables are gone"), "{notice}");
     }
 
     #[test]

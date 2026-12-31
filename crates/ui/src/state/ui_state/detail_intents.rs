@@ -173,7 +173,7 @@ impl UiState {
             return Some((id, self.load_shown_view(id)));
         }
         if !self.connections.answers_clicks(Some(connection)) {
-            self.show_notice(tr!("browse.connect_first"));
+            self.raise_notice(tr!("browse.connect_first"));
             return None;
         }
         let id = self.ids.browse();

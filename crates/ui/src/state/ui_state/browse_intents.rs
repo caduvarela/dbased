@@ -77,7 +77,7 @@ impl UiState {
             return Some((existing, self.reopen(existing)));
         }
         if !self.connections.answers_clicks(Some(connection)) {
-            self.show_notice(tr!("browse.connect_first"));
+            self.raise_notice(tr!("browse.connect_first"));
             return None;
         }
         self.remember_recent(recent);
@@ -234,7 +234,7 @@ impl UiState {
             None => browse.failed(&crate::i18n::error_message(error)),
         }
         let message = format!("{}: {}", browse.title(), crate::i18n::error_message(error));
-        self.show_notice(message);
+        self.raise_notice(message);
         true
     }
 }

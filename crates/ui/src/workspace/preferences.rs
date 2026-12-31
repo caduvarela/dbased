@@ -120,7 +120,7 @@ impl Workspace {
 
     fn notify_user(&mut self, message: String, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
-            state.show_notice(message);
+            state.raise_notice(message);
             cx.notify();
         });
     }

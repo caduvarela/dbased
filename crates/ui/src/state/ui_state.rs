@@ -290,7 +290,12 @@ impl UiState {
 
     /// Replaces the notice; any retry offer belonged to the old one.
     pub fn show_notice(&mut self, message: String) {
-        self.notice = Some(sentence(message));
+        self.raise_notice(sentence(message));
+    }
+
+    /// The same for a text that already reads as it should.
+    pub fn raise_notice(&mut self, message: String) {
+        self.notice = Some(message);
         self.notice_offer = None;
         self.notice_tab = self.tabs.active_id();
         self.notice_mark = self.ids.next_request();
@@ -340,7 +345,7 @@ impl UiState {
             message = format!("{message} {}", tr!("tls.edit_to_choose"));
         }
         self.notice_trouble = Some(Trouble::new(Some(connection), &message));
-        self.show_notice(message);
+        self.raise_notice(message);
         self.notice_offer = retry.map(|retry| (connection, retry));
     }
 

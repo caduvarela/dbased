@@ -10536,8 +10536,9 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
   and closed: our title bar draws its buttons and drag area again above the dialog.
 - Limits: the default is not written beside each field. A changed field has a reset button whose tooltip says it.
 - Focus ring: the library's outer band (`Theme::focus_ring`) is off, as it leaves a dark gap and is cut by dialog
-  bodies. A bordered control tints its own 1 px border; a filled button draws the library's line inside its edge. A 2 px
-  ring needs a wrapper at every control, or an option upstream, and is open.
+  bodies. The button a dialog focuses has a 2 px border of its own. Elsewhere a bordered control tints its 1 px border
+  and a filled button draws the library's line inside its edge: 2 px there needs a wrapper at every control, or an
+  option upstream, and is open.
 - Texts are read again in both languages: short, natural, naming the thing. "Guardar histórico de execução".
 - The error in the status bar leaves on the next run of that tab, on the next success, with Escape or its own X.
 - Transaction modes have the description of each in the menu. There is no isolation option to describe.
