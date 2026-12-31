@@ -89,6 +89,27 @@ impl Dispatcher {
         };
         let (id, snapshot) = self.write_connection(change, updates).await?;
 
+        let saved = SavedState {
+            settings,
+            password_saved,
+            ssh_secret_saved,
+            secrets_changed,
+        };
+        self.take_saved(id, saved).await;
+        self.adopt(&snapshot);
+        self.emit_connections_changed().await;
+        Ok(id)
+    }
+
+    /// Brings what is in memory and open in line with a connection the file now holds.
+    /// The caller then adopts the order and folders of the file.
+    pub(super) async fn take_saved(&mut self, id: ConnectionId, saved: SavedState) {
+        let SavedState {
+            settings,
+            password_saved,
+            ssh_secret_saved,
+            secrets_changed,
+        } = saved;
         let renamed = self
             .connections
             .get(&id)
@@ -121,7 +142,6 @@ impl Dispatcher {
                 self.connections.insert(id, entry);
             }
         }
-        self.adopt(&snapshot);
         // @NOTE: the open driver still leads to the old target, or in the old way, such as in
         // plaintext; nothing may keep reading or writing through it.
         if reopen {
@@ -130,8 +150,6 @@ impl Dispatcher {
         if repointed {
             self.invalidate_browses_of(id).await;
         }
-        self.emit_connections_changed().await;
-        Ok(id)
     }
 
     fn rename_in_history(&self, id: ConnectionId, old: String, new: String) {
@@ -247,6 +265,14 @@ impl Dispatcher {
             self.fail(request, &error).await;
         }
     }
+}
+
+/// A connection as the file holds it after a change.
+pub(super) struct SavedState {
+    pub(super) settings: ConnectionSettings,
+    pub(super) password_saved: bool,
+    pub(super) ssh_secret_saved: bool,
+    pub(super) secrets_changed: bool,
 }
 
 struct SecretUpdates {

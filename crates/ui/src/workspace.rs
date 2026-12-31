@@ -86,6 +86,8 @@ mod scenario_questions;
 #[cfg_attr(not(feature = "scenarios"), allow(dead_code))]
 pub(crate) mod scenario_sessions;
 #[cfg(feature = "scenarios")]
+mod scenario_share;
+#[cfg(feature = "scenarios")]
 mod scenario_ssh;
 #[cfg(feature = "scenarios")]
 mod scenario_tls;

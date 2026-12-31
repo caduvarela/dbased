@@ -54,6 +54,7 @@ mod session;
 mod settings;
 mod several_cursors;
 mod several_cursors_timing;
+mod share;
 mod smooth_scroll;
 mod sqlite;
 mod ssh;

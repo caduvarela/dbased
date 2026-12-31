@@ -85,7 +85,7 @@ impl<T> Positioned<T> {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Contents {
     pub(super) folders: Vec<Positioned<FolderSummary>>,
     pub(super) connections: Vec<Positioned<StoredConnection>>,

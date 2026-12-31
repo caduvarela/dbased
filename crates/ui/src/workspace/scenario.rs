@@ -13,6 +13,7 @@ use gpui::{
 use super::{
     Workspace,
     scenario_sessions::{self as restored, ScenarioSession},
+    scenario_share::ShareShot,
 };
 use crate::{
     actions::{
@@ -174,6 +175,7 @@ pub enum Scenario {
     Tls(TlsShot),
     Ssh(SshShot),
     Parameters(ParameterShot),
+    Share(ShareShot),
 }
 
 impl Scenario {
@@ -370,6 +372,12 @@ impl Scenario {
         "grid-json-read",
         "tree-pinned",
         "tree-pinned-comfortable",
+        "share-export",
+        "share-export-done",
+        "share-import",
+        "share-import-replace",
+        "share-import-done",
+        "share-import-error",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -470,6 +478,7 @@ impl Scenario {
             _ if let Some(shot) = scenario_ssh::parse(name) => Self::Ssh(shot),
             _ if let Some(shot) = scenario_parameters::parse(name) => Self::Parameters(shot),
             _ if let Some(shot) = QuestionShot::parse(name) => Self::Question(shot),
+            _ if let Some(shot) = ShareShot::parse(name) => Self::Share(shot),
             _ => match (scenario_dialogs::parse(name), ExportShot::parse(name)) {
                 (Some(shot), _) => Self::Dialog(shot),
                 (None, Some(shot)) => Self::Export(shot),
@@ -575,7 +584,8 @@ impl Scenario {
     pub fn uses_folders(self) -> bool {
         matches!(
             self,
-            Self::Folders
+            Self::Share(ShareShot::Export | ShareShot::ExportDone)
+                | Self::Folders
                 | Self::FolderMenu
                 | Self::ConnectionInFolderMenu
                 | Self::FolderName
@@ -616,6 +626,7 @@ impl Scenario {
             Self::Tls(shot) => shot.steps(),
             Self::Ssh(shot) => shot.steps(),
             Self::Parameters(shot) => shot.steps(),
+            Self::Share(shot) => shot.steps(),
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
             Self::Look(setting) => look(setting),
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],

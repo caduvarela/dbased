@@ -45,6 +45,7 @@ mod routine_panel;
 mod search_box;
 mod settings;
 mod settings_dialog;
+mod share_dialog;
 mod smooth_scroll;
 mod sql_highlight;
 mod ssh_texts;

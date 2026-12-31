@@ -44,6 +44,8 @@ actions!(
         RefreshMetadata,
         OpenSelectedTable,
         NewFolder,
+        ExportConnections,
+        ImportConnections,
         NewConnectionHere,
         RenameFolder,
         DeleteFolder,

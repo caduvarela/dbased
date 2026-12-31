@@ -1,6 +1,7 @@
 use std::fmt;
 use std::time::SystemTime;
 
+use dbased_commands::ConnectionsFileProblem;
 use dbased_sql::ValueRefusal;
 use thiserror::Error;
 
@@ -218,10 +219,27 @@ pub enum CoreError {
     },
     #[error("storage failure: {0}")]
     Storage(String),
+    /// A file of connections that cannot be read at all, or answers that do not fit it (33.3).
+    #[error("{}", connections_file_message(*.0))]
+    ConnectionsFile(ConnectionsFileProblem),
     #[error("secret store failure: {0}")]
     SecretStore(String),
     #[error("internal error: {0}")]
     Internal(String),
+}
+
+fn connections_file_message(problem: ConnectionsFileProblem) -> String {
+    match problem {
+        ConnectionsFileProblem::Unreadable => "not a file of connections, or a cut one".to_owned(),
+        ConnectionsFileProblem::Newer { format } => {
+            format!("the file is from a newer version of DBased (format {format})")
+        }
+        ConnectionsFileProblem::TooLarge => "the file is larger than 5 MB".to_owned(),
+        ConnectionsFileProblem::TooMany => "the file has too many entries".to_owned(),
+        ConnectionsFileProblem::AnswersMismatch => {
+            "the answers do not fit the plan of the import".to_owned()
+        }
+    }
 }
 
 impl From<SshError> for CoreError {

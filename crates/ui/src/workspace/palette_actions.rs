@@ -17,6 +17,7 @@ use crate::{
         SkipOccurrence, ToggleExplorer, ToggleLineComment, ToggleTheme, UndoLastCursor,
         UseDarkTheme, UseLightTheme, UseSystemTheme,
     },
+    actions::{ExportConnections, ImportConnections},
     browse_panel::BrowsePanel,
     editor_panel::{CursorCommand, EditorPanel, LineCommand, Step},
     grid::Grid,
@@ -114,6 +115,12 @@ impl Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &OpenSettings, window, cx| {
                 workspace.open_settings(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ExportConnections, window, cx| {
+                workspace.export_connections(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ImportConnections, window, cx| {
+                workspace.import_connections(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &ShowAbout, window, cx| {
                 workspace.show_about(window, cx);
@@ -346,6 +353,8 @@ impl Workspace {
             | ActionId::ToggleTheme
             | ActionId::FocusExplorer
             | ActionId::Settings
+            | ActionId::ExportConnections
+            | ActionId::ImportConnections
             | ActionId::About
             | ActionId::Quit
             | ActionId::LightTheme

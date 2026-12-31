@@ -15,6 +15,7 @@ mod restore_intents;
 mod reveal_intents;
 mod search_sources;
 mod setting_intents;
+mod share_intents;
 mod sort_intents;
 mod ssh_intents;
 mod suggest_intents;
@@ -76,6 +77,7 @@ use super::{
     results::ResultModel,
     retry::{Retry, is_refusal, retry_for},
     search::RecentObject,
+    share::{ShareModel, ShareReply},
     ssh_flow,
     tabs::{Activity, LastRun, NO_CONNECTION, TabModel, TabStatus, TabsModel},
     tracked::Tracked,
@@ -105,6 +107,8 @@ pub struct UiState {
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
     pub background: BackgroundModel,
+    /// What the export or import dialog waits for.
+    pub share: ShareModel,
     /// The format of the last export, which the dialog opens with.
     pub export_format: ExportKind,
     /// The folder of saved queries the settings name; `None` is the default one.
@@ -644,7 +648,16 @@ impl UiState {
                 return self.connections_changed(connections);
             }
             Event::ConnectionSaved { request, id } => return self.connection_saved(request, id),
+            Event::ConnectionsFileRead { request, plan } => {
+                self.share.answer(request, ShareReply::Plan(plan));
+            }
+            Event::ConnectionsImported { request, counts } => {
+                self.share.answer(request, ShareReply::Imported(counts));
+            }
             Event::RequestCompleted { request } => {
+                if self.share.answer(request, ShareReply::Exported) {
+                    return Vec::new();
+                }
                 if self.transaction_ended(request, None) || self.load_ended(request, None) {
                     return Vec::new();
                 }
@@ -672,11 +685,9 @@ impl UiState {
                 }
                 return self.children_loaded(request, connection, &node, items);
             }
-            // @TODO: answers of commands nothing sends yet: steps K3, C2 and U2 (docs/PROJECT.md
+            // @TODO: answers of commands nothing sends yet: steps K3 and U2 (docs/PROJECT.md
             // 33.8).
             Event::ColumnOriginsLoaded { .. }
-            | Event::ConnectionsFileRead { .. }
-            | Event::ConnectionsImported { .. }
             | Event::UpdateChecked { .. }
             | Event::UpdateProgress { .. }
             | Event::UpdateDownloaded { .. } => {}
@@ -687,6 +698,12 @@ impl UiState {
                 return self.connection_state_changed(id, state);
             }
             Event::RequestFailed { request, error } => {
+                if self
+                    .share
+                    .answer(request, ShareReply::Failed(error.clone()))
+                {
+                    return Vec::new();
+                }
                 if self.transaction_ended(request, Some(&error)) {
                     return Vec::new();
                 }
