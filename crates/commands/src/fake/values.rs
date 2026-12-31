@@ -95,7 +95,7 @@ impl FakeCore {
             Some(mut rows) => rows.pop(),
             None => {
                 let state = self.results.get(&result).ok_or(ErrorKind::UnknownResult)?;
-                (row < state.rows).then(|| select_row(row, state.columns))
+                (row < state.rows).then(|| select_row(state.row_at(row), state.columns))
             }
         };
         values

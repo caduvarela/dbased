@@ -1,4 +1,7 @@
-use dbased_commands::{BrowseReadOnly, CellEdit, ChangeSet, EditValue, KeyMode, RowChange, Value};
+use dbased_commands::{
+    BrowseReadOnly, CellEdit, ChangeSet, EditValue, KeyMode, RowChange, SortDirection, SortKey,
+    Value,
+};
 
 use super::fixtures::{items, loaded, primary_key};
 use super::{
@@ -350,6 +353,41 @@ fn a_keyless_table_pages_with_an_offset() {
     assert_eq!(
         page(&PageCursor::Offset(400), &shape, 200),
         "SELECT \"id\", \"name\", \"qty\", \"total\" FROM \"public\".\"items\" LIMIT 201 OFFSET 400"
+    );
+}
+
+#[test]
+fn a_sorted_page_puts_the_chosen_column_first_and_the_key_last() {
+    let shape = items(primary_key());
+    let sorted = PageCursor::Sorted {
+        column: 2,
+        descending: true,
+        offset: 200,
+    };
+
+    assert_eq!(
+        page(&sorted, &shape, 200),
+        "SELECT \"id\", \"name\", \"qty\", \"total\" FROM \"public\".\"items\" \
+         ORDER BY \"items\".\"qty\" DESC NULLS LAST, \"items\".\"id\" LIMIT 201 OFFSET 200"
+    );
+    let next = finish_page(&shape, &sorted, vec![row(1), row(2), row(3)], 2).next;
+    assert!(matches!(next, PageCursor::Sorted { offset: 202, .. }));
+}
+
+#[test]
+fn a_sort_by_an_odd_name_is_quoted() {
+    let mut shape = items(ShapeIdentity::None);
+    shape.columns[1].name = "na\"me; drop table x".to_owned();
+    let sorted = PageCursor::first(Some(SortKey {
+        column: 1,
+        direction: SortDirection::Ascending,
+    }));
+
+    let sql = page(&sorted, &shape, 1);
+
+    assert!(
+        sql.ends_with("ORDER BY \"items\".\"na\"\"me; drop table x\" ASC NULLS LAST LIMIT 2"),
+        "{sql}"
     );
 }
 

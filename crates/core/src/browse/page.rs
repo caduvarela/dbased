@@ -1,4 +1,4 @@
-use dbased_commands::Value;
+use dbased_commands::{SortDirection, SortKey, Value};
 
 use super::dialect::{EditDialect, Template};
 use super::shape::{ShapeColumn, ShapeIdentity, TableShape};
@@ -11,12 +11,28 @@ pub enum PageCursor {
     After(Vec<Value>),
     /// Tables and views without a key.
     Offset(u64),
+    /// In the order the user asked for (docs/PROJECT.md 32.5), read by offset: a keyset over
+    /// any column would compare values the server cannot always match exactly.
+    Sorted {
+        column: u32,
+        descending: bool,
+        offset: u64,
+    },
 }
 
 impl PageCursor {
     /// The cursor to use before anything was loaded.
     pub fn start() -> Self {
         Self::Start
+    }
+
+    /// Where a browse in this order starts.
+    pub fn first(sort: Option<SortKey>) -> Self {
+        sort.map_or(Self::Start, |key| Self::Sorted {
+            column: key.column,
+            descending: key.direction == SortDirection::Descending,
+            offset: 0,
+        })
     }
 }
 
@@ -49,6 +65,19 @@ pub fn page_template(
         .sql(" FROM ")
         .sql(&dialect.table_name(&shape.table));
     let keys = key_columns(shape);
+    if let PageCursor::Sorted {
+        column,
+        descending,
+        offset,
+    } = cursor
+    {
+        push_sorted(&mut out, dialect, shape, &keys, (*column, *descending));
+        out.sql(&format!(" LIMIT {}", limit.saturating_add(1)));
+        if *offset > 0 {
+            out.sql(&format!(" OFFSET {offset}"));
+        }
+        return out;
+    }
     if keys.is_empty() {
         if let Some(order) = dialect.keyless_order(shape) {
             out.sql(" ORDER BY ").sql(&order);
@@ -71,6 +100,33 @@ pub fn page_template(
         out.sql(&format!(" OFFSET {offset}"));
     }
     out
+}
+
+/// The chosen column first, then whatever makes the order of the table total, so that equal
+/// values keep their places from one portion to the next.
+fn push_sorted(
+    out: &mut Template,
+    dialect: &dyn EditDialect,
+    shape: &TableShape,
+    keys: &[ShapeColumn],
+    (column, descending): (u32, bool),
+) {
+    let mut terms = Vec::new();
+    if let Some(column) = shape.columns.get(column as usize) {
+        let table = dialect.quote_identifier(&shape.table.name);
+        let name = dialect.quote_identifier(&column.name);
+        terms.push(dialect.sort_term(format!("{table}.{name}"), descending));
+    }
+    if !keys.is_empty() {
+        terms.push(key_terms(dialect, shape, keys, |name, column| {
+            dialect.order_term(name, column)
+        }));
+    } else {
+        terms.extend(dialect.keyless_order(shape));
+    }
+    if !terms.is_empty() {
+        out.sql(" ORDER BY ").sql(&terms.join(", "));
+    }
 }
 
 fn push_after(
@@ -155,12 +211,25 @@ fn next_cursor(shape: &TableShape, cursor: &PageCursor, rows: &[BrowseRow]) -> P
     let Some(last) = rows.last() else {
         return cursor.clone();
     };
+    if let PageCursor::Sorted {
+        column,
+        descending,
+        offset,
+    } = *cursor
+    {
+        let offset = offset.saturating_add(rows.len() as u64);
+        return PageCursor::Sorted {
+            column,
+            descending,
+            offset,
+        };
+    }
     if shape.pages_by_key() {
         return PageCursor::After(key_values(shape, last));
     }
     let before = match cursor {
         PageCursor::Offset(offset) => *offset,
-        PageCursor::Start | PageCursor::After(_) => 0,
+        PageCursor::Start | PageCursor::After(_) | PageCursor::Sorted { .. } => 0,
     };
     PageCursor::Offset(before.saturating_add(rows.len() as u64))
 }

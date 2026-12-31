@@ -113,6 +113,7 @@ impl TableShape {
             identity,
             read_only: self.read_only,
             row_estimate: self.row_estimate,
+            sort: None,
         }
     }
 }

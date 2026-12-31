@@ -8,6 +8,10 @@ use tokio_util::sync::CancellationToken;
 use super::copy::{Origin, ResultSource};
 use crate::{ColumnSource, CoreError};
 
+mod order;
+
+use order::RowOrder;
+
 /// Largest window a single `FetchRows` returns (docs/PROJECT.md 11.2).
 pub(super) const FETCH_WINDOW_LIMIT: u32 = 200;
 
@@ -34,6 +38,7 @@ struct StoredResult {
     source: Option<Arc<ResultSource>>,
     // @NOTE: parent of the tokens of its copies, so closing or reloading it ends them.
     copies: CancellationToken,
+    order: Arc<RowOrder>,
 }
 
 impl StoredResult {
@@ -43,6 +48,7 @@ impl StoredResult {
             rows,
             source: None,
             copies: CancellationToken::new(),
+            order: Arc::default(),
         }
     }
 }
@@ -112,7 +118,10 @@ impl ResultStore {
         std::mem::take(&mut stored.copies).cancel();
         stored.source = Some(Arc::new(source));
         let new_rows = std::mem::take(&mut *rows.write().map_err(|_| poisoned())?);
-        *stored.rows.write().map_err(|_| poisoned())? = new_rows;
+        let mut shown = stored.rows.write().map_err(|_| poisoned())?;
+        stored.order.rows_replaced();
+        *shown = new_rows;
+        drop(shown);
         Ok(Some(stored.rows.clone()))
     }
 

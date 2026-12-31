@@ -10,7 +10,7 @@ use crate::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts, ChangeKind,
     ChangeRejection, ChangeSet, ConnectionId, ConnectionState, DatabaseError, EditValue, ErrorInfo,
     ErrorKind, Event, KeyMode, LimitKey, LoadedRows, RequestId, ResultId, RowChange, RowIdentity,
-    TableName, Value,
+    SortKey, TableName, Value, sorted_order,
 };
 
 /// Rows per portion (docs/PROJECT.md 2.4).
@@ -30,6 +30,7 @@ struct Browse {
     end: BrowseEnd,
     in_flight: Option<RequestId>,
     stale: bool,
+    sort: Option<SortKey>,
 }
 
 impl Browse {
@@ -42,9 +43,11 @@ impl Browse {
 
     /// Appends up to `count` rows after the last buffered one.
     fn load(&mut self, data: &TableData, count: usize) {
-        let last = self.rows.last().map(|row| row.key);
         // @NOTE: one row more than asked tells whether the table goes on.
-        let mut rows = data.rows_after(last, count + 1);
+        let mut rows = match self.sort {
+            Some(key) => sorted_rows(data, key, self.rows.len(), count + 1),
+            None => data.rows_after(self.rows.last().map(|row| row.key), count + 1),
+        };
         self.end = if rows.len() > count {
             BrowseEnd::MoreAvailable
         } else {
@@ -53,6 +56,20 @@ impl Browse {
         rows.truncate(count);
         self.rows.append(&mut rows);
     }
+}
+
+/// The rows the server would give for an `ORDER BY` with an `OFFSET`.
+fn sorted_rows(data: &TableData, key: SortKey, skip: usize, count: usize) -> Vec<KeyedRow> {
+    let all = data.rows_after(None, usize::MAX);
+    let values: Vec<Vec<Value>> = all.iter().map(|row| row.values.clone()).collect();
+    let arrived: Vec<u32> = (0..all.len() as u32).collect();
+    let by = Some((key.column as usize, key.direction));
+    sorted_order(&values, by, &arrived)
+        .into_iter()
+        .skip(skip)
+        .take(count)
+        .filter_map(|position| all.get(position as usize).cloned())
+        .collect()
 }
 
 #[derive(Default)]
@@ -147,6 +164,11 @@ impl FakeCore {
             return vec![missing_table(request)];
         };
         let kind = known.settings.kind();
+        // @NOTE: a reload of the same table keeps the order it had.
+        let replaced = self.browsing.browses.get(&id);
+        let sort = replaced
+            .filter(|old| old.connection == connection && old.name == name)
+            .and_then(|old| old.sort);
         let mut events: Vec<Event> = self
             .browsing
             .close(id, "the browse was replaced")
@@ -166,6 +188,7 @@ impl FakeCore {
             end: BrowseEnd::EndOfTable,
             in_flight: None,
             stale: false,
+            sort,
         };
         let data = self
             .browsing
@@ -187,6 +210,7 @@ impl FakeCore {
                 identity,
                 read_only,
                 row_estimate: table.row_estimate(kind),
+                sort,
             },
             rows: browse.loaded(),
         });
@@ -217,6 +241,48 @@ impl FakeCore {
             browse: id,
             rows: browse.loaded(),
         }]
+    }
+
+    pub(super) fn sort_browse(
+        &mut self,
+        request: RequestId,
+        id: BrowseId,
+        sort: Option<SortKey>,
+    ) -> Vec<Event> {
+        let portion = self.limits.count(LimitKey::RowsPerLoad);
+        let connected = self.browse_is_connected(id);
+        let browse = match idle(&mut self.browsing.browses, id) {
+            Ok(browse) => browse,
+            Err((kind, message)) => return vec![failed(request, kind, message)],
+        };
+        if !connected {
+            return vec![not_open(request)];
+        }
+        let columns = browse.table.shape().columns.len();
+        if sort.is_some_and(|key| key.column as usize >= columns) {
+            return vec![failed(
+                request,
+                ErrorKind::InvalidSelection,
+                "no such column",
+            )];
+        }
+        let Some(data) = self.browsing.tables.get(&(browse.connection, browse.table)) else {
+            return vec![missing_table(request)];
+        };
+        let reload = browse.rows.len().max(portion);
+        let result = browse.result;
+        browse.sort = sort;
+        browse.rows.clear();
+        browse.load(data, reload);
+        let rows = browse.loaded();
+        let mut events = self.cancel_copy_of(result);
+        events.push(Event::BrowseSorted {
+            request,
+            browse: id,
+            sort,
+            rows,
+        });
+        events
     }
 
     pub(super) fn close_browse(&mut self, id: BrowseId) -> Vec<Event> {

@@ -88,6 +88,11 @@ pub trait EditDialect: Send + Sync {
     /// An assigned value: `SET c = <this>` and `VALUES (<this>)`.
     fn assigned(&self, out: &mut Template, column: &ShapeColumn, text: &str);
 
+    /// The column the user sorts by, NULL last in both directions.
+    fn sort_term(&self, qualified: String, descending: bool) -> String {
+        let direction = if descending { "DESC" } else { "ASC" };
+        format!("{qualified} {direction} NULLS LAST")
+    }
     /// A key column as `ORDER BY` and the keyset condition name it; `qualified` is its quoted
     /// `table.column` name.
     fn order_term(&self, qualified: String, _column: &ShapeColumn) -> String {

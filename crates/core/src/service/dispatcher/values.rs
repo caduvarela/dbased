@@ -64,7 +64,7 @@ impl Dispatcher {
     }
 
     /// Runs `work` in a blocking thread and sends the terminal event of `request`.
-    fn answer(
+    pub(super) fn answer(
         &mut self,
         request: RequestId,
         work: impl FnOnce() -> Result<Event, CoreError> + Send + 'static,

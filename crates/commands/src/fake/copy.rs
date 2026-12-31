@@ -178,6 +178,8 @@ impl FakeCore {
             let window = self.browsing.window(result, row, 1);
             window.and_then(|rows| rows.into_iter().next())
         } else {
+            let state = self.results.get(&result);
+            let row = state.map_or(row, |state| state.row_at(row));
             Some(select_row(row, source.columns))
         };
         let values = values.unwrap_or_default();

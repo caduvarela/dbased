@@ -4,9 +4,10 @@
 
 use std::sync::Arc;
 
+use dbased_commands::CoreSentence;
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, ChangeSet, ConnectionId, DatabaseKind, Event, LimitKey,
-    LoadedRows, RequestId, ResultId, TableName, Value,
+    LoadedRows, RequestId, ResultId, SortDirection, SortKey, TableName, Value,
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -34,6 +35,7 @@ pub(super) struct BrowseEntry {
     // @NOTE: SQLite `rowid` identity only; parallel to `rows`.
     rowids: Vec<i64>,
     cursor: PageCursor,
+    sort: Option<SortKey>,
     end: BrowseEnd,
     bytes: usize,
     busy: bool,
@@ -60,6 +62,7 @@ pub(super) struct Loaded {
 
 pub(super) struct Opened {
     shape: TableShape,
+    sort: Option<SortKey>,
     dialect: &'static dyn EditDialect,
     limits: SessionLimits,
     loaded: Loaded,
@@ -74,6 +77,7 @@ pub(super) struct Applied {
 pub(super) enum BrowseWork {
     Opened(Result<Opened, CoreError>),
     More(Result<Loaded, CoreError>),
+    Sorted(Option<SortKey>, Result<Loaded, CoreError>),
     Applied(Result<Applied, CoreError>),
 }
 
@@ -132,7 +136,7 @@ impl BrowseEntry {
             .clear();
         self.rowids.clear();
         self.bytes = 0;
-        self.cursor = PageCursor::Start;
+        self.cursor = PageCursor::first(self.sort);
         self.end = BrowseEnd::EndOfTable;
         Ok(())
     }
@@ -225,9 +229,13 @@ async fn load_portions(
     Ok(Loaded { rows, cursor, more })
 }
 
+/// The order a browse had, by the column's name: the table is described anew and may differ.
+pub(super) type KeptSort = (String, SortDirection);
+
 async fn open_table(
     driver: Arc<dyn Driver>,
     table: TableRef,
+    kept: Option<KeptSort>,
     portion: u64,
     stop: CancellationToken,
 ) -> Result<Opened, CoreError> {
@@ -235,9 +243,18 @@ async fn open_table(
         .edit_dialect()
         .ok_or(CoreError::NotImplemented("table browse"))?;
     let shape = driver.describe_table(&table).await?;
-    let start = PageCursor::Start;
+    let sort = kept.and_then(|(name, direction)| {
+        let column = shape
+            .columns
+            .iter()
+            .position(|column| column.name == name)?;
+        let column = column as u32;
+        Some(SortKey { column, direction })
+    });
+    let start = PageCursor::first(sort);
     let loaded = load_portions(driver.as_ref(), &shape, start, portion, portion, &stop).await?;
     Ok(Opened {
+        sort,
         shape,
         dialect,
         limits: driver.session_limits(),
@@ -249,6 +266,7 @@ async fn apply_and_reload(
     driver: Arc<dyn Driver>,
     shape: Arc<TableShape>,
     plan: EditPlan,
+    start: PageCursor,
     target: u64,
     portion: u64,
 ) -> Result<Applied, CoreError> {
@@ -257,7 +275,6 @@ async fn apply_and_reload(
         ApplyReport::Committed(_) => {
             // @NOTE: a committed apply is always read back, so nothing stops this.
             let stop = CancellationToken::new();
-            let start = PageCursor::Start;
             Some(load_portions(driver.as_ref(), &shape, start, target, portion, &stop).await)
         }
         ApplyReport::RolledBack { .. } | ApplyReport::Unknown { .. } => None,
@@ -306,6 +323,11 @@ impl Dispatcher {
         let kind = entry.settings.kind();
         self.next_generation += 1;
         let generation = self.next_generation;
+        let table = TableRef {
+            schema: table.schema,
+            name: table.name,
+        };
+        let kept = self.kept_sort(browse, connection, &table);
         self.drop_browse(browse);
         self.opening.insert(
             browse,
@@ -315,14 +337,10 @@ impl Dispatcher {
                 kind,
             },
         );
-        let table = TableRef {
-            schema: table.schema,
-            name: table.name,
-        };
         let stop = self.browse_stops.entry(browse).or_default().clone();
         let portion = self.limits.get(LimitKey::RowsPerLoad);
         let task = async move {
-            let work = BrowseWork::Opened(open_table(driver, table, portion, stop).await);
+            let work = BrowseWork::Opened(open_table(driver, table, kept, portion, stop).await);
             Completion::Browse(BrowseCompletion {
                 request,
                 browse,
@@ -339,6 +357,120 @@ impl Dispatcher {
             },
             task,
         );
+    }
+
+    /// The order to keep when a browse is replaced by one of the same table.
+    fn kept_sort(
+        &self,
+        browse: BrowseId,
+        connection: ConnectionId,
+        table: &TableRef,
+    ) -> Option<KeptSort> {
+        let entry = self.browses.get(&browse)?;
+        if entry.connection != connection || entry.shape.table != *table {
+            return None;
+        }
+        let sort = entry.sort?;
+        let column = entry.shape.columns.get(sort.column as usize)?;
+        Some((column.name.clone(), sort.direction))
+    }
+
+    /// Reads the rows again in another order, as many as were loaded; the old ones stay until
+    /// the new are here, so a refused order changes nothing.
+    pub(super) async fn sort_browse(
+        &mut self,
+        request: RequestId,
+        browse: BrowseId,
+        sort: Option<SortKey>,
+    ) {
+        let Some(entry) = self.browses.get(&browse) else {
+            self.fail(request, &CoreError::UnknownBrowse).await;
+            return;
+        };
+        if let Err(error) = entry.available() {
+            self.fail(request, &error).await;
+            return;
+        }
+        if sort.is_some_and(|key| key.column as usize >= entry.shape.columns.len()) {
+            let error = CoreError::InvalidSelection(CoreSentence::NoSuchCell.english());
+            self.fail(request, &error).await;
+            return;
+        }
+        let driver = match self.driver_of(entry.connection) {
+            Ok(driver) => driver,
+            Err(error) => {
+                self.fail(request, &error).await;
+                return;
+            }
+        };
+        let portion = self.limits.get(LimitKey::RowsPerLoad);
+        let limits = SessionLimits::from(&self.limits).within(entry.ceiling);
+        let target = entry.count().max(portion).min(limits.max_rows);
+        let shape = entry.shape.clone();
+        let generation = entry.generation;
+        let stop = self.browse_stops.entry(browse).or_default().clone();
+        let Some(entry) = self.browses.get_mut(&browse) else {
+            return;
+        };
+        entry.busy = true;
+        entry.limits = limits;
+        let task = async move {
+            let start = PageCursor::first(sort);
+            let loaded =
+                load_portions(driver.as_ref(), &shape, start, target, portion, &stop).await;
+            Completion::Browse(BrowseCompletion {
+                request,
+                browse,
+                generation,
+                work: BrowseWork::Sorted(sort, loaded),
+            })
+        };
+        self.spawn_task(
+            TaskRole::Browse {
+                request,
+                browse,
+                generation,
+                applying: false,
+            },
+            task,
+        );
+    }
+
+    async fn complete_sort(
+        &mut self,
+        request: RequestId,
+        browse: BrowseId,
+        generation: u64,
+        (sort, loaded): (Option<SortKey>, Result<Loaded, CoreError>),
+    ) {
+        if loaded.is_ok()
+            && let Some(entry) = self.browses.get(&browse)
+        {
+            self.results.cancel_copies(entry.result);
+        }
+        let Some(entry) = self.live_browse(browse, generation) else {
+            self.fail(request, &CoreError::UnknownBrowse).await;
+            return;
+        };
+        entry.busy = false;
+        let installed = loaded.and_then(|loaded| {
+            entry.sort = sort;
+            entry.reset()?;
+            entry.absorb(loaded)
+        });
+        match installed {
+            Ok(()) => {
+                let rows = entry.loaded();
+                self.emit(Event::BrowseSorted {
+                    request,
+                    browse,
+                    sort,
+                    rows,
+                })
+                .await;
+            }
+            Err(error) => self.fail(request, &error).await,
+        }
     }
 
     pub(super) async fn browse_more(&mut self, request: RequestId, browse: BrowseId) {
@@ -564,9 +696,10 @@ impl Dispatcher {
         entry.busy = true;
         entry.limits = limits;
         entry.applying = Some(applying);
+        let start = PageCursor::first(entry.sort);
         let task = async move {
-            let work =
-                BrowseWork::Applied(apply_and_reload(driver, shape, plan, target, portion).await);
+            let reload = apply_and_reload(driver, shape, plan, start, target, portion);
+            let work = BrowseWork::Applied(reload.await);
             done.send(()).ok();
             Completion::Browse(BrowseCompletion {
                 request,
@@ -600,6 +733,10 @@ impl Dispatcher {
             }
             BrowseWork::More(loaded) => {
                 self.complete_more(request, browse, generation, loaded)
+                    .await;
+            }
+            BrowseWork::Sorted(sort, loaded) => {
+                self.complete_sort(request, browse, generation, (sort, loaded))
                     .await;
             }
             BrowseWork::Applied(applied) => {
@@ -641,10 +778,12 @@ impl Dispatcher {
         let Some(entry) = self.browses.get(&browse) else {
             return;
         };
+        let mut info = entry.shape.info(entry.result);
+        info.sort = entry.sort;
         let event = Event::BrowseOpened {
             request,
             browse,
-            info: entry.shape.info(entry.result),
+            info,
             rows: entry.loaded(),
         };
         self.emit(event).await;
@@ -660,6 +799,7 @@ impl Dispatcher {
     ) -> Result<(), CoreError> {
         let Opened {
             shape,
+            sort,
             dialect,
             limits: ceiling,
             loaded,
@@ -688,7 +828,8 @@ impl Dispatcher {
             result,
             rows,
             rowids: Vec::new(),
-            cursor: PageCursor::Start,
+            cursor: PageCursor::first(sort),
+            sort,
             end: BrowseEnd::EndOfTable,
             bytes: 0,
             busy: false,

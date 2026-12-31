@@ -644,6 +644,7 @@ impl UiState {
                 browse,
                 rows,
             } => self.browse_rows(request, browse, rows),
+            Event::BrowseSorted { .. } | Event::ResultSorted { .. } => {}
             Event::BrowseStale { browse } => return self.browse_stale(browse),
             Event::BrowseClosed { browse } => {
                 self.browses.close(browse);

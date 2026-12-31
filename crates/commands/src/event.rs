@@ -4,7 +4,7 @@ use crate::{
     ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
     ConnectionSummary, CopyOutcome, CountOutcome, Details, ErrorInfo, ExecutionStatus, ExportNote,
     ExportStatus, FolderSummary, HistoryPage, LoadedRows, MetadataItem, MetadataNode, ObjectNames,
-    RequestId, ResultId, ResultOutcome, SessionState, StatementSpan, TabId, TableColumns,
+    RequestId, ResultId, ResultOutcome, SessionState, SortKey, StatementSpan, TabId, TableColumns,
     TransactionInfo, Value, ValuePart,
 };
 
@@ -151,6 +151,19 @@ pub enum Event {
         browse: BrowseId,
         info: BrowseInfo,
         rows: LoadedRows,
+    },
+    /// Terminal event of `SortBrowse`: the rows are new ones.
+    BrowseSorted {
+        request: RequestId,
+        browse: BrowseId,
+        sort: Option<SortKey>,
+        rows: LoadedRows,
+    },
+    /// Terminal event of `SortResult`.
+    ResultSorted {
+        request: RequestId,
+        result: ResultId,
+        sort: Option<SortKey>,
     },
     /// Terminal event of `BrowseMore`.
     BrowseRows {

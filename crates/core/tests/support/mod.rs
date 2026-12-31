@@ -23,6 +23,7 @@ pub mod portions;
 pub mod proxy;
 pub mod restart;
 pub mod rig;
+pub mod sorting;
 pub mod sqlite;
 pub mod subject;
 pub mod transactions;

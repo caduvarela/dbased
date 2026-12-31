@@ -8,6 +8,7 @@ mod metadata;
 mod opening;
 mod portions;
 mod reconnect;
+mod sort;
 mod transaction;
 mod tunnel;
 mod values;
@@ -552,6 +553,16 @@ impl Dispatcher {
                 table,
             } => self.open_browse(request, browse, connection, table).await,
             Command::BrowseMore { request, browse } => self.browse_more(request, browse).await,
+            Command::SortBrowse {
+                request,
+                browse,
+                sort,
+            } => self.sort_browse(request, browse, sort).await,
+            Command::SortResult {
+                request,
+                result,
+                sort,
+            } => self.sort_result(request, result, sort).await,
             Command::CloseBrowse { browse } => self.close_browse(browse),
             Command::PreviewChanges {
                 request,

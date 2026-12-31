@@ -1,6 +1,6 @@
 //! Table browse and row editing DTOs (docs/PROJECT.md 13.7). Plain data only.
 
-use crate::{ColumnMeta, DatabaseError, ErrorInfo, ResultId};
+use crate::{ColumnMeta, DatabaseError, ErrorInfo, ResultId, SortKey};
 
 /// Browse id, allocated by the UI from a process-wide counter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -25,6 +25,8 @@ pub struct BrowseInfo {
     /// The server's statistics when the table was opened, never a count; `None` when it has
     /// none (docs/PROJECT.md 26.2).
     pub row_estimate: Option<u64>,
+    /// The order the rows were read in; `None` is the order of the key.
+    pub sort: Option<SortKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

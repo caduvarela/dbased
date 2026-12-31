@@ -27,6 +27,9 @@ mod script;
 mod search_path;
 mod session;
 mod setting;
+mod sort;
+#[cfg(test)]
+mod sort_tests;
 mod transaction;
 #[cfg(test)]
 mod transaction_tests;
@@ -118,6 +121,8 @@ struct ResultState {
     columns: usize,
     /// Reading more of it, or counting it, stays pending until cancelled.
     slow: bool,
+    /// Which row is shown at each place; the places past its end show their own row.
+    order: Vec<u64>,
 }
 
 pub struct FakeCore {
@@ -322,6 +327,16 @@ impl FakeCore {
                 table,
             } => self.open_browse(request, browse, connection, table),
             Command::BrowseMore { request, browse } => self.browse_more(request, browse),
+            Command::SortBrowse {
+                request,
+                browse,
+                sort,
+            } => self.sort_browse(request, browse, sort),
+            Command::SortResult {
+                request,
+                result,
+                sort,
+            } => self.sort_result(request, result, sort),
             Command::CloseBrowse { browse } => self.close_browse(browse),
             Command::PreviewChanges {
                 request,
@@ -931,7 +946,7 @@ impl FakeCore {
         let end = start.saturating_add(u64::from(count)).min(state.rows);
         window(
             (first..end)
-                .map(|index| select_row(index, state.columns))
+                .map(|place| select_row(state.row_at(place), state.columns))
                 .collect(),
         )
     }
@@ -1028,6 +1043,7 @@ fn run_statements(
                     paused: status == ResultStatus::Paused,
                     slow: false,
                     columns: width,
+                    order: Vec::new(),
                 };
                 run.results.push((result, state));
                 run.events.push(Event::ResultStarted {
