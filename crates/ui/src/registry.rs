@@ -35,6 +35,7 @@ use crate::actions::{
     ViewIndexes, ViewKeys, ViewTriggers,
 };
 use crate::actions::{FocusValueViewer, SaveValueAs, ToggleValueViewer};
+use crate::actions::{NewQueryHere, RenameQuery, RunIntoNewTab, SaveQuery};
 use crate::actions::{ResetZoom, ZoomIn, ZoomOut};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,9 @@ pub enum ActionId {
     CommandPalette,
     Search,
     NewTab,
+    NewQueryHere,
+    SaveQuery,
+    RenameQuery,
     CloseTab,
     ReopenTab,
     History,
@@ -52,6 +56,7 @@ pub enum ActionId {
     ResetZoom,
     RunCurrent,
     RunAll,
+    RunIntoNewTab,
     RunWithOtherValues,
     AskParameters,
     Cancel,
@@ -365,6 +370,18 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.reopen_tab",
         bound(secondary!("shift-t"), ANYWHERE_IN_WORKSPACE),
     ),
+    spec::<NewQueryHere>(
+        ActionId::NewQueryHere,
+        "action.new_query_here",
+        bound(secondary!("["), ANYWHERE_IN_WORKSPACE),
+    ),
+    // @NOTE: deeper than "Apply changes" on the same keys, which also falls back to this.
+    spec::<SaveQuery>(
+        ActionId::SaveQuery,
+        "action.save_query",
+        bound(secondary!("s"), IN_SQL_EDITOR),
+    ),
+    spec::<RenameQuery>(ActionId::RenameQuery, "action.rename_query", None),
     spec::<OpenHistory>(
         ActionId::History,
         "action.history",
@@ -406,6 +423,11 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::RunCurrent,
         "action.run_current",
         bound(secondary!("enter"), EDITOR_AND_WORKSPACE),
+    ),
+    spec::<RunIntoNewTab>(
+        ActionId::RunIntoNewTab,
+        "action.run_into_new_tab",
+        bound(secondary!("\\"), EDITOR_AND_WORKSPACE),
     ),
     spec::<RunAll>(
         ActionId::RunAll,

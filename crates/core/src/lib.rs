@@ -9,6 +9,7 @@ mod files;
 pub mod history;
 pub mod opened_files;
 mod portion;
+mod query_files;
 mod saved_parameters;
 mod service;
 pub mod session;

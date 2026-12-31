@@ -61,8 +61,12 @@ pub const MENUS: &[MenuSpec] = &[
         selector: "menu-file",
         entries: &[
             Action(Id::NewTab),
+            Action(Id::NewQueryHere),
             Action(Id::CloseTab),
             Action(Id::ReopenTab),
+            Separator,
+            Action(Id::SaveQuery),
+            Action(Id::RenameQuery),
             Separator,
             Action(Id::ExportResult),
             Action(Id::SaveValueAs),
@@ -177,6 +181,7 @@ pub const MENUS: &[MenuSpec] = &[
         selector: "menu-query",
         entries: &[
             Action(Id::RunCurrent),
+            Action(Id::RunIntoNewTab),
             Action(Id::RunAll),
             Action(Id::RunWithOtherValues),
             Action(Id::AskParameters),

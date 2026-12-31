@@ -34,6 +34,8 @@ fn save(request: u64, text: &str) -> Command {
         id: SavedTabId(1),
         connection: None,
         number: 1,
+        name: None,
+        file: None,
         anchor: 0,
         cursor: 0,
         scroll: (0.0, 0.0),

@@ -54,6 +54,8 @@ fn tabs_bound_to(name: &str) -> RestoredSession {
         id: SavedTabId(id),
         connection,
         number: id,
+        name: None,
+        file: None,
         anchor: 0,
         cursor: 0,
         scroll: (0.0, 0.0),

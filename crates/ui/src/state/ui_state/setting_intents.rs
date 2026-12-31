@@ -1,4 +1,4 @@
-use dbased_commands::{Command, LimitKey, Limits, RequestId};
+use dbased_commands::{Command, LimitKey, Limits, RequestId, SettingValue, SettingsTable};
 
 use super::UiState;
 use crate::settings::Setting;
@@ -14,6 +14,18 @@ impl UiState {
             table,
             key: key.to_string(),
             value,
+        }
+    }
+
+    /// A value of `[general]` that `Setting`, being `Copy`, cannot carry.
+    pub fn save_text_setting(&mut self, key: &str, value: String) -> Command {
+        let request = self.ids.request();
+        self.setting_saves.insert(request);
+        Command::SaveSetting {
+            request,
+            table: SettingsTable::General,
+            key: key.to_string(),
+            value: SettingValue::Text(value),
         }
     }
 

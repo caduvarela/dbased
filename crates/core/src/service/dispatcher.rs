@@ -7,6 +7,7 @@ mod limits;
 mod metadata;
 mod opening;
 mod portions;
+mod query_files;
 mod reconnect;
 mod transaction;
 mod tunnel;
@@ -528,6 +529,16 @@ impl Dispatcher {
                 source,
                 target,
             } => self.save_value(request, source, target).await,
+            Command::SaveQuery {
+                request,
+                target,
+                text,
+            } => self.save_query(request, target, text),
+            Command::RenameQueryFile {
+                request,
+                file,
+                name,
+            } => self.rename_query_file(request, file, name),
             Command::LoadMore {
                 request,
                 tab,

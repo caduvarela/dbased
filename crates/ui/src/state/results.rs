@@ -7,6 +7,8 @@ use super::{export::ResultOrigin, total::Total};
 pub struct ResultModel {
     pub id: ResultId,
     pub tab: TabId,
+    /// The `N` of "Result N", counted from 1.
+    pub number: u32,
     pub columns: Vec<ColumnMeta>,
     pub rows_buffered: u64,
     /// Unknown only if the execution that produced it was not tracked.
@@ -33,6 +35,7 @@ impl ResultModel {
         Self {
             id,
             tab,
+            number: id.statement + 1,
             columns,
             rows_buffered: 0,
             origin: None,
@@ -101,7 +104,7 @@ impl ResultModel {
 
     /// 1-based, as shown to the user.
     pub fn title(&self) -> String {
-        tr!("result.title", number = self.id.statement + 1)
+        tr!("result.title", number = self.number)
     }
 
     /// The few words the tab row has room for.

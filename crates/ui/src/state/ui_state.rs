@@ -9,6 +9,7 @@ mod history_intents;
 mod name_intents;
 mod parameter_intents;
 mod portion_intents;
+mod query_intents;
 mod restore_intents;
 mod reveal_intents;
 mod search_sources;
@@ -43,6 +44,7 @@ pub use search_sources::SearchStatus;
 mod tests;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 #[cfg(test)]
 use dbased_commands::ExecuteTarget;
@@ -99,6 +101,11 @@ pub struct UiState {
     pub exports: ExportsModel,
     /// The format of the last export, which the dialog opens with.
     pub export_format: ExportKind,
+    /// The folder of saved queries the settings name; `None` is the default one.
+    pub query_folder: Option<PathBuf>,
+    query_writes: query_intents::QueryWrites,
+    /// A tab to save again, which the view does: it holds the text.
+    pub query_resave: Option<TabId>,
     table_lookup: Option<export_intents::TableLookup>,
     /// The latest copy of a grid selection.
     pub copy: CopyModel,
@@ -272,7 +279,7 @@ impl UiState {
     }
 
     /// Replaces the notice; any retry offer belonged to the old one.
-    pub(super) fn show_notice(&mut self, message: String) {
+    pub fn show_notice(&mut self, message: String) {
         self.notice = Some(sentence(message));
         self.notice_offer = None;
     }
@@ -431,6 +438,7 @@ impl UiState {
             confirmed: false,
             allowed_commit: None,
             values: crate::state::RunValues::AS_WRITTEN,
+            keep_results: false,
         })
     }
 
@@ -442,6 +450,7 @@ impl UiState {
             confirmed,
             allowed_commit,
             ref values,
+            keep_results,
         } = run;
         let values = values.clone();
         let script = script.clone();
@@ -458,7 +467,15 @@ impl UiState {
         model.parameters.strip = values.strip(all);
         self.flow.track_execute(request, run);
         self.markers.submitted(request, tab, script.clone());
-        let stale = std::mem::take(&mut model.results);
+        let stale = match keep_results {
+            true => Vec::new(),
+            false => std::mem::take(&mut model.results),
+        };
+        let kept = model
+            .results
+            .iter()
+            .filter_map(|result| self.results.get(result));
+        model.result_offset = kept.map(|result| result.number).max().unwrap_or(0);
         model.statements.clear();
         model.last_run = None;
         model.activity = Activity::Starting(request);
@@ -662,6 +679,7 @@ impl UiState {
             Event::RowsWindow { .. } => {}
             // @NOTE: answered by the value panel, which the workspace hands them to.
             Event::ValueLoaded { .. } => {}
+            Event::QuerySaved { request, file } => self.query_saved(request, file),
             Event::ValueSaved {
                 request,
                 path,
@@ -852,6 +870,10 @@ impl UiState {
             self.show_notice(tr!("settings.not_saved", error = reason));
             return;
         }
+        if self.query_write_failed(request) {
+            self.show_notice(crate::i18n::error_message(&error));
+            return;
+        }
         if self.parameter_probe_failed(request, &error) {
             return;
         }
@@ -1026,6 +1048,7 @@ impl UiState {
         };
         let mut model = ResultModel::new(result, tab.id, columns);
         model.origin = result_origin(tab, &self.flow, result);
+        model.number += tab.result_offset;
         tab.results.push(result);
         let origin = model.origin.as_ref();
         model.countable =

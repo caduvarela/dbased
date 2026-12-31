@@ -10,6 +10,10 @@ menu:
   help: "Ajuda"
 
 action:
+  new_query_here: "Nova consulta nesta conexão"
+  save_query: "Salvar consulta"
+  rename_query: "Renomear consulta…"
+  run_into_new_tab: "Executar em nova aba de resultado"
   show_value: "Mostrar valor"
   go_to_value: "Ir para o valor"
   save_value_as: "Salvar valor como…"
@@ -130,6 +134,11 @@ common:
   save_password: "Salvar senha"
 
 settings:
+  queries: "Consultas salvas"
+  ask_query_name: "Pedir nome ao salvar"
+  query_folder: "Pasta"
+  choose_folder: "Escolher…"
+  default_folder: "Usar padrão"
   title: "Configurações"
   session: "Sessão"
   restore_session: "Manter as abas abertas e seu texto entre sessões"
@@ -244,6 +253,9 @@ connection:
   tab_tooltip: "Conexão desta aba"
 
 core_sentence:
+  query_not_written: "não foi possível gravar o arquivo da consulta: "
+  query_not_renamed: "não foi possível renomear o arquivo da consulta: "
+  query_name_taken: "já existe um arquivo com este nome: "
   config_lock_open: "não foi possível abrir a trava da configuração: "
   config_lock: "não foi possível travar o arquivo de configuração: "
   acquiring_connection: "ao obter uma conexão do pool"
@@ -1260,3 +1272,11 @@ parameters:
   empty_text: "Texto vazio"
   empty_text_placeholder: "texto vazio"
   not_a_name: "Um valor não pode ser o nome de uma tabela ou coluna."
+
+query:
+  rename_title: "Renomear consulta"
+  name: "Nome"
+  name_required: "Dê um nome à consulta"
+  still_saving: "A consulta ainda está sendo salva"
+  no_folder: "Sem pasta para salvar: escolha uma em Configurações"
+  folder_not_text: "Este nome de pasta não pode ser guardado nas configurações"

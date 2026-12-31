@@ -412,6 +412,7 @@ mod connections {
             target: ExecuteTarget::All,
             confirmed: true,
             allowed_commit: None,
+            keep_results: false,
         });
         let [Command::Execute { request, .. }] = commands.as_slice() else {
             panic!("{commands:?}");

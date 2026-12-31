@@ -34,6 +34,8 @@ impl Workspace {
             id: saved,
             connection: closing.connection,
             number: closing.number,
+            name: closing.name,
+            file: closing.file,
             anchor: view.anchor,
             cursor: view.cursor,
             scroll: view.scroll,

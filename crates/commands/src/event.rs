@@ -106,6 +106,12 @@ pub enum Event {
         path: PathBuf,
         bytes: u64,
     },
+    /// Terminal event of a `SaveQuery` or a `RenameQueryFile` that did not fail: where the
+    /// query now is.
+    QuerySaved {
+        request: RequestId,
+        file: PathBuf,
+    },
     /// Terminal event of a `CopyRows` that did not fail.
     RowsCopied {
         request: RequestId,

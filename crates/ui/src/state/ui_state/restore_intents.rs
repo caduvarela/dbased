@@ -1,5 +1,7 @@
 //! Bringing back the tabs of an earlier run and closed ones (docs/PROJECT.md 18.4).
 
+use std::path::PathBuf;
+
 use dbased_commands::{
     BrowseId, Command, ConnectionState, RequestId, SavedConnection, SavedEditor, SavedNode,
     SavedParameter, SavedTabId, TabId, TableName,
@@ -18,6 +20,8 @@ use crate::state::{
 pub struct TabClosing {
     pub saved: SavedTabId,
     pub number: u64,
+    pub name: Option<String>,
+    pub file: Option<PathBuf>,
     pub connection: Option<SavedConnection>,
     pub parameters: Vec<SavedParameter>,
     pub asks_parameters: bool,
@@ -35,6 +39,9 @@ impl UiState {
         if let Some(model) = self.tabs.get_mut(tab) {
             let asks = editor.asks_parameters;
             model.parameters.restore(&editor.parameters, asks);
+            model.name = editor.name.clone();
+            model.file = editor.file.clone();
+            model.retitle();
         }
         self.first_tab_opened = true;
         tab
@@ -120,6 +127,8 @@ impl UiState {
             connection: Some(connection),
             // @NOTE: no number of its own, so it takes the next one.
             number: 0,
+            name: None,
+            file: None,
             anchor: cursor,
             cursor,
             scroll: (0.0, 0.0),
@@ -212,6 +221,8 @@ impl UiState {
         let closing = TabClosing {
             saved: tab.saved,
             number: tab.number,
+            name: tab.name.clone(),
+            file: tab.file.clone(),
             connection: self.saved_connection_of(tab),
             parameters: tab.parameters.saved(),
             asks_parameters: tab.parameters.asks,

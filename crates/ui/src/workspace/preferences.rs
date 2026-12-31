@@ -30,6 +30,7 @@ impl Workspace {
         self.session.tracker.set_limits(loaded.limits);
         self.state.update(cx, |state, _| {
             state.export_format = loaded.export_format;
+            state.query_folder = loaded.query_folder;
             state.history.set_keeping(loaded.keep_history);
             state.limits = loaded.limits;
         });

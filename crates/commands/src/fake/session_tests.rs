@@ -18,6 +18,8 @@ fn layout(ids: &[u64]) -> SessionLayout {
                 id: SavedTabId(*id),
                 connection: None,
                 number: *id,
+                name: None,
+                file: None,
                 anchor: 0,
                 cursor: 0,
                 scroll: (0.0, 0.0),

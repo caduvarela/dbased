@@ -1,5 +1,7 @@
 //! `session.json`, versioned, and how it maps to the contract's types.
 
+use std::path::PathBuf;
+
 use dbased_commands::{
     ConnectionId, FolderId, MetadataNode, SavedConnection, SavedEditor, SavedNode, SavedPanel,
     SavedTab, SavedTabId, SavedWindow, SessionLayout, TableName,
@@ -67,6 +69,10 @@ struct EditorRecord {
     id: u64,
     connection: Option<ConnectionRecord>,
     number: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
     #[serde(default)]
     anchor: usize,
     #[serde(default)]
@@ -217,6 +223,14 @@ impl From<&SavedEditor> for EditorRecord {
             id: editor.id.0,
             connection: editor.connection.as_ref().map(ConnectionRecord::from),
             number: editor.number,
+            name: editor.name.clone(),
+            // @NOTE: a path that is not UTF-8 cannot go into JSON, and must not fail the save
+            // of everything else.
+            file: editor
+                .file
+                .as_ref()
+                .and_then(|file| file.to_str())
+                .map(str::to_string),
             anchor: editor.anchor,
             cursor: editor.cursor,
             scroll: (finite(editor.scroll.0), finite(editor.scroll.1)),
@@ -234,6 +248,8 @@ impl From<EditorRecord> for SavedEditor {
             id: SavedTabId(record.id),
             connection: record.connection.map(SavedConnection::from),
             number: record.number,
+            name: record.name,
+            file: record.file.map(PathBuf::from),
             anchor: record.anchor,
             cursor: record.cursor,
             scroll: record.scroll,

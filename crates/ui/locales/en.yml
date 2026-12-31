@@ -10,6 +10,10 @@ menu:
   help: "Help"
 
 action:
+  new_query_here: "New query on this connection"
+  save_query: "Save query"
+  rename_query: "Rename query…"
+  run_into_new_tab: "Run in a new result tab"
   show_value: "Show Value"
   go_to_value: "Go to Value"
   save_value_as: "Save Value As…"
@@ -130,6 +134,11 @@ common:
   save_password: "Save password"
 
 settings:
+  queries: "Saved queries"
+  ask_query_name: "Ask for a name when saving"
+  query_folder: "Folder"
+  choose_folder: "Choose…"
+  default_folder: "Use default"
   title: "Settings"
   session: "Session"
   restore_session: "Keep open tabs and their text between sessions"
@@ -244,6 +253,9 @@ connection:
   tab_tooltip: "Connection of this tab"
 
 core_sentence:
+  query_not_written: "the query file could not be written: "
+  query_not_renamed: "the query file could not be renamed: "
+  query_name_taken: "a file with this name already exists: "
   config_lock_open: "cannot open the config lock: "
   config_lock: "cannot lock the config file: "
   acquiring_connection: "acquiring a pool connection"
@@ -1260,3 +1272,11 @@ parameters:
   empty_text: "Empty text"
   empty_text_placeholder: "empty text"
   not_a_name: "A value cannot be the name of a table or column."
+
+query:
+  rename_title: "Rename query"
+  name: "Name"
+  name_required: "Give the query a name"
+  still_saving: "The query is still being saved"
+  no_folder: "No folder to save in: choose one in Settings"
+  folder_not_text: "This folder name cannot be kept in the settings"

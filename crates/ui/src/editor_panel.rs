@@ -6,8 +6,8 @@ use dbased_commands::{
 use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
@@ -114,7 +114,7 @@ fn connection_rows(state: &UiState) -> Vec<ConnectionRow> {
 /// What the user asked of a tab's editor that the workspace must act on.
 pub enum EditorPanelEvent {
     ConnectionPicked(ConnectionId),
-    /// The close button of a tab in a transaction, which must ask first.
+    /// The close button, or a middle click, on a tab in a transaction, which must ask first.
     CloseRequested,
     /// The text changed.
     Edited,
@@ -133,6 +133,8 @@ pub enum RunMode {
     /// The selection if there is one, else the statement under the cursor.
     Current,
     All,
+    /// As `Current`, with its result added to those of earlier runs.
+    NewResult,
 }
 
 /// One SQL editor tab (docs/PROJECT.md 6.1, 9.1): its execution toolbar over the editor.
@@ -311,7 +313,7 @@ impl EditorPanel {
         let script = editor.value().to_string();
         let target = match mode {
             RunMode::All => ExecuteTarget::All,
-            RunMode::Current => {
+            RunMode::Current | RunMode::NewResult => {
                 let selection = editor.selected_range();
                 if selection.start == selection.end {
                     ExecuteTarget::Current {
@@ -354,7 +356,12 @@ impl EditorPanel {
         let panel = cx.weak_entity();
         let app_state = self.state.clone();
         button
-            .tooltip(crate::i18n::text("connection.tab_tooltip"))
+            // @NOTE: no key opens this list; Ctrl+Shift+O connects what is picked in it.
+            .tooltip(format!(
+                "{} · {}",
+                crate::i18n::text("connection.tab_tooltip"),
+                crate::registry::tooltip(crate::registry::ActionId::Connect),
+            ))
             .dropdown_menu(move |menu, _window, cx| {
                 let rows = connection_rows(app_state.read(cx));
                 // @NOTE: the list is in explorer order, so each folder is named once.
@@ -596,7 +603,8 @@ impl Panel for EditorPanel {
             .get(self.tab)
             .map(|tab| tab.title.clone())
             .unwrap_or_else(|| tr!("tab.untitled"));
-        let close = state.tab_in_transaction(self.tab).then(|| {
+        let asks_to_close = state.tab_in_transaction(self.tab);
+        let close = asks_to_close.then(|| {
             toolbar::tagged(
                 "close-transaction-tab",
                 Button::new(("close-transaction-tab", self.tab.0))
@@ -613,12 +621,23 @@ impl Panel for EditorPanel {
         let badge = self
             .environment(cx)
             .map(|environment| environment::tab_badge(&environment, self.tab.0, cx));
+        // @NOTE: the dock closes a closable tab on a middle click itself.
         h_flex()
+            .id(("editor-tab-title", self.tab.0))
+            .debug_selector(|| "editor-tab-title".to_string())
             .gap_1()
             .items_center()
             .children(badge)
             .child(SharedString::from(self.marked_title(&title)))
             .children(close)
+            .when(asks_to_close, |title| {
+                title.on_aux_click(cx.listener(|_, event: &ClickEvent, _, cx| {
+                    if event.is_middle_click() {
+                        cx.stop_propagation();
+                        cx.emit(EditorPanelEvent::CloseRequested);
+                    }
+                }))
+            })
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {

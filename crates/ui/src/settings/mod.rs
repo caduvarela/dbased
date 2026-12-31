@@ -20,6 +20,7 @@ const EDITOR_FONT_SIZE: &str = "editor_font_size";
 const INTERFACE_SIZE: &str = "interface_size";
 const TAB_SIZE: &str = "tab_size";
 const ADAPT_INDENTATION: &str = "adapt_indentation";
+const ASK_QUERY_NAME: &str = "ask_query_name";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -29,6 +30,8 @@ pub struct Settings {
     pub interface_size: InterfaceSize,
     pub tab_size: u8,
     pub adapt_indentation: bool,
+    /// `Ctrl+S` on a tab without a file opens the system's dialog.
+    pub ask_query_name: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +43,7 @@ impl Default for Settings {
             interface_size: InterfaceSize::default(),
             tab_size: DEFAULT_TAB_SIZE,
             adapt_indentation: true,
+            ask_query_name: false,
         }
     }
 }
@@ -53,6 +57,7 @@ pub enum Setting {
     InterfaceSize(InterfaceSize),
     TabSize(u8),
     AdaptIndentation(bool),
+    AskQueryName(bool),
 }
 
 /// What the settings say about indenting, as the editor tabs need it.
@@ -94,6 +99,11 @@ impl Setting {
                 ADAPT_INDENTATION,
                 SettingValue::Boolean(adapt),
             ),
+            Self::AskQueryName(ask) => (
+                SettingsTable::General,
+                ASK_QUERY_NAME,
+                SettingValue::Boolean(ask),
+            ),
         }
     }
 }
@@ -107,6 +117,7 @@ impl Settings {
             Setting::InterfaceSize(size) => self.interface_size = size,
             Setting::TabSize(size) => self.tab_size = clamp_tab_size(size),
             Setting::AdaptIndentation(adapt) => self.adapt_indentation = adapt,
+            Setting::AskQueryName(ask) => self.ask_query_name = ask,
         }
     }
 

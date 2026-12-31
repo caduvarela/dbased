@@ -54,6 +54,7 @@ mod palette_actions;
 mod panels;
 mod parameters;
 mod preferences;
+mod query_files;
 mod search_targets;
 mod session;
 mod tab_cycle;
@@ -180,6 +181,7 @@ impl Workspace {
             workspace.observe_session(window, cx);
             workspace.sync_dialogs(window, cx);
             workspace.sync_parameter_dialog(window, cx);
+            workspace.sync_query_resave(window, cx);
             workspace.sync_transactions(window, cx);
             workspace.load_names_of_active_editor(cx);
             workspace.finish_reveal(window, cx);
@@ -649,7 +651,7 @@ impl Workspace {
     }
 
     /// Closes a browse tab; with staged changes it asks before throwing them away.
-    fn close_browse_asking(
+    pub(super) fn close_browse_asking(
         &mut self,
         browse: BrowseId,
         window: &mut Window,
@@ -880,6 +882,7 @@ impl Render for Workspace {
                 workspace.cycle_tab(tab_cycle::Step::Previous, window, cx);
             }));
         let root = Self::register_menu_actions(root, cx);
+        let root = Self::register_query_actions(root, cx);
         let root = Self::register_parameter_actions(root, cx);
         let root = Self::register_zoom_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);

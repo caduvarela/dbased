@@ -30,6 +30,7 @@ mod history;
 mod history_settings;
 mod i18n;
 mod indentation;
+mod keys_and_saving;
 mod limits;
 mod local_server;
 mod menu;
