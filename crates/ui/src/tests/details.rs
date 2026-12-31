@@ -554,3 +554,20 @@ mod ddl;
 
 mod layout;
 mod said;
+
+#[gpui::test]
+fn a_long_list_keeps_its_scrollbar_beside_the_rows(cx: &mut TestAppContext) {
+    let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
+    open_public(&workspace, cx);
+    open_sleeping(&workspace, cx);
+    answer(&workspace, loads(&sent)[0].0, wide_columns(1000), cx);
+    super::grid_scroll::rest(cx);
+
+    let list = cx.debug_bounds("detail-list-0").expect("the list");
+    let beside = gpui::Bounds::from_corners(
+        gpui::point(list.right() - gpui::px(16.), list.top()),
+        list.bottom_right(),
+    );
+
+    assert!(super::grid_scroll::has_thumb(beside, cx), "{beside:?}");
+}

@@ -3,19 +3,20 @@
 
 use dbased_commands::Details;
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, FocusableExt as _, Sizable as _, Size,
     button::{Button, ButtonVariants as _},
     input::Copy,
-    table::DataTable,
+    scroll::{Scrollbar, ScrollbarMode},
+    table::{DataTable, TableState},
     v_flex,
 };
 use gpui_kit_assets::IconName;
 
-use super::{DetailsPane, ListView, Shown, copy_selected_cell};
+use super::{DetailsPane, ListDelegate, ListView, Shown, copy_selected_cell};
 use crate::{
     browse_panel::details_text,
     look,
@@ -190,21 +191,31 @@ impl DetailsPane {
                 .with_size(Size::Size(row_height))
                 .header_row_height(sizes.grid_header.max(row_height))
                 .bordered(false)
-                .focus_ring(false);
+                .focus_ring(false)
+                .scroll_bounce(false)
+                .scrollbar_visible(false, false);
+            let header = sizes.grid_header.max(row_height);
+            let bars = scrollbars(&list.table, header, cx);
             // @NOTE: on the list itself, so a menu that sends Copy reaches it whatever
             // has the keyboard by then.
             let copied = list.table.clone();
             div()
                 .debug_selector(move || format!("detail-list-{index}"))
                 .on_action(move |_: &Copy, _, cx| copy_selected_cell(&copied, cx))
+                .relative()
                 .flex_1()
                 .min_h_0()
+                // @NOTE: the bars stay in sight, in room of their own past the last row
+                // and column.
+                .pr(Scrollbar::width())
+                .pb(Scrollbar::width())
                 .text_sm()
                 .child(list.smooth_scroll.wrap(
                     Scrolled::table(&list.table, cx),
                     list.table.entity_id(),
                     data,
                 ))
+                .children(bars)
                 .into_any_element()
         };
         let section = v_flex().min_h_0().children(title).child(body);
@@ -213,7 +224,7 @@ impl DetailsPane {
             let sizes = look::sizes(cx);
             let row_height = sizes.grid_row(cx.theme().font_size);
             let header = sizes.grid_header.max(row_height);
-            let height = header + row_height * rows as f32 + px(TITLE_HEIGHT);
+            let height = header + row_height * rows as f32 + px(TITLE_HEIGHT) + Scrollbar::width();
             let section = section
                 .flex_shrink_0()
                 .max_h(gpui::relative(FIRST_LIST_SHARE));
@@ -253,4 +264,28 @@ impl DetailsPane {
             }
         }
     }
+}
+
+/// The bars of a list, always shown while there is something to scroll (docs/PROJECT.md 32.5).
+fn scrollbars(table: &Entity<TableState<ListDelegate>>, header: Pixels, cx: &App) -> [Div; 2] {
+    let table = table.read(cx);
+    let vertical = Scrollbar::vertical(&table.vertical_scroll_handle)
+        .viewport_from_layout()
+        .mode(ScrollbarMode::Always);
+    let horizontal = Scrollbar::horizontal(&table.horizontal_scroll_handle)
+        .viewport_from_layout()
+        .mode(ScrollbarMode::Always);
+    let beside = div()
+        .absolute()
+        .top(header)
+        .right_0()
+        .bottom(Scrollbar::width())
+        .w(Scrollbar::width());
+    let below = div()
+        .absolute()
+        .left_0()
+        .right(Scrollbar::width())
+        .bottom_0()
+        .h(Scrollbar::width());
+    [beside.child(vertical), below.child(horizontal)]
 }
