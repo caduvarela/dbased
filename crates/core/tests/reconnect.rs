@@ -9,8 +9,8 @@ mod support;
 use std::time::Duration;
 
 use dbased_commands::{
-    Command, ErrorKind, Event, ExecuteTarget, ExecutionStatus, MetadataNode, Parameters,
-    TransactionMode,
+    BrowseId, Command, CsvOptions, ErrorKind, Event, ExecuteTarget, ExecutionStatus, ExportFormat,
+    ExportStatus, MetadataNode, Parameters, TableName, TransactionMode,
 };
 use support::footprint::{Footprint, Watcher};
 use support::network::Network;
@@ -210,6 +210,69 @@ async fn browsing_metadata_and_counts_find_a_new_connection_by_themselves() {
                 "{kind:?} {silent}: {events:?}"
             );
         }
+        subject.tab.rig.close().await;
+    }
+}
+
+#[tokio::test]
+async fn a_held_browse_export_runs_and_a_waiting_read_can_be_cancelled() {
+    for kind in KINDS {
+        let mut subject = kind.open(LONG_PAUSE).await;
+        let (connection, schema) = (subject.tab.connection, subject.schema.clone());
+        subject.tab.rig.open_ok(1, connection, &schema, "big").await;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("big.csv");
+
+        subject.network.silence();
+        let events = subject
+            .tab
+            .rig
+            .ask(|request| Command::ExportBrowse {
+                request,
+                browse: BrowseId(1),
+                path: path.clone(),
+                format: ExportFormat::Csv(CsvOptions::default()),
+            })
+            .await;
+        assert!(
+            matches!(
+                events.last(),
+                Some(Event::ExportFinished {
+                    status: ExportStatus::Completed,
+                    ..
+                })
+            ),
+            "{kind:?}: {events:?}"
+        );
+
+        subject.network.silence();
+        let request = subject.tab.rig.request_id();
+        let table = TableName {
+            schema,
+            name: "big".into(),
+        };
+        subject
+            .tab
+            .rig
+            .send(Command::OpenBrowse {
+                request,
+                browse: BrowseId(2),
+                connection,
+                table,
+                filter: None,
+            })
+            .await;
+        subject
+            .tab
+            .rig
+            .send(Command::CancelBrowse { request })
+            .await;
+        let events = subject.tab.rig.until_terminal(request).await;
+        let cancelled = matches!(
+            events.last(),
+            Some(Event::RequestFailed { error, .. }) if error.kind == ErrorKind::BrowseCancelled
+        );
+        assert!(cancelled, "{kind:?}: {events:?}");
         subject.tab.rig.close().await;
     }
 }
