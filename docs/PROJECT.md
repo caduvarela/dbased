@@ -10142,13 +10142,25 @@ eight.
 - **A session unused for 5 s is asked whether it is alive** before a run, by the protocol's own ping, not
   by a statement. It costs one round trip. A script that starts by asking about the statement before
   (`ROW_COUNT()`) is sent without the question, which would change the answer on MySQL.
-- **The server is asked to notice a client that vanished.** On Postgres each connection sets
-  `tcp_keepalives_*` from `server_keepalive_seconds`, and `client_connection_check_interval` to 10 s.
-  They are set after the connect, because PgBouncer refuses them in it. MySQL has no such setting for
-  a session.
-- **A normal connection sends nothing with the connect that PgBouncer refuses.** sqlx sent
-  `extra_float_digits`, so no connection through a PgBouncer with its default settings worked. It is a `SET`
-  afterwards now. A read-only connection does send its setting there, and fails where it is refused (32.3).
+- **The server is asked to notice a client that vanished.** On Postgres each connection asks for
+  `tcp_keepalives_*` from `server_keepalive_seconds` and `client_connection_check_interval` of 10 s, and for
+  every digit of a float (`extra_float_digits`). MySQL has no such setting for a session.
+- **DBased never changes a setting of a server connection that other clients of a pooler share.** What it asks
+  for goes in the startup packet, never as `SET` or `set_config`.
+  - A pooler that refuses a startup parameter (SQLSTATE 08P01 naming one, or 0A000) is connected to again
+    without any of ours, and nothing is set: floats are exact by default since PostgreSQL 12, and keeping the
+    server connection alive is the pooler's business there.
+  - A direct server that rejects one (too old, a platform without it, not permitted) names it, and only that
+    one is left out.
+  - Only the first connection of a saved connection can be refused: what it was accepted with is what every
+    later one asks for. Nothing refused costs no extra round trip.
+  - A read-only connection still asks for its own setting, and fails where that is refused (32.3).
+- **Two settings of ours are still `SET`.** Pool connections set `datestyle = 'ISO'` after connecting: a
+  startup parameter would replace the date order of the database or role. PgBouncer keeps `datestyle` apart for
+  each client. An export sets on its session what the tab's session holds and its own does not
+  (`search_path`, `datestyle`, `timezone`, `role`), so a tab that changed nothing sets nothing. Through a
+  pooler that shares connections, what a tab did change stays on the server connection the export used, unless
+  the pooler keeps it apart (`search_path` only from PgBouncer 1.26 on PostgreSQL 18, `role` never).
 - Closing a pool waits at most 10 s: on a silent network quitting would never end.
 
 ### 31.3 A connection found dead
