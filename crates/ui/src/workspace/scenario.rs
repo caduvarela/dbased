@@ -204,6 +204,7 @@ impl Scenario {
         "dialog-tls-self-signed",
         "dialog-tls-none-verified",
         "dialog-tls-none-encrypted",
+        "dialog-tls-none-question",
         "dialog-tls-question",
         "dialog-tls-file-error",
         "dialog-tls-narrow",

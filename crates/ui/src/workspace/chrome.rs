@@ -22,7 +22,7 @@ use crate::{
     icons::with_hint,
     look, password_dialog,
     registry::{self, ActionId},
-    retry_alert,
+    retry_alert::{self, Asked},
     state::{ConnectionForm, Departure, Retry},
     theme::ThemeChoice,
     toolbar,
@@ -234,16 +234,29 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = self.state.read(cx).connections.name(connection);
+        let known = self.state.read(cx);
+        let Some(server) = known.server_of(connection).cloned() else {
+            return;
+        };
+        let asked = Asked {
+            name: known.connections.name(connection),
+            host: server.host.clone(),
+            port: server.port.to_string(),
+            tunnelled: server.ssh.is_some(),
+            environment: known
+                .connections
+                .get(connection)
+                .and_then(|known| known.settings.environment.clone()),
+        };
         let state = self.state.clone();
         let sink = self.sink.clone();
         retry_alert::open(
             retry,
-            &name,
+            asked,
             move |_, cx| {
                 let commands = state.update(cx, |state, cx| {
                     cx.notify();
-                    state.connect_with(connection, retry)
+                    state.connect_with(connection, retry, &server)
                 });
                 client::dispatch(&sink, &state, commands, cx);
             },
@@ -361,13 +374,14 @@ impl Workspace {
                     }))
             }))
             .children(offer.map(|(connection, retry)| {
-                Button::new("retry-connection")
+                let button = Button::new("retry-connection")
                     .label(retry_alert::action_label(retry))
                     .outline()
                     .xsmall()
                     .on_click(cx.listener(move |workspace, _, window, cx| {
                         workspace.confirm_retry(connection, retry, window, cx);
-                    }))
+                    }));
+                toolbar::tagged("retry-connection", button)
             }))
             .children(self.render_recovered(cx))
             .children(self.render_session_status(cx))

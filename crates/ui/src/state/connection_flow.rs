@@ -362,10 +362,14 @@ impl ConnectionFlow {
                     Outcome::Notice(crate::i18n::error_message(error))
                 }
             }
+            // Nothing was connected: the connect waits for this save.
+            Pending::AllowRetry(_) => {
+                let error = crate::i18n::error_message(error);
+                Outcome::Notice(tr!("tls.not_saved", error = error))
+            }
             Pending::SilentSave
             | Pending::Delete
             | Pending::Disconnect
-            | Pending::AllowRetry(_)
             | Pending::HostKey { .. } => Outcome::Notice(crate::i18n::error_message(error)),
         };
         Some(outcome)

@@ -8,34 +8,50 @@ use gpui_component::{ActiveTheme as _, Sizable as _, button::Button, h_flex, v_f
 
 use super::ConnectionDialog;
 use crate::{
-    retry_alert,
+    retry_alert::{self, Asked},
     state::{Retry, TestStatus},
 };
 
 impl ConnectionDialog {
     /// Puts the accepted mode in the form (and so in this connection only) and tests again.
-    // @NOTE: checked again, so an offer never lowers a mode it was not made for.
-    fn allow_retry(&mut self, retry: Retry, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.still_offers(retry, cx) {
+    // @NOTE: checked again, so an offer never lowers a mode it was not made for, nor another
+    // server than the question named.
+    fn allow_retry(
+        &mut self,
+        retry: Retry,
+        asked: &Asked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.asked(cx) != *asked || !retry.fits(self.form.tls) {
             return;
         }
         self.set_tls(retry.accepted_as(), cx);
         self.test(window, cx);
     }
 
-    fn still_offers(&self, retry: Retry, cx: &App) -> bool {
+    fn asked(&self, cx: &App) -> Asked {
         let form = self.collect(cx);
-        retry.fits_target(form.tls, &form.host, form.ssh.enabled)
+        Asked {
+            name: form.name.clone(),
+            host: form.host.clone(),
+            port: form.port.clone(),
+            tunnelled: form.ssh.enabled,
+            environment: form.chosen_environment(),
+        }
     }
 
     pub fn confirm_retry(&self, retry: Retry, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.name.read(cx).value().to_string();
+        let asked = self.asked(cx);
+        let named = asked.clone();
         let dialog = cx.entity();
         retry_alert::open(
             retry,
-            &name,
+            asked,
             move |window, cx| {
-                dialog.update(cx, |dialog, cx| dialog.allow_retry(retry, window, cx));
+                dialog.update(cx, |dialog, cx| {
+                    dialog.allow_retry(retry, &named, window, cx);
+                });
             },
             window,
             cx,
@@ -73,7 +89,7 @@ impl ConnectionDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // @NOTE: a test that was in flight may answer for a mode the form no longer has.
-        let retry = retry.filter(|retry| self.still_offers(*retry, cx));
+        let retry = retry.filter(|retry| retry.fits(self.form.tls));
         let choose_file = choose_file && retry.is_some();
         let choose = choose_file.then(|| {
             div()

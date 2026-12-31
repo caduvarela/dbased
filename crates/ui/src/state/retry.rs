@@ -5,38 +5,26 @@ use dbased_commands::{ErrorKind, ServerEndpoint, TlsMode};
 /// A weaker way to connect that the user may accept, for one connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Retry {
-    /// The server has no TLS: connect with encryption off (5.3).
+    /// What answers has no TLS: connect encrypting only if it ever offers to (5.3).
     Unencrypted,
     /// The certificate failed the check: connect encrypted, without checking it.
     Unchecked,
-    /// A server on this computer, with no tunnel, has no TLS: connect with encryption off.
-    /// Nothing between the two can have said so.
-    UnencryptedHere,
 }
 
 impl Retry {
-    /// The only mode the offer is made in, and may be accepted in.
-    pub fn offered_in(self) -> TlsMode {
+    /// Whether the offer may be made, and accepted, for a connection in this mode.
+    pub fn fits(self, tls: TlsMode) -> bool {
         match self {
-            Self::Unencrypted => TlsMode::Require,
-            Self::Unchecked | Self::UnencryptedHere => TlsMode::VerifyFull,
+            Self::Unencrypted => matches!(tls, TlsMode::Require | TlsMode::VerifyFull),
+            Self::Unchecked => tls == TlsMode::VerifyFull,
         }
     }
 
-    /// Whether the offer still holds for the server as it now stands.
-    pub fn fits(self, server: &ServerEndpoint) -> bool {
-        self.fits_target(server.tls, &server.host, server.ssh.is_some())
-    }
-
-    /// The same for a server that is not saved yet.
-    pub fn fits_target(self, tls: TlsMode, host: &str, tunnelled: bool) -> bool {
-        let same_reach = self != Self::UnencryptedHere || is_this_computer(host, tunnelled);
-        tls == self.offered_in() && same_reach
-    }
-
+    // @NOTE: `Prefer`, not `Disable`: both drivers then encrypt whenever the server offers it,
+    // and fail rather than go on in clear if that handshake fails.
     pub fn accepted_as(self) -> TlsMode {
         match self {
-            Self::Unencrypted | Self::UnencryptedHere => TlsMode::Disable,
+            Self::Unencrypted => TlsMode::Prefer,
             Self::Unchecked => TlsMode::Require,
         }
     }
@@ -65,26 +53,23 @@ pub fn is_certificate_failure(kind: &ErrorKind) -> bool {
     )
 }
 
-/// Encryption is never offered off to a `VerifyFull` connection to another machine: an impostor
-/// saying it has no TLS would get the password in the clear.
+/// A server without TLS is offered to every mode that demands it, after a question: someone who
+/// controls the network can force that answer. A failed certificate is never turned into no
+/// encryption.
 pub fn retry_for(kind: &ErrorKind, server: &ServerEndpoint) -> Option<Retry> {
     let retry = if *kind == ErrorKind::TlsUnsupported {
-        if server.tls == TlsMode::VerifyFull {
-            Retry::UnencryptedHere
-        } else {
-            Retry::Unencrypted
-        }
+        Retry::Unencrypted
     } else if is_certificate_failure(kind) {
         Retry::Unchecked
     } else {
         return None;
     };
-    retry.fits(server).then_some(retry)
+    retry.fits(server.tls).then_some(retry)
 }
 
 #[cfg(test)]
 mod tests {
-    use dbased_commands::{ServerKind, SshLogin, SshTunnel};
+    use dbased_commands::ServerKind;
 
     use super::*;
 
@@ -94,97 +79,78 @@ mod tests {
         TlsMode::Require,
         TlsMode::VerifyFull,
     ];
-    const KINDS: [ErrorKind; 6] = [
-        ErrorKind::Connection,
-        ErrorKind::TlsUnsupported,
+    const CERTIFICATE: [ErrorKind; 4] = [
         ErrorKind::TlsUnknownAuthority,
         ErrorKind::TlsWrongName,
         ErrorKind::TlsExpired,
         ErrorKind::TlsSelfSigned,
     ];
-    const HERE: [&str; 5] = ["localhost", "LocalHost", " localhost ", "127.0.0.1", "::1"];
-    const ELSEWHERE: [&str; 9] = [
-        "db.example.com",
-        "localhost.example.com",
-        "localhost.",
-        "127.0.0.2",
-        "127.0.0.10",
-        "0.0.0.0",
-        "[::1]",
-        "::2",
-        "192.168.0.10",
-    ];
 
-    fn server(host: &str, tls: TlsMode, tunnelled: bool) -> ServerEndpoint {
+    fn server(tls: TlsMode) -> ServerEndpoint {
         ServerEndpoint {
             kind: ServerKind::Postgres,
-            host: host.to_owned(),
+            host: "db.example.com".to_owned(),
             port: 5432,
             user: "ana".to_owned(),
             database: String::new(),
             tls,
             ca_file: None,
-            ssh: tunnelled.then(|| SshTunnel {
-                host: "bastion".to_owned(),
-                port: None,
-                user: None,
-                login: SshLogin::MyKeys,
-            }),
+            ssh: None,
         }
     }
 
-    fn assert_never_below_require(host: &str, tunnelled: bool) {
-        for kind in &KINDS {
-            let retry = retry_for(kind, &server(host, TlsMode::VerifyFull, tunnelled));
+    #[test]
+    fn every_mode_that_demands_encryption_is_offered_to_go_without_it() {
+        let offered = MODES.map(|mode| retry_for(&ErrorKind::TlsUnsupported, &server(mode)));
 
-            assert!(
-                retry.is_none_or(|retry| retry.accepted_as() == TlsMode::Require),
-                "{host} {tunnelled} {kind:?}"
+        let unencrypted = Some(Retry::Unencrypted);
+        assert_eq!(offered, [None, None, unencrypted, unencrypted]);
+        assert_eq!(Retry::Unencrypted.accepted_as(), TlsMode::Prefer);
+    }
+
+    #[test]
+    fn a_certificate_failure_never_leads_to_no_encryption() {
+        for kind in &CERTIFICATE {
+            let offered = MODES.map(|mode| retry_for(kind, &server(mode)));
+
+            assert_eq!(
+                offered,
+                [None, None, None, Some(Retry::Unchecked)],
+                "{kind:?}"
             );
         }
+        assert_eq!(Retry::Unchecked.accepted_as(), TlsMode::Require);
     }
 
     #[test]
-    fn a_verified_connection_elsewhere_is_never_offered_anything_below_require() {
-        for host in ELSEWHERE {
-            assert_never_below_require(host, false);
-            assert_never_below_require(host, true);
+    fn a_failure_that_is_not_about_tls_offers_nothing() {
+        let kinds = [
+            ErrorKind::Connection,
+            ErrorKind::Tls,
+            ErrorKind::Authentication,
+            ErrorKind::ConnectTimeout { seconds: 10 },
+        ];
+        for kind in &kinds {
+            for mode in MODES {
+                assert_eq!(retry_for(kind, &server(mode)), None, "{kind:?} {mode:?}");
+            }
         }
     }
 
     #[test]
-    fn a_tunnel_is_never_offered_anything_below_require() {
-        for host in HERE {
-            assert_never_below_require(host, true);
+    fn only_these_names_without_a_tunnel_are_this_computer() {
+        for host in ["localhost", "LocalHost", " localhost ", "127.0.0.1", "::1"] {
+            assert!(is_this_computer(host, false), "{host}");
+            assert!(!is_this_computer(host, true), "{host}");
         }
-    }
-
-    #[test]
-    fn this_computer_without_a_tunnel_may_go_unencrypted() {
-        for host in HERE {
-            let server = server(host, TlsMode::VerifyFull, false);
-
-            let retry = retry_for(&ErrorKind::TlsUnsupported, &server);
-
-            assert_eq!(retry, Some(Retry::UnencryptedHere), "{host}");
+        for host in [
+            "db.example.com",
+            "localhost.",
+            "127.0.0.2",
+            "0.0.0.0",
+            "[::1]",
+        ] {
+            assert!(!is_this_computer(host, false), "{host}");
         }
-    }
-
-    #[test]
-    fn each_offer_belongs_to_one_mode() {
-        let offered: Vec<_> = KINDS
-            .iter()
-            .flat_map(|kind| {
-                MODES.map(|mode| retry_for(kind, &server("db.example.com", mode, false)))
-            })
-            .flatten()
-            .collect();
-
-        assert_eq!(offered.len(), 5);
-        let encrypted = server("db.example.com", TlsMode::Require, false);
-        assert_eq!(
-            retry_for(&ErrorKind::TlsUnsupported, &encrypted),
-            Some(Retry::Unencrypted)
-        );
     }
 }
