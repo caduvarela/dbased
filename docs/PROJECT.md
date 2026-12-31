@@ -11013,6 +11013,72 @@ parameters; Microsoft Learn on SmartScreen (updated 2026-08-17) and Artifact Sig
 Foundation's terms, marked as a draft; CA/Browser Forum ballot CSC-31; a comparison site and Certum's shop for the
 price. The mark of the web comes from articles, not from a test of ours.
 
+### 33.6 River style
+
+**Facts.** The formatter (9.6, `sql/src/formatter`) has one style: capital keywords, one clause a line, 4 spaces,
+100 columns. After formatting, `verify.rs` compares tokens and statements with the input and refuses any other
+difference than white space and keyword case. A statement it does not know stays whole. Keywords are always made
+capital, and the product owner writes them small.
+
+**Decision.** Two settings (OPEN-72): `format_style = "standard" | "river"` and `format_keywords = "upper" | "lower"
+| "keep"`, with today's look as the default. A shared style file (9.6) stays for later.
+
+```sql
+select o.id, o.total, case when o.total > 100 then 'large' else 'small' end as size
+  from orders as o
+  left join customers as c on c.id = o.customer_id
+ inner join regions as r
+    on r.id = c.region_id
+   and r.active
+ where o.created_at > now() - interval '7 days'
+   and (o.status = 'paid' or o.status = 'sent')
+   and o.id in (select order_id
+                  from payments
+                 where amount > 0)
+ group by o.id
+having count(*) > 1
+ order by o.total desc
+ limit 10;
+```
+
+One rule: **the first word of a clause ends at column 6, and what follows starts at column 8.** A longer first word
+starts at the edge (`returning`, `intersect`, `natural`), and its content follows after one space.
+
+| Piece | Rule |
+|---|---|
+| `group by`, `order by`, `left join`, `insert into` | only the first word is aligned |
+| Join | in the river. `on` stays on its line with one condition that fits, else has its own line |
+| `and`, `or` at the level of the clause | one a line, in the river. The `and` of `between` is not one |
+| `and`, `or` in parentheses | stay on the line; over 100 columns, one a line aligned after the parenthesis |
+| List | on one line if it fits; else one item a line at column 8. |
+| Subquery | a river of its own that starts after its parenthesis. Past column 50 it starts on the next line, 4 spaces in from the clause |
+| `case` | on one line if it fits; else `when` and `else` one a line, aligned under the first `when`, and `end` under `case` |
+| `with` | at the edge; each body is 4 spaces in, with its own river, and `)` at the edge |
+| `union`, `except`, `intersect` | a line of its own in the river; each side starts again |
+| `update`, `delete`, `insert`, `values`, `set`, `returning` | clauses like the others |
+| `create`, `merge` and what has no river | the standard layout, with the chosen case |
+| Comments | stay beside what they are beside; one alone on its line goes to column 8 |
+
+- Alignment is always spaces, also when the editor indents with tabs: a river of tabs breaks at another width.
+- **Meaning.** The same `verify::check` runs after both styles and both settings; if it fails, the text stays and
+  the user is told. Only words read as keywords change case: never quoted names, strings, comments or names that
+  look like a keyword. A line break between two strings side by side is kept, because it is part of the SQL.
+- Formatting twice gives the same text.
+
+**How.** The tree and clause finder are shared. `layout.rs` stays as it is; `river.rs` (new) builds the same `Doc`
+with one new element, "align to this column", in `render.rs`. `format_sql_with` takes a `FormatStyle` in place of
+`Indentation` alone.
+
+**Files.** `sql/src/formatter/{mod,casing,render,river}.rs`; `ui/src/editor_panel/format_command.rs`,
+`settings_dialog.rs`; the settings of `core`.
+
+Texts: "Format style" / "Estilo de formatação" · "Standard" / "Padrão" · "River (aligned)" / "Rio (alinhado)" ·
+"Keywords" / "Palavras-chave" · "UPPER, lower, as typed" / "MAIÚSCULAS, minúsculas, como digitado".
+
+**Acceptance.** The whole corpus of today's formatter tests, in both styles and three cases: same tokens, stable the
+second time, no line over 100 that could be broken. A table test for each row above. Speed within 20% of the
+standard style on the largest test file.
+
 ---
 
 ## Part 8 — Constitution and philosophy alignment
