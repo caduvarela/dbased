@@ -106,10 +106,10 @@ pub const MENUS: &[MenuSpec] = &[
         entries: &[
             Action(Id::Search),
             Action(Id::History),
-            Action(Id::BackgroundTasks),
             Separator,
             Action(Id::ToggleExplorer),
             Action(Id::ShowValue),
+            Action(Id::BackgroundTasks),
             Separator,
             Action(Id::ViewData),
             Action(Id::ViewColumns),
