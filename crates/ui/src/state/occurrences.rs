@@ -42,7 +42,7 @@ impl Occurrences {
         if let Some(words) = at_words(text, now) {
             return self.select_words(now, words, limit);
         }
-        let Some((found, pattern)) = self.following(text, now) else {
+        let Some((found, pattern)) = self.following(text, now, &ranges(now)) else {
             return Outcome::Nothing;
         };
         if now.len() >= limit {
@@ -62,10 +62,13 @@ impl Occurrences {
         if let Some(words) = at_words(text, now) {
             return self.select_words(now, words, limit);
         }
-        let Some((found, _)) = self.following(text, now) else {
+        let anchor = self.anchor(now);
+        // @NOTE: the one let go is in no one's way, not even next to the one taken.
+        let mut taken = ranges(now);
+        taken.retain(|range| Some(range) != anchor.as_ref());
+        let Some((found, _)) = self.following(text, now, &taken) else {
             return Outcome::Nothing;
         };
-        let anchor = self.anchor(now);
         let after = now
             .iter()
             .map(|selected| match Some(&selected.0) == anchor.as_ref() {
@@ -114,6 +117,17 @@ impl Occurrences {
         Outcome::Select(self.shown.clone())
     }
 
+    /// What the editor holds after applying an outcome, which may list them otherwise.
+    pub fn applied(&mut self, shown: Vec<Selected>) {
+        self.shown = shown;
+    }
+
+    /// Whether `now` is one word these commands selected from a cursor. The user did not pick
+    /// that text, so it is not what they mean to run.
+    pub fn selected_a_word(&self, now: &[Selected]) -> bool {
+        self.whole_words && now.len() == 1 && self.shown == now
+    }
+
     /// To be called on every edit.
     pub fn forget(&mut self) {
         *self = Self::default();
@@ -142,11 +156,19 @@ impl Occurrences {
 
     /// The next free occurrence after the anchor, from the top after the end, and the text
     /// searched for.
-    fn following<'a>(&self, text: &'a str, now: &[Selected]) -> Option<(Range<usize>, &'a str)> {
+    fn following<'a>(
+        &self,
+        text: &'a str,
+        now: &[Selected],
+        taken: &[Range<usize>],
+    ) -> Option<(Range<usize>, &'a str)> {
         let pattern = shared_text(text, now)?;
-        let from = self.anchor(now)?.end;
-        let taken = ranges(now);
-        let search = |from| free_matches(text, pattern, self.whole_words, from, &taken).next();
+        let anchor = self.anchor(now)?;
+        let from = anchor.end;
+        let search = |from| {
+            let mut free = free_matches(text, pattern, self.whole_words, from, taken);
+            free.find(|found| *found != anchor)
+        };
         let found = search(from).or_else(|| search(0))?;
         Some((found, pattern))
     }
@@ -270,15 +292,23 @@ fn words(text: &str) -> impl Iterator<Item = Range<usize>> {
     })
 }
 
-/// The end of the taken range that `range` shares text with; `taken` is sorted and disjoint.
-fn overlapped_end(taken: &[Range<usize>], range: &Range<usize>) -> Option<usize> {
-    let at = taken.partition_point(|other| other.end <= range.start);
-    let other = taken.get(at).filter(|other| other.start < range.end)?;
+/// The end of the taken range that `range` shares text with or touches; `taken` is sorted
+/// and disjoint.
+// @NOTE: the editor joins selections that touch, so one next to another cannot be held.
+fn touched_end(taken: &[Range<usize>], range: &Range<usize>) -> Option<usize> {
+    let at = taken.partition_point(|other| other.end < range.start);
+    let other = taken.get(at).filter(|other| other.start <= range.end)?;
     Some(other.end)
 }
 
-/// Occurrences from `from` on that overlap neither each other nor anything taken, in the
-/// same case.
+/// The offset after the character at `at`, past the end of the text when there is none.
+fn past(text: &str, at: usize) -> usize {
+    let next = text.get(at..).and_then(|rest| rest.chars().next());
+    at + next.map_or(1, char::len_utf8)
+}
+
+/// Occurrences from `from` on that neither overlap nor touch each other or anything taken,
+/// in the same case.
 fn free_matches<'a>(
     text: &'a str,
     pattern: &'a str,
@@ -290,7 +320,7 @@ fn free_matches<'a>(
         let matching = words(text).filter(move |word| {
             word.start >= from
                 && &text[word.clone()] == pattern
-                && overlapped_end(taken, word).is_none()
+                && touched_end(taken, word).is_none()
         });
         return Box::new(matching);
     }
@@ -299,12 +329,12 @@ fn free_matches<'a>(
         loop {
             let start = at + text.get(at..)?.find(pattern)?;
             let found = start..start + pattern.len();
-            // @NOTE: anything starting before the taken range ends overlaps it too.
-            let Some(end) = overlapped_end(taken, &found) else {
-                at = found.end;
+            let Some(end) = touched_end(taken, &found) else {
+                at = past(text, found.end);
                 return Some(found);
             };
-            at = end;
+            // @NOTE: anything starting before the taken range ends touches it too.
+            at = past(text, end);
         }
     }))
 }
