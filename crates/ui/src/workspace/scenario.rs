@@ -51,6 +51,7 @@ const SIXTH_ROW_NUMBER: (f32, f32) = (292.0, 364.0);
 use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
 use super::scenario_export::ExportShot;
+use super::scenario_grid::{GridShot, GridStep};
 use super::scenario_parameters::{self, ParameterShot};
 use super::scenario_portions::{PortionShot, PortionStep};
 use super::scenario_questions::QuestionShot;
@@ -90,6 +91,7 @@ pub enum Scenario {
     Export(ExportShot),
     Transaction(TransactionShot),
     Portions(PortionShot),
+    Grid(GridShot),
     Question(QuestionShot),
     ConnectedIdle,
     ConnectionPicker,
@@ -342,6 +344,13 @@ impl Scenario {
         "table-estimate",
         "table-counted",
         "portion-narrow",
+        "grid-sorted",
+        "grid-sorted-result",
+        "grid-header-menu",
+        "grid-load-all",
+        "grid-load-all-ask",
+        "grid-json",
+        "grid-json-read",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -429,6 +438,7 @@ impl Scenario {
                 Self::Transaction(TransactionShot::parse(name)?)
             }
             _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
+            _ if let Some(shot) = GridShot::parse(name) => Self::Grid(shot),
             _ if let Some(shot) = scenario_tls::parse(name) => Self::Tls(shot),
             _ if let Some(shot) = scenario_ssh::parse(name) => Self::Ssh(shot),
             _ if let Some(shot) = scenario_parameters::parse(name) => Self::Parameters(shot),
@@ -452,7 +462,11 @@ impl Scenario {
 
     /// Whether the Core loads results in portions.
     pub fn loads_in_portions(self) -> bool {
-        matches!(self, Self::Portions(_))
+        match self {
+            Self::Portions(_) => true,
+            Self::Grid(shot) => shot.loads_in_portions(),
+            _ => false,
+        }
     }
 
     /// Restored before the first event, as a real start would be.
@@ -543,6 +557,7 @@ impl Scenario {
         use Step::*;
         match self {
             Self::Portions(shot) => shot.steps(),
+            Self::Grid(shot) => shot.steps(),
             Self::Question(shot) => {
                 let mut staged = Self::BrowseEditing.steps();
                 // @NOTE: the conflicting edit of that scenario is not needed here.
@@ -884,6 +899,7 @@ pub(super) enum Step {
     UseConnection(ConnectionId),
     Resize(f32),
     Portion(PortionStep),
+    Grid(GridStep),
     /// What no key or action reaches.
     Workspace(fn(&mut super::Workspace, &mut Window, &mut Context<super::Workspace>)),
 }
@@ -1031,6 +1047,7 @@ impl Workspace {
             Step::AgeTransaction(minutes) => self.age_transaction(*minutes, window, cx),
             Step::UseConnection(connection) => self.use_connection(*connection, cx),
             Step::Resize(width) => window.resize(size(px(*width), px(900.0))),
+            Step::Grid(step) => self.apply_grid_step(*step, window, cx),
             Step::Portion(step) => self.apply_portion_step(*step, window, cx),
             Step::Workspace(run) => run(self, window, cx),
             Step::Do(_)

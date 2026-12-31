@@ -151,7 +151,7 @@ impl ResultPanel {
         toolbar::tagged("load-all", button)
     }
 
-    fn load_all(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn load_all(&mut self, cx: &mut Context<Self>) {
         let result = self.result;
         let commands = self.state.update(cx, |state, cx| {
             cx.notify();

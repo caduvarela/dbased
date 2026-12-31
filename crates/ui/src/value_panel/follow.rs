@@ -355,7 +355,7 @@ impl ValuePanel {
     }
 
     /// Opens one more level of JSON inside strings, on screen only.
-    pub(super) fn read_as_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn read_as_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.json_level = self.json_level.saturating_add(1);
         self.note = None;
         cx.notify();

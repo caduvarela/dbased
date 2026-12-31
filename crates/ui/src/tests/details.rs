@@ -555,6 +555,7 @@ mod ddl;
 mod layout;
 mod said;
 
+#[cfg(not(feature = "table-grid"))]
 #[gpui::test]
 fn a_long_list_keeps_its_scrollbar_beside_the_rows(cx: &mut TestAppContext) {
     let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);

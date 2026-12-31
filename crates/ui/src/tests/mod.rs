@@ -24,6 +24,7 @@ mod folders;
 mod format;
 mod grid;
 mod grid_copy;
+#[cfg(not(feature = "table-grid"))]
 mod grid_daily;
 #[cfg(not(feature = "table-grid"))]
 mod grid_scroll;
