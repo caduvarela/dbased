@@ -3,8 +3,7 @@
 
 use std::ops::Range;
 
-use super::{FormatError, format_sql_with, verify};
-use crate::indentation::Indentation;
+use super::{FormatError, FormatStyle, format_sql_with, verify};
 use crate::scanner::tokenize;
 use crate::token::{Dialect, Token, TokenKind};
 
@@ -22,15 +21,15 @@ pub fn format_selection(
     selection: Range<usize>,
     dialect: Dialect,
 ) -> Result<Option<Replacement>, FormatError> {
-    format_selection_with(script, selection, dialect, Indentation::default())
+    format_selection_with(script, selection, dialect, FormatStyle::default())
 }
 
-/// `format_selection` with a level of indentation other than 4 spaces.
+/// `format_selection` with a style other than the default.
 pub fn format_selection_with(
     script: &str,
     selection: Range<usize>,
     dialect: Dialect,
-    indentation: Indentation,
+    style: impl Into<FormatStyle>,
 ) -> Result<Option<Replacement>, FormatError> {
     let Some(tokens) = touched(script, selection, dialect) else {
         return Ok(None);
@@ -44,9 +43,14 @@ pub fn format_selection_with(
     let formatted = format_sql_with(
         &reindent(&script[tokens.clone()], dialect, indent, ""),
         dialect,
-        indentation,
+        style,
     )?;
-    let mut text = reindent(&formatted, dialect, "", indent);
+    // @NOTE: a river may pad its first word, which only a line of its own has room for.
+    let formatted = match starts_line {
+        true => formatted.as_str(),
+        false => formatted.trim_start_matches(' '),
+    };
+    let mut text = reindent(formatted, dialect, "", indent);
     if script.contains("\r\n") {
         text = crlf(&text, dialect);
     }

@@ -35,8 +35,8 @@ pub use completion::{
 };
 pub use countable::is_countable;
 pub use formatter::{
-    FormatError, OffsetMap, Replacement, format_selection, format_selection_with, format_sql,
-    format_sql_with, is_same_sql,
+    FormatError, FormatLayout, FormatStyle, KeywordCase, OffsetMap, Replacement, format_selection,
+    format_selection_with, format_sql, format_sql_with, is_same_sql,
 };
 pub use indentation::{Indentation, MAX_INDENT, detect_indentation};
 pub use keyword::first_keyword;

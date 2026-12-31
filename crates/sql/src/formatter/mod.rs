@@ -23,6 +23,42 @@ pub use fragment::{OffsetMap, Replacement, format_selection, format_selection_wi
 use crate::indentation::Indentation;
 use crate::token::Dialect;
 
+/// Where the clauses of a query stand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FormatLayout {
+    #[default]
+    Standard,
+    /// The first words of the clauses end in one column, and their content starts after it.
+    River,
+}
+
+/// What to do with the case of the words read as keywords.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum KeywordCase {
+    #[default]
+    Upper,
+    Lower,
+    /// As typed.
+    Keep,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FormatStyle {
+    pub layout: FormatLayout,
+    pub keywords: KeywordCase,
+    /// Of the standard layout; the river is always aligned with spaces.
+    pub indentation: Indentation,
+}
+
+impl From<Indentation> for FormatStyle {
+    fn from(indentation: Indentation) -> Self {
+        Self {
+            indentation,
+            ..Self::default()
+        }
+    }
+}
+
 const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// Why a text could not be formatted; the input should then stay as it is.
@@ -58,18 +94,19 @@ pub fn is_same_sql(before: &str, after: &str, dialect: Dialect) -> bool {
 /// Formats a script, or a selected fragment of one. The line ending of the input is kept, as is
 /// whether it ends with one.
 pub fn format_sql(source: &str, dialect: Dialect) -> Result<String, FormatError> {
-    format_sql_with(source, dialect, Indentation::default())
+    format_sql_with(source, dialect, FormatStyle::default())
 }
 
-/// `format_sql` with a level of indentation other than 4 spaces.
+/// `format_sql` with a style other than the default. An `Indentation` alone is the default style
+/// with that level.
 pub fn format_sql_with(
     source: &str,
     dialect: Dialect,
-    indentation: Indentation,
+    style: impl Into<FormatStyle>,
 ) -> Result<String, FormatError> {
     let body = source.strip_prefix(BYTE_ORDER_MARK).unwrap_or(source);
     let line_ending = if body.contains("\r\n") { "\r\n" } else { "\n" };
-    let script = script::format_script(body, dialect, line_ending, indentation);
+    let script = script::format_script(body, dialect, line_ending, style.into());
     if script.not_understood {
         return Err(FormatError::NotUnderstood);
     }

@@ -2,13 +2,13 @@
 //! never formatted in part.
 
 use super::atom::{Atom, atoms};
-use super::casing::{EXPLAIN_WORDS, keywords};
+use super::casing::{EXPLAIN_WORDS, keep_possible_names, keywords};
 use super::layout::Layout;
 use super::merge;
 use super::render::{Doc, Printer};
 use super::spacing::spaces;
 use super::tree::{self, Node};
-use crate::indentation::Indentation;
+use super::{FormatStyle, KeywordCase};
 use crate::scanner::tokenize;
 use crate::token::{Dialect, TokenKind};
 
@@ -55,7 +55,7 @@ pub(super) fn format_statement(
     text: &str,
     dialect: Dialect,
     line_ending: &'static str,
-    indentation: Indentation,
+    style: FormatStyle,
 ) -> Option<(String, bool)> {
     let atoms = atoms(text, dialect);
     if atoms.iter().any(|atom| atom.kind == TokenKind::Unknown) || is_unterminated(&atoms, dialect)
@@ -65,9 +65,12 @@ pub(super) fn format_statement(
     let kind = classify(&atoms)?;
     let nodes = tree::build(&atoms)?;
     let spaces = spaces(&atoms);
-    let mut upper = keywords(&atoms, dialect);
+    let mut keywords = keywords(&atoms, dialect);
+    if style.keywords == KeywordCase::Lower {
+        keep_possible_names(&atoms, &mut keywords);
+    }
     if kind == Kind::Transaction {
-        for (flag, atom) in upper.iter_mut().zip(&atoms) {
+        for (flag, atom) in keywords.iter_mut().zip(&atoms) {
             *flag = atom.kind == TokenKind::Word;
         }
     }
@@ -75,9 +78,10 @@ pub(super) fn format_statement(
         printer: Printer {
             atoms: &atoms,
             spaces: &spaces,
-            upper: &upper,
+            keywords: &keywords,
+            keyword_case: style.keywords,
             line_ending,
-            indentation,
+            indentation: style.indentation,
         },
     };
     let doc = match kind {

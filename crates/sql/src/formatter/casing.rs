@@ -92,6 +92,26 @@ pub(super) fn keywords(atoms: &[Atom], dialect: Dialect) -> Vec<bool> {
     upper
 }
 
+/// Takes back the flag of a word that may as well be the name of what a `CREATE` makes or works
+/// on. MySQL compares such names by case, so lowering one could rename it.
+pub(super) fn keep_possible_names(atoms: &[Atom], keywords: &mut [bool]) {
+    let mut words = (0..atoms.len()).filter(|&index| !atoms[index].is_comment());
+    let Some(head) = words.next() else {
+        return;
+    };
+    if !atoms[head].is("create") {
+        return;
+    }
+    let mut previous = head;
+    for index in words {
+        let named = atoms[previous].is_any(&["view", "exists", "on", "index"]);
+        if named && atoms[index].is_any(&DDL_WORDS) && !atoms[index].is("concurrently") {
+            keywords[index] = false;
+        }
+        previous = index;
+    }
+}
+
 struct Context<'a, 'b> {
     atoms: &'b [Atom<'a>],
     significant: &'b [usize],

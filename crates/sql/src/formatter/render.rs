@@ -1,6 +1,7 @@
 //! A small pretty printer: a group stays on one line when it fits, else its soft breaks become
 //! line breaks.
 
+use super::KeywordCase;
 use super::atom::Atom;
 use crate::indentation::Indentation;
 use crate::token::TokenKind;
@@ -23,7 +24,9 @@ pub(super) enum Doc {
 pub(super) struct Printer<'a, 'b> {
     pub atoms: &'b [Atom<'a>],
     pub spaces: &'b [bool],
-    pub upper: &'b [bool],
+    /// Which atoms are read as keywords: only their case may change.
+    pub keywords: &'b [bool],
+    pub keyword_case: KeywordCase,
     pub line_ending: &'static str,
     pub indentation: Indentation,
 }
@@ -139,11 +142,7 @@ impl Printer<'_, '_> {
         }
         self.separate(index, output);
         let start = output.text.len();
-        if self.upper[index] {
-            output.text.push_str(&atom.text.to_ascii_uppercase());
-        } else {
-            output.text.push_str(atom.text);
-        }
+        self.write_text(index, &mut output.text);
         let written = &output.text[start..];
         output.column = match written.rfind('\n') {
             Some(newline) => written[newline + 1..].chars().count(),
@@ -151,6 +150,19 @@ impl Printer<'_, '_> {
         };
         if atom.ends_its_line() {
             output.pending_line = Some(output.indent);
+        }
+    }
+
+    fn write_text(&self, index: usize, text: &mut String) {
+        let typed = self.atoms[index].text;
+        match self.keyword_case {
+            KeywordCase::Upper if self.keywords[index] => {
+                text.push_str(&typed.to_ascii_uppercase());
+            }
+            KeywordCase::Lower if self.keywords[index] => {
+                text.push_str(&typed.to_ascii_lowercase());
+            }
+            _ => text.push_str(typed),
         }
     }
 
