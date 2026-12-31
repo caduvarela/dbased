@@ -4,13 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::browse_filter::{PendingOpen, Terms};
 use super::browse_tables::{FakeTable, KeyedRow, Shape, TableData};
 use super::{FakeCore, error_info, failed, guard, unknown_connection};
 use crate::{
-    ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts, ChangeKind,
-    ChangeRejection, ChangeSet, ConnectionId, ConnectionState, DatabaseError, EditValue, ErrorInfo,
-    ErrorKind, Event, KeyMode, LimitKey, LoadedRows, RequestId, ResultId, RowChange, RowIdentity,
-    SortKey, TableName, Value, sorted_order,
+    ApplyOutcome, BrowseColumn, BrowseEnd, BrowseId, BrowseInfo, CellEdit, ChangeCounts,
+    ChangeKind, ChangeRejection, ChangeSet, ConnectionId, ConnectionState, DatabaseError,
+    EditValue, ErrorInfo, ErrorKind, Event, KeyMode, LimitKey, LoadedRows, RequestId, ResultId,
+    RowChange, RowFilter, RowIdentity, SortKey, TableName, Value, sorted_order,
 };
 
 /// Rows per portion (docs/PROJECT.md 2.4).
@@ -31,6 +32,8 @@ struct Browse {
     in_flight: Option<RequestId>,
     stale: bool,
     sort: Option<SortKey>,
+    filter: Option<RowFilter>,
+    terms: Terms,
 }
 
 impl Browse {
@@ -45,8 +48,11 @@ impl Browse {
     fn load(&mut self, data: &TableData, count: usize) {
         // @NOTE: one row more than asked tells whether the table goes on.
         let mut rows = match self.sort {
-            Some(key) => sorted_rows(data, key, self.rows.len(), count + 1),
-            None => data.rows_after(self.rows.last().map(|row| row.key), count + 1),
+            Some(key) => sorted_rows(data, &self.terms, key, self.rows.len(), count + 1),
+            None => {
+                let last = self.rows.last().map(|row| row.key);
+                self.terms.rows_after(data, last, count + 1)
+            }
         };
         self.end = if rows.len() > count {
             BrowseEnd::MoreAvailable
@@ -59,8 +65,14 @@ impl Browse {
 }
 
 /// The rows the server would give for an `ORDER BY` with an `OFFSET`.
-fn sorted_rows(data: &TableData, key: SortKey, skip: usize, count: usize) -> Vec<KeyedRow> {
-    let all = data.rows_after(None, usize::MAX);
+fn sorted_rows(
+    data: &TableData,
+    terms: &Terms,
+    key: SortKey,
+    skip: usize,
+    count: usize,
+) -> Vec<KeyedRow> {
+    let all = terms.rows_after(data, None, usize::MAX);
     let values: Vec<Vec<Value>> = all.iter().map(|row| row.values.clone()).collect();
     let arrived: Vec<u32> = (0..all.len() as u32).collect();
     let by = Some((key.column as usize, key.direction));
@@ -75,6 +87,7 @@ fn sorted_rows(data: &TableData, key: SortKey, skip: usize, count: usize) -> Vec
 #[derive(Default)]
 pub(super) struct BrowseStore {
     browses: HashMap<BrowseId, Browse>,
+    pub(super) pending: HashMap<BrowseId, PendingOpen>,
     // @NOTE: only tables that were opened; the overlay outlives the browses that wrote it.
     tables: HashMap<(ConnectionId, FakeTable), TableData>,
 }
@@ -104,6 +117,35 @@ impl BrowseStore {
             .find(|browse| browse.result == result)?;
         let columns = browse.table.shape().columns.len();
         Some((browse.rows.len() as u64, columns))
+    }
+
+    /// Frees a browse whose `BrowseMore` of `request` never answered.
+    pub(super) fn stop_reading(&mut self, request: RequestId) -> bool {
+        let reading = self
+            .browses
+            .values_mut()
+            .find(|browse| browse.in_flight == Some(request));
+        reading.is_some_and(|browse| browse.in_flight.take().is_some())
+    }
+
+    /// The table and columns of a browse buffer.
+    pub(super) fn columns_of(&self, result: ResultId) -> Option<(TableName, Vec<BrowseColumn>)> {
+        let browse = self
+            .browses
+            .values()
+            .find(|browse| browse.result == result)?;
+        Some((browse.name.clone(), browse.table.shape().columns))
+    }
+
+    fn pending_of(&self, connection: ConnectionId) -> Vec<BrowseId> {
+        let mut ids: Vec<BrowseId> = self
+            .pending
+            .iter()
+            .filter(|(_, pending)| pending.connection == connection)
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort();
+        ids
     }
 
     fn ids_of(&self, connection: ConnectionId) -> Vec<BrowseId> {
@@ -152,6 +194,7 @@ impl FakeCore {
         id: BrowseId,
         connection: ConnectionId,
         name: TableName,
+        filter: Option<RowFilter>,
     ) -> Vec<Event> {
         let portion = self.limits.count(LimitKey::RowsPerLoad);
         let Some(known) = self.connections.iter().find(|known| known.id == connection) else {
@@ -164,17 +207,30 @@ impl FakeCore {
             return vec![missing_table(request)];
         };
         let kind = known.settings.kind();
-        // @NOTE: a reload of the same table keeps the order it had.
+        let Some(terms) = Terms::check(filter.as_ref(), &table.shape().columns) else {
+            let message = "the filter does not fit the table";
+            return vec![failed(request, ErrorKind::InvalidFilter, message)];
+        };
+        // @NOTE: a reload of the same rows keeps the order it had.
         let replaced = self.browsing.browses.get(&id);
         let sort = replaced
-            .filter(|old| old.connection == connection && old.name == name)
+            .filter(|old| old.connection == connection && old.name == name && old.filter == filter)
             .and_then(|old| old.sort);
         let mut events: Vec<Event> = self
             .browsing
             .close(id, "the browse was replaced")
             .into_iter()
+            .chain(self.browsing.end_pending(id, ErrorKind::UnknownBrowse))
             .collect();
         events.extend(self.cancel_counts_of_browse(id));
+        if table == FakeTable::Sleep && !terms.is_empty() {
+            let pending = PendingOpen {
+                request,
+                connection,
+            };
+            self.browsing.pending.insert(id, pending);
+            return events;
+        }
         let result = ResultId {
             request,
             statement: 0,
@@ -189,6 +245,8 @@ impl FakeCore {
             in_flight: None,
             stale: false,
             sort,
+            filter,
+            terms,
         };
         let data = self
             .browsing
@@ -209,7 +267,8 @@ impl FakeCore {
                 columns,
                 identity,
                 read_only,
-                row_estimate: table.row_estimate(kind),
+                // @NOTE: the statistics are of the whole table.
+                row_estimate: table.row_estimate(kind).filter(|_| browse.terms.is_empty()),
                 sort,
             },
             rows: browse.loaded(),
@@ -290,6 +349,7 @@ impl FakeCore {
             .browsing
             .close(id, "the browse was closed")
             .into_iter()
+            .chain(self.browsing.end_pending(id, ErrorKind::UnknownBrowse))
             .collect();
         events.extend(self.cancel_counts_of_browse(id));
         events
@@ -315,7 +375,7 @@ impl FakeCore {
         let data = self.browsing.tables.get(&(browse.connection, browse.table));
         let rows = data
             .filter(|_| browse.table != FakeTable::Sleep)
-            .map(|data| data.rows_after(None, usize::MAX).len() as u64);
+            .map(|data| browse.terms.rows_after(data, None, usize::MAX).len() as u64);
         Ok(BrowseCount {
             connection: browse.connection,
             rows,
@@ -412,6 +472,9 @@ impl FakeCore {
                 .and_then(|browse| browse.in_flight.take());
             events.extend(in_flight.map(not_open));
         }
+        for id in self.browsing.pending_of(connection) {
+            events.extend(self.browsing.end_pending(id, ErrorKind::Connection));
+        }
         events
     }
 
@@ -433,6 +496,9 @@ impl FakeCore {
     /// For a deleted connection: its browses and what they wrote are gone.
     pub(super) fn close_browses_of(&mut self, connection: ConnectionId) -> Vec<Event> {
         let mut events = Vec::new();
+        for id in self.browsing.pending_of(connection) {
+            events.extend(self.browsing.end_pending(id, ErrorKind::UnknownBrowse));
+        }
         for id in self.browsing.ids_of(connection) {
             events.extend(self.browsing.close(id, "the connection was deleted"));
             events.push(Event::BrowseClosed { browse: id });

@@ -2,6 +2,7 @@
 //! machine behind the same `Command`/`Event` contract. Time never passes inside it.
 
 mod browse;
+mod browse_filter;
 mod browse_tables;
 mod catalog;
 mod columns;
@@ -71,8 +72,8 @@ use std::path::PathBuf;
 use dbased_sql::{SchemaChangeTracker, first_keyword};
 
 use crate::{
-    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
-    DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
+    ColumnOrigin, Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary,
+    CoreLink, DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
     ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, Parameters,
     PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus,
     SessionState, SshLogin, StatementSpan, TabId, TransactionMode, Value, shortened,
@@ -135,6 +136,7 @@ pub struct FakeCore {
     // @NOTE: counts that stay running until cancelled.
     counts: HashMap<RequestId, PendingCount>,
     source_table: Option<String>,
+    column_origins: Vec<Option<ColumnOrigin>>,
     // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
     created_files: HashSet<PathBuf>,
     browsing: BrowseStore,
@@ -180,6 +182,7 @@ impl FakeCore {
             exports: HashMap::new(),
             counts: HashMap::new(),
             source_table: None,
+            column_origins: Vec::new(),
             created_files: HashSet::new(),
             browsing: BrowseStore::default(),
             overlays: HashMap::new(),
@@ -328,9 +331,8 @@ impl FakeCore {
                 browse,
                 connection,
                 table,
-                // @TODO: rows by filter come with step K1 (docs/PROJECT.md 33.8).
-                filter: _,
-            } => self.open_browse(request, browse, connection, table),
+                filter,
+            } => self.open_browse(request, browse, connection, table, filter),
             Command::BrowseMore { request, browse } => self.browse_more(request, browse),
             Command::SortBrowse {
                 request,
@@ -365,8 +367,14 @@ impl FakeCore {
                 ..
             } => self.export(request, connection, &sql, &format, (confirmed, &parameters)),
             Command::CancelExport { request } => self.cancel_export(request),
-            Command::ExportBrowse { request, .. } | Command::LoadColumnOrigins { request, .. } => {
-                vec![not_implemented(request)]
+            Command::ExportBrowse {
+                request,
+                browse,
+                format,
+                ..
+            } => self.export_browse(request, browse, &format),
+            Command::LoadColumnOrigins { request, result } => {
+                self.load_column_origins(request, result)
             }
             Command::ExportConnections { request, .. }
             | Command::ReadConnectionsFile { request, .. }
@@ -374,7 +382,8 @@ impl FakeCore {
             Command::CheckForUpdate { request }
             | Command::DownloadUpdate { request }
             | Command::InstallUpdate { request } => vec![not_implemented(request)],
-            Command::CancelBrowse { .. } | Command::CancelUpdate { .. } => Vec::new(),
+            Command::CancelBrowse { request } => self.cancel_browse(request),
+            Command::CancelUpdate { .. } => Vec::new(),
             Command::CountRows { request, target } => self.count_rows(request, target),
             Command::CancelCount { request } => self.cancel_count(request),
             Command::LoadSourceTable { request, result } => self.load_source_table(request, result),
