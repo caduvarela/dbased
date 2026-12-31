@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use crate::{
     BrowseId, ChangeSet, ConnectionId, ConnectionSettings, CopyFormat, CopySelection, CountTarget,
     DetailObject, DetailSection, ExecuteTarget, ExportFormat, FolderId, HistoryId, HistoryQuery,
-    HostKey, LimitKey, Limits, MetadataNode, Parameters, PasswordSource, PasswordUpdate,
-    QueryTarget, QueryText, RequestId, ResultId, SaveSource, SaveTarget, SavedText, SessionLayout,
-    SettingValue, SettingsTable, SortKey, TabId, TableName, TransactionEnd, TransactionMode,
+    HostKey, ImportAction, ImportPlanId, LimitKey, Limits, MetadataNode, Parameters,
+    PasswordSource, PasswordUpdate, QueryTarget, QueryText, RequestId, ResultId, RowFilter,
+    SaveSource, SaveTarget, SavedText, SessionLayout, SettingValue, SettingsTable, SortKey, TabId,
+    TableName, TransactionEnd, TransactionMode,
 };
 
 /// Requests the UI sends to the Core. No `PartialEq`: secrets cannot be compared.
@@ -159,10 +160,32 @@ pub enum Command {
         browse: BrowseId,
         connection: ConnectionId,
         table: TableName,
+        /// Every later portion, sort, count and export of this browse follows it.
+        filter: Option<RowFilter>,
     },
     BrowseMore {
         request: RequestId,
         browse: BrowseId,
+    },
+    /// Stops the `OpenBrowse`, `BrowseMore` or `SortBrowse` of `request` on the server. That
+    /// request ends with `RequestFailed` and `ErrorKind::BrowseCancelled`. A no-op when it is
+    /// not running.
+    CancelBrowse {
+        request: RequestId,
+    },
+    /// Streams the table of a browse to `path`, with its filter and order. Staged changes are
+    /// not in it. Ends as `Export` does, and `CancelExport` stops it.
+    ExportBrowse {
+        request: RequestId,
+        browse: BrowseId,
+        path: PathBuf,
+        format: ExportFormat,
+    },
+    /// Where each column of a query's result comes from (docs/PROJECT.md 33.1). The terminal
+    /// event is `ColumnOriginsLoaded` or `RequestFailed`.
+    LoadColumnOrigins {
+        request: RequestId,
+        result: ResultId,
     },
     /// Reads the rows again in this order, on the server; `None` is the order of the key
     /// (docs/PROJECT.md 32.5). The terminal event is `BrowseSorted` or `RequestFailed`, which
@@ -302,6 +325,48 @@ pub enum Command {
         id: ConnectionId,
         folder: Option<FolderId>,
         before: Option<ConnectionId>,
+    },
+    /// Writes the named connections and folders to a file, never with a password
+    /// (docs/PROJECT.md 33.3). The terminal event is `RequestCompleted` or `RequestFailed`.
+    ExportConnections {
+        request: RequestId,
+        path: PathBuf,
+        folders: Vec<FolderId>,
+        connections: Vec<ConnectionId>,
+    },
+    /// Plans an import; nothing is written. The terminal event is `ConnectionsFileRead` or
+    /// `RequestFailed`.
+    ReadConnectionsFile {
+        request: RequestId,
+        path: PathBuf,
+    },
+    /// Writes what the user agreed to, all or nothing. The terminal event is
+    /// `ConnectionsImported`, after `ConnectionsChanged`; or `ConnectionsFileRead` with a new
+    /// plan when the file or the saved connections changed; or `RequestFailed`.
+    ImportConnections {
+        request: RequestId,
+        path: PathBuf,
+        plan: ImportPlanId,
+        /// One for each connection of the plan, in its order.
+        actions: Vec<ImportAction>,
+    },
+    /// Asks GitHub for a newer version, only when the user allowed it or asked now
+    /// (docs/PROJECT.md 33.5). The terminal event is `UpdateChecked` or `RequestFailed`.
+    CheckForUpdate {
+        request: RequestId,
+    },
+    /// Downloads and verifies what the last check found. The terminal event is
+    /// `UpdateDownloaded` or `RequestFailed`.
+    DownloadUpdate {
+        request: RequestId,
+    },
+    /// `request` is the `DownloadUpdate` request to stop; a no-op when it is not running.
+    CancelUpdate {
+        request: RequestId,
+    },
+    /// Verifies the downloaded file again and starts it. The UI quits on `RequestCompleted`.
+    InstallUpdate {
+        request: RequestId,
     },
     /// How many history entries `limits` would delete. The terminal event is
     /// `HistoryOverLimits` or `RequestFailed`.

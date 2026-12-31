@@ -147,6 +147,7 @@ async fn a_table_opens_with_the_portion_in_force() {
                     schema: "main".into(),
                     name: "numbers".into(),
                 },
+                filter: None,
             })
             .await;
         match events.last() {

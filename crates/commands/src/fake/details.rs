@@ -50,6 +50,12 @@ impl FakeCore {
                 arguments,
                 procedure,
             } => fixed::routine(kind, schema, name, arguments, *procedure).map(Details::Ddl),
+            DetailObject::Trigger { .. }
+            | DetailObject::Sequence { .. }
+            | DetailObject::Event { .. }
+            | DetailObject::Role { .. } => {
+                Some(Details::Unavailable(DetailUnavailable::NotApplicable))
+            }
             DetailObject::Relation(table) if is_sleep(kind, table) => {
                 self.sleeping_details.push((request, connection));
                 return Vec::new();

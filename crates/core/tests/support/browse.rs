@@ -100,6 +100,7 @@ impl Rig {
             browse: BrowseId(browse),
             connection,
             table,
+            filter: None,
         })
         .await
     }

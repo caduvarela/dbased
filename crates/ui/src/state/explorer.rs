@@ -39,6 +39,19 @@ pub enum NodeKey {
         connection: ConnectionId,
         schema: String,
     },
+    Triggers {
+        connection: ConnectionId,
+        schema: String,
+    },
+    Sequences {
+        connection: ConnectionId,
+        schema: String,
+    },
+    Events {
+        connection: ConnectionId,
+        schema: String,
+    },
+    Roles(ConnectionId),
 }
 
 impl NodeKey {
@@ -48,7 +61,11 @@ impl NodeKey {
             | NodeKey::Schema { connection, .. }
             | NodeKey::Table { connection, .. }
             | NodeKey::Functions { connection, .. }
-            | NodeKey::Procedures { connection, .. } => *connection,
+            | NodeKey::Procedures { connection, .. }
+            | NodeKey::Triggers { connection, .. }
+            | NodeKey::Sequences { connection, .. }
+            | NodeKey::Events { connection, .. }
+            | NodeKey::Roles(connection) => *connection,
         }
     }
 
@@ -68,6 +85,16 @@ impl NodeKey {
             NodeKey::Procedures { schema, .. } => MetadataNode::Procedures {
                 schema: schema.clone(),
             },
+            NodeKey::Triggers { schema, .. } => MetadataNode::Triggers {
+                schema: schema.clone(),
+            },
+            NodeKey::Sequences { schema, .. } => MetadataNode::Sequences {
+                schema: schema.clone(),
+            },
+            NodeKey::Events { schema, .. } => MetadataNode::Events {
+                schema: schema.clone(),
+            },
+            NodeKey::Roles(_) => MetadataNode::Roles,
         }
     }
 
@@ -91,6 +118,19 @@ impl NodeKey {
                 connection,
                 schema: schema.clone(),
             },
+            MetadataNode::Triggers { schema } => NodeKey::Triggers {
+                connection,
+                schema: schema.clone(),
+            },
+            MetadataNode::Sequences { schema } => NodeKey::Sequences {
+                connection,
+                schema: schema.clone(),
+            },
+            MetadataNode::Events { schema } => NodeKey::Events {
+                connection,
+                schema: schema.clone(),
+            },
+            MetadataNode::Roles => NodeKey::Roles(connection),
         }
     }
 
@@ -874,6 +914,22 @@ impl ExplorerModel {
             MetadataItemKind::Procedure { arguments } => {
                 routine_node(parent, &item.name, arguments, None, true)
             }
+            // @TODO: icons, details and tabs come with step T2 (docs/PROJECT.md 33.8); nothing asks
+            // for these lists before it.
+            MetadataItemKind::Trigger { .. }
+            | MetadataItemKind::Sequence { .. }
+            | MetadataItemKind::Event
+            | MetadataItemKind::Role { .. } => ExplorerNode {
+                id: format!("{}/{}", parent.tree_id(), item.name),
+                key: None,
+                label: item.name.clone(),
+                detail: None,
+                through: None,
+                kind: NodeKind::Placeholder,
+                expanded: false,
+                activity: NodeActivity::Idle,
+                children: Vec::new(),
+            },
             MetadataItemKind::Column {
                 type_name,
                 nullable,

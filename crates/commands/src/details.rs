@@ -15,6 +15,24 @@ pub enum DetailObject {
         arguments: String,
         procedure: bool,
     },
+    // @NOTE: like a routine, the ones below have only `DetailSection::Ddl`.
+    Trigger {
+        table: TableName,
+        name: String,
+    },
+    Sequence {
+        schema: String,
+        name: String,
+    },
+    Event {
+        schema: String,
+        name: String,
+    },
+    Role {
+        name: String,
+        /// As in `MetadataItemKind`.
+        host: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -351,4 +369,10 @@ pub enum DdlNote {
         object: String,
         mode: String,
     },
+    /// A role may have a password, which is never read.
+    PasswordNotShown,
+    /// Settings kept with a role may hold secrets: only their number is told.
+    RoleSettings(u64),
+    /// This user may not read the last value of the sequence.
+    LastValueHidden,
 }

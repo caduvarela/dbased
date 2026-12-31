@@ -881,6 +881,8 @@ error:
   unknown_browse: "unknown browse"
   browse_busy: "the browse already has a request in flight"
   stale_browse: "the browse is out of date; refresh it"
+  browse_cancelled: "stopped"
+  invalid_filter: "the row cannot be looked up by this value"
   write_not_confirmed: "not run: confirm it first"
   implicit_commit:
     one: "not run: this statement also saves the %{count} statement before it"
@@ -1150,6 +1152,11 @@ detail:
     one: "%{count} child table has its own DDL, not included here"
     other: "%{count} child tables have their own DDL, not included here"
   other_sql_mode: "%{object} was created under another sql_mode: %{mode}"
+  password_not_shown: "The password is not shown"
+  role_settings:
+    one: "%{count} setting of this role is not shown: it may hold a secret"
+    other: "%{count} settings of this role are not shown: they may hold secrets"
+  last_value_hidden: "The last value is not available to this user"
   arguments: "Arguments: (%{arguments})"
   returns: "Returns: %{result}"
 limits:
@@ -1175,6 +1182,7 @@ limits:
     editor: "Editor and search"
     connections: "Connections"
     viewer: "Value viewer"
+    background: "Background and updates"
   name:
     rows_per_load: "Rows fetched per load"
     cell_characters: "Characters drawn in a cell"
@@ -1206,6 +1214,12 @@ limits:
     transaction_cancel_wait_seconds: "Wait for a cancelled statement in a transaction"
     idle_minutes: "Close an unused connection after (0 is never)"
     server_keepalive_seconds: "The server checks for a vanished client after (0 is off)"
+    back_steps: "Steps back kept in a tab"
+    tree_objects: "Objects listed in a group of the tree"
+    background_seconds: "Show a background task after (0 is at once)"
+    finished_tasks: "Finished tasks kept in the list"
+    update_check_hours: "Look for a new version every"
+    update_mb: "Largest download of a new version"
   unit:
     rows: "rows"
     characters: "characters"
@@ -1222,6 +1236,8 @@ limits:
     megapixels: "megapixels"
     minutes: "minutes"
     cursors: "cursors"
+    steps: "steps"
+    hours: "hours"
 
 value:
   read_json: "Read as JSON"
@@ -1342,3 +1358,22 @@ query:
   still_saving: "The query is still being saved"
   no_folder: "No folder to save in: choose one in Settings"
   folder_not_text: "This folder name cannot be kept in the settings"
+
+share:
+  unreadable: "This is not a file of DBased connections, or it is damaged"
+  newer: "This file is from a newer version of DBased (format %{format})"
+  too_large: "The file is larger than 5 MB"
+  too_many: "The file has more than 5,000 connections"
+  answers_mismatch: "The choices do not match the file; open it again"
+
+update:
+  unreachable: "Could not reach GitHub"
+  rate_limited: "GitHub asked to wait %{minutes} min before checking again"
+  bad_answer: "The answer from GitHub could not be understood"
+  not_verified: "This download could not be verified and was not installed"
+  too_large: "The new version is larger than the limit in Settings"
+  no_file: "This version has no file for your installation"
+  no_key: "This build cannot verify new versions; download it from the page"
+  storage: "The new version could not be saved or started"
+  cancelled: "The download was cancelled"
+  nothing_to_install: "There is no downloaded version to install"

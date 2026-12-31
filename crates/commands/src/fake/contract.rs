@@ -35,6 +35,11 @@ pub fn is_terminal(event: &Event, request: RequestId) -> bool {
         | Event::BrowseSorted { request: other, .. }
         | Event::ResultSorted { request: other, .. }
         | Event::ChangesPreview { request: other, .. }
+        | Event::ColumnOriginsLoaded { request: other, .. }
+        | Event::ConnectionsFileRead { request: other, .. }
+        | Event::ConnectionsImported { request: other, .. }
+        | Event::UpdateChecked { request: other, .. }
+        | Event::UpdateDownloaded { request: other, .. }
         | Event::ChangesApplied { request: other, .. } => *other == request,
         _ => false,
     }
@@ -208,6 +213,16 @@ pub fn event_shape(event: &Event) -> String {
             None => "TransactionChanged(none)".to_string(),
         },
         Event::ChangesLost { statements, .. } => format!("ChangesLost({statements})"),
+        Event::ColumnOriginsLoaded { origins, .. } => {
+            format!("ColumnOriginsLoaded({})", origins.len())
+        }
+        Event::ConnectionsFileRead { .. } => "ConnectionsFileRead".to_string(),
+        Event::ConnectionsImported { .. } => "ConnectionsImported".to_string(),
+        Event::UpdateChecked { available, .. } => {
+            format!("UpdateChecked(newer: {})", available.is_some())
+        }
+        Event::UpdateProgress { .. } => "UpdateProgress".to_string(),
+        Event::UpdateDownloaded { .. } => "UpdateDownloaded".to_string(),
     }
 }
 

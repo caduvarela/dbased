@@ -43,6 +43,7 @@ fn open_command(request: RequestId, schema: &str, name: &str) -> Command {
         browse: BROWSE,
         connection: POSTGRES,
         table: table(schema, name),
+        filter: None,
     }
 }
 
@@ -218,6 +219,7 @@ fn requests_that_cannot_start_fail_with_the_documented_kinds() {
         browse: BROWSE,
         connection: SQLITE,
         table: table("main", "notes"),
+        filter: None,
     });
     assert_eq!(shapes(&sqlite), ["RequestFailed(Database)"]);
 
@@ -704,6 +706,7 @@ fn a_delete_of_a_row_changed_elsewhere_is_a_conflict() {
         browse: BrowseId(2),
         connection: POSTGRES,
         table: table("public", "users"),
+        filter: None,
     });
     apply(&mut core, 4, by_identity(vec![update(0, 1, "changed")]));
 

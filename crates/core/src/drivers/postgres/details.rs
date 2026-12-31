@@ -43,6 +43,13 @@ pub(super) async fn details(
             arguments,
             procedure,
         } => return ddl::routine(pool, schema, name, arguments, *procedure).await,
+        // @TODO: step T1 (docs/PROJECT.md 33.8).
+        DetailObject::Trigger { .. }
+        | DetailObject::Sequence { .. }
+        | DetailObject::Event { .. }
+        | DetailObject::Role { .. } => {
+            return Ok(Details::Unavailable(DetailUnavailable::NotApplicable));
+        }
     };
     let relation = find_relation(pool, table).await?;
     let not_applicable = Details::Unavailable(DetailUnavailable::NotApplicable);

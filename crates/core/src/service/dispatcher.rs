@@ -499,6 +499,23 @@ impl Dispatcher {
                 };
                 self.export(request, export).await;
             }
+            Command::ExportBrowse { request, .. } => {
+                self.not_implemented(request, "exporting a table").await;
+            }
+            Command::LoadColumnOrigins { request, .. } => {
+                self.not_implemented(request, "the origin of columns").await;
+            }
+            Command::ExportConnections { request, .. }
+            | Command::ReadConnectionsFile { request, .. }
+            | Command::ImportConnections { request, .. } => {
+                self.not_implemented(request, "sharing connections").await;
+            }
+            Command::CheckForUpdate { request }
+            | Command::DownloadUpdate { request }
+            | Command::InstallUpdate { request } => {
+                self.not_implemented(request, "updating").await;
+            }
+            Command::CancelBrowse { .. } | Command::CancelUpdate { .. } => {}
             Command::CancelExport { request } => {
                 if let Some(entry) = self.exports.get(&request) {
                     entry.token.cancel();
@@ -562,7 +579,15 @@ impl Dispatcher {
                 browse,
                 connection,
                 table,
-            } => self.open_browse(request, browse, connection, table).await,
+                filter,
+            } => {
+                // @TODO: step K1 (docs/PROJECT.md 33.8). Refused, so that no filter is ignored.
+                if filter.is_some() {
+                    self.not_implemented(request, "a filtered table").await;
+                    return;
+                }
+                self.open_browse(request, browse, connection, table).await;
+            }
             Command::BrowseMore { request, browse } => self.browse_more(request, browse).await,
             Command::SortBrowse {
                 request,
@@ -677,6 +702,10 @@ impl Dispatcher {
 
     async fn fail(&self, request: RequestId, error: &CoreError) {
         self.fail_with(request, error_info(error)).await;
+    }
+
+    async fn not_implemented(&self, request: RequestId, what: &'static str) {
+        self.fail(request, &CoreError::NotImplemented(what)).await;
     }
 
     async fn fail_with(&self, request: RequestId, error: ErrorInfo) {

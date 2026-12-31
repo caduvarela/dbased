@@ -60,6 +60,7 @@ impl Dispatcher {
                 connection,
                 node,
                 items,
+                limits: Vec::new(),
             })
         };
         self.spawn_answer(request, answer);
@@ -261,6 +262,11 @@ async fn children_of(
             let routines = driver.list_routines(schema).await?;
             Ok(routines.into_iter().filter_map(procedure_item).collect())
         }
+        // @TODO: step T1 (docs/PROJECT.md 33.8).
+        MetadataNode::Triggers { .. }
+        | MetadataNode::Sequences { .. }
+        | MetadataNode::Events { .. }
+        | MetadataNode::Roles => Err(CoreError::NotImplemented("this list of objects")),
     }
 }
 

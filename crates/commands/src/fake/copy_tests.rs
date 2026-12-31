@@ -50,6 +50,7 @@ fn with_browse() -> FakeCore {
             schema: "public".into(),
             name: "users".into(),
         },
+        filter: None,
     });
     core
 }

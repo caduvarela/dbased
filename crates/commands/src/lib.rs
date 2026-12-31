@@ -23,8 +23,10 @@ mod query_file;
 mod sentences;
 mod session;
 mod setting;
+mod share;
 mod sort;
 mod transaction;
+mod update;
 mod value;
 mod value_order;
 mod viewer;
@@ -35,8 +37,8 @@ pub mod fake;
 pub use bridge::{CoreLink, UiLink, bridge};
 pub use browse::{
     ApplyOutcome, BrowseColumn, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, CellEdit,
-    ChangeCounts, ChangeKind, ChangeRejection, ChangeSet, ColumnReadOnly, EditValue, KeyMode,
-    LoadedRows, RowChange, RowIdentity, TableName,
+    ChangeCounts, ChangeKind, ChangeRejection, ChangeSet, ColumnOrigin, ColumnReadOnly, EditValue,
+    FilterCondition, KeyMode, LoadedRows, RowChange, RowFilter, RowIdentity, TableName,
 };
 pub use command::Command;
 pub use copy::{CopiedText, CopyFormat, CopyNote, CopyOutcome, CopySelection};
@@ -50,9 +52,10 @@ pub use details::{
 };
 pub use dto::{
     ConnectionSettings, ConnectionState, ConnectionSummary, CsvOptions, DatabaseKind, Endpoint,
-    ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, MetadataItem, MetadataItemKind,
-    MetadataNode, PasswordSource, PasswordUpdate, PathProblem, ResultOutcome, ResultStatus,
-    ServerEndpoint, ServerKind, SessionResetReason, SessionState, StatementSpan, TlsMode,
+    ExecuteTarget, ExecutionStatus, ExportStatus, FileEndpoint, ListLimit, MetadataItem,
+    MetadataItemKind, MetadataNode, PasswordSource, PasswordUpdate, PathProblem, ResultOutcome,
+    ResultStatus, ServerEndpoint, ServerKind, SessionResetReason, SessionState, StatementSpan,
+    TlsMode,
 };
 pub use environment::{ENVIRONMENT_NAME_LIMIT, Environment, EnvironmentColor};
 pub use error::{DatabaseError, ErrorInfo, ErrorKind, ParameterRefusal};
@@ -89,8 +92,13 @@ pub use session::{
     SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice, StorageProblem,
 };
 pub use setting::{SettingValue, SettingsTable};
+pub use share::{
+    ConnectionsFileProblem, ImportAction, ImportCounts, ImportFound, ImportInvalid, ImportPlan,
+    ImportPlanId, ImportWarning, PlannedConnection, PlannedFolder,
+};
 pub use sort::{SortDirection, SortKey};
 pub use transaction::{TransactionEnd, TransactionInfo, TransactionMode};
+pub use update::{AvailableUpdate, DownloadedUpdate, InstallKind, UpdateProblem, UpdateStep};
 pub use value::{ColumnMeta, Value};
 pub use value_order::sorted_order;
 pub use viewer::{

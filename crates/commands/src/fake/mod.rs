@@ -328,6 +328,8 @@ impl FakeCore {
                 browse,
                 connection,
                 table,
+                // @TODO: rows by filter come with step K1 (docs/PROJECT.md 33.8).
+                filter: _,
             } => self.open_browse(request, browse, connection, table),
             Command::BrowseMore { request, browse } => self.browse_more(request, browse),
             Command::SortBrowse {
@@ -363,6 +365,16 @@ impl FakeCore {
                 ..
             } => self.export(request, connection, &sql, &format, (confirmed, &parameters)),
             Command::CancelExport { request } => self.cancel_export(request),
+            Command::ExportBrowse { request, .. } | Command::LoadColumnOrigins { request, .. } => {
+                vec![not_implemented(request)]
+            }
+            Command::ExportConnections { request, .. }
+            | Command::ReadConnectionsFile { request, .. }
+            | Command::ImportConnections { request, .. } => vec![not_implemented(request)],
+            Command::CheckForUpdate { request }
+            | Command::DownloadUpdate { request }
+            | Command::InstallUpdate { request } => vec![not_implemented(request)],
+            Command::CancelBrowse { .. } | Command::CancelUpdate { .. } => Vec::new(),
             Command::CountRows { request, target } => self.count_rows(request, target),
             Command::CancelCount { request } => self.cancel_count(request),
             Command::LoadSourceTable { request, result } => self.load_source_table(request, result),
@@ -983,8 +995,13 @@ impl FakeCore {
             connection,
             node,
             items,
+            limits: Vec::new(),
         }]
     }
+}
+
+fn not_implemented(request: RequestId) -> Event {
+    failed(request, ErrorKind::NotImplemented, "not implemented yet")
 }
 
 fn is_commit(statement: &str, kind: DatabaseKind) -> bool {

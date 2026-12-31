@@ -95,6 +95,7 @@ impl UiState {
             browse: id,
             connection,
             table,
+            filter: None,
         };
         Some((id, vec![command]))
     }
@@ -120,6 +121,7 @@ impl UiState {
             browse: id,
             connection: browse.connection,
             table: browse.table.clone(),
+            filter: None,
         });
         commands
     }

@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use dbased_commands::{
-    CoreSentence, ErrorInfo, ErrorKind, HistoryProblem, NetworkCause, ParameterRefusal,
-    StorageProblem,
+    ConnectionsFileProblem, CoreSentence, ErrorInfo, ErrorKind, HistoryProblem, NetworkCause,
+    ParameterRefusal, StorageProblem, UpdateProblem,
 };
 
 pub const ENGLISH: &str = "en";
@@ -148,6 +148,10 @@ pub fn error_message(error: &ErrorInfo) -> String {
         ErrorKind::UnknownBrowse => return fixed(error, "error.unknown_browse"),
         ErrorKind::BrowseBusy => return fixed(error, "error.browse_busy"),
         ErrorKind::StaleBrowse => return fixed(error, "error.stale_browse"),
+        ErrorKind::BrowseCancelled => return fixed(error, "error.browse_cancelled"),
+        ErrorKind::InvalidFilter => return fixed(error, "error.invalid_filter"),
+        ErrorKind::ConnectionsFile(problem) => return connections_file_problem(problem),
+        ErrorKind::Update(problem) => return update_problem(problem),
         ErrorKind::WriteNotConfirmed => return fixed(error, "error.write_not_confirmed"),
         ErrorKind::ImplicitCommit { statements } => {
             return tr_count!("error.implicit_commit", statements);
@@ -189,6 +193,33 @@ pub fn error_message(error: &ErrorInfo) -> String {
             tr!(key, detail = detail)
         }
         None => error.message.clone(),
+    }
+}
+
+fn connections_file_problem(problem: ConnectionsFileProblem) -> String {
+    match problem {
+        ConnectionsFileProblem::Unreadable => tr!("share.unreadable"),
+        ConnectionsFileProblem::Newer { format } => tr!("share.newer", format = format),
+        ConnectionsFileProblem::TooLarge => tr!("share.too_large"),
+        ConnectionsFileProblem::TooMany => tr!("share.too_many"),
+        ConnectionsFileProblem::AnswersMismatch => tr!("share.answers_mismatch"),
+    }
+}
+
+fn update_problem(problem: UpdateProblem) -> String {
+    match problem {
+        UpdateProblem::Unreachable => tr!("update.unreachable"),
+        UpdateProblem::RateLimited { seconds } => {
+            tr!("update.rate_limited", minutes = seconds.div_ceil(60))
+        }
+        UpdateProblem::BadAnswer => tr!("update.bad_answer"),
+        UpdateProblem::NotVerified => tr!("update.not_verified"),
+        UpdateProblem::TooLarge => tr!("update.too_large"),
+        UpdateProblem::NoFile => tr!("update.no_file"),
+        UpdateProblem::NoKey => tr!("update.no_key"),
+        UpdateProblem::Storage => tr!("update.storage"),
+        UpdateProblem::Cancelled => tr!("update.cancelled"),
+        UpdateProblem::NothingToInstall => tr!("update.nothing_to_install"),
     }
 }
 

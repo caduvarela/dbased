@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
 use crate::{
-    ApplyOutcome, BrowseId, BrowseInfo, ColumnMeta, ConnectionId, ConnectionState,
-    ConnectionSummary, CopyOutcome, CountOutcome, Details, ErrorInfo, ExecutionStatus, ExportNote,
-    ExportStatus, FileConflict, FileStamp, FolderSummary, HistoryPage, LoadedRows, MetadataItem,
-    MetadataNode, ObjectNames, RequestId, ResultId, ResultOutcome, SessionState, SortKey,
-    StatementSpan, TabId, TableColumns, TransactionInfo, Value, ValuePart,
+    ApplyOutcome, AvailableUpdate, BrowseId, BrowseInfo, ColumnMeta, ColumnOrigin, ConnectionId,
+    ConnectionState, ConnectionSummary, CopyOutcome, CountOutcome, Details, DownloadedUpdate,
+    ErrorInfo, ExecutionStatus, ExportNote, ExportStatus, FileConflict, FileStamp, FolderSummary,
+    HistoryPage, ImportCounts, ImportPlan, ListLimit, LoadedRows, MetadataItem, MetadataNode,
+    ObjectNames, RequestId, ResultId, ResultOutcome, SessionState, SortKey, StatementSpan, TabId,
+    TableColumns, TransactionInfo, Value, ValuePart,
 };
 
 /// Notifications the Core sends back to the UI.
@@ -136,6 +137,8 @@ pub enum Event {
         connection: ConnectionId,
         node: MetadataNode,
         items: Vec<MetadataItem>,
+        /// What the list cannot show.
+        limits: Vec<ListLimit>,
     },
     /// Terminal event of a `LoadObjectNames` that did not fail.
     ObjectNamesLoaded {
@@ -227,6 +230,37 @@ pub enum Event {
         /// `schema.name` as `ExportFormat::SqlInsert` takes it; `None` when no single table
         /// is certain.
         table: Option<String>,
+    },
+    /// Terminal event of a `LoadColumnOrigins` that did not fail: one for each column. `None`
+    /// is an expression, or a column whose table is not certain.
+    ColumnOriginsLoaded {
+        request: RequestId,
+        origins: Vec<Option<ColumnOrigin>>,
+    },
+    ConnectionsFileRead {
+        request: RequestId,
+        plan: Box<ImportPlan>,
+    },
+    /// Terminal event of an `ImportConnections` that wrote what was agreed to.
+    ConnectionsImported {
+        request: RequestId,
+        counts: ImportCounts,
+    },
+    /// Terminal event of a `CheckForUpdate` that did not fail; `None`: this is the newest.
+    UpdateChecked {
+        request: RequestId,
+        available: Option<AvailableUpdate>,
+    },
+    /// Dropped when the event channel is full.
+    UpdateProgress {
+        request: RequestId,
+        bytes: u64,
+        total: u64,
+    },
+    /// Terminal event of a `DownloadUpdate` that did not fail.
+    UpdateDownloaded {
+        request: RequestId,
+        update: DownloadedUpdate,
     },
     /// Statements run on the connection may have changed its schema, so metadata loaded
     /// before is stale. At most one per execution, sent before `ExecutionFinished`; also sent

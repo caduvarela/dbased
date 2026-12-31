@@ -43,6 +43,12 @@ pub enum LimitKey {
     TransactionCancelWaitSeconds,
     IdleMinutes,
     ServerKeepaliveSeconds,
+    BackSteps,
+    TreeObjects,
+    BackgroundSeconds,
+    FinishedTasks,
+    UpdateCheckHours,
+    UpdateMb,
 }
 
 /// Where the settings page lists a number.
@@ -53,6 +59,7 @@ pub enum LimitGroup {
     EditorAndSearch,
     Connections,
     ValueViewer,
+    BackgroundAndUpdates,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +79,8 @@ pub enum LimitUnit {
     Megapixels,
     Minutes,
     Cursors,
+    Steps,
+    Hours,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +142,12 @@ pub const LIMIT_SPECS: &[LimitSpec] = specs![
     (TransactionCancelWaitSeconds, "transaction_cancel_wait_seconds", Connections, Seconds, 60, 5, 3_600),
     (IdleMinutes, "idle_minutes", Connections, Minutes, 5, 0, 1_440),
     (ServerKeepaliveSeconds, "server_keepalive_seconds", Connections, Seconds, 60, 0, 3_600),
+    (BackSteps, "back_steps", Results, Steps, 10, 1, 50),
+    (TreeObjects, "tree_objects", EditorAndSearch, Names, 10_000, 100, 100_000),
+    (BackgroundSeconds, "background_seconds", BackgroundAndUpdates, Seconds, 2, 0, 60),
+    (FinishedTasks, "finished_tasks", BackgroundAndUpdates, Entries, 20, 0, 200),
+    (UpdateCheckHours, "update_check_hours", BackgroundAndUpdates, Hours, 24, 6, 720),
+    (UpdateMb, "update_mb", BackgroundAndUpdates, Megabytes, 200, 50, 1_000),
 ];
 
 impl LimitKey {
@@ -305,6 +320,11 @@ impl Limits {
     pub fn server_keepalive(&self) -> Option<Duration> {
         let seconds = self.get(LimitKey::ServerKeepaliveSeconds);
         (seconds > 0).then(|| Duration::from_secs(seconds))
+    }
+
+    /// The most a new version may weigh.
+    pub fn update_bytes(&self) -> u64 {
+        self.get(LimitKey::UpdateMb) * MEGABYTE
     }
 
     pub fn connect_timeout(&self) -> Duration {

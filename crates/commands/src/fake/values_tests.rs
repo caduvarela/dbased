@@ -24,6 +24,7 @@ fn samples(core: &mut FakeCore) -> ResultId {
             schema: "public".to_string(),
             name: "samples".to_string(),
         },
+        filter: None,
     });
     let opened = events.iter().find_map(|event| match event {
         Event::BrowseOpened { info, .. } => Some(info.result),

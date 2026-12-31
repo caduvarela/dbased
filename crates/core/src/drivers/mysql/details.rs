@@ -47,6 +47,11 @@ async fn answer(
             DetailSection::Ddl => details_ddl::routine(connection, schema, name, *procedure).await,
             _ => Ok(Details::Unavailable(DetailUnavailable::NotApplicable)),
         },
+        // @TODO: step T1 (docs/PROJECT.md 33.8).
+        DetailObject::Trigger { .. }
+        | DetailObject::Sequence { .. }
+        | DetailObject::Event { .. }
+        | DetailObject::Role { .. } => Ok(Details::Unavailable(DetailUnavailable::NotApplicable)),
     }
 }
 

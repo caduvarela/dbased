@@ -1,6 +1,8 @@
 //! Table browse and row editing DTOs (docs/PROJECT.md 13.7). Plain data only.
 
-use crate::{ColumnMeta, DatabaseError, ErrorInfo, ResultId, SortKey};
+use std::fmt;
+
+use crate::{ColumnMeta, DatabaseError, ErrorInfo, ResultId, SortKey, Value};
 
 /// Browse id, allocated by the UI from a process-wide counter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -10,6 +12,40 @@ pub struct BrowseId(pub u64);
 pub struct TableName {
     pub schema: String,
     pub name: String,
+}
+
+/// Only the rows where every column equals its value, by the column's own `=`
+/// (docs/PROJECT.md 33.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowFilter {
+    /// Never empty.
+    pub conditions: Vec<FilterCondition>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct FilterCondition {
+    pub column: String,
+    /// Whole, never `Null` and never cut for the grid.
+    pub value: Value,
+}
+
+// @NOTE: the value may be personal data, so it is never printed.
+impl fmt::Debug for FilterCondition {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FilterCondition")
+            .field("column", &self.column)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The table column a result column shows. Its foreign keys are in `DetailSection::Keys`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnOrigin {
+    pub table: TableName,
+    pub column: String,
+    /// The statement names the table once, so columns of it in one row are of one row of it.
+    pub table_named_once: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -143,7 +143,12 @@ fn distinct_names(items: impl Iterator<Item = MetadataItem>) -> Vec<ObjectName> 
                 MetadataItemKind::View => ObjectKind::View,
                 MetadataItemKind::Function { .. } => ObjectKind::Function,
                 MetadataItemKind::Procedure { .. } => ObjectKind::Procedure,
-                MetadataItemKind::Schema | MetadataItemKind::Column { .. } => return None,
+                MetadataItemKind::Schema
+                | MetadataItemKind::Column { .. }
+                | MetadataItemKind::Trigger { .. }
+                | MetadataItemKind::Sequence { .. }
+                | MetadataItemKind::Event
+                | MetadataItemKind::Role { .. } => return None,
             };
             let is_routine = matches!(kind, ObjectKind::Function | ObjectKind::Procedure);
             if is_routine

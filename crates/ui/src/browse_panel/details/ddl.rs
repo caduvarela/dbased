@@ -147,6 +147,9 @@ fn note_text(note: &DdlNote) -> String {
         DdlNote::SqlMode { object, mode } => {
             tr!("detail.other_sql_mode", object = object, mode = mode)
         }
+        DdlNote::PasswordNotShown => tr!("detail.password_not_shown"),
+        DdlNote::RoleSettings(count) => tr_count!("detail.role_settings", *count),
+        DdlNote::LastValueHidden => tr!("detail.last_value_hidden"),
     }
 }
 

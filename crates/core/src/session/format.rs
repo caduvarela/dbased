@@ -169,7 +169,7 @@ impl From<&SessionLayout> for SessionFile {
             results: panel(layout.results),
             viewer: panel(layout.viewer),
             closed_folders: layout.closed_folders.iter().map(|id| id.0).collect(),
-            expanded: layout.expanded.iter().map(NodeRecord::from).collect(),
+            expanded: layout.expanded.iter().filter_map(NodeRecord::of).collect(),
         }
     }
 }
@@ -293,19 +293,24 @@ impl From<TabRecord> for SavedTab {
     }
 }
 
-impl From<&SavedNode> for NodeRecord {
-    fn from(saved: &SavedNode) -> Self {
+impl NodeRecord {
+    /// `None` for the groups of 0.4: an older version would refuse the whole file over them.
+    fn of(saved: &SavedNode) -> Option<Self> {
         let node = match saved.node.clone() {
             MetadataNode::Connection => NodeKind::Connection,
             MetadataNode::Schema { schema } => NodeKind::Schema { schema },
             MetadataNode::Table { schema, name } => NodeKind::Table { schema, name },
             MetadataNode::Functions { schema } => NodeKind::Functions { schema },
             MetadataNode::Procedures { schema } => NodeKind::Procedures { schema },
+            MetadataNode::Triggers { .. }
+            | MetadataNode::Sequences { .. }
+            | MetadataNode::Events { .. }
+            | MetadataNode::Roles => return None,
         };
-        Self {
+        Some(Self {
             connection: (&saved.connection).into(),
             node,
-        }
+        })
     }
 }
 

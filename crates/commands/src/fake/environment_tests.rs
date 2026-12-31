@@ -107,6 +107,7 @@ fn an_apply_needs_the_confirmation() {
             schema: "public".to_owned(),
             name: "users".to_owned(),
         },
+        filter: None,
     });
     let apply = |confirmed| Command::ApplyChanges {
         request: REQUEST,

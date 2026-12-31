@@ -346,6 +346,7 @@ async fn metadata_requests_walk_the_tree() {
             connection: id,
             node: MetadataNode::Connection,
             items: schema_items,
+            limits: Vec::new()
         }
     );
 
@@ -475,6 +476,7 @@ async fn routine_nodes_split_functions_from_procedures() {
                 connection: id,
                 node,
                 items: expected,
+                limits: Vec::new()
             }
         );
     }

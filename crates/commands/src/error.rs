@@ -1,4 +1,7 @@
-use crate::{IdentityProblem, NetworkCause, SshLoginProblem, SshRefusal, SshSecret};
+use crate::{
+    ConnectionsFileProblem, IdentityProblem, NetworkCause, SshLoginProblem, SshRefusal, SshSecret,
+    UpdateProblem,
+};
 
 /// Why a statement takes no values (docs/PROJECT.md 29.1 and 29.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -91,6 +94,10 @@ pub enum ErrorKind {
     UnknownBrowse,
     BrowseBusy,
     StaleBrowse,
+    /// The user stopped it with `CancelBrowse`.
+    BrowseCancelled,
+    /// A filter names a column the table does not have, or a value it cannot compare.
+    InvalidFilter,
     InvalidChange,
     /// A copy of a result the Core does not hold.
     UnknownResult,
@@ -102,6 +109,8 @@ pub enum ErrorKind {
     /// The query history could not be read or written (20.4).
     HistoryStorage(crate::HistoryProblem),
     SecretStore,
+    ConnectionsFile(ConnectionsFileProblem),
+    Update(UpdateProblem),
     Internal,
     /// Markers with no value, each name once, in the order they appear. Nothing ran (29.6).
     ParametersMissing {

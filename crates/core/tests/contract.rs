@@ -810,6 +810,7 @@ async fn play_guard(
             schema: schema.into(),
             name: table.into(),
         },
+        filter: None,
     })
     .await;
     // @NOTE: one write among reads refuses the whole run.
@@ -1086,6 +1087,7 @@ mod browse {
             browse: BROWSE,
             connection,
             table,
+            filter: None,
         })
         .await
     }

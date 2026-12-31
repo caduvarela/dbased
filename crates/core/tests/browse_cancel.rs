@@ -35,6 +35,7 @@ async fn open_slow(rig: &mut Rig, connection: ConnectionId, schema: &str) {
             schema: schema.into(),
             name: "slow".into(),
         },
+        filter: None,
     })
     .await;
 }

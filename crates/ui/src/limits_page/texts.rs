@@ -36,6 +36,12 @@ pub fn name(key: LimitKey) -> &'static str {
         LimitKey::IdleMinutes => "limits.name.idle_minutes",
         LimitKey::ServerKeepaliveSeconds => "limits.name.server_keepalive_seconds",
         LimitKey::TransactionReminderMinutes => "limits.name.transaction_reminder_minutes",
+        LimitKey::BackSteps => "limits.name.back_steps",
+        LimitKey::TreeObjects => "limits.name.tree_objects",
+        LimitKey::BackgroundSeconds => "limits.name.background_seconds",
+        LimitKey::FinishedTasks => "limits.name.finished_tasks",
+        LimitKey::UpdateCheckHours => "limits.name.update_check_hours",
+        LimitKey::UpdateMb => "limits.name.update_mb",
     })
 }
 
@@ -46,6 +52,7 @@ pub fn group(group: LimitGroup) -> &'static str {
         LimitGroup::EditorAndSearch => "limits.group.editor",
         LimitGroup::Connections => "limits.group.connections",
         LimitGroup::ValueViewer => "limits.group.viewer",
+        LimitGroup::BackgroundAndUpdates => "limits.group.background",
     })
 }
 
@@ -66,5 +73,7 @@ pub fn unit(unit: LimitUnit) -> &'static str {
         LimitUnit::Megapixels => "limits.unit.megapixels",
         LimitUnit::Minutes => "limits.unit.minutes",
         LimitUnit::Cursors => "limits.unit.cursors",
+        LimitUnit::Steps => "limits.unit.steps",
+        LimitUnit::Hours => "limits.unit.hours",
     })
 }

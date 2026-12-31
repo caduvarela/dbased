@@ -659,12 +659,22 @@ impl UiState {
                 connection,
                 node,
                 items,
+                // @TODO: said by the tree in step T2 (docs/PROJECT.md 33.8).
+                limits: _,
             } => {
                 if self.system_tables_loaded(request, connection, &items) {
                     return Vec::new();
                 }
                 return self.children_loaded(request, connection, &node, items);
             }
+            // @TODO: answers of commands nothing sends yet: steps K3, C2 and U2 (docs/PROJECT.md
+            // 33.8).
+            Event::ColumnOriginsLoaded { .. }
+            | Event::ConnectionsFileRead { .. }
+            | Event::ConnectionsImported { .. }
+            | Event::UpdateChecked { .. }
+            | Event::UpdateProgress { .. }
+            | Event::UpdateDownloaded { .. } => {}
             Event::MetadataInvalidated { connection } => {
                 return self.refresh_metadata(connection);
             }

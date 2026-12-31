@@ -881,6 +881,8 @@ error:
   unknown_browse: "tabela aberta desconhecida"
   browse_busy: "já há uma solicitação em andamento nesta tabela"
   stale_browse: "a tabela está desatualizada; atualize"
+  browse_cancelled: "interrompido"
+  invalid_filter: "não é possível procurar a linha por este valor"
   write_not_confirmed: "não executado: confirme antes"
   implicit_commit:
     one: "não executado: este comando também salva o %{count} comando anterior"
@@ -1150,6 +1152,11 @@ detail:
     one: "%{count} tabela filha tem DDL próprio, que não está aqui"
     other: "%{count} tabelas filhas têm DDL próprio, que não está aqui"
   other_sql_mode: "%{object} foi criado com outro sql_mode: %{mode}"
+  password_not_shown: "A senha não é mostrada"
+  role_settings:
+    one: "%{count} configuração deste papel não é mostrada: pode conter um segredo"
+    other: "%{count} configurações deste papel não são mostradas: podem conter segredos"
+  last_value_hidden: "O último valor não está disponível para este usuário"
   arguments: "Argumentos: (%{arguments})"
   returns: "Retorna: %{result}"
 limits:
@@ -1175,6 +1182,7 @@ limits:
     editor: "Editor e busca"
     connections: "Conexões"
     viewer: "Visualizador de valor"
+    background: "Segundo plano e atualizações"
   name:
     rows_per_load: "Linhas buscadas por carga"
     cell_characters: "Caracteres desenhados numa célula"
@@ -1206,6 +1214,12 @@ limits:
     transaction_cancel_wait_seconds: "Esperar por um comando cancelado dentro de uma transação"
     idle_minutes: "Fechar uma conexão sem uso após (0 é nunca)"
     server_keepalive_seconds: "O servidor verifica se o cliente sumiu após (0 desliga)"
+    back_steps: "Passos para voltar guardados numa aba"
+    tree_objects: "Objetos listados num grupo da árvore"
+    background_seconds: "Mostrar uma tarefa em segundo plano após (0 é na hora)"
+    finished_tasks: "Tarefas concluídas mantidas na lista"
+    update_check_hours: "Procurar nova versão a cada"
+    update_mb: "Maior download de uma nova versão"
   unit:
     rows: "linhas"
     characters: "caracteres"
@@ -1222,6 +1236,8 @@ limits:
     megapixels: "megapixels"
     minutes: "minutos"
     cursors: "cursores"
+    steps: "passos"
+    hours: "horas"
 
 value:
   read_json: "Ler como JSON"
@@ -1342,3 +1358,22 @@ query:
   still_saving: "A consulta ainda está sendo salva"
   no_folder: "Sem pasta para salvar: escolha uma em Configurações"
   folder_not_text: "Este nome de pasta não pode ser guardado nas configurações"
+
+share:
+  unreadable: "Este não é um arquivo de conexões do DBased, ou está danificado"
+  newer: "Este arquivo é de uma versão mais nova do DBased (formato %{format})"
+  too_large: "O arquivo passa de 5 MB"
+  too_many: "O arquivo tem mais de 5.000 conexões"
+  answers_mismatch: "As escolhas não correspondem ao arquivo; abra-o de novo"
+
+update:
+  unreachable: "Não foi possível acessar o GitHub"
+  rate_limited: "O GitHub pediu para esperar %{minutes} min antes de verificar de novo"
+  bad_answer: "Não foi possível entender a resposta do GitHub"
+  not_verified: "Este download não pôde ser verificado e não foi instalado"
+  too_large: "A nova versão é maior que o limite nas Configurações"
+  no_file: "Esta versão não tem arquivo para a sua instalação"
+  no_key: "Esta compilação não consegue verificar novas versões; baixe pela página"
+  storage: "Não foi possível salvar ou iniciar a nova versão"
+  cancelled: "O download foi cancelado"
+  nothing_to_install: "Não há versão baixada para instalar"

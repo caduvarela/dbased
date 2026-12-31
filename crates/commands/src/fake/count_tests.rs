@@ -25,6 +25,7 @@ fn open(fake: &mut FakeCore, connection: ConnectionId, name: &str) -> Option<u64
             schema: "public".to_string(),
             name: name.to_string(),
         },
+        filter: None,
     });
     match events.as_slice() {
         [Event::BrowseOpened { info, .. }] => info.row_estimate,

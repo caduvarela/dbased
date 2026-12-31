@@ -11216,6 +11216,12 @@ Order for one person: R1, F0, K1-K3, T1-T2, B1, C1-C2, S1, U1-U2, R2, O1. With s
 once after F0; then K2, T2 and S1; then C2, U2, R2; O1 last. `registry.rs`, `menus.rs` and the two locale files are
 touched by all: each step adds its own block.
 
+**How F0 came out.** Three points differ from the text above. The keys of a table do not travel with the browse: the UI
+asks `LoadDetails` with `DetailSection::Keys` once per table, after the first rows, which also answers "Referenced by".
+A browse could not be exported before, so `ExportBrowse` is new. The groups of 33.2 that were open are not saved with
+the session: an older version would refuse the whole file over a node it does not know. Stopping is `CancelBrowse`
+with the request to stop, and lists tell what they cannot show with `ListLimit`.
+
 K1 and U1 get a security review before joining: one builds SQL from data, the other runs a downloaded program.
 
 ---

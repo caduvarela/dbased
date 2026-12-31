@@ -263,6 +263,32 @@ pub enum MetadataNode {
     Procedures {
         schema: String,
     },
+    Triggers {
+        schema: String,
+    },
+    /// Postgres only.
+    Sequences {
+        schema: String,
+    },
+    /// MySQL only.
+    Events {
+        schema: String,
+    },
+    /// The roles of a Postgres server, or the users and roles of a MySQL one.
+    Roles,
+}
+
+/// What a list of objects cannot show, so that the UI says it (docs/PROJECT.md 33.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListLimit {
+    /// Triggers are hidden from this user, which is not the same as none.
+    TriggersHidden,
+    OnlyVisibleEvents,
+    OnlyOwnUser,
+    /// Cut at `LimitKey::TreeObjects`.
+    Cut {
+        shown: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,6 +307,20 @@ pub enum MetadataItemKind {
     Column {
         type_name: String,
         nullable: bool,
+    },
+    Trigger {
+        /// In the schema of the trigger.
+        table: String,
+    },
+    Sequence {
+        /// `table.column` of the identity or serial column it feeds.
+        owned_by: Option<String>,
+    },
+    Event,
+    Role {
+        /// MySQL's part after the `@`.
+        host: Option<String>,
+        can_log_in: bool,
     },
 }
 
