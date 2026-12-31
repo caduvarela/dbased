@@ -33,8 +33,8 @@ use super::session_support::SessionSettings;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::driver::CancelPatience;
 use crate::{
-    Column, CoreError, Driver, DriverFactory, Routine, Schema, Session, SessionId, SessionLimits,
-    TableRef, ViewRef,
+    Column, CoreError, Driver, DriverFactory, Routine, RowSink, Schema, Session, SessionId,
+    SessionLimits, TableRef, ViewRef,
 };
 
 pub use self::config::SqliteConfig;
@@ -161,15 +161,37 @@ impl Driver for SqliteDriver {
         cursor: &PageCursor,
         limit: u64,
     ) -> Result<BrowsePage, CoreError> {
-        browse::fetch_page(&self.pool, shape, cursor, limit).await
+        let stop = CancellationToken::new();
+        self.fetch_browse_page_until(shape, cursor, limit, &stop)
+            .await
+    }
+
+    async fn fetch_browse_page_until(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        limit: u64,
+        stop: &CancellationToken,
+    ) -> Result<BrowsePage, CoreError> {
+        browse::fetch_page(&self.pool, shape, cursor, limit, stop).await
+    }
+
+    async fn stream_browse(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        sink: RowSink,
+        stop: &CancellationToken,
+    ) -> Result<bool, CoreError> {
+        browse::stream_rows(&self.pool, shape, cursor, sink, stop).await
     }
 
     async fn count_table(
         &self,
-        table: &TableRef,
+        shape: &TableShape,
         stop: &CancellationToken,
     ) -> Result<Option<u64>, CoreError> {
-        count::count_table(&self.pool, table, stop).await
+        count::count_table(&self.pool, shape, stop).await
     }
 
     async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {

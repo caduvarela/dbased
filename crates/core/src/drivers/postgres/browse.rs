@@ -9,14 +9,15 @@ use super::errors::{database_error_info, map_sqlx_error};
 use super::values::value_from_browse_text;
 use crate::browse::{
     ApplyReport, BrowsePage, BrowseRow, EditDialect as _, EditPlan, LOCK_TIMEOUT_HINT, PageCursor,
-    ShapeColumn, TableKind, TableShape, choose_identity, finish_page, page_template,
+    ShapeColumn, TableKind, TableShape, choose_identity, export_template, finish_page,
+    page_template,
 };
 use crate::drivers::binding::query_builder;
-use crate::drivers::session_support::{browse_stopped, run_stoppable};
+use crate::drivers::session_support::{browse_stopped, close_connection, run_stoppable, send_rows};
 use crate::service::database_error;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Canceller, SessionId};
+use crate::{Canceller, RowSink, SessionId};
 use crate::{CoreError, DatabaseErrorInfo, TableRef};
 
 const LOCK_NOT_AVAILABLE: &str = "55P03";
@@ -111,6 +112,7 @@ pub(super) async fn describe_table(
         read_only,
         rows_from_children,
         row_estimate: row_estimate.map(|rows| rows.max(0.0).round() as u64),
+        filter: Vec::new(),
     })
 }
 
@@ -306,6 +308,36 @@ pub(super) async fn fetch_page(
         });
     }
     Ok(finish_page(shape, cursor, decoded, limit))
+}
+
+/// Streams every row from `cursor` on, on a connection taken out of the pool so that a long
+/// export does not hold one of its places. `false` when `stop` ended it.
+pub(super) async fn stream_rows(
+    pool: &PgPool,
+    canceller: &dyn Canceller,
+    shape: &TableShape,
+    cursor: &PageCursor,
+    sink: RowSink,
+    stop: &CancellationToken,
+) -> Result<bool, CoreError> {
+    let mut connection = pool.acquire().await.map_err(map_sqlx_error)?.detach();
+    let backend = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
+        .fetch_one(&mut connection)
+        .await
+        .map_err(map_sqlx_error)?;
+    let session = SessionId(
+        u64::try_from(backend).map_err(|_| CoreError::Protocol("negative backend pid".into()))?,
+    );
+    let template = export_template(&DIALECT, shape, cursor);
+    let mut builder = query_builder::<Postgres>(&template);
+    let rows = builder.build().fetch(&mut connection);
+    let decode = |row: &PgRow| decode_row(shape, row, DIALECT.hidden_select_items(shape));
+    let sending = send_rows(rows, decode, map_sqlx_error, &sink);
+    let Some(sent) = run_stoppable(sending, stop, canceller, session).await else {
+        return Ok(false);
+    };
+    close_connection(connection).await;
+    sent.map(|()| true)
 }
 
 /// Every cell has the `Value` an ad-hoc `SELECT *` gives it: casts to text decode with the same

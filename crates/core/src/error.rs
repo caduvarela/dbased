@@ -193,6 +193,11 @@ pub enum CoreError {
     /// The browse no longer reflects the database; only a new open brings it back.
     #[error("the browse is out of date; refresh it")]
     StaleBrowse,
+    #[error("the browse was cancelled")]
+    BrowseCancelled,
+    // @NOTE: says nothing about the values, which may be personal data.
+    #[error("the filter does not fit the table")]
+    InvalidFilter,
     #[error("invalid change set: {0}")]
     InvalidChange(&'static str),
     #[error("unknown result")]

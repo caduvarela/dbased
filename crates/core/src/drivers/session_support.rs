@@ -1,7 +1,8 @@
 //! Session plumbing shared by every driver: settings, lifecycle, sink delivery and the
 //! explicit cancel of one statement.
 
-use dbased_commands::CoreSentence;
+use dbased_commands::{CoreSentence, Value};
+use futures_util::{Stream, StreamExt as _};
 use std::time::Duration;
 
 use sqlx::Connection;
@@ -74,6 +75,22 @@ pub(super) async fn run_stoppable<T>(
     };
     timeout(STOP_TIMEOUT, draining).await.ok();
     None
+}
+
+/// Hands every row to `sink` as it arrives. It ends early once nobody listens.
+pub(super) async fn send_rows<Row>(
+    mut rows: impl Stream<Item = Result<Row, sqlx::Error>> + Unpin,
+    decode: impl Fn(&Row) -> Result<Vec<Value>, CoreError>,
+    failure: fn(sqlx::Error) -> CoreError,
+    sink: &RowSink,
+) -> Result<(), CoreError> {
+    while let Some(row) = rows.next().await {
+        let values = decode(&row.map_err(failure)?)?;
+        if sink.send(RowSinkMessage::Row(values)).await.is_err() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn browse_stopped() -> CoreError {

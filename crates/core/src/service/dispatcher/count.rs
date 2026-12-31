@@ -45,11 +45,11 @@ impl Dispatcher {
         }
         match target {
             CountTarget::Table { browse } => {
-                let (connection, table, token) = self.browse_to_count(browse)?;
+                let (connection, shape, token) = self.browse_to_count(browse)?;
                 Ok(PlannedCount {
                     connection,
                     driver: self.driver_of(connection)?,
-                    job: CountJob::Table(table),
+                    job: CountJob::Table(shape),
                     token,
                 })
             }

@@ -1,5 +1,6 @@
 use dbased_commands::Value;
 
+use super::filter;
 use super::values::is_binary_type;
 use crate::browse::{Bind, EditDialect, ShapeColumn, TableShape, Template, hex};
 
@@ -134,6 +135,14 @@ fn operand(out: &mut Template, column: &ShapeColumn, value: &Value) {
 }
 
 impl EditDialect for MysqlDialect {
+    fn names_ignore_case(&self) -> bool {
+        true
+    }
+
+    fn can_filter_by(&self, column: &ShapeColumn, value: &Value) -> bool {
+        filter::reads(column, value)
+    }
+
     // @NOTE: MySQL has no `NULLS LAST`.
     fn sort_term(&self, qualified: String, descending: bool) -> String {
         let direction = if descending { "DESC" } else { "ASC" };

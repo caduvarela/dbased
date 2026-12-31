@@ -7,15 +7,15 @@ use std::sync::Arc;
 use dbased_commands::CoreSentence;
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, ChangeSet, ConnectionId, DatabaseKind, Event, LimitKey,
-    LoadedRows, RequestId, ResultId, SortDirection, SortKey, TableName, Value,
+    LoadedRows, RequestId, ResultId, RowFilter, SortDirection, SortKey, TableName, Value,
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use super::{Completion, Dispatcher, TaskRole};
 use crate::browse::{
-    ApplyReport, BrowseRow, EditDialect, EditPlan, LoadedRow, PageCursor, TableShape, plan_changes,
-    render_preview, validate_changes,
+    ApplyReport, BrowseRow, EditDialect, EditPlan, LoadedRow, PageCursor, TableShape, check_filter,
+    plan_changes, render_preview, validate_changes,
 };
 use crate::service::copy::{Origin, ResultSource};
 use crate::service::error_info::error_info;
@@ -36,6 +36,8 @@ pub(super) struct BrowseEntry {
     rowids: Vec<i64>,
     cursor: PageCursor,
     sort: Option<SortKey>,
+    /// As it was asked for, to tell a refresh from another filter.
+    filter: Option<RowFilter>,
     end: BrowseEnd,
     bytes: usize,
     busy: bool,
@@ -44,6 +46,12 @@ pub(super) struct BrowseEntry {
     stale: bool,
     // @NOTE: resolves when a running apply has finished, so a disconnect can wait for it (13.1).
     applying: Option<oneshot::Receiver<()>>,
+}
+
+/// A running `OpenBrowse`, `BrowseMore` or `SortBrowse`, which `CancelBrowse` can stop.
+pub(super) struct BrowseRead {
+    stop: CancellationToken,
+    cancelled: bool,
 }
 
 /// An `OpenBrowse` still describing or loading its first portion.
@@ -62,6 +70,7 @@ pub(super) struct Loaded {
 
 pub(super) struct Opened {
     shape: TableShape,
+    filter: Option<RowFilter>,
     sort: Option<SortKey>,
     dialect: &'static dyn EditDialect,
     limits: SessionLimits,
@@ -86,6 +95,19 @@ pub(super) struct BrowseCompletion {
     browse: BrowseId,
     generation: u64,
     work: BrowseWork,
+}
+
+impl BrowseWork {
+    /// What a cancelled read comes to, whatever the server answered meanwhile.
+    fn cancelled(self) -> Self {
+        let cancelled = CoreError::BrowseCancelled;
+        match self {
+            Self::Opened(_) => Self::Opened(Err(cancelled)),
+            Self::More(_) => Self::More(Err(cancelled)),
+            Self::Sorted(sort, _) => Self::Sorted(sort, Err(cancelled)),
+            Self::Applied(applied) => Self::Applied(applied),
+        }
+    }
 }
 
 impl BrowseEntry {
@@ -232,9 +254,26 @@ async fn load_portions(
 /// The order a browse had, by the column's name: the table is described anew and may differ.
 pub(super) type KeptSort = (String, SortDirection);
 
+/// Puts the filter into the shape, checked, so that every read of the browse follows it.
+async fn narrow(
+    driver: &dyn Driver,
+    dialect: &dyn EditDialect,
+    shape: &mut TableShape,
+    filter: Option<&RowFilter>,
+) -> Result<(), CoreError> {
+    let Some(filter) = filter else {
+        return Ok(());
+    };
+    shape.filter = check_filter(dialect, shape, filter)?;
+    // @NOTE: the statistics are of the whole table.
+    shape.row_estimate = None;
+    driver.check_filter(shape).await
+}
+
 async fn open_table(
     driver: Arc<dyn Driver>,
     table: TableRef,
+    filter: Option<RowFilter>,
     kept: Option<KeptSort>,
     portion: u64,
     stop: CancellationToken,
@@ -242,7 +281,8 @@ async fn open_table(
     let dialect = driver
         .edit_dialect()
         .ok_or(CoreError::NotImplemented("table browse"))?;
-    let shape = driver.describe_table(&table).await?;
+    let mut shape = driver.describe_table(&table).await?;
+    narrow(driver.as_ref(), dialect, &mut shape, filter.as_ref()).await?;
     let sort = kept.and_then(|(name, direction)| {
         let column = shape
             .columns
@@ -256,6 +296,7 @@ async fn open_table(
     Ok(Opened {
         sort,
         shape,
+        filter,
         dialect,
         limits: driver.session_limits(),
         loaded,
@@ -290,17 +331,55 @@ impl Dispatcher {
             .open_driver()
     }
 
-    /// The table an open browse shows, with a token that closing the browse cancels.
+    /// What an open browse shows, with a token that closing the browse cancels.
     pub(super) fn browse_to_count(
         &mut self,
         browse: BrowseId,
-    ) -> Result<(ConnectionId, TableRef, CancellationToken), CoreError> {
+    ) -> Result<(ConnectionId, Arc<TableShape>, CancellationToken), CoreError> {
         let entry = self.browses.get(&browse).ok_or(CoreError::UnknownBrowse)?;
         if entry.stale {
             return Err(CoreError::StaleBrowse);
         }
         let token = self.browse_stops.entry(browse).or_default().child_token();
-        Ok((entry.connection, entry.shape.table.clone(), token))
+        Ok((entry.connection, Arc::clone(&entry.shape), token))
+    }
+
+    /// The token of one read, which closing the browse cancels too.
+    fn start_read(&mut self, request: RequestId, browse: BrowseId) -> CancellationToken {
+        let stop = self.browse_stops.entry(browse).or_default().child_token();
+        let read = BrowseRead {
+            stop: stop.clone(),
+            cancelled: false,
+        };
+        self.browse_reads.insert(request, read);
+        stop
+    }
+
+    /// Whether the user cancelled the read that just ended.
+    fn end_read(&mut self, request: RequestId) -> bool {
+        self.browse_reads
+            .remove(&request)
+            .is_some_and(|read| read.cancelled)
+    }
+
+    /// Stops a read on the server; its request fails once it has ended.
+    pub(super) fn cancel_browse(&mut self, request: RequestId) {
+        if let Some(read) = self.browse_reads.get_mut(&request) {
+            read.cancelled = true;
+            read.stop.cancel();
+        }
+    }
+
+    /// The table, filter and order of an open browse.
+    pub(super) fn browse_to_export(
+        &self,
+        browse: BrowseId,
+    ) -> Result<(ConnectionId, Arc<TableShape>, Option<SortKey>), CoreError> {
+        let entry = self.browses.get(&browse).ok_or(CoreError::UnknownBrowse)?;
+        if entry.stale {
+            return Err(CoreError::StaleBrowse);
+        }
+        Ok((entry.connection, Arc::clone(&entry.shape), entry.sort))
     }
 
     pub(super) async fn open_browse(
@@ -309,6 +388,7 @@ impl Dispatcher {
         browse: BrowseId,
         connection: ConnectionId,
         table: TableName,
+        filter: Option<RowFilter>,
     ) {
         let driver = match self.driver_of(connection) {
             Ok(driver) => driver,
@@ -327,7 +407,7 @@ impl Dispatcher {
             schema: table.schema,
             name: table.name,
         };
-        let kept = self.kept_sort(browse, connection, &table);
+        let kept = self.kept_sort(browse, connection, &table, filter.as_ref());
         self.drop_browse(browse);
         self.opening.insert(
             browse,
@@ -337,10 +417,11 @@ impl Dispatcher {
                 kind,
             },
         );
-        let stop = self.browse_stops.entry(browse).or_default().clone();
+        let stop = self.start_read(request, browse);
         let portion = self.limits.get(LimitKey::RowsPerLoad);
         let task = async move {
-            let work = BrowseWork::Opened(open_table(driver, table, kept, portion, stop).await);
+            let work =
+                BrowseWork::Opened(open_table(driver, table, filter, kept, portion, stop).await);
             Completion::Browse(BrowseCompletion {
                 request,
                 browse,
@@ -359,15 +440,17 @@ impl Dispatcher {
         );
     }
 
-    /// The order to keep when a browse is replaced by one of the same table.
+    /// The order to keep when a browse is replaced by one of the same table and filter.
     fn kept_sort(
         &self,
         browse: BrowseId,
         connection: ConnectionId,
         table: &TableRef,
+        filter: Option<&RowFilter>,
     ) -> Option<KeptSort> {
         let entry = self.browses.get(&browse)?;
-        if entry.connection != connection || entry.shape.table != *table {
+        let same_rows = entry.shape.table == *table && entry.filter.as_ref() == filter;
+        if entry.connection != connection || !same_rows {
             return None;
         }
         let sort = entry.sort?;
@@ -408,7 +491,7 @@ impl Dispatcher {
         let target = entry.count().max(portion).min(limits.max_rows);
         let shape = entry.shape.clone();
         let generation = entry.generation;
-        let stop = self.browse_stops.entry(browse).or_default().clone();
+        let stop = self.start_read(request, browse);
         let Some(entry) = self.browses.get_mut(&browse) else {
             return;
         };
@@ -509,7 +592,7 @@ impl Dispatcher {
         let shape = entry.shape.clone();
         let cursor = entry.cursor.clone();
         let generation = entry.generation;
-        let stop = self.browse_stops.entry(browse).or_default().clone();
+        let stop = self.start_read(request, browse);
         let task = async move {
             let work = BrowseWork::More(
                 load_portions(driver.as_ref(), &shape, cursor, portion, portion, &stop).await,
@@ -726,6 +809,11 @@ impl Dispatcher {
             generation,
             work,
         } = done;
+        let work = if self.end_read(request) {
+            work.cancelled()
+        } else {
+            work
+        };
         match work {
             BrowseWork::Opened(opened) => {
                 self.complete_open(request, browse, generation, opened)
@@ -799,6 +887,7 @@ impl Dispatcher {
     ) -> Result<(), CoreError> {
         let Opened {
             shape,
+            filter,
             sort,
             dialect,
             limits: ceiling,
@@ -830,6 +919,7 @@ impl Dispatcher {
             rowids: Vec::new(),
             cursor: PageCursor::first(sort),
             sort,
+            filter,
             end: BrowseEnd::EndOfTable,
             bytes: 0,
             busy: false,
@@ -948,6 +1038,7 @@ impl Dispatcher {
         generation: u64,
         applying: bool,
     ) {
+        self.end_read(request);
         if let Some(entry) = self.live_browse(browse, generation) {
             entry.busy = false;
             entry.stale |= applying;

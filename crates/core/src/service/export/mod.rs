@@ -6,6 +6,7 @@
 
 mod encode;
 mod streamer;
+mod table;
 mod writer;
 
 #[cfg(test)]
@@ -34,6 +35,8 @@ use crate::user_sql::execute_typed;
 use crate::{
     CoreError, Driver, RowSink, SessionContext, StatementOutcome, StatementStatus, UserSql,
 };
+
+pub(super) use self::table::{TableExportJob, run_table_export};
 
 const SINK_CAPACITY: usize = 1_024;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
@@ -70,7 +73,11 @@ impl ExportJob {
 pub(super) async fn run_export(driver: Arc<dyn Driver>, mut job: ExportJob) -> Event {
     let request = job.request;
     let pending = job.context.take();
-    match export(&driver, &job, pending).await {
+    terminal(request, export(&driver, &job, pending).await)
+}
+
+fn terminal(request: RequestId, finished: Result<Finished, CoreError>) -> Event {
+    match finished {
         Ok(finished) => Event::ExportFinished {
             request,
             status: finished.status,
@@ -105,8 +112,36 @@ async fn export(
     };
     check_temporary_objects(&context, statement.as_str())?;
     let forms = job.forms(driver.as_ref());
-    check_format(&job.format, forms)?;
-    let temporary = temporary_path(&job.path, job.request)?;
+    let target = Target {
+        path: &job.path,
+        request: job.request,
+        format: &job.format,
+        forms,
+    };
+    to_file(target, |writer| {
+        stream_to_file(driver, job, &context, statement, writer)
+    })
+    .await
+}
+
+/// The file an export writes, and how.
+struct Target<'a> {
+    path: &'a Path,
+    request: RequestId,
+    format: &'a ExportFormat,
+    forms: SqlForms,
+}
+
+/// Lets `stream` fill a temporary file, which takes the target's name only once complete.
+async fn to_file<Stream>(
+    target: Target<'_>,
+    stream: impl FnOnce(FileWriter) -> Stream,
+) -> Result<Finished, CoreError>
+where
+    Stream: Future<Output = Result<(ExportStatus, Counts), CoreError>>,
+{
+    check_format(target.format, target.forms)?;
+    let temporary = temporary_path(target.path, target.request)?;
 
     // @NOTE: the file is created before the query starts, so a bad path fails fast.
     let file = blocking(storage_context(CoreSentence::CreateExportFile, {
@@ -116,8 +151,8 @@ async fn export(
     .await?;
     let _unwind_guard = RemoveOnPanic(temporary.clone());
 
-    let result = match FileWriter::start(file, &job.format, forms) {
-        Ok(writer) => stream_to_file(driver, job, &context, statement, writer).await,
+    let result = match FileWriter::start(file, target.format, target.forms) {
+        Ok(writer) => stream(writer).await,
         Err(error) => Err(error),
     };
     let finished = match result.and_then(finished_from) {
@@ -132,7 +167,7 @@ async fn export(
         return Ok(finished);
     }
     let renamed = blocking(storage_context(CoreSentence::FinishExportFile, {
-        let (temporary, target) = (temporary.clone(), job.path.clone());
+        let (temporary, target) = (temporary.clone(), target.path.to_owned());
         move || std::fs::rename(temporary, target)
     }))
     .await;

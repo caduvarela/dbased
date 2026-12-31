@@ -5,6 +5,7 @@
 mod builder;
 mod count;
 mod dialect;
+mod filter;
 mod page;
 mod preview;
 mod shape;
@@ -20,7 +21,8 @@ pub use count::count_template;
 pub use dbased_commands::ChangeKind;
 pub use dialect::{Bind, EditDialect, Part, Template};
 pub use dialect::{hex, quoted_text};
-pub use page::{BrowsePage, BrowseRow, PageCursor, finish_page, page_template};
+pub use filter::{FilterTerm, check_filter};
+pub use page::{BrowsePage, BrowseRow, PageCursor, export_template, finish_page, page_template};
 pub use preview::render_preview;
 pub use shape::{ShapeColumn, ShapeIdentity, TableKind, TableShape, choose_identity};
 pub use validate::validate_changes;

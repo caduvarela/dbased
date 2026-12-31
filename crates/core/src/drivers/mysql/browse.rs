@@ -9,15 +9,16 @@ use super::errors::{database_error_info, map_sqlx_error};
 use super::values::value_from_bytes;
 use crate::browse::{
     ApplyReport, BrowsePage, BrowseRow, EditPlan, LOCK_TIMEOUT_HINT, PageCursor, ShapeColumn,
-    ShapeIdentity, TableKind, TableShape, choose_identity, finish_page, page_template,
+    ShapeIdentity, TableKind, TableShape, choose_identity, export_template, finish_page,
+    page_template,
 };
 use crate::drivers::binding::query_builder;
 use crate::drivers::session_support::close_connection;
-use crate::drivers::session_support::{browse_stopped, run_stoppable};
+use crate::drivers::session_support::{browse_stopped, run_stoppable, send_rows};
 use crate::service::database_error;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Canceller, SessionId};
+use crate::{Canceller, RowSink, SessionId};
 use crate::{CoreError, DatabaseErrorInfo, TableRef};
 
 const LOCK_WAIT_TIMEOUT_DETAIL: &str = "MySQL error 1205";
@@ -93,6 +94,7 @@ pub(super) async fn describe_table(
         // @NOTE: 0 is also what statistics not yet gathered or still cached say, and a table
         // that is really empty is known from its first page.
         row_estimate: table_rows.filter(|rows| *rows > 0),
+        filter: Vec::new(),
     })
 }
 
@@ -325,6 +327,34 @@ pub(super) async fn fetch_page(
         });
     }
     Ok(finish_page(shape, cursor, decoded, limit))
+}
+
+/// Streams every row from `cursor` on, on a connection taken out of the pool so that a long
+/// export does not hold one of its places. `false` when `stop` ended it.
+pub(super) async fn stream_rows(
+    pool: &MySqlPool,
+    canceller: &dyn Canceller,
+    shape: &TableShape,
+    cursor: &PageCursor,
+    sink: RowSink,
+    stop: &CancellationToken,
+) -> Result<bool, CoreError> {
+    let mut connection = pool.acquire().await.map_err(map_sqlx_error)?.detach();
+    let backend = sqlx::query_scalar::<_, u64>("SELECT CONNECTION_ID()")
+        .fetch_one(&mut connection)
+        .await
+        .map_err(map_sqlx_error)?;
+    let session = SessionId(backend);
+    let template = export_template(&DIALECT, shape, cursor);
+    let mut builder = query_builder::<MySql>(&template);
+    let rows = builder.build().fetch(&mut connection);
+    let decode = |row: &MySqlRow| decode_row(shape, row);
+    let sending = send_rows(rows, decode, map_sqlx_error, &sink);
+    let Some(sent) = run_stoppable(sending, stop, canceller, session).await else {
+        return Ok(false);
+    };
+    close_connection(connection).await;
+    sent.map(|()| true)
 }
 
 /// A cast to `CHAR` arrives as text, a binary column as raw bytes; both decode with the catalog

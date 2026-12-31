@@ -2,6 +2,7 @@ mod browse;
 mod connections;
 mod copy;
 mod count;
+mod export_browse;
 mod layout;
 mod limits;
 mod metadata;
@@ -32,7 +33,7 @@ use tokio::sync::oneshot;
 use tokio::task::{Id as TaskId, JoinError, JoinSet};
 use tokio_util::sync::CancellationToken;
 
-use self::browse::{BrowseCompletion, BrowseEntry, PendingOpen};
+use self::browse::{BrowseCompletion, BrowseEntry, BrowseRead, PendingOpen};
 use self::connections::check_file;
 use self::copy::RunningCopy;
 use self::metadata::PendingChildren;
@@ -217,6 +218,7 @@ pub(super) struct Dispatcher {
     opening: HashMap<BrowseId, PendingOpen>,
     /// Stops the query a browse is reading with.
     browse_stops: HashMap<BrowseId, CancellationToken>,
+    browse_reads: HashMap<RequestId, BrowseRead>,
     tasks: JoinSet<Completion>,
     roles: HashMap<TaskId, TaskRole>,
     next_generation: u64,
@@ -254,6 +256,7 @@ impl Dispatcher {
             browses: HashMap::new(),
             opening: HashMap::new(),
             browse_stops: HashMap::new(),
+            browse_reads: HashMap::new(),
             tasks: JoinSet::new(),
             roles: HashMap::new(),
             next_generation: 0,
@@ -499,9 +502,12 @@ impl Dispatcher {
                 };
                 self.export(request, export).await;
             }
-            Command::ExportBrowse { request, .. } => {
-                self.not_implemented(request, "exporting a table").await;
-            }
+            Command::ExportBrowse {
+                request,
+                browse,
+                path,
+                format,
+            } => self.export_browse(request, browse, path, format).await,
             Command::LoadColumnOrigins { request, result } => {
                 self.load_column_origins(request, result).await;
             }
@@ -515,7 +521,8 @@ impl Dispatcher {
             | Command::InstallUpdate { request } => {
                 self.not_implemented(request, "updating").await;
             }
-            Command::CancelBrowse { .. } | Command::CancelUpdate { .. } => {}
+            Command::CancelBrowse { request } => self.cancel_browse(request),
+            Command::CancelUpdate { .. } => {}
             Command::CancelExport { request } => {
                 if let Some(entry) = self.exports.get(&request) {
                     entry.token.cancel();
@@ -581,12 +588,8 @@ impl Dispatcher {
                 table,
                 filter,
             } => {
-                // @TODO: step K1 (docs/PROJECT.md 33.8). Refused, so that no filter is ignored.
-                if filter.is_some() {
-                    self.not_implemented(request, "a filtered table").await;
-                    return;
-                }
-                self.open_browse(request, browse, connection, table).await;
+                self.open_browse(request, browse, connection, table, filter)
+                    .await;
             }
             Command::BrowseMore { request, browse } => self.browse_more(request, browse).await,
             Command::SortBrowse {

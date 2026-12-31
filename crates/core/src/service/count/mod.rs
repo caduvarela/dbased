@@ -17,10 +17,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::error_info::error_info;
 use super::export::{PendingContext, check_temporary_objects, tab_context};
+use crate::browse::TableShape;
 use crate::user_sql::execute_typed;
 use crate::{
-    CoreError, Driver, RowSink, RowSinkMessage, Session, StatementOutcome, StatementStatus,
-    TableRef, UserSql,
+    CoreError, Driver, RowSink, RowSinkMessage, Session, StatementOutcome, StatementStatus, UserSql,
 };
 
 const SINK_CAPACITY: usize = 4;
@@ -34,7 +34,7 @@ pub(super) struct StatementCount {
 }
 
 pub(super) enum CountJob {
-    Table(TableRef),
+    Table(Arc<TableShape>),
     Statement(StatementCount),
 }
 
@@ -58,7 +58,7 @@ pub(super) async fn run_count(
     token: CancellationToken,
 ) -> Event {
     let counted = match job {
-        CountJob::Table(table) => driver.count_table(&table, &token).await,
+        CountJob::Table(shape) => driver.count_table(&shape, &token).await,
         CountJob::Statement(count) => count_statement(driver.as_ref(), count, token).await,
     };
     match outcome_of(counted).await {
