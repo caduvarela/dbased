@@ -31,12 +31,12 @@ gpui_kit_assets::icon_assets!(
         ListPlus,
         ListRestart,
         ListX,
-        Lock,
         LockOpen,
         Moon,
         MoveHorizontal,
         PanelRight,
         Pencil,
+        PencilOff,
         Plug,
         Save,
         Sigma,
@@ -98,7 +98,12 @@ mod tests {
 
     #[test]
     fn extra_and_library_icons_both_load() {
-        for icon in [IconName::Plug, IconName::Play, IconName::Save, IconName::Lock] {
+        for icon in [
+            IconName::Plug,
+            IconName::Play,
+            IconName::Save,
+            IconName::PencilOff,
+        ] {
             assert!(AppAssets.load(&icon.path()).unwrap().is_some());
         }
     }

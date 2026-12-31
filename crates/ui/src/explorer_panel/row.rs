@@ -290,7 +290,7 @@ fn read_only_mark(index: usize, color: Hsla) -> impl IntoElement {
     with_hint(
         ("read-only", index),
         crate::i18n::text("explorer.read_only"),
-        Icon::new(IconName::Lock).small().text_color(color),
+        Icon::new(IconName::PencilOff).small().text_color(color),
     )
     .debug_selector(move || format!("explorer-read-only-{index}"))
     .flex_shrink_0()
