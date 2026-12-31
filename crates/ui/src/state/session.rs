@@ -13,7 +13,8 @@ use std::{
 };
 
 use dbased_commands::{
-    LimitKey, Limits, RequestId, SavedEditor, SavedTab, SavedTabId, SessionLayout, StorageProblem,
+    LimitKey, Limits, RequestId, SavedEditor, SavedPane, SavedSide, SavedTab, SavedTabId,
+    SessionLayout, StorageProblem,
 };
 
 pub use schedule::{Change, SaveSchedule};
@@ -301,9 +302,27 @@ fn without_views(layout: &SessionLayout) -> SessionLayout {
             })
             .collect(),
         active: layout.active,
+        panes: layout.panes.as_ref().map(without_shares),
         closed: layout.closed.iter().map(still).collect(),
         closed_folders: layout.closed_folders.clone(),
         viewer: layout.viewer,
         ..SessionLayout::default()
+    }
+}
+
+/// The arrangement with the sizes left out: dragging a divider only moves the view.
+fn without_shares(pane: &SavedPane) -> SavedPane {
+    match pane {
+        SavedPane::Split { direction, sides } => SavedPane::Split {
+            direction: *direction,
+            sides: sides
+                .iter()
+                .map(|side| SavedSide {
+                    share: 0.0,
+                    pane: without_shares(&side.pane),
+                })
+                .collect(),
+        },
+        group => group.clone(),
     }
 }

@@ -364,6 +364,7 @@ impl Workspace {
         SessionLayout {
             tabs,
             active,
+            panes: None,
             closed: self
                 .session
                 .tracker

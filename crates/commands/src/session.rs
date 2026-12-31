@@ -103,11 +103,96 @@ pub struct SavedNode {
     pub node: MetadataNode,
 }
 
+/// The smallest and largest share of a split one side may have.
+pub const PANE_SHARES: std::ops::RangeInclusive<f32> = 0.05..=0.95;
+
+/// How many splits and groups may be inside one another, the group counted.
+pub const PANE_DEPTH_LIMIT: usize = 8;
+
+// @NOTE: shares are computed and written as decimals, so a limit is not missed by a rounding.
+const SHARE_TOLERANCE: f32 = 1e-4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitDirection {
+    /// The sides are beside one another.
+    Row,
+    /// The sides are above one another.
+    Column,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedSide {
+    /// The part of the split's width or height, as a fraction of it.
+    pub share: f32,
+    pub pane: SavedPane,
+}
+
+/// How the open tabs are spread over the tab area (docs/PROJECT.md 33.7).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SavedPane {
+    Split {
+        direction: SplitDirection,
+        sides: Vec<SavedSide>,
+    },
+    Group {
+        /// Indexes into `SessionLayout::tabs`.
+        tabs: Vec<usize>,
+        /// A position in `tabs`: the one on screen.
+        active: usize,
+    },
+}
+
+impl SavedPane {
+    /// Whether this places each of `tab_count` tabs exactly once, within the limits.
+    pub fn fits(&self, tab_count: usize) -> bool {
+        let mut placed = vec![false; tab_count];
+        self.places(&mut placed, 1) && placed.into_iter().all(|is_placed| is_placed)
+    }
+
+    fn places(&self, placed: &mut [bool], depth: usize) -> bool {
+        if depth > PANE_DEPTH_LIMIT {
+            return false;
+        }
+        match self {
+            Self::Split { sides, .. } => {
+                let allowed =
+                    PANE_SHARES.start() - SHARE_TOLERANCE..=PANE_SHARES.end() + SHARE_TOLERANCE;
+                !sides.is_empty()
+                    && sides.iter().all(|side| {
+                        allowed.contains(&side.share) && side.pane.places(placed, depth + 1)
+                    })
+            }
+            Self::Group { tabs, active } => {
+                *active < tabs.len()
+                    && tabs.iter().all(|tab| {
+                        placed
+                            .get_mut(*tab)
+                            .is_some_and(|is_placed| !std::mem::replace(is_placed, true))
+                    })
+            }
+        }
+    }
+
+    /// Puts the tab at `index` at the end of the first group.
+    pub fn add_tab(&mut self, index: usize) {
+        match self {
+            Self::Split { sides, .. } => {
+                if let Some(first) = sides.first_mut() {
+                    first.pane.add_tab(index);
+                }
+            }
+            Self::Group { tabs, .. } => tabs.push(index),
+        }
+    }
+}
+
 /// Everything that is saved but the texts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionLayout {
     pub tabs: Vec<SavedTab>,
     pub active: Option<usize>,
+    /// `None` when all tabs are in one group.
+    pub panes: Option<SavedPane>,
     /// Closed editor tabs, newest first, at most `CLOSED_TAB_LIMIT`.
     pub closed: Vec<SavedEditor>,
     pub window: SavedWindow,
@@ -124,6 +209,7 @@ impl Default for SessionLayout {
         Self {
             tabs: Vec::new(),
             active: None,
+            panes: None,
             closed: Vec::new(),
             window: SavedWindow::default(),
             explorer: SavedPanel::default(),
@@ -138,6 +224,14 @@ impl Default for SessionLayout {
 pub const CLOSED_TAB_LIMIT: usize = 10;
 
 impl SessionLayout {
+    /// Adds a tab after the others, in the first group when they are split.
+    pub fn push_tab(&mut self, tab: SavedTab) {
+        if let Some(panes) = &mut self.panes {
+            panes.add_tab(self.tabs.len());
+        }
+        self.tabs.push(tab);
+    }
+
     /// Every editor tab that has a text: the open ones, then the closed ones.
     pub fn editors(&self) -> impl Iterator<Item = &SavedEditor> {
         let open = self.tabs.iter().filter_map(|tab| match tab {
