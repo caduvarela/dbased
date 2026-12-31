@@ -103,18 +103,18 @@ impl Workspace {
             self.confirm_quitting_unsaved(window, cx);
             return;
         }
-        window.remove_window();
+        self.leave_window(window, cx);
     }
 
     pub(super) fn finish_quitting(
         &mut self,
         request: RequestId,
         window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
         let waited_for = self.session.quitting.as_ref().map(|quit| quit.request);
         if waited_for == Some(request) {
-            window.remove_window();
+            self.leave_window(window, cx);
         }
     }
 
@@ -150,7 +150,14 @@ impl Workspace {
                 crate::i18n::text("confirm.quit_title"),
                 tr!("session.quit_unsaved", reason = reason),
                 crate::i18n::text("session.quit_anyway"),
-                |window, _| window.remove_window(),
+                {
+                    let leaving = cx.weak_entity();
+                    move |window, cx| {
+                        leaving
+                            .update(cx, |workspace, cx| workspace.leave_window(window, cx))
+                            .ok();
+                    }
+                },
                 move |cx| {
                     asked
                         .update(cx, |workspace, _| workspace.asking_to_quit = false)

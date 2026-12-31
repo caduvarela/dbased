@@ -18,7 +18,8 @@ pub enum TaskKind {
     Connect,
     /// Reading the names the search box reads.
     Names,
-    // @TODO: the download of a new version is one more kind (docs/PROJECT.md 33.5).
+    /// Downloading a new version of DBased.
+    Update,
 }
 
 impl TaskKind {
@@ -31,6 +32,7 @@ impl TaskKind {
             TaskKind::Copy => "background.copy",
             TaskKind::Connect => "background.connect",
             TaskKind::Names => "background.names",
+            TaskKind::Update => "background.update",
         };
         crate::i18n::text(key)
     }
@@ -46,6 +48,7 @@ pub enum TaskKey {
     Copy(RequestId),
     Connect(ConnectionId),
     Names(ConnectionId),
+    Update(RequestId),
 }
 
 /// The tab a click on a task goes to.

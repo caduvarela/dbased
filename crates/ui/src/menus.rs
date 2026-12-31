@@ -218,7 +218,11 @@ pub const MENUS: &[MenuSpec] = &[
     MenuSpec {
         key: "menu.help",
         selector: "menu-help",
-        entries: &[Action(Id::CommandPalette), Action(Id::About)],
+        entries: &[
+            Action(Id::CommandPalette),
+            Action(Id::CheckForUpdates),
+            Action(Id::About),
+        ],
     },
 ];
 

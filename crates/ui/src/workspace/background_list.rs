@@ -31,6 +31,8 @@ use crate::{
     state::{
         ExportJob, ExportPhase, UiState,
         background::{Place, Summary, TaskKey, TaskKind, TaskPhase, duration_text},
+        format_bytes,
+        updates::Stage,
     },
     toolbar,
 };
@@ -157,6 +159,12 @@ impl BackgroundList {
                         .is_some_and(|waited| waited >= QUIET_CANCEL)
                     && task.phase == TaskPhase::Cancelling;
                 let mut details = Vec::new();
+                if let Stage::Downloading { bytes, total, .. } = state.updates.stage
+                    && task.kind == TaskKind::Update
+                    && task.phase == TaskPhase::Running
+                {
+                    details.push((progress_text(bytes, total), Tone::Plain));
+                }
                 match job {
                     Some(job) => details.push((job.message(), export_tone(job))),
                     None => match &task.phase {
@@ -412,6 +420,12 @@ impl BackgroundList {
     }
 }
 
+/// "4.2 MB of 18 MB", as far as the download got.
+pub(super) fn progress_text(bytes: u64, total: u64) -> String {
+    let (received, expected) = (format_bytes(bytes), format_bytes(total));
+    tr!("update.progress", received = received, expected = expected)
+}
+
 fn export_tone(job: &ExportJob) -> Tone {
     match job.phase {
         ExportPhase::Failed(_) => Tone::Danger,
@@ -540,6 +554,7 @@ impl Workspace {
             self.close_background(true, window, cx);
             return;
         }
+        self.close_update_panel(false, window, cx);
         self.observe_background(cx);
         self.state.update(cx, |state, cx| {
             state.open_background();
@@ -565,7 +580,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn close_background(
+    pub(super) fn close_background(
         &mut self,
         restore_focus: bool,
         window: &mut Window,

@@ -386,6 +386,7 @@ impl Workspace {
             .children(self.render_recovered(cx))
             .children(self.render_session_status(cx))
             .children(self.render_background_text(cx))
+            .children(self.render_update_text(cx))
             .child(div().flex_1())
             .children(cursors)
             .children(indentation)

@@ -1,7 +1,7 @@
 //! Applying and keeping the settings, and the dialogs about the application.
 
-use gpui::{Context, Window, WindowAppearance};
-use gpui_component::WindowExt as _;
+use gpui::{Context, ParentElement as _, Window, WindowAppearance};
+use gpui_component::{Sizable as _, WindowExt as _, button::Button, h_flex};
 
 use super::Workspace;
 use crate::{
@@ -10,6 +10,7 @@ use crate::{
     settings_dialog,
     startup::StartupNotice,
     theme::{self, ThemeChoice},
+    toolbar,
 };
 
 impl Workspace {
@@ -33,8 +34,13 @@ impl Workspace {
             state.query_folder = loaded.query_folder;
             state.history.set_keeping(loaded.keep_history);
             state.limits = loaded.limits;
+            // @NOTE: a file that cannot be read cannot keep the answer either.
+            if loaded.problem.is_none() {
+                state.load_update_settings(loaded.check_updates, loaded.skipped_update);
+            }
         });
         self.apply_settings(window.appearance(), cx);
+        self.sync_updates(window, cx);
         if let Some(problem) = loaded.problem {
             self.notify_user(tr!("settings.not_loaded", problem = problem), cx);
         }
@@ -140,10 +146,28 @@ impl Workspace {
     }
 
     pub(super) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        modal::message(window, cx, |alert, _, _| {
+        let workspace = cx.weak_entity();
+        modal::message(window, cx, move |alert, _, _| {
+            let workspace = workspace.clone();
+            let check = Button::new("about-check-updates")
+                .label(crate::i18n::text("action.check_updates"))
+                .outline()
+                .small()
+                .on_click(move |_, window, cx| {
+                    window.close_dialog(cx);
+                    let workspace = workspace.clone();
+                    window.defer(cx, move |window, cx| {
+                        workspace
+                            .update(cx, |workspace, cx| {
+                                workspace.check_for_update_now(window, cx);
+                            })
+                            .ok();
+                    });
+                });
             alert
                 .title(crate::i18n::text("action.about"))
                 .description(tr!("about.text", version = env!("CARGO_PKG_VERSION")))
+                .child(h_flex().child(toolbar::tagged("about-check-updates", check)))
         });
     }
 }

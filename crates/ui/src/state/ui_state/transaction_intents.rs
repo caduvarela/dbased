@@ -140,7 +140,7 @@ impl UiState {
                 tab.connection == *connection
             }
             Departure::Save(form) => form.editing() == Some(tab.connection),
-            Departure::Quit => true,
+            Departure::Quit | Departure::Update => true,
         };
         self.tabs
             .iter()

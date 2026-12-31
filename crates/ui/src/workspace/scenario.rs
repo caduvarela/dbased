@@ -60,6 +60,7 @@ use super::scenario_questions::QuestionShot;
 use super::scenario_ssh::{self, SshShot, SshStep};
 use super::scenario_tls::{self, TlsShot, TlsStep};
 use super::scenario_transactions::TransactionShot;
+use super::scenario_updates::UpdateShot;
 
 const POSTGRES: ConnectionId = ConnectionId(1);
 // @NOTE: enough result tabs to overflow the tab row.
@@ -92,6 +93,7 @@ pub enum Scenario {
     ErrorUnderline,
     SeveralCursors,
     Background(BackgroundShot),
+    Update(UpdateShot),
     Export(ExportShot),
     Transaction(TransactionShot),
     Portions(PortionShot),
@@ -464,6 +466,7 @@ impl Scenario {
                 Self::Transaction(TransactionShot::parse(name)?)
             }
             _ if let Some(shot) = BackgroundShot::parse(name) => Self::Background(shot),
+            _ if let Some(shot) = UpdateShot::parse(name) => Self::Update(shot),
             _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
             _ if let Some(shot) = GridShot::parse(name) => Self::Grid(shot),
             _ if let Some(shot) = scenario_tls::parse(name) => Self::Tls(shot),
@@ -668,6 +671,7 @@ impl Scenario {
                 RunAll,
             ],
             Self::Background(shot) => shot.steps(),
+            Self::Update(shot) => shot.steps(),
             Self::Export(shot) => shot.steps(),
             Self::Transaction(shot) => shot.steps(),
             Self::ConnectedIdle => vec![Connect, ExpandPublic, Sql("select * from users")],
@@ -970,6 +974,7 @@ pub(super) enum Step {
     Resize(f32),
     Portion(PortionStep),
     Background(BackgroundStep),
+    Update(UpdateShot),
     Grid(GridStep),
     /// What no key or action reaches.
     Workspace(fn(&mut super::Workspace, &mut Window, &mut Context<super::Workspace>)),
@@ -1122,6 +1127,7 @@ impl Workspace {
             Step::Grid(step) => self.apply_grid_step(*step, window, cx),
             Step::Portion(step) => self.apply_portion_step(*step, window, cx),
             Step::Background(step) => self.apply_background_step(*step, window, cx),
+            Step::Update(shot) => self.apply_update_shot(*shot, window, cx),
             Step::Workspace(run) => run(self, window, cx),
             Step::Do(_)
             | Step::Click(_)

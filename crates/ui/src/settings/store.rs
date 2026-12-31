@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     look::{Density, ValueColors},
-    state::ExportKind,
+    state::{CHECK_UPDATES_KEY, ExportKind, SKIPPED_UPDATE_KEY},
     theme::ThemeChoice,
 };
 
@@ -56,6 +56,10 @@ pub struct Loaded {
     pub keep_history: bool,
     pub export_format: ExportKind,
     pub query_folder: Option<PathBuf>,
+    /// Whether new versions may be asked for; `None` while the question was not answered.
+    pub check_updates: Option<bool>,
+    /// The version the user asked not to hear of again.
+    pub skipped_update: Option<String>,
     /// `[limits]`: written by the Core, needed here before the first frame.
     pub limits: Limits,
     /// The keys of `[limits]` that are not used as the file writes them.
@@ -101,6 +105,10 @@ impl SettingsStore {
             keep_history: keeps_history(&document),
             export_format: export_format(&document),
             query_folder: query_folder(&document),
+            check_updates: general(&document, CHECK_UPDATES_KEY).and_then(Item::as_bool),
+            skipped_update: general(&document, SKIPPED_UPDATE_KEY)
+                .and_then(Item::as_str)
+                .map(str::to_owned),
             limits,
             corrections,
             problem,

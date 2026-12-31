@@ -5,6 +5,7 @@ use gpui::{App, Context, Entity, InteractiveElement, Window};
 use gpui_component::ActiveTheme as _;
 
 use super::{Workspace, zoom::Zoom};
+use crate::actions::CheckForUpdates;
 use crate::{
     actions::{
         AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, CopyLineDown, CopyLineUp,
@@ -114,6 +115,9 @@ impl Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &OpenSettings, window, cx| {
                 workspace.open_settings(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &CheckForUpdates, window, cx| {
+                workspace.check_for_update_now(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &ShowAbout, window, cx| {
                 workspace.show_about(window, cx);
@@ -347,6 +351,7 @@ impl Workspace {
             | ActionId::FocusExplorer
             | ActionId::Settings
             | ActionId::About
+            | ActionId::CheckForUpdates
             | ActionId::Quit
             | ActionId::LightTheme
             | ActionId::DarkTheme

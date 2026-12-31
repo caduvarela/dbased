@@ -13,6 +13,7 @@ use crate::state::{
     background::{Observed, Place, Rules, Task, TaskKey, TaskKind, TaskPhase},
     tabs::{Activity, LastRun},
     total::Total,
+    updates::{DownloadEnd, Stage},
 };
 
 impl UiState {
@@ -32,6 +33,7 @@ impl UiState {
         self.observe_exports(&mut observed);
         self.observe_copy(&mut observed);
         self.observe_connections(&mut observed);
+        self.observe_download(&mut observed);
         let rules = self.background_rules();
         // @NOTE: taken out so that how a task ended can be read from the other models.
         let mut background = std::mem::take(&mut self.background);
@@ -161,6 +163,27 @@ impl UiState {
         }
     }
 
+    fn observe_download(&self, observed: &mut Vec<Observed>) {
+        let Stage::Downloading {
+            request,
+            cancelling,
+            ..
+        } = self.updates.stage
+        else {
+            return;
+        };
+        let available = self.updates.available.as_ref();
+        observed.push(Observed {
+            key: TaskKey::Update(request),
+            kind: TaskKind::Update,
+            place: Place::Nowhere,
+            at: available.map_or_else(String::new, |found| found.version.clone()),
+            cancelling,
+            quiet: false,
+            over: false,
+        });
+    }
+
     fn tab_place(&self, connection: ConnectionId, tab: TabId) -> String {
         let name = self.connections.name(connection);
         match self.tabs.get(tab) {
@@ -262,6 +285,14 @@ impl UiState {
                 None if self.names.index(connection).is_some() => Some(TaskPhase::Completed),
                 None => gone(),
             },
+            TaskKey::Update(request) => match &self.updates.ended {
+                Some((ended, end)) if *ended == request => Some(match end {
+                    DownloadEnd::Completed => TaskPhase::Completed,
+                    DownloadEnd::Cancelled => TaskPhase::Cancelled,
+                    DownloadEnd::Failed(message) => TaskPhase::failed(message),
+                }),
+                _ => gone(),
+            },
         }
     }
 
@@ -331,6 +362,7 @@ impl UiState {
             }
             (TaskKey::Export(request), _) => self.cancel_export(request),
             (TaskKey::Copy(_), _) => self.drop_copy().into_iter().collect(),
+            (TaskKey::Update(_), _) => self.cancel_download(),
             _ => Vec::new(),
         }
     }

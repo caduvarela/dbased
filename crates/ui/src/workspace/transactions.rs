@@ -130,6 +130,14 @@ impl Workspace {
                 at_risk.unsaved_texts = self.texts_lost_by_quitting(cx);
                 at_risk.consequence()
             }
+            Departure::Update => {
+                let mut at_risk = state.work_at_risk(None);
+                at_risk.unsaved_texts = self.texts_lost_by_quitting(cx);
+                let mut sentences = vec![at_risk.consequence()];
+                sentences.extend(state.running_work());
+                sentences.retain(|sentence| !sentence.is_empty());
+                sentences.join(" ")
+            }
         }
     }
 
@@ -233,6 +241,7 @@ impl Workspace {
                     window.remove_window();
                 }
             }
+            Departure::Update => self.save_and_install(window, cx),
         }
     }
 
