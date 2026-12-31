@@ -7,7 +7,7 @@ use std::time::Duration;
 use dbased_commands::{ConnectionId, DatabaseKind, LimitKey, TableName};
 use gpui::{
     Action, AsyncWindowContext, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, Window, point, px, size,
+    MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 
 use super::{
@@ -27,6 +27,7 @@ use crate::{
     state::{EnvironmentChoice, ExportKind, ResultOrigin},
     theme::ThemeChoice,
 };
+use dbased_sql::{FormatLayout, KeywordCase};
 
 // @NOTE: positions in the fixed 1440x900 scenario window; update them with the layout.
 const RUN_BUTTON: (f32, f32) = (299.0, 83.0);
@@ -36,7 +37,7 @@ const KEY_COLUMN_HEADER: (f32, f32) = (362.0, 143.0);
 const THEME_BUTTON: (f32, f32) = (1420.0, 888.0);
 const ENVIRONMENT_PICKER: (f32, f32) = (622.0, 186.0);
 const CONNECTION_ROW: (f32, f32) = (100.0, 88.0);
-const LIMITS_BUTTON: (f32, f32) = (930.0, 794.0);
+const LIMITS_BUTTON: (f32, f32) = (930.0, 848.0);
 const TABLE_ROW: (f32, f32) = (110.0, 146.0);
 const FOLDER_ROW: (f32, f32) = (90.0, 88.0);
 const FOLDERED_ROW: (f32, f32) = (100.0, 118.0);
@@ -113,6 +114,8 @@ pub enum Scenario {
     SaveConflict,
     MenuHelp,
     Settings,
+    /// The settings with the other format style chosen.
+    SettingsFormat,
     SettingsLimits,
     TreeColumns,
     /// The tree scrolled under its pinned path, with every kind of environment mark.
@@ -270,6 +273,7 @@ impl Scenario {
         "menu-help",
         "save-conflict",
         "settings",
+        "settings-format",
         "settings-limits",
         "tree-columns",
         "icon-tooltip",
@@ -403,6 +407,7 @@ impl Scenario {
             "save-conflict" => Self::SaveConflict,
             "menu-help" => Self::MenuHelp,
             "settings" => Self::Settings,
+            "settings-format" => Self::SettingsFormat,
             "settings-limits" => Self::SettingsLimits,
             "tree-columns" => Self::TreeColumns,
             "tree-pinned" => Self::TreePinned(Density::Compact),
@@ -496,9 +501,11 @@ impl Scenario {
             Self::SessionNotLoaded => restored::table(),
             Self::SessionProduction => restored::production(),
             Self::SessionNotSaving => return Some(restored::saving_nothing()),
-            Self::SessionTooLarge | Self::SessionQuit | Self::Settings | Self::SettingsLimits => {
-                restored::empty()
-            }
+            Self::SessionTooLarge
+            | Self::SessionQuit
+            | Self::Settings
+            | Self::SettingsFormat
+            | Self::SettingsLimits => restored::empty(),
             _ => return None,
         };
         Some(ScenarioSession {
@@ -722,10 +729,17 @@ impl Scenario {
                 Connect,
                 Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
             ],
+            Self::SettingsFormat => vec![
+                Connect,
+                Set(Setting::FormatStyle(FormatLayout::River)),
+                Set(Setting::FormatKeywords(KeywordCase::Lower)),
+                Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
+            ],
             Self::SettingsLimits => vec![
                 Connect,
                 ChangeLimits,
                 Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
+                Do(scroll_dialog_to_end),
                 Click(LIMITS_BUTTON),
             ],
             Self::TreeColumns => tree_columns(),
@@ -1208,6 +1222,18 @@ fn hover((x, y): (f32, f32), window: &mut Window, cx: &mut gpui::App) {
         ..Default::default()
     };
     window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+}
+
+/// Turns the wheel over a dialog taller than the window until its last row shows.
+fn scroll_dialog_to_end(window: &mut Window, cx: &mut gpui::App) {
+    let position = (720.0, 450.0);
+    hover(position, window, cx);
+    let wheel = ScrollEvent {
+        position: point(px(position.0), px(position.1)),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-4000.0))),
+        ..Default::default()
+    };
+    window.dispatch_event(PlatformInput::Scroll(wheel), cx);
 }
 
 fn drag(from: (f32, f32), to: (f32, f32), window: &mut Window, cx: &mut gpui::App) {

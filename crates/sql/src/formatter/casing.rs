@@ -233,9 +233,9 @@ impl<'a, 'b> Context<'a, 'b> {
             "nothing" => after(&["do"]),
             "duplicate" => after(&["on"]) && before(&["key"]),
             "key" => after(&["primary", "foreign", "duplicate", "unique"]),
-            "over" => previous.is_some_and(|previous| previous.text == ")"),
+            "over" => closed && next.is_some_and(names_a_window),
             "partition" => before(&["by"]),
-            "filter" => previous.is_some_and(|previous| previous.text == ")"),
+            "filter" => closed && next.is_some_and(|next| next.text == "("),
             "recursive" => after(&["with"]),
             "nulls" => before(&["first", "last"]),
             "first" | "last" => after(&["nulls", "fetch"]),
@@ -297,6 +297,19 @@ fn is_query_word(atom: &Atom, previous: Option<&Atom>, next: Option<&Atom>) -> O
         _ => return None,
     };
     Some(keyword)
+}
+
+/// What may follow `OVER`; anything else makes it an alias written without `AS`.
+fn names_a_window(next: &Atom) -> bool {
+    let word = next.text.to_ascii_lowercase();
+    let reserved = ALWAYS.binary_search(&word.as_str()).is_ok()
+        || ALSO_ALWAYS.contains(&word.as_str())
+        || next.is_any(&["offset", "returning", "left", "right", "full", "fetch"]);
+    match next.kind {
+        TokenKind::Word => !reserved,
+        TokenKind::QuotedIdentifier => true,
+        _ => next.text == "(",
+    }
 }
 
 fn is_amount(atom: &Atom) -> bool {
