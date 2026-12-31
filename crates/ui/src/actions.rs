@@ -1,6 +1,7 @@
 use crate::value_panel::VALUE_PANEL_CONTEXT;
 use gpui::{App, KeyBinding, actions};
 use gpui_base::input::{AddCursorAbove, AddCursorBelow};
+use gpui_component::input::Escape;
 
 use crate::registry::{ACTIONS, SUGGEST_NAMES_ALTERNATE};
 
@@ -59,6 +60,10 @@ actions!(
         CopyLineUp,
         CopyLineDown,
         ToggleLineComment,
+        SelectNextOccurrence,
+        SkipOccurrence,
+        UndoLastCursor,
+        SelectAllOccurrences,
         SuggestNames,
         FormatSql,
         AcceptSuggestion,
@@ -136,6 +141,9 @@ pub const DETAIL_LIST_CONTEXT: &str = "DetailList";
 pub const BROWSE_GRID_CONTEXT: &str = "BrowseGrid";
 /// Added to the workspace context while the active tab runs, so Esc cancels only then.
 pub const RUNNING_CONTEXT: &str = "Running";
+/// Around a query tab while its editor has several cursors, so that Escape leaves the others
+/// before it cancels a run.
+pub const SEVERAL_CURSORS_CONTEXT: &str = "SeveralCursors";
 /// Around the editor while the suggestion popup has rows.
 pub const SUGGESTING_CONTEXT: &str = "Suggesting";
 /// Around the editor while the popup only says why it has none.
@@ -153,6 +161,12 @@ pub fn bind_keys(cx: &mut App) {
         Some(WORKSPACE_CONTEXT),
     )]);
     cx.bind_keys(ACTIONS.iter().flat_map(|spec| spec.key_bindings()));
+    // @NOTE: after "Cancel", whose depth it matches, and before the suggestions' own Escape.
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        Escape,
+        Some(&format!("{SEVERAL_CURSORS_CONTEXT} > Input")),
+    )]);
     bind_suggestion_keys(cx);
     crate::grid_keys::bind(cx);
     // @NOTE: F2 is the registry's shortcut; Enter edits only with the grid focused, where

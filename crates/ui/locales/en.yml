@@ -54,6 +54,10 @@ action:
   copy_line_up: "Copy line up"
   copy_line_down: "Copy line down"
   toggle_comment: "Toggle line comment"
+  select_next_occurrence: "Select next occurrence"
+  skip_occurrence: "Skip occurrence"
+  undo_last_cursor: "Undo last cursor"
+  select_all_occurrences: "Select all occurrences"
   undo: "Undo"
   redo: "Redo"
   cut: "Cut"
@@ -174,6 +178,10 @@ settings:
   invalid_file: "config.toml is not valid: %{reason}"
   not_loaded: "Settings were not loaded: %{problem}"
   not_saved: "The setting was not saved: %{error}"
+
+cursors:
+  count: "%{count} cursors"
+  too_many: "%{count} occurrences; the limit is %{limit}. Replace (%{keys}) changes them all."
 
 indentation:
   spaces: "Spaces: %{count}"
@@ -1166,6 +1174,7 @@ limits:
     history_entry_kb: "Largest statement kept"
     closed_tabs: "Closed tabs that can be reopened"
     saved_tab_mb: "Largest tab text saved"
+    cursors: "Most cursors at once"
     search_results: "Matches in the search box"
     suggestions: "Suggestions offered"
     suggestion_rows: "Suggestion rows visible"
@@ -1196,6 +1205,7 @@ limits:
     lines: "lines"
     megapixels: "megapixels"
     minutes: "minutes"
+    cursors: "cursors"
 
 value:
   title: "Value"

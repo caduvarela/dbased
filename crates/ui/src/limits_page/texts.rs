@@ -19,6 +19,7 @@ pub fn name(key: LimitKey) -> &'static str {
         LimitKey::HistoryEntryKb => "limits.name.history_entry_kb",
         LimitKey::ClosedTabs => "limits.name.closed_tabs",
         LimitKey::SavedTabMb => "limits.name.saved_tab_mb",
+        LimitKey::Cursors => "limits.name.cursors",
         LimitKey::SearchResults => "limits.name.search_results",
         LimitKey::Suggestions => "limits.name.suggestions",
         LimitKey::SuggestionRows => "limits.name.suggestion_rows",
@@ -63,5 +64,6 @@ pub fn unit(unit: LimitUnit) -> &'static str {
         LimitUnit::Lines => "limits.unit.lines",
         LimitUnit::Megapixels => "limits.unit.megapixels",
         LimitUnit::Minutes => "limits.unit.minutes",
+        LimitUnit::Cursors => "limits.unit.cursors",
     })
 }

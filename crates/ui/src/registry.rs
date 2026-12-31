@@ -37,6 +37,7 @@ use crate::actions::{
 use crate::actions::{FocusValueViewer, SaveValueAs, ToggleValueViewer};
 use crate::actions::{NewQueryHere, RenameQuery, RunIntoNewTab, SaveQuery};
 use crate::actions::{PickConnection, ResetZoom, ZoomIn, ZoomOut};
+use crate::actions::{SelectAllOccurrences, SelectNextOccurrence, SkipOccurrence, UndoLastCursor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionId {
@@ -72,6 +73,10 @@ pub enum ActionId {
     CopyLineUp,
     CopyLineDown,
     ToggleComment,
+    SelectNextOccurrence,
+    SkipOccurrence,
+    UndoLastCursor,
+    SelectAllOccurrences,
     Undo,
     Redo,
     Cut,
@@ -493,6 +498,26 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::ToggleComment,
         "action.toggle_comment",
         bound_also(secondary!("/"), &[secondary!(";")], IN_EDITOR),
+    ),
+    spec::<SelectNextOccurrence>(
+        ActionId::SelectNextOccurrence,
+        "action.select_next_occurrence",
+        bound(secondary!("d"), IN_SQL_EDITOR),
+    ),
+    spec::<SkipOccurrence>(
+        ActionId::SkipOccurrence,
+        "action.skip_occurrence",
+        bound("shift-alt-d", IN_SQL_EDITOR),
+    ),
+    spec::<UndoLastCursor>(
+        ActionId::UndoLastCursor,
+        "action.undo_last_cursor",
+        bound(secondary!("u"), IN_SQL_EDITOR),
+    ),
+    spec::<SelectAllOccurrences>(
+        ActionId::SelectAllOccurrences,
+        "action.select_all_occurrences",
+        bound(secondary!("shift-l"), IN_SQL_EDITOR),
     ),
     spec::<Undo>(
         ActionId::Undo,

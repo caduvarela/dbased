@@ -223,7 +223,8 @@ impl EditorPanel {
         let composing = self.editor.update(cx, |editor, cx| {
             editor.marked_text_range(window, cx).is_some()
         });
-        let may_open = continued || (typed && !quiet && !self.may_have_cursors);
+        let may_open = continued || (typed && !quiet && !self.has_several_cursors(cx));
+        self.forget_occurrences(cx);
         self.refresh_suggestions(may_open, cx);
         if let Some(popup) = self.popup.as_mut() {
             popup.composing = composing;
@@ -240,7 +241,6 @@ impl EditorPanel {
             let cursor = editor.cursor();
             editor.set_selected_range(cursor..cursor, cx);
         });
-        self.may_have_cursors = false;
         self.dismissed_word = None;
         self.popup = None;
         let Some(found) = self.compute(true, true, cx) else {
@@ -278,7 +278,7 @@ impl EditorPanel {
             return;
         };
         let editor = self.editor.read(cx);
-        let selected = !editor.selected_range().is_empty();
+        let selected = !editor.selected_range().is_empty() || self.has_several_cursors(cx);
         let cursor = editor.cursor();
         // @NOTE: a new length means an edit, which its own handler answers.
         let moved = editor.text().len() == popup.length && cursor != popup.cursor;

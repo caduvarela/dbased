@@ -20,7 +20,6 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use crate::{
-    actions::SQL_EDITOR_CONTEXT,
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::{self, CommandSink},
     colors::Palette,
@@ -35,6 +34,7 @@ use crate::{
 
 mod cancel_wait;
 mod connection_picker;
+mod cursors;
 mod error_underline;
 mod format_command;
 mod indentation;
@@ -48,6 +48,7 @@ mod suggestions;
 mod transaction_bar;
 mod word_motion;
 
+pub use cursors::CursorCommand;
 pub use line_commands::LineCommand;
 pub use parameter_strip::entry_text;
 pub use session_content::{EditorView, TabText};
@@ -166,8 +167,7 @@ pub struct EditorPanel {
     seen_view: session_content::SeenView,
     /// Serial of the error marker last applied to the editor.
     shown_error: Option<u64>,
-    /// Set by the ways of adding a cursor, until one that leaves a single one.
-    may_have_cursors: bool,
+    cursors: cursors::Cursors,
     popup: Option<suggestions::Popup>,
     picker: Option<connection_picker::Picker>,
     /// Whether the open popup has settled on being under or over its word.
@@ -223,7 +223,8 @@ impl EditorPanel {
         let observe_edits = cx.subscribe(&editor, |panel, _, event, cx| {
             panel.on_editor_event(event, cx);
         });
-        let observe_cursor = cx.observe(&editor, |panel, _, cx| {
+        let observe_cursor = cx.observe_in(&editor, window, |panel, _, window, cx| {
+            panel.follow_cursors(window, cx);
             panel.follow_cursor(cx);
             panel.follow_view(cx);
         });
@@ -254,7 +255,7 @@ impl EditorPanel {
             oversized: false,
             seen_view,
             shown_error: None,
-            may_have_cursors: false,
+            cursors: Default::default(),
             popup: None,
             picker: None,
             side_is_chosen: false,
@@ -307,6 +308,12 @@ impl EditorPanel {
     pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_string();
         self.editor.update(cx, |editor, cx| {
+            // @NOTE: a name goes in once, not at every cursor.
+            editor.set_selected_range_with_direction(
+                editor.selected_range(),
+                editor.is_selection_reversed(),
+                cx,
+            );
             editor.replace(text, window, cx);
             editor.focus(window, cx);
         });
@@ -329,7 +336,7 @@ impl EditorPanel {
             RunMode::All => ExecuteTarget::All,
             RunMode::Current | RunMode::NewResult => {
                 let selection = editor.selected_range();
-                if selection.start == selection.end {
+                if selection.start == selection.end || !self.selection_is_to_run(cx) {
                     ExecuteTarget::Current {
                         cursor: editor.cursor(),
                     }
@@ -611,12 +618,13 @@ impl Render for EditorPanel {
         self.follow_clock(cx);
         self.follow_cancel(cx);
         let popup = self.render_suggestions(window, cx);
+        let key_context = self.key_context();
         let editor = Self::capture_line_edges(Self::capture_word_actions(div(), cx), cx);
         let editor = Self::capture_indentation_actions(editor, cx);
         let editor = Self::capture_new_line(editor, cx);
         v_flex()
             .size_full()
-            .key_context(SQL_EDITOR_CONTEXT)
+            .key_context(key_context.as_str())
             .bg(cx.theme().background)
             .children(environment::production_rule(
                 self.environment(cx).as_ref(),

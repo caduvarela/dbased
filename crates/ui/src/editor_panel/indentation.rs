@@ -122,7 +122,7 @@ impl EditorPanel {
         let editor = self.editor.read(cx);
         // @NOTE: the search box of the editor sends the same actions.
         let in_the_text = editor.focus_handle(cx).is_focused(window);
-        if !in_the_text || !editor.is_editable() || self.may_have_cursors {
+        if !in_the_text || !editor.is_editable() || self.has_several_cursors(cx) {
             return;
         }
         let width = usize::from(self.indentation_view(cx).width);

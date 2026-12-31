@@ -4,16 +4,10 @@
 
 use std::ops::Range;
 
-use gpui::{
-    Action, Context, Div, Focusable as _, InteractiveElement as _, MouseButton, MouseDownEvent,
-    Window,
-};
-use gpui_base::{
-    actions::{SelectDown, SelectUp},
-    input::{AddCursorAbove, AddCursorBelow},
-};
+use gpui::{Action, Context, Div, Focusable as _, InteractiveElement as _, Window};
+use gpui_base::actions::{SelectDown, SelectUp};
 use gpui_component::input::{
-    EditorState, Escape, MoveDown, MoveToEnd, MoveToStart, MoveUp, SelectToEnd, SelectToStart,
+    EditorState, MoveDown, MoveToEnd, MoveToStart, MoveUp, SelectToEnd, SelectToStart,
 };
 
 use super::EditorPanel;
@@ -46,22 +40,6 @@ impl EditorPanel {
             .capture_action(cx.listener(|panel, _: &SelectDown, window, cx| {
                 panel.vertical(Edge::Last, Extend::Yes, window, cx);
             }))
-            // @NOTE: the input does not say how many cursors it has, and jumping to an edge
-            // would drop all but one, so the ways of adding cursors are watched.
-            .capture_action(cx.listener(|panel, _: &AddCursorAbove, _, _| {
-                panel.may_have_cursors = true;
-            }))
-            .capture_action(cx.listener(|panel, _: &AddCursorBelow, _, _| {
-                panel.may_have_cursors = true;
-            }))
-            .capture_action(cx.listener(|panel, _: &Escape, _, _| {
-                panel.may_have_cursors = false;
-            }))
-            .capture_any_mouse_down(cx.listener(|panel, event: &MouseDownEvent, _, _| {
-                if event.button != MouseButton::Right {
-                    panel.may_have_cursors = event.modifiers.alt;
-                }
-            }))
     }
 
     fn vertical(
@@ -71,7 +49,8 @@ impl EditorPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.may_have_cursors {
+        // @NOTE: a jump to an edge would drop all but one cursor.
+        if self.has_several_cursors(cx) {
             return;
         }
         let editor = self.editor.read(cx);

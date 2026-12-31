@@ -54,6 +54,10 @@ action:
   copy_line_up: "Copiar linha para cima"
   copy_line_down: "Copiar linha para baixo"
   toggle_comment: "Comentar ou descomentar linhas"
+  select_next_occurrence: "Selecionar próxima ocorrência"
+  skip_occurrence: "Pular ocorrência"
+  undo_last_cursor: "Desfazer último cursor"
+  select_all_occurrences: "Selecionar todas as ocorrências"
   undo: "Desfazer"
   redo: "Refazer"
   cut: "Recortar"
@@ -174,6 +178,10 @@ settings:
   invalid_file: "o config.toml não é válido: %{reason}"
   not_loaded: "As configurações não foram carregadas: %{problem}"
   not_saved: "A configuração não foi salva: %{error}"
+
+cursors:
+  count: "%{count} cursores"
+  too_many: "%{count} ocorrências; o limite é %{limit}. Substituir (%{keys}) altera todas."
 
 indentation:
   spaces: "Espaços: %{count}"
@@ -1166,6 +1174,7 @@ limits:
     history_entry_kb: "Maior comando guardado"
     closed_tabs: "Abas fechadas que podem ser reabertas"
     saved_tab_mb: "Maior texto de aba salvo"
+    cursors: "Máximo de cursores"
     search_results: "Resultados na caixa de busca"
     suggestions: "Sugestões oferecidas"
     suggestion_rows: "Linhas de sugestão visíveis"
@@ -1196,6 +1205,7 @@ limits:
     lines: "linhas"
     megapixels: "megapixels"
     minutes: "minutos"
+    cursors: "cursores"
 
 value:
   title: "Valor"

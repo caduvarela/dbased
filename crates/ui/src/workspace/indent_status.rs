@@ -1,8 +1,11 @@
-//! The indentation of the tab on screen, in the status bar, with a menu to change it for that
-//! tab only.
+//! What the status bar says of the editor on screen: the number of cursors while there is
+//! more than one, and the indentation, with a menu to change it for that tab only.
 
 use dbased_sql::Indentation;
-use gpui::{ClickEvent, Context, IntoElement, SharedString};
+use gpui::{
+    ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    div,
+};
 use gpui_component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -15,6 +18,19 @@ use crate::toolbar;
 const WIDTHS: [u8; 4] = [2, 3, 4, 8];
 
 impl Workspace {
+    pub(super) fn render_cursor_count(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let panel = self.editor_on_screen(cx)?;
+        let count = panel.read(cx).cursor_count();
+        (count > 1).then(|| {
+            div()
+                .debug_selector(|| "status-cursors".to_string())
+                .child(SharedString::from(tr!("cursors.count", count = count)))
+        })
+    }
+
     pub(super) fn render_indentation(
         &self,
         cx: &mut Context<Self>,
