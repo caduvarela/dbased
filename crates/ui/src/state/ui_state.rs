@@ -1,3 +1,4 @@
+mod background_intents;
 mod browse_edit_intents;
 mod browse_intents;
 mod connection_intents;
@@ -61,6 +62,7 @@ use dbased_sql::Dialect;
 
 use super::{
     CopyModel, ViewerState,
+    background::BackgroundModel,
     browse::BrowsesModel,
     connection_flow::{ConnectionFlow, Outcome, Pending, PendingExecute, Resume},
     connection_form::ConnectionForm,
@@ -102,6 +104,7 @@ pub struct UiState {
     pub flow: ConnectionFlow,
     pub markers: ErrorMarkers,
     pub exports: ExportsModel,
+    pub background: BackgroundModel,
     /// The format of the last export, which the dialog opens with.
     pub export_format: ExportKind,
     /// The folder of saved queries the settings name; `None` is the default one.
@@ -1032,10 +1035,17 @@ impl UiState {
         }
         match outcome {
             Some(Outcome::Notice(message)) => match connecting {
-                Some(connection) => self.show_trouble(Some(connection), message),
+                Some(connection) => {
+                    self.background.connect_failed(connection, &message);
+                    self.show_trouble(Some(connection), message);
+                }
                 None => self.show_notice(message),
             },
-            Some(Outcome::Refused { connection, error }) => self.report_refusal(connection, &error),
+            Some(Outcome::Refused { connection, error }) => {
+                let message = crate::i18n::error_message(&error);
+                self.background.connect_failed(connection, &message);
+                self.report_refusal(connection, &error);
+            }
             Some(_) => {}
             None => self.execution_request_failed(request, error),
         }

@@ -156,6 +156,8 @@ pub struct ExportJob {
     pub phase: ExportPhase,
     /// What the file could not say by itself.
     pub notes: Vec<ExportNote>,
+    /// Where the statement ran.
+    pub source: Option<(ConnectionId, Option<TabId>)>,
 }
 
 impl ExportJob {
@@ -220,7 +222,14 @@ impl ExportsModel {
             bytes_written: 0,
             phase: ExportPhase::Running,
             notes: Vec::new(),
+            source: None,
         });
+    }
+
+    pub fn ran_on(&mut self, request: RequestId, connection: ConnectionId, tab: Option<TabId>) {
+        if let Some(job) = self.active_mut(request) {
+            job.source = Some((connection, tab));
+        }
     }
 
     pub fn progress(&mut self, request: RequestId, rows_written: u64, bytes_written: u64) {

@@ -16,9 +16,15 @@ pub(super) enum Step {
 }
 
 /// One tab group of the center: its tabs in strip order and the one it displays.
-struct Group {
+pub(super) struct Group {
     tabs: Vec<PanelId>,
     displayed: usize,
+}
+
+impl Group {
+    pub(super) fn displayed_panel(&self) -> PanelId {
+        self.tabs[self.displayed]
+    }
 }
 
 impl Workspace {
@@ -41,9 +47,14 @@ impl Workspace {
         if let Some(panel) = self.active_browse(cx) {
             panel.update(cx, |panel, cx| panel.commit_edit(window, cx));
         }
+        self.show_tab(target, window, cx);
+    }
+
+    /// Puts a tab of the center on screen, with the keyboard.
+    pub(super) fn show_tab(&mut self, id: PanelId, window: &mut Window, cx: &mut Context<Self>) {
         self.dock
-            .update(cx, |dock, cx| dock.select_panel(target, window, cx));
-        self.activate_tab(target, window, cx);
+            .update(cx, |dock, cx| dock.select_panel(id, window, cx));
+        self.activate_tab(id, window, cx);
     }
 
     /// The tab holding the keyboard, else the active one: the focus may be in another split
@@ -77,7 +88,7 @@ impl Workspace {
         self.active_editor(cx).map(|panel| panel_id(&panel))
     }
 
-    fn center_groups(&self, cx: &App) -> Vec<Group> {
+    pub(super) fn center_groups(&self, cx: &App) -> Vec<Group> {
         let mut groups = Vec::new();
         if let Some(tree) = self.dock.read(cx).layout(DockPlacement::Center) {
             collect_groups(tree.root(), &mut groups);
@@ -105,7 +116,7 @@ impl Workspace {
     }
 }
 
-fn panel_id<T: 'static>(panel: &Entity<T>) -> PanelId {
+pub(super) fn panel_id<T: 'static>(panel: &Entity<T>) -> PanelId {
     PanelId::from(panel.entity_id())
 }
 
