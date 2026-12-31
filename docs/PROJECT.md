@@ -10617,6 +10617,9 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
 0.4: foreign keys, functions, triggers and roles in the tree, export and import of connections, background tasks,
 update from the app, river style in the formatter.
 
+0.5 *(order set by the product owner, 2026-12-31)*: first the visual execution plan (why a query is slow), then changing
+tables from the screen, always showing the SQL before it is applied. More items are open; notes from using 0.3 at work come first.
+
 ---
 
 ## Part 8 — Constitution and philosophy alignment
