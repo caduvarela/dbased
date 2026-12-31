@@ -160,7 +160,10 @@ impl Workspace {
                 },
                 move |cx| {
                     asked
-                        .update(cx, |workspace, _| workspace.asking_to_quit = false)
+                        .update(cx, |workspace, _| {
+                            workspace.asking_to_quit = false;
+                            workspace.forget_install();
+                        })
                         .ok();
                 },
                 window,

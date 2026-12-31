@@ -229,6 +229,11 @@ impl Workspace {
         }
     }
 
+    /// The user chose to stay, so a later quit is only a quit.
+    pub(super) fn forget_install(&mut self) {
+        self.updates.install_on_close = false;
+    }
+
     /// Closes the window, or starts the install that closes it.
     pub(super) fn leave_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.updates.install_on_close) {
