@@ -27,6 +27,7 @@ use crate::{
     state::{EnvironmentChoice, ExportKind, ResultOrigin},
     theme::ThemeChoice,
 };
+use dbased_sql::{FormatLayout, KeywordCase};
 
 // @NOTE: positions in the fixed 1440x900 scenario window; update them with the layout.
 const RUN_BUTTON: (f32, f32) = (299.0, 83.0);
@@ -113,6 +114,8 @@ pub enum Scenario {
     SaveConflict,
     MenuHelp,
     Settings,
+    /// The settings with the other format style chosen.
+    SettingsFormat,
     SettingsLimits,
     TreeColumns,
     /// The tree scrolled under its pinned path, with every kind of environment mark.
@@ -270,6 +273,7 @@ impl Scenario {
         "menu-help",
         "save-conflict",
         "settings",
+        "settings-format",
         "settings-limits",
         "tree-columns",
         "icon-tooltip",
@@ -403,6 +407,7 @@ impl Scenario {
             "save-conflict" => Self::SaveConflict,
             "menu-help" => Self::MenuHelp,
             "settings" => Self::Settings,
+            "settings-format" => Self::SettingsFormat,
             "settings-limits" => Self::SettingsLimits,
             "tree-columns" => Self::TreeColumns,
             "tree-pinned" => Self::TreePinned(Density::Compact),
@@ -496,9 +501,11 @@ impl Scenario {
             Self::SessionNotLoaded => restored::table(),
             Self::SessionProduction => restored::production(),
             Self::SessionNotSaving => return Some(restored::saving_nothing()),
-            Self::SessionTooLarge | Self::SessionQuit | Self::Settings | Self::SettingsLimits => {
-                restored::empty()
-            }
+            Self::SessionTooLarge
+            | Self::SessionQuit
+            | Self::Settings
+            | Self::SettingsFormat
+            | Self::SettingsLimits => restored::empty(),
             _ => return None,
         };
         Some(ScenarioSession {
@@ -720,6 +727,12 @@ impl Scenario {
             ],
             Self::Settings => vec![
                 Connect,
+                Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
+            ],
+            Self::SettingsFormat => vec![
+                Connect,
+                Set(Setting::FormatStyle(FormatLayout::River)),
+                Set(Setting::FormatKeywords(KeywordCase::Lower)),
                 Do(|window, cx| window.dispatch_action(OpenSettings.boxed_clone(), cx)),
             ],
             Self::SettingsLimits => vec![
