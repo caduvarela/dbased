@@ -22,6 +22,7 @@ use crate::{
     connection_dialog::{DialogTab, EnvironmentPick},
     editor_panel::RunMode,
     export_dialog,
+    look::{Density, ValueColors},
     settings::{Language, Setting},
     state::{EnvironmentChoice, ExportKind, ResultOrigin},
     theme::ThemeChoice,
@@ -75,6 +76,8 @@ pub enum Scenario {
     Empty,
     Connected,
     EditorResult,
+    /// The tree opened to its columns over a result of every type, under one look.
+    Look(Setting),
     Browse,
     BrowseEditing,
     DialogConnection,
@@ -165,6 +168,9 @@ impl Scenario {
         "empty",
         "connected",
         "editor-result",
+        "look",
+        "look-comfortable",
+        "look-vivid",
         "browse",
         "browse-editing",
         "dialog-connection",
@@ -343,6 +349,9 @@ impl Scenario {
             "empty" => Self::Empty,
             "connected" => Self::Connected,
             "editor-result" => Self::EditorResult,
+            "look" => Self::Look(Setting::Density(Density::Compact)),
+            "look-comfortable" => Self::Look(Setting::Density(Density::Comfortable)),
+            "look-vivid" => Self::Look(Setting::ValueColors(ValueColors::Vivid)),
             "browse" => Self::Browse,
             "browse-editing" => Self::BrowseEditing,
             "dialog-connection" => Self::DialogConnection,
@@ -559,6 +568,7 @@ impl Scenario {
             Self::Ssh(shot) => shot.steps(),
             Self::Parameters(shot) => shot.steps(),
             Self::Connected => vec![Connect, ExpandPublic, Sql("select 24"), RunAll],
+            Self::Look(setting) => look(setting),
             Self::EditorResult => vec![Connect, ExpandPublic, Sql("select 40;\nselect 7"), RunAll],
             Self::Browse => vec![Connect, ExpandPublic, OpenUsers],
             Self::BrowseEditing => vec![
@@ -802,6 +812,13 @@ fn menu(index: usize) -> Vec<Step> {
 }
 
 // @NOTE: one key per step, so each level has loaded before the next key.
+fn look(setting: Setting) -> Vec<Step> {
+    let mut steps = vec![Step::Set(setting)];
+    steps.extend(tree_columns());
+    steps.extend([Step::Sql("select 40 13"), Step::RunAll]);
+    steps
+}
+
 fn tree_columns() -> Vec<Step> {
     use Step::*;
     vec![
@@ -822,6 +839,7 @@ pub(super) enum Step {
     ExpandPublic,
     OpenUsers,
     OpenSamples,
+    Set(Setting),
     ShowValue(ValueShot),
     OpenDetails(DetailShot),
     PickEnvironment(EnvironmentChoice),
@@ -925,6 +943,7 @@ impl Workspace {
             Step::Connect => self.connect(POSTGRES, cx),
             Step::ExpandPublic => self.expand_first_row(window, cx),
             Step::OpenUsers => self.open_table(POSTGRES, users_table(), window, cx),
+            Step::Set(setting) => self.change_setting(*setting, window, cx),
             Step::OpenSamples => self.open_table(POSTGRES, samples_table(), window, cx),
             Step::ShowValue(shot) => self.show_sample_value(*shot, window, cx),
             Step::OpenDetails(shot) => {

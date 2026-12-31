@@ -418,7 +418,6 @@ impl BrowsePanel {
                 .child(SharedString::from(problem))
         });
         toolbar::strip(cx)
-            .h(px(26.0))
             .px_3()
             .gap_3()
             .child(

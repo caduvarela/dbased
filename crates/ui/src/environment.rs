@@ -185,26 +185,14 @@ pub fn connection_heading(connection: &ConnectionSummary, cx: &App) -> Div {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use gpui::{Rgba, TestAppContext};
+    use gpui::TestAppContext;
     use gpui_component::ThemeMode;
 
     use super::*;
+    use crate::contrast::{AA, ratio as contrast};
 
-    /// The relative luminance of WCAG 2.
-    fn luminance(color: Rgba) -> f32 {
-        let channel = |value: f32| {
-            if value <= 0.040_45 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
-    }
-
-    fn contrast(one: Rgba, other: Rgba) -> f32 {
-        let (one, other) = (luminance(one), luminance(other));
-        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    fn color_of(color: EnvironmentColor, mode: ThemeMode) -> Hsla {
+        rgb(hex(color, mode.is_dark())).into()
     }
 
     #[gpui::test]
@@ -230,13 +218,13 @@ mod tests {
                 ];
                 for surface in surfaces {
                     for shown in COLORS {
-                        let ratio = contrast(rgb(hex(shown, mode.is_dark())), surface.into());
-                        assert!(ratio >= 4.5, "{shown:?} {mode:?}: {ratio}");
+                        let ratio = contrast(color_of(shown, mode), surface);
+                        assert!(ratio >= AA, "{shown:?} {mode:?}: {ratio}");
                     }
                 }
                 // Production filled, with the page color as text.
-                let fill = rgb(hex(EnvironmentColor::Red, mode.is_dark()));
-                assert!(contrast(fill, page.into()) >= 4.5);
+                let fill = color_of(EnvironmentColor::Red, mode);
+                assert!(contrast(fill, page) >= AA);
             });
         }
     }

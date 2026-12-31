@@ -129,6 +129,55 @@ pub fn is_numeric_type(type_name: &str) -> bool {
         .any(|prefix| lowered.starts_with(prefix))
 }
 
+/// What a column's values are, as far as their icon and color tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueKind {
+    Number,
+    DateTime,
+    Boolean,
+    Json,
+    Text,
+    Other,
+}
+
+/// Reads the type name of any of the three databases; arrays are none of the kinds.
+pub fn value_kind(type_name: &str) -> ValueKind {
+    let lowered = type_name.to_ascii_lowercase();
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|prefix| lowered.starts_with(prefix));
+    if lowered.ends_with("[]") {
+        return ValueKind::Other;
+    }
+    // @NOTE: before the numbers, which "interval" would pass for by its first letters.
+    if starts(&["date", "time", "interval", "year"]) {
+        return ValueKind::DateTime;
+    }
+    if starts(&["bool"]) {
+        return ValueKind::Boolean;
+    }
+    if is_numeric_type(type_name) {
+        return ValueKind::Number;
+    }
+    if starts(&["json"]) {
+        return ValueKind::Json;
+    }
+    let texts = [
+        "char",
+        "varchar",
+        "text",
+        "tinytext",
+        "mediumtext",
+        "longtext",
+        "bpchar",
+        "name",
+        "citext",
+        "character",
+    ];
+    if starts(&texts) {
+        return ValueKind::Text;
+    }
+    ValueKind::Other
+}
+
 /// `1234567` becomes `1,234,567`, or `1.234.567` in Portuguese.
 pub fn format_count(count: u64) -> String {
     let digits = count.to_string();
@@ -237,5 +286,25 @@ mod tests {
         assert_eq!(format_bytes(1536), "1.5 KiB");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MiB");
         assert_eq!(format_bytes(3 * 1024 * 1024 * 1024), "3.0 GiB");
+    }
+
+    #[test]
+    fn the_type_names_of_each_database_tell_their_kind() {
+        let kinds = [
+            ("INT8", ValueKind::Number),
+            ("BIGINT UNSIGNED", ValueKind::Number),
+            ("numeric(10,2)", ValueKind::Number),
+            ("TIMESTAMPTZ", ValueKind::DateTime),
+            ("interval", ValueKind::DateTime),
+            ("BOOLEAN", ValueKind::Boolean),
+            ("jsonb", ValueKind::Json),
+            ("VARCHAR", ValueKind::Text),
+            ("uuid", ValueKind::Other),
+            ("INT4[]", ValueKind::Other),
+        ];
+
+        for (name, kind) in kinds {
+            assert_eq!(value_kind(name), kind, "{name}");
+        }
     }
 }

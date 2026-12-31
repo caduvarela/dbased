@@ -3,17 +3,17 @@
 
 use std::time::Duration;
 
+use super::{Sent, browse_ids, launch_on, open_public, open_with_enter, panel, run_script, settle};
+#[cfg(not(feature = "table-grid"))]
+use crate::state::GridSelection;
+use crate::{browse_panel::BrowsePanel, grid, workspace::Workspace};
 use dbased_commands::{Command, fake::FakeCore};
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
     VisualTestContext, point, px, size,
 };
+#[cfg(feature = "table-grid")]
 use gpui_component::Size;
-
-use super::{Sent, browse_ids, launch_on, open_public, open_with_enter, panel, run_script, settle};
-#[cfg(not(feature = "table-grid"))]
-use crate::state::GridSelection;
-use crate::{browse_panel::BrowsePanel, grid, workspace::Workspace};
 
 pub(super) type Grid = Entity<grid::Grid>;
 
@@ -56,6 +56,13 @@ pub(super) fn scroll_to(grid: &Grid, row: usize, column: usize, cx: &mut VisualT
     settle(cx);
 }
 
+#[cfg(not(feature = "table-grid"))]
+pub(super) fn row_height() -> Pixels {
+    crate::look::Density::default().sizes().grid_row(px(14.0))
+}
+
+// @NOTE: the library's table keeps its own row height under every density.
+#[cfg(feature = "table-grid")]
 pub(super) fn row_height() -> Pixels {
     Size::default().table_row_height()
 }

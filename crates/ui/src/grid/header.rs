@@ -8,15 +8,14 @@ use gpui::{
     StatefulInteractiveElement as _, Style, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::{ActiveTheme as _, Size, StyleSized as _, h_flex};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _, Size, StyleSized as _, h_flex};
+use gpui_kit_assets::IconName;
 
-use super::{
-    gutter,
-    view::{GridView, row_height},
-};
+use super::{delegate::GridColumn, gutter, view::GridView};
 use crate::{
+    colors::Palette,
     icons::with_hint,
-    state::{GridSelection, GridTarget},
+    state::{GridSelection, GridTarget, ValueKind},
 };
 
 /// Grab room on each side of a column edge.
@@ -63,7 +62,7 @@ impl Element for HeaderLayer {
         style.inset.top = px(0.).into();
         style.inset.left = px(0.).into();
         style.size.width = relative(1.).into();
-        style.size.height = row_height().into();
+        style.size.height = self.view.read(cx).heights.header.into();
         (window.request_layout(style, [], cx), ())
     }
 
@@ -126,7 +125,7 @@ fn render(
     div()
         .relative()
         .w_full()
-        .h(row_height())
+        .h(view.heights.header)
         .flex_shrink_0()
         .overflow_hidden()
         .bg(cx.theme().tokens.table_head)
@@ -157,6 +156,7 @@ fn column_header(
         .overflow_hidden()
         .whitespace_nowrap()
         .table_cell_size(Size::default())
+        .py_0()
         .when(numeric, |this| this.text_right())
         .id(("col-header", column))
         .role(gpui::Role::ColumnHeader)
@@ -232,7 +232,15 @@ fn column_title(
     name: SharedString,
     cx: &Context<GridView>,
 ) -> AnyElement {
-    let title = div().w_full().child(name);
+    let shown = view.delegate.column(column);
+    let title = h_flex()
+        .w_full()
+        .min_w_0()
+        .gap_1p5()
+        .items_center()
+        .when(shown.numeric, |title| title.justify_end())
+        .child(column_icon(shown, column, cx))
+        .child(div().min_w_0().truncate().child(name));
     let Some(key_label) = view.delegate.key_label(column, cx) else {
         return title.into_any_element();
     };
@@ -242,15 +250,40 @@ fn column_title(
         .into_any_element()
 }
 
+/// The type of a column, or the key that identifies its rows.
+fn column_icon(shown: &GridColumn, column: usize, cx: &App) -> impl IntoElement + use<> {
+    let (icon, color) = if shown.key {
+        (IconName::KeyRound, Palette::of(cx).key())
+    } else {
+        (type_icon(shown.kind), cx.theme().muted_foreground)
+    };
+    let selector = if shown.key { "key-icon" } else { "type-icon" };
+    div()
+        .flex_shrink_0()
+        .debug_selector(move || format!("{selector}-{column}"))
+        .child(Icon::new(icon).small().text_color(color))
+}
+
+fn type_icon(kind: ValueKind) -> IconName {
+    match kind {
+        ValueKind::Number => IconName::Hash,
+        ValueKind::DateTime => IconName::Calendar,
+        ValueKind::Boolean => IconName::ToggleLeft,
+        ValueKind::Json => IconName::Braces,
+        ValueKind::Text => IconName::Type,
+        ValueKind::Other => IconName::Columns3,
+    }
+}
+
 /// The half of an edge's grab area that lies inside its column, with the line that marks it.
 fn handle(view: &GridView, column: usize, cx: &mut Context<GridView>) -> impl IntoElement {
     let group = SharedString::from(format!("resizable-handle:{column}"));
-    let border = cx.theme().border;
+    let hovered = cx.theme().muted_foreground;
     let line = div()
         .h_full()
         .justify_center()
-        .bg(cx.theme().table_row_border)
-        .group_hover(&group, |this| this.bg(border).h_full())
+        .bg(cx.theme().input)
+        .group_hover(&group, |this| this.bg(hovered).h_full())
         .w(px(1.));
     view.resize_band(column, "resizable-handle", cx)
         .group(group)

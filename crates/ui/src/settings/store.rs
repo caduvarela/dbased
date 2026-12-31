@@ -11,10 +11,14 @@ use etcetera::BaseStrategy as _;
 use toml_edit::{DocumentMut, Item};
 
 use super::{
-    ADAPT_INDENTATION, EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize, LANGUAGE, Language,
-    Settings, TAB_SIZE, THEME, clamp_editor_font_size, clamp_tab_size,
+    ADAPT_INDENTATION, DENSITY, EDITOR_FONT_SIZE, INTERFACE_SIZE, InterfaceSize, LANGUAGE,
+    Language, Settings, TAB_SIZE, THEME, VALUE_COLORS, clamp_editor_font_size, clamp_tab_size,
 };
-use crate::{state::ExportKind, theme::ThemeChoice};
+use crate::{
+    look::{Density, ValueColors},
+    state::ExportKind,
+    theme::ThemeChoice,
+};
 
 const FILE_NAME: &str = "config.toml";
 const HISTORY_TABLE: &str = "history";
@@ -184,6 +188,12 @@ fn settings_in(document: &DocumentMut) -> Settings {
                 .into_iter()
                 .find(|language| language.name() == name)
         });
+    let density = appearance(document, DENSITY)
+        .and_then(Item::as_str)
+        .and_then(Density::from_name);
+    let value_colors = appearance(document, VALUE_COLORS)
+        .and_then(Item::as_str)
+        .and_then(ValueColors::from_name);
     Settings {
         language: language.unwrap_or(defaults.language),
         theme: theme.unwrap_or(defaults.theme),
@@ -191,6 +201,8 @@ fn settings_in(document: &DocumentMut) -> Settings {
         interface_size: interface_size.unwrap_or(defaults.interface_size),
         tab_size: tab_size.unwrap_or(defaults.tab_size),
         adapt_indentation: adapt_indentation.unwrap_or(defaults.adapt_indentation),
+        density: density.unwrap_or(defaults.density),
+        value_colors: value_colors.unwrap_or(defaults.value_colors),
     }
 }
 
@@ -236,6 +248,8 @@ mod tests {
             Setting::InterfaceSize(InterfaceSize::Large),
             Setting::TabSize(2),
             Setting::AdaptIndentation(false),
+            Setting::Density(Density::Comfortable),
+            Setting::ValueColors(ValueColors::Vivid),
         ];
         let mut document = DocumentMut::new();
         let mut expected = Settings::default();

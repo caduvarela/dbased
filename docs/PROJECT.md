@@ -10470,18 +10470,27 @@ the app as it is; the mock-up decides colors, density and content, not details.
 
 - Setting "Density": **Compact** (default) and **Comfortable**. Both are first class and tested.
 - Compact: grid and tree rows 24 px, grid header 26 px, tab bars 30 px, toolbars 32 px, interface text 13 px.
-  Comfortable: today's sizes (rows 32 and 30 px, text 14 px). One table of sizes, read by every view; no view
+  Comfortable: today's sizes (rows 32 and 30 px, text 14 px). Tab bars follow the root font size, which
+  compact scales by 13/14, and so does the spacing given in rems. One table of sizes, read by every view; no view
   has a height of its own. The interface size setting still scales the text of both.
 - Rows are never shorter than their text plus 6 px, whatever the font size.
 
 ### 32.2 Color with a meaning
 
-- Tree icons by type: folder yellow, schema teal, table blue, view purple, function orange, trigger yellow,
-  role green. Text keeps the text color.
-- Grid values by type: numbers yellow, dates and times teal, booleans purple, NULL muted italic, text and the rest
-  in the text color. A setting turns it off. The header has the type's icon and shows keys.
-- Run is green. Yellow stays the accent: selection, focus, primary buttons.
-- Every pair passes WCAG AA in both themes (a test checks it).
+Restraint over variety: a full screen reads as calm text with a few marks, never two strong colors for one
+thing and no new colored backgrounds. Yellow stays the accent: selection, focus, primary buttons.
+
+- Grid values: numbers yellow, dates and times teal, booleans purple, NULL muted italic, text and the rest in
+  the text color. A staged row or cell drops the type color, as its tint already marks it.
+- Setting "Value colors": **Off**, **Soft** (default: each type color mixed half into the text color) and
+  **Vivid** (the colors as they are). It changes the values only.
+- Grid header: the type's icon, muted. Only the icon of a key column, the key, has a color.
+- Tree icons: only folder (yellow), table (blue) and view (purple) are colored; schema, column, function and the
+  rest are muted. A connection's icon takes its environment's color (32.3).
+- Run is a green icon, not a filled button.
+- One palette holds these hues for Ayu dark and light; another theme derives them from its base colors.
+- Every text and background pair passes WCAG AA in both themes (a test checks it). The muted text of both was
+  adjusted for this.
 - The grid has vertical lines between columns, also in the data, weaker than those of the header.
 
 ### 32.3 Environments
