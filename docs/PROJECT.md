@@ -10498,8 +10498,9 @@ the app as it is; the mock-up decides colors, density and content, not details.
 
 ### 32.4 Tree
 
-- The open ancestors of the first visible row stay pinned on top: folder, connection, schema, table. Same background
-  as the tree and one 1 px line under the last. **No shadow.** At most four rows and a third of the height. A click goes to that row.
+- The open ancestors of the first visible row stay pinned on top: folder, connection, schema, table. This
+  "pinned path" has a background of its own, a slight blue tint of the tree's (dark `#182033`, light `#E3E9F2` in Ayu,
+  from one theme color), and one 1 px line under the last row. **No shadow.** At most four rows and a third of the height. A click goes to that row.
 - One click selects. The chevron opens and closes. Double click on a connection connects it, and opens it once
   connected. Double click on a table opens it. Nothing connects with one click.
 
