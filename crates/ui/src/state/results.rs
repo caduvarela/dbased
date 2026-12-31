@@ -13,6 +13,8 @@ pub struct ResultModel {
     pub rows_buffered: u64,
     /// Unknown only if the execution that produced it was not tracked.
     pub origin: Option<ResultOrigin>,
+    /// Made by a run that asked for another result tab, so a plain run leaves it.
+    pub kept: bool,
     /// `None` while the statement is still running.
     pub outcome: Option<ResultOutcome>,
     /// The `LoadMore` that is running.
@@ -39,6 +41,7 @@ impl ResultModel {
             columns,
             rows_buffered: 0,
             origin: None,
+            kept: false,
             outcome: None,
             loading: None,
             load_failure: None,

@@ -143,7 +143,7 @@ impl Workspace {
         self.state.update(cx, |state, cx| {
             let earlier = state.notice.take();
             let all: Vec<String> = earlier.into_iter().chain(messages).collect();
-            state.notice = Some(all.join(" "));
+            state.show_notice(all.join(" "));
             cx.notify();
         });
     }

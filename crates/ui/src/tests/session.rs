@@ -174,6 +174,7 @@ fn editor_tab(id: u64, connection: Option<SavedConnection>) -> SavedEditor {
         number: id,
         name: None,
         file: None,
+        file_stamp: None,
         anchor: 0,
         cursor: 0,
         scroll: (0.0, 0.0),
@@ -885,7 +886,7 @@ fn a_tab_keeps_its_file_when_reopened_and_after_a_restart(cx: &mut TestAppContex
         matches!(
             command,
             Command::SaveQuery {
-                target: dbased_commands::QueryTarget::File(_),
+                target: dbased_commands::QueryTarget::File { .. },
                 ..
             }
         )

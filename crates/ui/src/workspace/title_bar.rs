@@ -3,13 +3,14 @@
 //! title bar, the menu row is drawn instead.
 
 use gpui::{
-    AnyElement, Context, Decorations, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, Context, Decorations, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, WindowButton,
-    WindowButtonLayout, WindowControlArea, WindowControls, div, prelude::FluentBuilder as _, px,
+    WindowButtonLayout, WindowControlArea, WindowControls, anchored, deferred, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT,
-    button::Button, h_flex,
+    WindowExt as _, button::Button, h_flex,
 };
 
 use super::Workspace;
@@ -81,12 +82,7 @@ impl Workspace {
         let (left, right) = if macos {
             (Vec::new(), Vec::new())
         } else {
-            let layout = self
-                .title_bar
-                .forced_buttons
-                .or_else(|| cx.button_layout())
-                .unwrap_or(RIGHT_SIDE);
-            window_buttons(layout, window.window_controls())
+            self.window_button_sides(window, cx)
         };
         let menu_open = self.menu.is_some();
         let left = self.render_window_buttons(&left, window, cx);
@@ -116,6 +112,58 @@ impl Workspace {
             .child(search_box::entry_button())
             .child(right)
             .into_any_element()
+    }
+
+    /// A dialog covers the whole window, its title bar included. The buttons and the room to
+    /// drag are drawn again above it, so that the window can still be moved, minimized,
+    /// maximized and closed.
+    pub(super) fn render_window_controls_over_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !window.has_active_dialog(cx) || self.system_draws_title_bar(window) {
+            return None;
+        }
+        let (left, right) = self.window_button_sides(window, cx);
+        let left = self.render_window_buttons(&left, window, cx);
+        let right = self.render_window_buttons(&right, window, cx);
+        let bar = h_flex()
+            .debug_selector(|| "dialog-window-controls".to_string())
+            .w(window.viewport_size().width)
+            .h(TITLE_BAR_HEIGHT)
+            .items_center()
+            .occlude()
+            .child(left)
+            .child(self.render_drag_area(None, cx))
+            .child(right);
+        let over_dialogs = gpui_base::layer_priority(gpui_base::POPUP_PRIORITY);
+        Some(
+            deferred(anchored().position(point(px(0.), px(0.))).child(bar))
+                .with_priority(over_dialogs),
+        )
+    }
+
+    fn system_draws_title_bar(&self, window: &Window) -> bool {
+        let linux = cfg!(any(target_os = "linux", target_os = "freebsd"));
+        let forced = self.title_bar.forced_buttons.is_some();
+        // @NOTE: macOS keeps its own window buttons.
+        let macos = cfg!(target_os = "macos") && !forced;
+        macos || (!forced && system_keeps_title_bar(linux, window.window_decorations()))
+    }
+
+    /// The buttons of the left side and of the right side.
+    fn window_button_sides(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> (Vec<WindowButton>, Vec<WindowButton>) {
+        let layout = self
+            .title_bar
+            .forced_buttons
+            .or_else(|| cx.button_layout())
+            .unwrap_or(RIGHT_SIDE);
+        window_buttons(layout, window.window_controls())
     }
 
     fn render_menu_button(&self, cx: &mut Context<Self>) -> AnyElement {

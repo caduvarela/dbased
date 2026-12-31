@@ -7,6 +7,8 @@ menu:
   view: "Exibir"
   connection: "Conexão"
   query: "Consulta"
+  go: "Ir"
+  data: "Dados"
   help: "Ajuda"
 
 action:
@@ -68,6 +70,8 @@ action:
   copy_as_insert: "Copiar como SQL INSERT"
   copy_as_in_list: "Copiar como lista SQL IN"
   suggest_names: "Sugerir nomes"
+  find: "Localizar no editor"
+  pick_connection: "Trocar a conexão da aba"
   format_sql: "Formatar SQL"
   export: "Exportar…"
   autosize_columns: "Ajustar largura das colunas"
@@ -257,7 +261,7 @@ connection:
   state_connected: "Conectado"
   unnamed: "conexão %{id}"
   none: "Sem conexão"
-  tab_tooltip: "Conexão desta aba"
+  search: "Buscar conexão…"
 
 core_sentence:
   query_not_written: "não foi possível gravar o arquivo da consulta: "
@@ -895,6 +899,9 @@ transaction:
   rollback: "Rollback"
   committing: "Fazendo commit..."
   rolling_back: "Fazendo rollback..."
+  short_off: "Cada comando é salvo na hora"
+  short_smart: "A transação abre na primeira alteração"
+  short_manual: "Todo comando roda em uma transação"
   mode_off: "Desligado"
   mode_smart: "Inteligente"
   mode_manual: "Manual"
@@ -1128,9 +1135,8 @@ limits:
   open: "Alterar limites"
   back: "Voltar"
   filter: "Filtrar limites"
-  reset: "Voltar ao padrão"
+  reset: "Voltar ao padrão: %{value}"
   reset_all: "Restaurar tudo"
-  default: "padrão %{value}"
   adjusted: "Ajustado para o intervalo permitido, de %{min} a %{max}."
   corrected: "O valor no arquivo de configuração não pode ser usado: vale %{value}."
   x11: "Acima de 15 MB, o X11 (Linux) pode não colar."
@@ -1281,6 +1287,12 @@ parameters:
   not_a_name: "Um valor não pode ser o nome de uma tabela ou coluna."
 
 query:
+  changed_title: "O arquivo mudou"
+  changed: "%{file} foi alterado por outro programa."
+  deleted_title: "O arquivo foi excluído"
+  deleted: "%{file} não está mais no disco."
+  save_copy: "Salvar uma cópia"
+  overwrite: "Sobrescrever"
   rename_title: "Renomear consulta"
   name: "Nome"
   name_required: "Dê um nome à consulta"

@@ -160,6 +160,7 @@ fn recover(
         number: highest.unwrap_or(0) + 1,
         name: None,
         file: None,
+        file_stamp: None,
         anchor: 0,
         cursor: 0,
         scroll: (0.0, 0.0),

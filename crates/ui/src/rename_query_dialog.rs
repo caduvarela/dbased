@@ -1,12 +1,12 @@
-//! The name of a query tab and of its file (docs/PROJECT.md 32.7). A name the Core refuses
-//! is told in the status bar.
+//! The name of a query tab and of its file (docs/PROJECT.md 32.7). The dialog stays open
+//! until the file is renamed, and says why when the Core refuses the name.
 
 use std::cell::Cell;
 
-use dbased_commands::TabId;
+use dbased_commands::{Command, TabId};
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _, WindowExt as _,
@@ -19,7 +19,7 @@ use gpui_component::{
 use crate::{
     client::{self, CommandSink},
     modal,
-    state::UiState,
+    state::{RenameWatch, UiState},
     toolbar,
 };
 
@@ -30,7 +30,9 @@ pub struct RenameQueryDialog {
     sink: CommandSink,
     tab: TabId,
     name: Entity<InputState>,
-    error: Option<&'static str>,
+    error: Option<SharedString>,
+    /// Closes the dialog when the Core says the file was renamed.
+    _answers: Option<Subscription>,
 }
 
 pub fn open(
@@ -52,7 +54,12 @@ pub fn open(
             tab,
             name,
             error: None,
+            _answers: None,
         }
+    });
+    dialog.update(cx, |dialog, cx| {
+        let answers = cx.observe_in(&dialog.state, window, RenameQueryDialog::follow_answer);
+        dialog._answers = Some(answers);
     });
     let initial_focus = Cell::new(true);
     modal::open(window, cx, move |shell, window, cx| {
@@ -63,11 +70,15 @@ pub fn open(
             });
         }
         let on_ok = dialog.clone();
+        let on_close = dialog.clone();
         shell
             .title(crate::i18n::text("query.rename_title"))
             .w(px(DIALOG_WIDTH))
             .overlay_closable(false)
             .on_ok(move |_, _, cx| on_ok.update(cx, |dialog, cx| dialog.submit(cx)))
+            .on_close(move |_, _, cx| {
+                on_close.update(cx, |dialog, cx| dialog.stop_waiting(cx));
+            })
             .child(dialog.clone())
     });
 }
@@ -82,13 +93,14 @@ impl RenameQueryDialog {
     /// Whether the dialog is done with.
     fn submit(&mut self, cx: &mut Context<Self>) -> bool {
         let name = self.name.read(cx).value().trim().to_string();
-        self.error = match () {
-            () if name.is_empty() => Some(crate::i18n::text("query.name_required")),
-            () if self.state.read(cx).is_writing_query(self.tab) => {
-                Some(crate::i18n::text("query.still_saving"))
-            }
+        let state = self.state.read(cx);
+        let refusal = match () {
+            () if state.rename_watch.is_some() => return false,
+            () if name.is_empty() => Some("query.name_required"),
+            () if state.is_writing_query(self.tab) => Some("query.still_saving"),
             () => None,
         };
+        self.error = refusal.map(|key| SharedString::from(crate::i18n::text(key)));
         cx.notify();
         if self.error.is_some() {
             return false;
@@ -100,22 +112,62 @@ impl RenameQueryDialog {
         }
         let command = self.state.update(cx, |state, cx| {
             cx.notify();
-            state.rename_query(tab, name)
+            let command = state.rename_query(tab, name);
+            state.rename_watch = command.as_ref().and_then(watch_of);
+            command
         });
+        // @NOTE: a tab without a file is renamed here and now.
+        let done = command.is_none();
         let commands = command.into_iter().collect();
         client::dispatch(&self.sink, &self.state, commands, cx);
-        true
+        done
     }
+
+    fn follow_answer(
+        &mut self,
+        state: Entity<UiState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let watch = state.read(cx).rename_watch.as_ref();
+        let Some(outcome) = watch.and_then(|watch| watch.outcome.clone()) else {
+            return;
+        };
+        state.update(cx, |state, _| state.rename_watch = None);
+        match outcome {
+            Ok(()) => window.close_dialog(cx),
+            Err(message) => {
+                self.error = Some(message.into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Whatever the Core answers after the dialog is gone goes to the status bar.
+    fn stop_waiting(&mut self, cx: &mut Context<Self>) {
+        self._answers = None;
+        self.state.update(cx, |state, _| state.rename_watch = None);
+    }
+}
+
+fn watch_of(command: &Command) -> Option<RenameWatch> {
+    let Command::RenameQueryFile { request, .. } = command else {
+        return None;
+    };
+    Some(RenameWatch {
+        request: *request,
+        outcome: None,
+    })
 }
 
 impl Render for RenameQueryDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let error = self.error.map(|message| {
+        let error = self.error.clone().map(|message| {
             div()
                 .debug_selector(|| "rename-query-error".to_string())
                 .text_sm()
                 .text_color(cx.theme().danger)
-                .child(SharedString::from(message))
+                .child(message)
         });
         let save = Button::new("save-query-name")
             .label(crate::i18n::text("common.save"))

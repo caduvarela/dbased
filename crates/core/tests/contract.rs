@@ -990,6 +990,7 @@ async fn play_arrangement(rig: &mut Rig, connection: ConnectionId) -> Vec<Vec<St
             number: 1,
             name: None,
             file: None,
+            file_stamp: None,
             anchor: 0,
             cursor: 0,
             scroll: (0.0, 0.0),

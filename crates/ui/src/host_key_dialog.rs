@@ -51,6 +51,7 @@ pub fn open(
     let shown = Question {
         title: facts.title(),
         body: Rc::new(move |cx| facts.body(cx)),
+        other: None,
         answer,
         dismiss: crate::i18n::text(dismiss),
         dismissed,
@@ -114,6 +115,7 @@ fn ask_to_forget(
             let text = tr!("host_key.forget_question", server = server);
             div().text_sm().child(text).into_any_element()
         }),
+        other: None,
         answer: Some(Answer {
             label: crate::i18n::text("host_key.forget_confirm"),
             variant: ButtonVariant::Danger,

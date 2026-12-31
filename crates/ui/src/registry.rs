@@ -5,7 +5,7 @@
 use crate::i18n;
 use gpui::{Action, KeyBinding, Keystroke};
 use gpui_component::{
-    input::{Copy, Cut, Paste, Redo, SelectAll, Undo},
+    input::{Copy, Cut, Paste, Redo, Search, SelectAll, Undo},
     kbd::Kbd,
 };
 
@@ -36,7 +36,7 @@ use crate::actions::{
 };
 use crate::actions::{FocusValueViewer, SaveValueAs, ToggleValueViewer};
 use crate::actions::{NewQueryHere, RenameQuery, RunIntoNewTab, SaveQuery};
-use crate::actions::{ResetZoom, ZoomIn, ZoomOut};
+use crate::actions::{PickConnection, ResetZoom, ZoomIn, ZoomOut};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionId {
@@ -89,6 +89,8 @@ pub enum ActionId {
     CopyAsInList,
     SuggestNames,
     FormatSql,
+    Find,
+    PickConnection,
     ExportResult,
     AutosizeColumns,
     NewConnection,
@@ -259,6 +261,7 @@ impl ActionSpec {
                 | ActionId::Copy
                 | ActionId::Paste
                 | ActionId::SelectAll
+                | ActionId::Find
                 | ActionId::CopyDefinition
         )
     }
@@ -548,6 +551,17 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.format_sql",
         bound("shift-alt-f", IN_EDITOR),
     ),
+    // @NOTE: the editor binds these keys; the menu sends the action to it.
+    spec::<Search>(
+        ActionId::Find,
+        "action.find",
+        bound(secondary!("f"), BOUND_BY_INPUTS),
+    ),
+    spec::<PickConnection>(
+        ActionId::PickConnection,
+        "action.pick_connection",
+        bound(secondary!("l"), ANYWHERE_IN_WORKSPACE),
+    ),
     spec::<ExportResult>(
         ActionId::ExportResult,
         "action.export",
@@ -817,6 +831,7 @@ mod tests {
             ActionId::Copy,
             ActionId::Paste,
             ActionId::SelectAll,
+            ActionId::Find,
             ActionId::CopyDefinition,
         ];
         assert_eq!(hidden, expected);

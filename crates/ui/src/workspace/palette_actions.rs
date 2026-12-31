@@ -327,7 +327,8 @@ impl Workspace {
             | ActionId::Cut
             | ActionId::Copy
             | ActionId::Paste
-            | ActionId::SelectAll => false,
+            | ActionId::SelectAll
+            | ActionId::Find => false,
             ActionId::NewConnectionInFolder | ActionId::RenameFolder | ActionId::DeleteFolder => {
                 self.explorer.read(cx).selected_folder(cx).is_some()
             }
@@ -359,7 +360,7 @@ impl Workspace {
             | ActionId::RunWithOtherValues => {
                 editing && active.is_some_and(|tab| state.can_run(tab))
             }
-            ActionId::AskParameters => editing && active.is_some(),
+            ActionId::AskParameters | ActionId::PickConnection => editing && active.is_some(),
             ActionId::Cancel => editing && active.is_some_and(|tab| state.can_cancel(tab)),
             ActionId::Commit => editing && active.is_some_and(|tab| state.can_commit(tab)),
             ActionId::Rollback => editing && active.is_some_and(|tab| state.can_roll_back(tab)),

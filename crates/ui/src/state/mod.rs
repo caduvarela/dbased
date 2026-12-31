@@ -90,8 +90,8 @@ pub use tabs::{Activity, TabStatus};
 pub use total::{Total, counted_tooltip, estimate_text};
 pub use transaction::{Departure, ImplicitQuestion, Leaving, OpenTransaction, TransactionNotice};
 pub use ui_state::{
-    Ask, Direction, ExplorerItem, FolderSaveStatus, ParameterPrompt, PromptRow, RunPlan,
-    SearchStatus, SendFailure, UiState, WriteQuestion, WriteStatement,
+    Ask, Conflict, Direction, ExplorerItem, FolderSaveStatus, ParameterPrompt, PromptRow,
+    RenameWatch, RunPlan, SearchStatus, SendFailure, UiState, WriteQuestion, WriteStatement,
 };
 pub use value_follow::{CellKey, ValueFollow};
 pub use value_viewer::{SaveKind, VIEWER_WIDTH, ValueNotice, ViewerState};

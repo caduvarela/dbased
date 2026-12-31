@@ -19,6 +19,7 @@ fn editor(id: SavedTabId, cursor: usize) -> SavedEditor {
         number: id.0,
         name: None,
         file: None,
+        file_stamp: None,
         anchor: cursor,
         cursor,
         scroll: (0.0, 0.0),

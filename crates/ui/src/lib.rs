@@ -34,6 +34,7 @@ mod moved_panel;
 mod parameters_dialog;
 mod password_dialog;
 mod popup;
+mod query_conflict_dialog;
 mod query_folder;
 mod question_dialog;
 mod registry;

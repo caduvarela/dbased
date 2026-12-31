@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use dbased_commands::{
-    ConnectionId, ConnectionState, ErrorInfo, ErrorKind, ExecutionStatus, RequestId, ResultId,
-    SavedConnection, SavedTabId, SessionResetReason, SessionState, StatementSpan, TabId,
+    ConnectionId, ConnectionState, ErrorInfo, ErrorKind, ExecutionStatus, FileStamp, RequestId,
+    ResultId, SavedConnection, SavedTabId, SessionResetReason, SessionState, StatementSpan, TabId,
     TransactionEnd, TransactionMode,
 };
 
@@ -186,6 +186,8 @@ pub struct TabModel {
     pub name: Option<String>,
     /// The file the text was saved to.
     pub file: Option<PathBuf>,
+    /// What that file held when this tab last wrote it, to notice changes made elsewhere.
+    pub file_stamp: Option<FileStamp>,
     /// Names the tab's text in the saved session; unlike `id` it never changes.
     pub saved: SavedTabId,
     pub unbound: Option<Unbound>,
@@ -217,6 +219,7 @@ impl TabModel {
             number: 0,
             name: None,
             file: None,
+            file_stamp: None,
             saved: SavedTabId(0),
             unbound: None,
             session: SessionState::NotOpen,
@@ -243,9 +246,11 @@ impl TabModel {
         };
     }
 
-    /// The tab's text is in `file` from now on, and is named after it.
-    pub fn saved_to(&mut self, file: PathBuf) {
+    /// The tab's text is in `file` from now on, and is named after it. A rename brings no
+    /// stamp: what the file holds did not change.
+    pub fn saved_to(&mut self, file: PathBuf, stamp: Option<FileStamp>) {
         self.file = Some(file);
+        self.file_stamp = stamp.or(self.file_stamp);
         self.name = None;
         self.retitle();
     }

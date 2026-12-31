@@ -27,6 +27,7 @@ fn editor(id: u64) -> SavedEditor {
         number: id,
         name: None,
         file: None,
+        file_stamp: None,
         anchor: 1,
         cursor: 2,
         scroll: (0.0, 12.5),

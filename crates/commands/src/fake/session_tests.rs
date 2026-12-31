@@ -20,6 +20,7 @@ fn layout(ids: &[u64]) -> SessionLayout {
                 number: *id,
                 name: None,
                 file: None,
+                file_stamp: None,
                 anchor: 0,
                 cursor: 0,
                 scroll: (0.0, 0.0),

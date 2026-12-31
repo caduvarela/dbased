@@ -78,7 +78,8 @@ pub use parameters::{
     SavedParameterText, SavedValue, quotes_a_secret,
 };
 pub use query_file::{
-    QUERY_EXTENSION, QueryTarget, QueryText, numbered_query_file, query_file_stem,
+    FileConflict, FileStamp, QUERY_EXTENSION, QueryTarget, QueryText, numbered_query_file,
+    query_file_stem,
 };
 pub use sentences::CoreSentence;
 pub use session::{

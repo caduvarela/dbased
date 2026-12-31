@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use dbased_commands::{
-    BrowseId, Command, ConnectionState, RequestId, SavedConnection, SavedEditor, SavedNode,
-    SavedParameter, SavedTabId, TabId, TableName,
+    BrowseId, Command, ConnectionState, FileStamp, RequestId, SavedConnection, SavedEditor,
+    SavedNode, SavedParameter, SavedTabId, TabId, TableName,
 };
 
 use super::UiState;
@@ -22,6 +22,7 @@ pub struct TabClosing {
     pub number: u64,
     pub name: Option<String>,
     pub file: Option<PathBuf>,
+    pub file_stamp: Option<FileStamp>,
     pub connection: Option<SavedConnection>,
     pub parameters: Vec<SavedParameter>,
     pub asks_parameters: bool,
@@ -41,6 +42,7 @@ impl UiState {
             model.parameters.restore(&editor.parameters, asks);
             model.name = editor.name.clone();
             model.file = editor.file.clone();
+            model.file_stamp = editor.file_stamp;
             model.retitle();
         }
         self.first_tab_opened = true;
@@ -129,6 +131,7 @@ impl UiState {
             number: 0,
             name: None,
             file: None,
+            file_stamp: None,
             anchor: cursor,
             cursor,
             scroll: (0.0, 0.0),
@@ -223,6 +226,7 @@ impl UiState {
             number: tab.number,
             name: tab.name.clone(),
             file: tab.file.clone(),
+            file_stamp: tab.file_stamp,
             connection: self.saved_connection_of(tab),
             parameters: tab.parameters.saved(),
             asks_parameters: tab.parameters.asks,

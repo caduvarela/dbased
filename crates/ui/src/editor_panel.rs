@@ -4,10 +4,10 @@ use dbased_commands::{
     ConnectionId, ConnectionState, Environment, ExecuteTarget, SavedTabId, TabId,
 };
 use gpui::{
-    Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
-    div, prelude::FluentBuilder as _, px,
+    Action, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _,
@@ -15,7 +15,6 @@ use gpui_component::{
     dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex,
     input::{Editor, EditorState},
-    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit_assets::IconName;
@@ -35,6 +34,7 @@ use crate::{
 };
 
 mod cancel_wait;
+mod connection_picker;
 mod error_underline;
 mod format_command;
 mod indentation;
@@ -169,6 +169,7 @@ pub struct EditorPanel {
     /// Set by the ways of adding a cursor, until one that leaves a single one.
     may_have_cursors: bool,
     popup: Option<suggestions::Popup>,
+    picker: Option<connection_picker::Picker>,
     /// Whether the open popup has settled on being under or over its word.
     side_is_chosen: bool,
     /// Where the word `Esc` closed the popup for starts.
@@ -199,6 +200,7 @@ impl EditorPanel {
             EditorState::new(window, cx)
                 .language("sql")
                 .line_number(true)
+                .searchable(true)
                 // @NOTE: a guide is drawn for any indented line and carried onto the empty
                 // lines below, so a statement pushed right for alignment never seems to end.
                 .indent_guides(false)
@@ -254,6 +256,7 @@ impl EditorPanel {
             shown_error: None,
             may_have_cursors: false,
             popup: None,
+            picker: None,
             side_is_chosen: false,
             dismissed_word: None,
             quiet_edit: false,
@@ -339,67 +342,6 @@ impl EditorPanel {
             }
         };
         (script, target)
-    }
-
-    fn connection_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.state.read(cx);
-        let tab = state.tabs.get(self.tab);
-        let current = tab.map(|tab| tab.connection);
-        let selected = connection_rows(state)
-            .into_iter()
-            .find(|row| Some(row.id) == current);
-        let without_one = tab.filter(|tab| tab.unbound.is_some()).map_or_else(
-            || crate::i18n::text("connection.none").to_string(),
-            |tab| state.tab_connection_name(tab),
-        );
-        let blocked = state.connection_switch_block(self.tab);
-        let button = Button::new(("connection-picker", self.tab.0))
-            .small()
-            .outline()
-            .dropdown_caret(true)
-            .map(|button| match &selected {
-                Some(row) => button.child(row.render(cx)),
-                None => button.label(SharedString::from(without_one)),
-            });
-        if let Some(reason) = blocked {
-            return button.disabled(true).tooltip(reason).into_any_element();
-        }
-        let panel = cx.weak_entity();
-        let app_state = self.state.clone();
-        button
-            // @NOTE: no key opens this list; Ctrl+Shift+O connects what is picked in it.
-            .tooltip(format!(
-                "{} · {}",
-                crate::i18n::text("connection.tab_tooltip"),
-                crate::registry::tooltip(crate::registry::ActionId::Connect),
-            ))
-            .dropdown_menu(move |menu, _window, cx| {
-                let rows = connection_rows(app_state.read(cx));
-                // @NOTE: the list is in explorer order, so each folder is named once.
-                let mut heading: Option<SharedString> = None;
-                rows.into_iter().fold(menu, |menu, row| {
-                    let panel = panel.clone();
-                    let id = row.id;
-                    let menu = match (&row.folder, &heading) {
-                        (folder, shown) if folder == shown => menu,
-                        (Some(folder), _) => menu.label(folder.clone()),
-                        (None, _) => menu.separator(),
-                    };
-                    heading = row.folder.clone();
-                    menu.item(
-                        PopupMenuItem::element(move |_, cx| row.render(cx))
-                            .checked(Some(id) == current)
-                            .on_click(move |_: &ClickEvent, _window, cx| {
-                                panel
-                                    .update(cx, |_, cx| {
-                                        cx.emit(EditorPanelEvent::ConnectionPicked(id));
-                                    })
-                                    .ok();
-                            }),
-                    )
-                })
-            })
-            .into_any_element()
     }
 
     /// Sends a toolbar action for this tab, even when another split had the focus.

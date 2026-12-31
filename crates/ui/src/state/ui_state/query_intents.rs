@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use dbased_commands::{Command, QueryTarget, QueryText, RequestId, SavedTabId, TabId};
+use dbased_commands::{
+    Command, FileConflict, FileStamp, QueryTarget, QueryText, RequestId, SavedTabId, TabId,
+};
 
 use super::UiState;
 
@@ -11,6 +13,21 @@ use super::UiState;
 pub struct QueryWrites {
     /// The write of each request. A tab has at most one: two at once could cross.
     pending: HashMap<RequestId, Write>,
+}
+
+/// A file that was not written over, because it is not what the tab last wrote.
+#[derive(Debug)]
+pub struct Conflict {
+    pub tab: SavedTabId,
+    pub file: PathBuf,
+    pub problem: FileConflict,
+}
+
+#[derive(Debug)]
+pub struct RenameWatch {
+    pub request: RequestId,
+    /// `None` until the Core answers; then why it refused, if it did.
+    pub outcome: Option<Result<(), String>>,
 }
 
 #[derive(Debug)]
@@ -83,19 +100,56 @@ impl UiState {
         })
     }
 
-    pub(super) fn query_saved(&mut self, request: RequestId, file: PathBuf) {
+    pub(super) fn query_saved(
+        &mut self,
+        request: RequestId,
+        file: PathBuf,
+        stamp: Option<FileStamp>,
+    ) {
         let Some(write) = self.query_writes.pending.remove(&request) else {
             return;
         };
+        self.dismiss_notice_after(request);
+        self.answer_rename(request, Ok(()));
         let Some(tab) = self.tab_of_saved(write.tab) else {
             return;
         };
         if let Some(model) = self.tabs.get_mut(tab) {
-            model.saved_to(file);
+            model.saved_to(file, stamp);
         }
         if write.again {
             self.query_resave = Some(tab);
         }
+    }
+
+    /// Tells the dialog that waits for `request`; false when none does.
+    pub(super) fn answer_rename(
+        &mut self,
+        request: RequestId,
+        outcome: Result<(), String>,
+    ) -> bool {
+        let watch = self.rename_watch.as_mut();
+        let Some(watch) = watch.filter(|watch| watch.request == request) else {
+            return false;
+        };
+        watch.outcome = Some(outcome);
+        true
+    }
+
+    pub(super) fn query_conflicted(
+        &mut self,
+        request: RequestId,
+        file: PathBuf,
+        problem: FileConflict,
+    ) {
+        let Some(write) = self.query_writes.pending.remove(&request) else {
+            return;
+        };
+        self.query_conflict = Some(Conflict {
+            tab: write.tab,
+            file,
+            problem,
+        });
     }
 
     /// True when `request` was writing a query file. The text stays in the editor.

@@ -11,8 +11,12 @@ pub const QUERY_EXTENSION: &str = "sql";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueryTarget {
-    /// The tab's own file, or the one picked in a dialog: its content is replaced.
-    File(PathBuf),
+    /// The tab's own file, or the one picked in a dialog: its content is replaced. With
+    /// `expected`, only while the file still holds what that stamp says.
+    File {
+        file: PathBuf,
+        expected: Option<FileStamp>,
+    },
     /// A new file in `folder`, which is created when missing. It is named after `name` and a
     /// number is added rather than touch a file already there.
     New { folder: PathBuf, name: String },
@@ -26,6 +30,38 @@ impl fmt::Debug for QueryText {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "QueryText({} bytes)", self.0.len())
     }
+}
+
+/// What a query file held when it was last written. Taken from the content, not the clock:
+/// a file only touched is the same file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    pub length: u64,
+    pub hash: u64,
+}
+
+impl FileStamp {
+    pub fn of(content: &[u8]) -> Self {
+        // @NOTE: FNV-1a, written out because the stamp is kept with the session and the
+        // standard hasher may change between toolchains.
+        const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const PRIME: u64 = 0x0100_0000_01b3;
+        let hash = content.iter().fold(OFFSET, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(PRIME)
+        });
+        Self {
+            length: content.len() as u64,
+            hash,
+        }
+    }
+}
+
+/// Why a file was not written over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileConflict {
+    /// Something else wrote to it since.
+    Changed,
+    Deleted,
 }
 
 /// The name of a query as one file name every system takes, without the extension.

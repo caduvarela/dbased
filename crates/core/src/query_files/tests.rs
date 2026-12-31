@@ -7,6 +7,21 @@ fn new_file(folder: &Path, name: &str, text: &str) -> PathBuf {
         folder: folder.to_path_buf(),
         name: name.to_string(),
     };
+    written(save(target, text).unwrap())
+}
+
+fn written(saved: Saved) -> PathBuf {
+    match saved {
+        Saved::Written { file, .. } => file,
+        conflict => panic!("not written: {conflict:?}"),
+    }
+}
+
+fn over(file: &Path, expected: Option<FileStamp>, text: &str) -> Saved {
+    let target = QueryTarget::File {
+        file: file.to_path_buf(),
+        expected,
+    };
     save(target, text).unwrap()
 }
 
@@ -63,7 +78,7 @@ fn the_tabs_own_file_is_replaced() {
     let directory = tempfile::tempdir().unwrap();
     let file = new_file(directory.path(), "report", "old");
 
-    save(QueryTarget::File(file.clone()), "new").unwrap();
+    written(over(&file, Some(FileStamp::of(b"old")), "new"));
 
     assert_eq!(fs::read_to_string(file).unwrap(), "new");
     assert_eq!(names_in(directory.path()), ["report.sql"]);
@@ -145,4 +160,38 @@ fn renaming_a_file_that_is_gone_leaves_nothing_behind() {
             .contains(CoreSentence::QueryNotRenamed.english())
     );
     assert!(names_in(directory.path()).is_empty());
+}
+
+#[test]
+fn a_file_changed_or_deleted_since_it_was_written_is_left_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = new_file(directory.path(), "report", "mine");
+    let stamp = Some(FileStamp::of(b"mine"));
+
+    fs::write(&file, "theirs").unwrap();
+    let changed = over(&file, stamp, "mine, edited");
+
+    let conflict = |conflict| Saved::Conflict {
+        file: file.clone(),
+        conflict,
+    };
+    assert_eq!(changed, conflict(FileConflict::Changed));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
+
+    fs::remove_file(&file).unwrap();
+    assert_eq!(over(&file, stamp, "mine"), conflict(FileConflict::Deleted));
+    assert!(!file.exists());
+
+    written(over(&file, None, "mine"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
+}
+
+#[test]
+fn a_file_only_touched_or_already_holding_the_text_is_written() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = new_file(directory.path(), "report", "one");
+
+    fs::write(&file, "one").unwrap();
+    written(over(&file, Some(FileStamp::of(b"one")), "two"));
+    written(over(&file, Some(FileStamp::of(b"something else")), "two"));
 }

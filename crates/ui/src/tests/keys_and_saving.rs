@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use dbased_commands::{
-    Command, QueryTarget, QueryText, ResultId, TabId, TransactionEnd, fake::FakeCore,
+    Command, FileStamp, QueryTarget, QueryText, ResultId, TabId, TransactionEnd, fake::FakeCore,
 };
 use gpui::{
     Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{settings::Setting, workspace::Workspace};
 
-fn keys(keystrokes: &str, cx: &mut VisualTestContext) {
+pub(super) fn keys(keystrokes: &str, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes(keystrokes);
     settle(cx);
 }
@@ -41,7 +41,7 @@ fn middle_click(selector: &'static str, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-fn write(workspace: &Entity<Workspace>, script: &str, cx: &mut VisualTestContext) {
+pub(super) fn write(workspace: &Entity<Workspace>, script: &str, cx: &mut VisualTestContext) {
     active_editor(workspace, cx).update_in(cx, |editor, window, cx| {
         editor.set_text(script, window, cx);
         editor.focus(window, cx);
@@ -49,13 +49,13 @@ fn write(workspace: &Entity<Workspace>, script: &str, cx: &mut VisualTestContext
     cx.run_until_parked();
 }
 
-fn text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+pub(super) fn text(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     let editor = active_editor(workspace, cx);
     let state = editor.read_with(cx, |editor, _| editor.editor().clone());
     state.read_with(cx, |state, _| state.value().to_string())
 }
 
-fn title(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+pub(super) fn title(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     workspace.read_with(cx, |workspace, cx| {
         let state = workspace.state().read(cx);
         let tab = state.tabs.active().expect("a tab");
@@ -63,14 +63,17 @@ fn title(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     })
 }
 
-fn active_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> TabId {
+pub(super) fn active_tab(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> TabId {
     workspace.read_with(cx, |workspace, cx| {
         let state = workspace.state().read(cx);
         state.tabs.active_id().expect("a tab")
     })
 }
 
-fn results(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(ResultId, String)> {
+pub(super) fn results(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<(ResultId, String)> {
     workspace.read_with(cx, |workspace, cx| {
         let state = workspace.state().read(cx);
         let tab = state.tabs.active().expect("a tab");
@@ -81,18 +84,18 @@ fn results(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(Re
     })
 }
 
-fn notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     workspace.read_with(cx, |workspace, cx| {
         workspace.state().read(cx).notice.clone()
     })
 }
 
 /// A folder no test writes to: the Core here is the fake one.
-fn folder() -> PathBuf {
+pub(super) fn folder() -> PathBuf {
     std::env::temp_dir().join("dbased-fake-queries")
 }
 
-fn launch_saving(
+pub(super) fn launch_saving(
     core: FakeCore,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Sent, &mut VisualTestContext) {
@@ -103,7 +106,7 @@ fn launch_saving(
     (workspace, sent, cx)
 }
 
-fn saves(sent: &Sent) -> Vec<(QueryTarget, String)> {
+pub(super) fn saves(sent: &Sent) -> Vec<(QueryTarget, String)> {
     let saves = commands(sent)
         .into_iter()
         .filter_map(|command| match command {
@@ -241,8 +244,10 @@ fn ctrl_backslash_keeps_the_earlier_results(cx: &mut TestAppContext) {
 
     keys("ctrl-enter", cx);
     let replaced = results(&workspace, cx);
-    assert_eq!(replaced.len(), 1);
-    assert_eq!(replaced[0].1, "Result 1");
+    // Only the result of the first plain run gave way.
+    assert_eq!(replaced.len(), 3);
+    assert_eq!(replaced[..2], kept[1..]);
+    assert_eq!(replaced[2].1, "Result 4");
 }
 
 #[gpui::test]
@@ -261,7 +266,10 @@ fn ctrl_s_saves_without_asking_and_then_to_the_same_file(cx: &mut TestAppContext
 
     write(&workspace, "select 2", cx);
     keys("ctrl-s", cx);
-    let file = QueryTarget::File(folder().join("Query 1.sql"));
+    let file = QueryTarget::File {
+        file: folder().join("Query 1.sql"),
+        expected: Some(FileStamp::of(b"select 1")),
+    };
     assert_eq!(saves(&sent)[1], (file, "select 2".to_string()));
 }
 
@@ -298,12 +306,19 @@ fn a_save_asked_for_during_a_write_is_made_after_it(cx: &mut TestAppContext) {
     };
     state.update(cx, |state, cx| {
         let file = folder().join("Query 1.sql");
-        state.apply(dbased_commands::Event::QuerySaved { request, file });
+        state.apply(dbased_commands::Event::QuerySaved {
+            request,
+            file,
+            stamp: None,
+        });
         cx.notify();
     });
     settle(cx);
 
-    let file = QueryTarget::File(folder().join("Query 1.sql"));
+    let file = QueryTarget::File {
+        file: folder().join("Query 1.sql"),
+        expected: None,
+    };
     assert_eq!(saves(&sent), [(file, "select 1".to_string())]);
 }
 
@@ -321,7 +336,10 @@ fn asking_for_a_name_waits_for_the_dialog(cx: &mut TestAppContext) {
     cx.simulate_new_path_selection(|directory| Some(directory.join("monthly")));
     settle(cx);
 
-    let file = QueryTarget::File(folder().join("monthly.sql"));
+    let file = QueryTarget::File {
+        file: folder().join("monthly.sql"),
+        expected: None,
+    };
     assert_eq!(saves(&sent), [(file, "select 1".to_string())]);
     assert_eq!(title(&workspace, cx), "monthly");
 }
@@ -377,13 +395,21 @@ fn rename_names_the_tab_and_its_file_and_refuses_an_existing_one(cx: &mut TestAp
     let second = title(&workspace, cx);
 
     rename_to("first", &workspace, cx);
-    let message = notice(&workspace, cx).expect("a notice");
-    assert!(message.contains("already exists"), "{message}");
+    assert!(dialog_open(cx), "the refusal is told in the dialog");
+    assert!(cx.debug_bounds("rename-query-error").is_some());
+    assert_eq!(notice(&workspace, cx), None);
     assert_eq!(title(&workspace, cx), second);
 
-    rename_to("other", &workspace, cx);
+    // The name is still selected for another try.
+    keys("ctrl-a", cx);
+    cx.simulate_input("other");
+    keys("enter", cx);
+    assert!(!dialog_open(cx));
     assert_eq!(title(&workspace, cx), "other");
     keys("ctrl-s", cx);
-    let file = QueryTarget::File(folder().join("other.sql"));
+    let file = QueryTarget::File {
+        file: folder().join("other.sql"),
+        expected: Some(FileStamp::of(b"select 2")),
+    };
     assert_eq!(saves(&sent).last().map(|save| &save.0), Some(&file));
 }

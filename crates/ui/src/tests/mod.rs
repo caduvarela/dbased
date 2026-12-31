@@ -35,6 +35,7 @@ mod keys_and_saving;
 mod limits;
 mod local_server;
 mod menu;
+mod menus_and_texts;
 mod metadata;
 mod palette;
 mod parameters;

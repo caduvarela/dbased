@@ -4,8 +4,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Window, div, px,
 };
 use gpui_component::{
     WindowExt as _,
@@ -34,6 +35,8 @@ pub struct Question {
     pub body: Body,
     /// `None` when there is nothing to accept, only something to read.
     pub answer: Option<Answer>,
+    /// A second way to accept, shown between the dismissal and `answer`.
+    pub other: Option<Answer>,
     /// The label of the focused button, which changes nothing.
     pub dismiss: &'static str,
     /// Also run when the dialog is dismissed with Escape.
@@ -75,19 +78,24 @@ impl QuestionDialog {
         window.close_dialog(cx);
     }
 
-    fn accept_clicked(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // @NOTE: the second click of a double click must not answer the next question.
-        if event.click_count() <= 1 {
-            self.accept(window, cx);
-        }
-    }
-
-    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(answer) = self.question.answer.clone() else {
-            return;
-        };
+    fn accept(&mut self, answer: &Answer, window: &mut Window, cx: &mut Context<Self>) {
         window.close_dialog(cx);
         (answer.accept)(window, cx);
+    }
+
+    fn accept_button(&self, id: &'static str, answer: &Answer, cx: &mut Context<Self>) -> Div {
+        let chosen = answer.clone();
+        let button = Button::new(id)
+            .label(SharedString::from(answer.label))
+            .with_variant(answer.variant)
+            .on_click(cx.listener(move |dialog, event: &ClickEvent, window, cx| {
+                // @NOTE: the second click of a double click must not answer the next
+                // question.
+                if event.click_count() <= 1 {
+                    dialog.accept(&chosen, window, cx);
+                }
+            }));
+        div().debug_selector(|| id.to_string()).child(button)
     }
 }
 
@@ -100,16 +108,14 @@ impl Render for QuestionDialog {
             .track_focus(&self.dismiss_focus)
             .on_click(cx.listener(|dialog, _, window, cx| dialog.dismiss(window, cx)));
         let dismiss = modal::show_focus(dismiss, &self.dismiss_focus, window, cx);
-        let accept = self.question.answer.as_ref().map(|answer| {
-            div()
-                .debug_selector(|| "accept-question".to_string())
-                .child(
-                    Button::new("accept-question")
-                        .label(SharedString::from(answer.label))
-                        .with_variant(answer.variant)
-                        .on_click(cx.listener(Self::accept_clicked)),
-                )
-        });
+        let answers = [
+            ("other-question", self.question.other.clone()),
+            ("accept-question", self.question.answer.clone()),
+        ];
+        let answers: Vec<Div> = answers
+            .into_iter()
+            .filter_map(|(id, answer)| Some(self.accept_button(id, &answer?, cx)))
+            .collect();
         v_flex().gap_3().child(body).child(
             h_flex()
                 .justify_end()
@@ -119,7 +125,7 @@ impl Render for QuestionDialog {
                         .debug_selector(|| "dismiss-question".to_string())
                         .child(dismiss),
                 )
-                .children(accept),
+                .children(answers),
         )
     }
 }

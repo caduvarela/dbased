@@ -177,6 +177,7 @@ impl UiState {
         id: BrowseId,
         outcome: ApplyOutcome,
     ) -> Vec<Command> {
+        self.dismiss_notice_after(request);
         let Some(browse) = self.browses.get_mut(id) else {
             return Vec::new();
         };

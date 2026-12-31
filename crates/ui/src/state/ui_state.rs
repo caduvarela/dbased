@@ -19,6 +19,8 @@ mod suggest_intents;
 mod transaction_intents;
 mod write_intents;
 
+pub use query_intents::{Conflict, RenameWatch};
+
 /// The status bar says whole sentences; the errors of the contract start in lower case.
 fn sentence(message: String) -> String {
     let mut characters = message.chars();
@@ -106,6 +108,10 @@ pub struct UiState {
     query_writes: query_intents::QueryWrites,
     /// A tab to save again, which the view does: it holds the text.
     pub query_resave: Option<TabId>,
+    /// A save that found the file changed, which the view asks about.
+    pub query_conflict: Option<Conflict>,
+    /// The rename an open dialog waits for.
+    pub rename_watch: Option<RenameWatch>,
     table_lookup: Option<export_intents::TableLookup>,
     /// The latest copy of a grid selection.
     pub copy: CopyModel,
@@ -121,6 +127,10 @@ pub struct UiState {
     /// The connection whose server the notice could not accept, and the weaker way it
     /// offers for it (docs/PROJECT.md 28.1).
     pub notice_offer: Option<(ConnectionId, Retry)>,
+    /// The tab on screen when the notice was raised.
+    notice_tab: Option<TabId>,
+    /// The first request made after it.
+    notice_mark: u64,
     /// Set while the notice is about reaching a server.
     notice_trouble: Option<Trouble>,
     /// True once the Core's event channel closed.
@@ -282,6 +292,23 @@ impl UiState {
     pub fn show_notice(&mut self, message: String) {
         self.notice = Some(sentence(message));
         self.notice_offer = None;
+        self.notice_tab = self.tabs.active_id();
+        self.notice_mark = self.ids.next_request();
+    }
+
+    /// The next run of the tab the notice was raised on leaves it behind.
+    fn dismiss_notice_of(&mut self, tab: TabId) {
+        if self.notice_tab.is_none_or(|raised_on| raised_on == tab) {
+            self.dismiss_notice();
+        }
+    }
+
+    /// Something asked for after the notice worked, so it is old news. What succeeds but was
+    /// asked for before, as the run that raised it, leaves it.
+    pub(super) fn dismiss_notice_after(&mut self, request: RequestId) {
+        if request.0 >= self.notice_mark {
+            self.dismiss_notice();
+        }
     }
 
     fn show_trouble(&mut self, connection: Option<ConnectionId>, message: String) {
@@ -313,7 +340,7 @@ impl UiState {
             message = format!("{message} {}", tr!("tls.edit_to_choose"));
         }
         self.notice_trouble = Some(Trouble::new(Some(connection), &message));
-        self.notice = Some(message);
+        self.show_notice(message);
         self.notice_offer = retry.map(|retry| (connection, retry));
     }
 
@@ -454,6 +481,7 @@ impl UiState {
         } = run;
         let values = values.clone();
         let script = script.clone();
+        self.dismiss_notice_of(tab);
         let request = self.ids.request();
         let Some(model) = self.tabs.get_mut(tab) else {
             return Vec::new();
@@ -467,10 +495,15 @@ impl UiState {
         model.parameters.strip = values.strip(all);
         self.flow.track_execute(request, run);
         self.markers.submitted(request, tab, script.clone());
-        let stale = match keep_results {
-            true => Vec::new(),
-            false => std::mem::take(&mut model.results),
+        // @NOTE: a plain run replaces the results of the last plain one only.
+        let replaced = |result: &ResultId| {
+            let held = self.results.get(result);
+            !keep_results && held.is_none_or(|held| !held.kept)
         };
+        let (stale, survivors) = std::mem::take(&mut model.results)
+            .into_iter()
+            .partition::<Vec<_>, _>(replaced);
+        model.results = survivors;
         let kept = model
             .results
             .iter()
@@ -679,7 +712,16 @@ impl UiState {
             Event::RowsWindow { .. } => {}
             // @NOTE: answered by the value panel, which the workspace hands them to.
             Event::ValueLoaded { .. } => {}
-            Event::QuerySaved { request, file } => self.query_saved(request, file),
+            Event::QuerySaved {
+                request,
+                file,
+                stamp,
+            } => self.query_saved(request, file, stamp),
+            Event::QueryConflict {
+                request,
+                file,
+                conflict,
+            } => self.query_conflicted(request, file, conflict),
             Event::ValueSaved {
                 request,
                 path,
@@ -838,6 +880,9 @@ impl UiState {
     }
 
     fn execution_finished(&mut self, request: RequestId, status: ExecutionStatus) {
+        if status == ExecutionStatus::Completed {
+            self.dismiss_notice_after(request);
+        }
         self.flow.take_execute(request);
         self.markers.finished(request);
         if let Some(model) = self.tabs.by_request_mut(request) {
@@ -871,7 +916,11 @@ impl UiState {
             return;
         }
         if self.query_write_failed(request) {
-            self.show_notice(crate::i18n::error_message(&error));
+            let message = crate::i18n::error_message(&error);
+            // @NOTE: a rename dialog that is still open says it itself.
+            if !self.answer_rename(request, Err(sentence(message.clone()))) {
+                self.show_notice(message);
+            }
             return;
         }
         if self.parameter_probe_failed(request, &error) {
@@ -1048,6 +1097,8 @@ impl UiState {
         };
         let mut model = ResultModel::new(result, tab.id, columns);
         model.origin = result_origin(tab, &self.flow, result);
+        let run = self.flow.execution(result.request);
+        model.kept = run.is_some_and(|run| run.keep_results);
         model.number += tab.result_offset;
         tab.results.push(result);
         let origin = model.origin.as_ref();

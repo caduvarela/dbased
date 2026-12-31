@@ -1,5 +1,5 @@
-//! One number: name, default, reset when changed, field and unit, and the line under it that
-//! says what the user should know.
+//! One number: name, reset when changed, field and unit, and the line under it that says
+//! what the user should know.
 
 use dbased_commands::{LimitGroup, LimitKey, LimitSpec};
 use gpui::{
@@ -44,15 +44,6 @@ impl LimitsPage {
             .gap_2()
             .items_center()
             .child(div().flex_1().min_w_0().child(texts::name(spec.key)))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(SharedString::from(tr!(
-                        "limits.default",
-                        value = format_count(spec.default)
-                    ))),
-            )
             .child(div().w(px(24.0)).children(reset))
             .child(
                 div()
@@ -98,7 +89,7 @@ impl LimitsPage {
             .icon(IconName::Undo2)
             .ghost()
             .xsmall()
-            .tooltip(crate::i18n::text("limits.reset"))
+            .tooltip(SharedString::from(reset_hint(spec)))
             .on_click(cx.listener(move |page, _, _, cx| {
                 page.adjusted = None;
                 page.change(vec![(spec.key, spec.default)], cx);
@@ -108,4 +99,9 @@ impl LimitsPage {
             .debug_selector(move || selector.to_string())
             .child(button)
     }
+}
+
+/// The only place that names the default: the button that goes back to it.
+pub(super) fn reset_hint(spec: &LimitSpec) -> String {
+    tr!("limits.reset", value = format_count(spec.default))
 }

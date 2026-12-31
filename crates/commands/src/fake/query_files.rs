@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use super::{FakeCore, failed};
 use crate::{
-    CoreSentence, ErrorKind, Event, QueryTarget, QueryText, RequestId, numbered_query_file,
-    query_file_stem,
+    CoreSentence, ErrorKind, Event, FileConflict, FileStamp, QueryTarget, QueryText, RequestId,
+    numbered_query_file, query_file_stem,
 };
 
 #[derive(Default)]
@@ -21,6 +21,20 @@ impl FakeCore {
         let mut core = Self::new();
         core.query_files.refuses = true;
         core
+    }
+
+    /// Changes a query file behind the app's back, as another program would; `None`
+    /// deletes it.
+    pub fn change_query_file(&mut self, file: PathBuf, text: Option<&str>) {
+        match text {
+            Some(text) => {
+                let text = QueryText(text.into());
+                self.query_files.files.insert(file, text);
+            }
+            None => {
+                self.query_files.files.remove(&file);
+            }
+        }
     }
 
     /// What was written, by file.
@@ -40,7 +54,24 @@ impl FakeCore {
             return vec![failed(request, ErrorKind::Storage, &message)];
         }
         let file = match target {
-            QueryTarget::File(file) => file,
+            QueryTarget::File { file, expected } => {
+                if let Some(expected) = expected {
+                    let conflict = match self.query_files.files.get(&file) {
+                        None => Some(FileConflict::Deleted),
+                        Some(held) if *held == text => None,
+                        Some(held) if FileStamp::of(held.0.as_bytes()) == expected => None,
+                        Some(_) => Some(FileConflict::Changed),
+                    };
+                    if let Some(conflict) = conflict {
+                        return vec![Event::QueryConflict {
+                            request,
+                            file,
+                            conflict,
+                        }];
+                    }
+                }
+                file
+            }
             QueryTarget::New { folder, name } => {
                 let stem = query_file_stem(&name);
                 let mut number = 1;
@@ -52,8 +83,13 @@ impl FakeCore {
                 file
             }
         };
+        let stamp = Some(FileStamp::of(text.0.as_bytes()));
         self.query_files.files.insert(file.clone(), text);
-        vec![Event::QuerySaved { request, file }]
+        vec![Event::QuerySaved {
+            request,
+            file,
+            stamp,
+        }]
     }
 
     pub(super) fn rename_query_file(
@@ -84,6 +120,7 @@ impl FakeCore {
         vec![Event::QuerySaved {
             request,
             file: target,
+            stamp: None,
         }]
     }
 }

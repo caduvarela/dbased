@@ -15,6 +15,8 @@ actions!(
         NewQueryHere,
         SaveQuery,
         RenameQuery,
+        PickConnection,
+        DismissNotice,
         RunWithOtherValues,
         ToggleAskingParameters,
         CancelExecution,
@@ -143,6 +145,13 @@ pub const SUGGESTING_REASON_CONTEXT: &str = "SuggestingReason";
 /// Must be called after `gpui_component::init`: the editor binds some of the same keys
 /// in its own context, and later bindings win a tie.
 pub fn bind_keys(cx: &mut App) {
+    // @NOTE: first, so that whatever else takes Escape on the same view wins, as cancelling
+    // a query does. An editor passes its Escape on when nothing needs it.
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        DismissNotice,
+        Some(WORKSPACE_CONTEXT),
+    )]);
     cx.bind_keys(ACTIONS.iter().flat_map(|spec| spec.key_bindings()));
     bind_suggestion_keys(cx);
     crate::grid_keys::bind(cx);

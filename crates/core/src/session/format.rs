@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use dbased_commands::{
-    ConnectionId, FolderId, MetadataNode, SavedConnection, SavedEditor, SavedNode, SavedPanel,
-    SavedTab, SavedTabId, SavedWindow, SessionLayout, TableName,
+    ConnectionId, FileStamp, FolderId, MetadataNode, SavedConnection, SavedEditor, SavedNode,
+    SavedPanel, SavedTab, SavedTabId, SavedWindow, SessionLayout, TableName,
 };
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +73,9 @@ struct EditorRecord {
     name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<String>,
+    /// The length and hash of `file` when it was last written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file_stamp: Option<(u64, u64)>,
     #[serde(default)]
     anchor: usize,
     #[serde(default)]
@@ -231,6 +234,7 @@ impl From<&SavedEditor> for EditorRecord {
                 .as_ref()
                 .and_then(|file| file.to_str())
                 .map(str::to_string),
+            file_stamp: editor.file_stamp.map(|stamp| (stamp.length, stamp.hash)),
             anchor: editor.anchor,
             cursor: editor.cursor,
             scroll: (finite(editor.scroll.0), finite(editor.scroll.1)),
@@ -250,6 +254,9 @@ impl From<EditorRecord> for SavedEditor {
             number: record.number,
             name: record.name,
             file: record.file.map(PathBuf::from),
+            file_stamp: record
+                .file_stamp
+                .map(|(length, hash)| FileStamp { length, hash }),
             anchor: record.anchor,
             cursor: record.cursor,
             scroll: record.scroll,

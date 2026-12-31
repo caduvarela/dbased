@@ -1,16 +1,22 @@
 //! `Ctrl+S` and "Rename" on a query tab (docs/PROJECT.md 32.7).
 
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
-use dbased_commands::{QUERY_EXTENSION, QueryTarget, QueryText, TabId, query_file_stem};
-use gpui::{Context, InteractiveElement, PathPromptOptions, Window};
+use dbased_commands::{
+    QUERY_EXTENSION, QueryTarget, QueryText, SavedTabId, TabId, query_file_stem,
+};
+use gpui::{App, Context, InteractiveElement, PathPromptOptions, Window};
 
 use super::Workspace;
 use crate::{
-    actions::{NewQueryHere, RenameQuery, RunIntoNewTab, SaveQuery},
+    actions::{NewQueryHere, PickConnection, RenameQuery, RunIntoNewTab, SaveQuery},
     editor_panel::RunMode,
+    query_conflict_dialog::{self, Choice},
     query_folder, rename_query_dialog,
-    state::UiState,
+    state::{Conflict, UiState},
 };
 
 const QUERY_FOLDER: &str = "query_folder";
@@ -27,6 +33,11 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &RunIntoNewTab, window, cx| {
                 workspace.run(RunMode::NewResult, window, cx);
             }))
+            .on_action(cx.listener(|workspace, _: &PickConnection, window, cx| {
+                if let Some(editor) = workspace.editor_on_screen(cx) {
+                    editor.update(cx, |editor, cx| editor.open_connection_picker(window, cx));
+                }
+            }))
             .on_action(cx.listener(|workspace, _: &SaveQuery, window, cx| {
                 workspace.save_query(window, cx);
             }))
@@ -36,7 +47,7 @@ impl Workspace {
     }
 
     /// The connection of the tab on screen, else the one selected in the explorer.
-    pub(super) fn connection_here(&self, cx: &gpui::App) -> Option<dbased_commands::ConnectionId> {
+    pub(super) fn connection_here(&self, cx: &App) -> Option<dbased_commands::ConnectionId> {
         let active = self.state.read(cx).active_connection();
         active.or_else(|| self.explorer.read(cx).selected_connection(cx))
     }
@@ -60,7 +71,8 @@ impl Workspace {
             return;
         };
         if let Some(file) = model.file.clone() {
-            self.write_query(tab, QueryTarget::File(file), cx);
+            let expected = model.file_stamp;
+            self.write_query(tab, QueryTarget::File { file, expected }, cx);
             return;
         }
         let name = model.title.clone();
@@ -85,7 +97,10 @@ impl Workspace {
             workspace
                 .update(cx, |workspace, cx| {
                     if let Some(tab) = workspace.state.read(cx).tab_of_saved(saved) {
-                        workspace.write_query(tab, QueryTarget::File(file), cx);
+                        // @NOTE: the system's dialog already asked about replacing it.
+                        let expected = None;
+                        let target = QueryTarget::File { file, expected };
+                        workspace.write_query(tab, target, cx);
                     }
                 })
                 .ok();
@@ -93,7 +108,7 @@ impl Workspace {
         .detach();
     }
 
-    fn write_query(&mut self, tab: TabId, target: QueryTarget, cx: &mut Context<Self>) {
+    pub(super) fn write_query(&mut self, tab: TabId, target: QueryTarget, cx: &mut Context<Self>) {
         let Some(editor) = self.editor_for(tab, cx) else {
             return;
         };
@@ -116,6 +131,52 @@ impl Workspace {
         }
     }
 
+    /// Asks what to do about a save that found the file changed or gone.
+    pub(super) fn sync_query_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.read(cx).query_conflict.is_none() {
+            return;
+        }
+        let conflict = self
+            .state
+            .update(cx, |state, _| state.query_conflict.take());
+        let Some(conflict) = conflict else {
+            return;
+        };
+        let Conflict { tab, file, problem } = conflict;
+        let overwrite = {
+            let file = file.clone();
+            let expected = None;
+            self.write_choice(tab, QueryTarget::File { file, expected }, cx)
+        };
+        let save_copy = {
+            let folder = file.parent().unwrap_or(Path::new("")).to_path_buf();
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            let name = name.into_owned();
+            self.write_choice(tab, QueryTarget::New { folder, name }, cx)
+        };
+        query_conflict_dialog::open(&file, problem, overwrite, save_copy, window, cx);
+    }
+
+    /// Writes the tab's text, as it is by then, to `target`.
+    fn write_choice(
+        &self,
+        saved: SavedTabId,
+        target: QueryTarget,
+        cx: &mut Context<Self>,
+    ) -> Choice {
+        let workspace = cx.weak_entity();
+        Rc::new(move |_, cx| {
+            let target = target.clone();
+            workspace
+                .update(cx, |workspace, cx| {
+                    if let Some(tab) = workspace.state.read(cx).tab_of_saved(saved) {
+                        workspace.write_query(tab, target, cx);
+                    }
+                })
+                .ok();
+        })
+    }
+
     fn rename_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.editor_on_screen(cx) else {
             return;
@@ -125,7 +186,7 @@ impl Workspace {
     }
 
     /// The folder of the settings, else the default one.
-    pub fn query_folder(&self, cx: &gpui::App) -> Option<PathBuf> {
+    pub fn query_folder(&self, cx: &App) -> Option<PathBuf> {
         let chosen = self.state.read(cx).query_folder.clone();
         chosen.or_else(query_folder::default_query_folder)
     }

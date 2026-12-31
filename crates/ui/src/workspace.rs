@@ -182,6 +182,7 @@ impl Workspace {
             workspace.sync_dialogs(window, cx);
             workspace.sync_parameter_dialog(window, cx);
             workspace.sync_query_resave(window, cx);
+            workspace.sync_query_conflict(window, cx);
             workspace.sync_transactions(window, cx);
             workspace.load_names_of_active_editor(cx);
             workspace.finish_reveal(window, cx);
@@ -894,5 +895,6 @@ impl Render for Workspace {
             .child(self.bars.status(cx))
             .child(value_layer::ValueLayer::new(cx.entity()))
             .children(modal::backdrop(window, cx))
+            .children(self.render_window_controls_over_dialog(window, cx))
     }
 }

@@ -5,7 +5,9 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use dbased_commands::{CoreSentence, QueryTarget, numbered_query_file, query_file_stem};
+use dbased_commands::{
+    CoreSentence, FileConflict, FileStamp, QueryTarget, numbered_query_file, query_file_stem,
+};
 
 use crate::CoreError;
 use crate::files::{Access, replace_atomically};
@@ -13,12 +15,52 @@ use crate::files::{Access, replace_atomically};
 /// A folder with this many files of one name is not being numbered on purpose.
 const NUMBERS: u32 = 10_000;
 
-pub(crate) fn save(target: QueryTarget, text: &str) -> Result<PathBuf, CoreError> {
-    let saved = match target {
-        QueryTarget::File(file) => write(&file, text).map(|()| file),
-        QueryTarget::New { folder, name } => write_new(&folder, &name, text),
+/// What became of a save.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Saved {
+    Written {
+        file: PathBuf,
+        stamp: FileStamp,
+    },
+    /// The file is not what was expected and was left as it is.
+    Conflict {
+        file: PathBuf,
+        conflict: FileConflict,
+    },
+}
+
+pub(crate) fn save(target: QueryTarget, text: &str) -> Result<Saved, CoreError> {
+    let failed = |error: io::Error| storage(CoreSentence::QueryNotWritten, &error);
+    let file = match target {
+        QueryTarget::File { file, expected } => {
+            let conflict = match expected {
+                Some(expected) => conflict_in(&file, expected, text).map_err(failed)?,
+                None => None,
+            };
+            if let Some(conflict) = conflict {
+                return Ok(Saved::Conflict { file, conflict });
+            }
+            write(&file, text).map_err(failed)?;
+            file
+        }
+        QueryTarget::New { folder, name } => write_new(&folder, &name, text).map_err(failed)?,
     };
-    saved.map_err(|error| storage(CoreSentence::QueryNotWritten, &error))
+    let stamp = FileStamp::of(text.as_bytes());
+    Ok(Saved::Written { file, stamp })
+}
+
+/// How `file` differs from `expected`. A file that already holds `text` loses nothing by
+/// being written.
+fn conflict_in(file: &Path, expected: FileStamp, text: &str) -> io::Result<Option<FileConflict>> {
+    let held = match fs::read(file) {
+        Ok(held) => held,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Some(FileConflict::Deleted));
+        }
+        Err(error) => return Err(error),
+    };
+    let unchanged = held == text.as_bytes() || FileStamp::of(&held) == expected;
+    Ok((!unchanged).then_some(FileConflict::Changed))
 }
 
 pub(crate) fn rename(file: &Path, name: &str) -> Result<PathBuf, CoreError> {

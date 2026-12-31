@@ -7,6 +7,8 @@ menu:
   view: "View"
   connection: "Connection"
   query: "Query"
+  go: "Go"
+  data: "Data"
   help: "Help"
 
 action:
@@ -68,6 +70,8 @@ action:
   copy_as_insert: "Copy as SQL INSERT"
   copy_as_in_list: "Copy as SQL IN list"
   suggest_names: "Suggest names"
+  find: "Find in editor"
+  pick_connection: "Change this tab's connection"
   format_sql: "Format SQL"
   export: "Export…"
   autosize_columns: "Autosize all columns"
@@ -257,7 +261,7 @@ connection:
   state_connected: "Connected"
   unnamed: "connection %{id}"
   none: "No connection"
-  tab_tooltip: "Connection of this tab"
+  search: "Search connections…"
 
 core_sentence:
   query_not_written: "the query file could not be written: "
@@ -895,6 +899,9 @@ transaction:
   rollback: "Roll back"
   committing: "Committing..."
   rolling_back: "Rolling back..."
+  short_off: "Each statement is saved at once"
+  short_smart: "A transaction opens at the first change"
+  short_manual: "Every statement runs in a transaction"
   mode_off: "Off"
   mode_smart: "Smart"
   mode_manual: "Manual"
@@ -1128,9 +1135,8 @@ limits:
   open: "Change limits"
   back: "Back"
   filter: "Filter limits"
-  reset: "Reset to the default"
+  reset: "Back to the default, %{value}"
   reset_all: "Reset all"
-  default: "default %{value}"
   adjusted: "Adjusted to the allowed range, %{min} to %{max}."
   corrected: "The value in the config file cannot be used: %{value} is in force."
   x11: "Over 15 MB, X11 (Linux) may not paste it."
@@ -1281,6 +1287,12 @@ parameters:
   not_a_name: "A value cannot be the name of a table or column."
 
 query:
+  changed_title: "The file changed"
+  changed: "%{file} was changed by another program."
+  deleted_title: "The file was deleted"
+  deleted: "%{file} is no longer on disk."
+  save_copy: "Save as a copy"
+  overwrite: "Overwrite"
   rename_title: "Rename query"
   name: "Name"
   name_required: "Give the query a name"

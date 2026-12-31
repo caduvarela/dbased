@@ -9,6 +9,7 @@ use gpui_component::{
     ActiveTheme as _, h_flex,
     kbd::Kbd,
     menu::{PopupMenu, PopupMenuItem},
+    v_flex,
 };
 
 use crate::registry::{self, ActionId};
@@ -85,35 +86,13 @@ pub const MENUS: &[MenuSpec] = &[
             Separator,
             Action(Id::Cut),
             Action(Id::Copy),
-            Submenu(Id::CopyAs, &COPY_AS),
             Action(Id::Paste),
             Action(Id::SelectAll),
-            Action(Id::SelectRows),
-            Action(Id::SelectColumns),
-            Action(Id::CopyDefinition),
-            Action(Id::CopyDdl),
-            Action(Id::OpenDdlInQuery),
             Separator,
-            Action(Id::MoveLineUp),
-            Action(Id::MoveLineDown),
-            Action(Id::CopyLineUp),
-            Action(Id::CopyLineDown),
             Action(Id::ToggleComment),
-            Separator,
-            Action(Id::SuggestNames),
             Action(Id::FormatSql),
             Separator,
-            Action(Id::EditCell),
-            Action(Id::SetCellNull),
-            Action(Id::SetCellDefault),
-            Separator,
-            Action(Id::AddRow),
-            Action(Id::DeleteRow),
-            Action(Id::RevertRow),
-            Separator,
-            Action(Id::PreviewChanges),
-            Action(Id::ApplyChanges),
-            Action(Id::DiscardChanges),
+            Action(Id::Find),
         ],
     },
     MenuSpec {
@@ -133,23 +112,28 @@ pub const MENUS: &[MenuSpec] = &[
             Action(Id::ViewTriggers),
             Action(Id::ViewDdl),
             Separator,
-            Action(Id::FocusExplorer),
-            Action(Id::FocusEditor),
-            Action(Id::FocusResults),
-            Action(Id::GoToValue),
-            Separator,
             Action(Id::ZoomIn),
             Action(Id::ZoomOut),
             Action(Id::ResetZoom),
             Separator,
-            Action(Id::NextTab),
-            Action(Id::PreviousTab),
-            Separator,
-            Action(Id::AutosizeColumns),
-            Separator,
             Action(Id::LightTheme),
             Action(Id::DarkTheme),
             Action(Id::SystemTheme),
+        ],
+    },
+    MenuSpec {
+        key: "menu.go",
+        selector: "menu-go",
+        entries: &[
+            Action(Id::FocusEditor),
+            Action(Id::FocusResults),
+            Action(Id::FocusExplorer),
+            Action(Id::GoToValue),
+            Separator,
+            Action(Id::NextTab),
+            Action(Id::PreviousTab),
+            Separator,
+            Action(Id::PickConnection),
         ],
     },
     MenuSpec {
@@ -196,6 +180,33 @@ pub const MENUS: &[MenuSpec] = &[
             Separator,
             Action(Id::SelectPreviousStatement),
             Action(Id::SelectNextStatement),
+            Action(Id::SuggestNames),
+        ],
+    },
+    MenuSpec {
+        key: "menu.data",
+        selector: "menu-data",
+        entries: &[
+            Submenu(Id::CopyAs, &COPY_AS),
+            Action(Id::SelectRows),
+            Action(Id::SelectColumns),
+            Action(Id::AutosizeColumns),
+            Separator,
+            Action(Id::EditCell),
+            Action(Id::SetCellNull),
+            Action(Id::SetCellDefault),
+            Separator,
+            Action(Id::AddRow),
+            Action(Id::DeleteRow),
+            Action(Id::RevertRow),
+            Separator,
+            Action(Id::PreviewChanges),
+            Action(Id::ApplyChanges),
+            Action(Id::DiscardChanges),
+            Separator,
+            Action(Id::CopyDefinition),
+            Action(Id::CopyDdl),
+            Action(Id::OpenDdlInQuery),
         ],
     },
     MenuSpec {
@@ -213,6 +224,8 @@ pub struct EntryState {
     pub checked: bool,
     /// Replaces the action's title, to say what exactly it will act on.
     pub title: Option<SharedString>,
+    /// A line under the title, for choices whose names do not say enough.
+    pub description: Option<&'static str>,
 }
 
 impl EntryState {
@@ -222,6 +235,7 @@ impl EntryState {
             enabled,
             checked: false,
             title: None,
+            description: None,
         }
     }
 }
@@ -260,23 +274,30 @@ pub fn entry(menu: PopupMenu, state: EntryState, target: &FocusHandle) -> PopupM
     let shortcut = spec
         .keystroke()
         .map(|keystroke| SharedString::from(Kbd::format(&keystroke)));
+    let description = state.description;
     let action = spec.action();
     let target = target.clone();
     let enabled = state.enabled;
     let item = PopupMenuItem::element(move |_, cx| {
-        h_flex()
+        let muted = cx.theme().muted_foreground;
+        let line = h_flex()
             .w_full()
-            // @NOTE: the theme's disabled colour is too close to the enabled one to tell apart.
-            .when(!enabled, |row| row.opacity(DISABLED_OPACITY))
             .gap_8()
             .justify_between()
             .child(title.clone())
-            .children(shortcut.clone().map(|shortcut| {
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(shortcut)
-            }))
+            .children(
+                shortcut
+                    .clone()
+                    .map(|shortcut| div().text_xs().text_color(muted).child(shortcut)),
+            );
+        v_flex()
+            .w_full()
+            // @NOTE: the theme's disabled colour is too close to the enabled one to tell apart.
+            .when(!enabled, |row| row.opacity(DISABLED_OPACITY))
+            .child(line)
+            .children(
+                description.map(|description| div().text_xs().text_color(muted).child(description)),
+            )
     })
     .checked(state.checked)
     .disabled(!state.enabled)
@@ -292,7 +313,7 @@ mod tests {
     use crate::registry::ACTIONS;
 
     #[test]
-    fn every_action_but_the_theme_toggle_is_in_exactly_one_menu() {
+    fn every_action_is_in_one_menu_at_most_and_none_is_lost() {
         let mut listed = HashSet::new();
         let mut pending: Vec<&MenuSpec> = MENUS.iter().collect();
         while let Some(menu) = pending.pop() {
@@ -309,14 +330,39 @@ mod tests {
                 assert!(listed.insert(title), "{title:?} is in two menus");
             }
         }
-        // @NOTE: the three theme entries are enough; the toggle is its shortcut, shown by the
-        // status bar's theme button and the palette.
-        for spec in ACTIONS.iter().filter(|spec| spec.id != Id::ToggleTheme) {
+        for spec in ACTIONS {
             assert!(
-                listed.contains(&Some(spec.title())),
-                "{} is in no menu",
+                listed.contains(&Some(spec.title())) || spec.listed_in_search(),
+                "{} is in no menu and not in the palette",
                 spec.title()
             );
         }
+    }
+
+    #[test]
+    fn edit_holds_only_what_changes_or_finds_text() {
+        let edit = &MENUS[1];
+
+        let entries: Vec<ActionId> = edit
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Action(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+
+        let expected = [
+            Id::Undo,
+            Id::Redo,
+            Id::Cut,
+            Id::Copy,
+            Id::Paste,
+            Id::SelectAll,
+            Id::ToggleComment,
+            Id::FormatSql,
+            Id::Find,
+        ];
+        assert_eq!(entries, expected);
     }
 }

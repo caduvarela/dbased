@@ -36,6 +36,7 @@ impl Workspace {
             number: closing.number,
             name: closing.name,
             file: closing.file,
+            file_stamp: closing.file_stamp,
             anchor: view.anchor,
             cursor: view.cursor,
             scroll: view.scroll,

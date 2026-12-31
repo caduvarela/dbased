@@ -33,6 +33,7 @@ fn editor(parameters: &[Parameter], asks_parameters: bool) -> SavedEditor {
         number: 1,
         name: None,
         file: None,
+        file_stamp: None,
         anchor: 0,
         cursor: 0,
         scroll: (0.0, 0.0),

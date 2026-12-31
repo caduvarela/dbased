@@ -241,7 +241,7 @@ pub enum Command {
         section: DetailSection,
     },
     /// Writes the text of a query tab to a file (docs/PROJECT.md 32.7). The terminal event is
-    /// `QuerySaved` or `RequestFailed`.
+    /// `QuerySaved`, `QueryConflict` or `RequestFailed`.
     SaveQuery {
         request: RequestId,
         target: QueryTarget,

@@ -333,6 +333,7 @@ impl Workspace {
                     number: tab.number,
                     name: tab.name.clone(),
                     file: tab.file.clone(),
+                    file_stamp: tab.file_stamp,
                     anchor: view.anchor,
                     cursor: view.cursor,
                     scroll: view.scroll,
