@@ -10084,7 +10084,7 @@ transaction, snapshot or lock.
 | Tab closed | nothing of the tab; an open transaction is undone, after the question of Part 27 | |
 | Connection closed, or quit | no connection | |
 | Killed | no connection: the system closes the sockets. A running statement ends within about 10 s | |
-| Network cut without a word | everything the connection held, a running statement and an open transaction included | Postgres: about 5 min (measured, 60 s plus 8 questions 30 s apart). **MySQL: not DBased**: still there after 8 min, until the server's own TCP keepalive (2 h by default on Linux) or `wait_timeout` (8 h) |
+| Network cut without a word | everything the connection held, a running statement and an open transaction included | Postgres: about 5 min (measured, 60 s plus 8 questions 30 s apart). **MySQL: not DBased**: still there after 14 min, until the server's own TCP keepalive (2 h by default on Linux) or `wait_timeout` (8 h) |
 
 **Connections of one window**, for each saved connection: up to 5 of the pool, one per tab that ran, one
 per running export, and for a moment one for a cancel that finds the pool full. Eight tabs that ran have
