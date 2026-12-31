@@ -177,7 +177,7 @@ settings:
   adapt_indentation: "Seguir o recuo do texto"
   format_style: "Estilo de formatação"
   format_standard: "Padrão"
-  format_river: "Rio (alinhado)"
+  format_river: "Alinhado"
   format_keywords: "Palavras-chave"
   keywords_upper: "MAIÚSCULAS"
   keywords_lower: "minúsculas"
