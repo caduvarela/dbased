@@ -9,6 +9,7 @@ mod opening;
 mod portions;
 mod query_files;
 mod reconnect;
+mod share;
 mod sort;
 mod transaction;
 mod tunnel;
@@ -505,10 +506,22 @@ impl Dispatcher {
             Command::LoadColumnOrigins { request, .. } => {
                 self.not_implemented(request, "the origin of columns").await;
             }
-            Command::ExportConnections { request, .. }
-            | Command::ReadConnectionsFile { request, .. }
-            | Command::ImportConnections { request, .. } => {
-                self.not_implemented(request, "sharing connections").await;
+            Command::ExportConnections {
+                request,
+                path,
+                folders,
+                connections,
+            } => self.export_connections(request, path, folders, connections),
+            Command::ReadConnectionsFile { request, path } => {
+                self.read_connections_file(request, path);
+            }
+            Command::ImportConnections {
+                request,
+                path,
+                plan,
+                actions,
+            } => {
+                self.import_connections(request, path, plan, actions).await;
             }
             Command::CheckForUpdate { request }
             | Command::DownloadUpdate { request }

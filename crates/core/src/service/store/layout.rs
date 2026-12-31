@@ -149,7 +149,7 @@ pub(super) fn move_connection(
     number(document, CONNECTIONS, order.iter().map(|id| id.0))
 }
 
-fn record_last_id(document: &mut DocumentMut, id: u64) -> Result<(), CoreError> {
+pub(super) fn record_last_id(document: &mut DocumentMut, id: u64) -> Result<(), CoreError> {
     let id =
         i64::try_from(id).map_err(|_| CoreError::Storage(format!("the id {id} is too large")))?;
     put_in_table(document, IDS, LAST_CONNECTION, id.into())
@@ -165,7 +165,10 @@ fn check_folder(contents: &Contents, folder: Option<FolderId>) -> Result<(), Cor
 }
 
 /// The connections of a folder, or of the root, in display order.
-fn siblings(contents: &Contents, folder: Option<FolderId>) -> Vec<Positioned<ConnectionId>> {
+pub(super) fn siblings(
+    contents: &Contents,
+    folder: Option<FolderId>,
+) -> Vec<Positioned<ConnectionId>> {
     let mut siblings: Vec<Positioned<ConnectionId>> = contents
         .connections
         .iter()
@@ -179,7 +182,7 @@ fn siblings(contents: &Contents, folder: Option<FolderId>) -> Vec<Positioned<Con
     siblings
 }
 
-fn folder_order(contents: &Contents) -> Vec<FolderId> {
+pub(super) fn folder_order(contents: &Contents) -> Vec<FolderId> {
     let mut folders: Vec<_> = contents.folders.iter().collect();
     folders.sort_by_key(|folder| folder.key(folder.value.id.0));
     folders.iter().map(|folder| folder.value.id).collect()
@@ -220,7 +223,7 @@ fn put_folder(
     Ok(())
 }
 
-fn number(
+pub(super) fn number(
     document: &mut DocumentMut,
     name: &str,
     order: impl Iterator<Item = u64>,

@@ -6,6 +6,7 @@ mod decode;
 mod edit;
 mod layout;
 mod lock;
+mod share;
 mod ssh;
 #[cfg(test)]
 mod ssh_tests;
@@ -27,6 +28,8 @@ use self::decode::{Contents, decode};
 use self::lock::ConfigLock;
 use crate::CoreError;
 use crate::files::{Access, replace_atomically};
+
+pub(crate) use self::share::{Import, ImportOrder, SecretsToForget, Written};
 
 const SESSION: &str = "session";
 const RESTORE: &str = "restore";
@@ -295,16 +298,17 @@ impl ConnectionStore {
         let before = document.to_string();
         let value = change(&mut document)?;
         let after = document.to_string();
+        if after == before {
+            return Ok(value);
+        }
         // @NOTE: an empty file reads as damaged, so none is ever written.
         let after = if after.is_empty() {
             "connections = []\n".to_owned()
         } else {
             after
         };
-        if after != before {
-            replace_atomically(&target, after.as_bytes(), Access::Unchanged)
-                .map_err(|error| storage_error(CoreSentence::ConfigWrite, &error))?;
-        }
+        replace_atomically(&target, after.as_bytes(), Access::Unchanged)
+            .map_err(|error| storage_error(CoreSentence::ConfigWrite, &error))?;
         Ok(value)
     }
 

@@ -10935,6 +10935,11 @@ secrets. Every secret in a store filled with marked values is absent from the fi
 adds nothing. Replace with another host leaves no secret in the keychain. A cut file, format 2 and 6 MB are refused
 with the store untouched.
 
+**How C1 came out.** Each saved connection answers for at most one of the file, so names repeated in a file stay as
+they are unless a saved connection holds them. A "name (2)" that an earlier import made, equal in all else, counts as
+the same, so importing again piles up no copies. A missing `tls` is read as Verified. At most 5,000 folders too. A file
+cut exactly between two lines is still valid TOML and cannot be told apart.
+
 ### 33.4 What runs in the background
 
 **Decision.** A text in the status bar, only while there is something to say, that opens a small list. No new panel,

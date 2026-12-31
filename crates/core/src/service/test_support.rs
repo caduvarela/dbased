@@ -473,7 +473,9 @@ pub(super) fn terminal_request(event: &Event) -> Option<RequestId> {
         | Event::ExecutionFinished { request, .. }
         | Event::ExportFinished { request, .. }
         | Event::RowsCopied { request, .. }
-        | Event::RowsCounted { request, .. } => Some(*request),
+        | Event::RowsCounted { request, .. }
+        | Event::ConnectionsFileRead { request, .. }
+        | Event::ConnectionsImported { request, .. } => Some(*request),
         _ => None,
     }
 }

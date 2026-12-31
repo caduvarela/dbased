@@ -54,6 +54,8 @@ mod search_path_tests;
 #[cfg(test)]
 mod session_tests;
 #[cfg(test)]
+mod share_tests;
+#[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests;

@@ -181,6 +181,7 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::Storage(_) => ErrorKind::Storage,
         CoreError::SessionStorage { problem, .. } => ErrorKind::SessionStorage(*problem),
         CoreError::HistoryStorage { problem, .. } => ErrorKind::HistoryStorage(*problem),
+        CoreError::ConnectionsFile(problem) => ErrorKind::ConnectionsFile(*problem),
         CoreError::SecretStore(_) => ErrorKind::SecretStore,
         CoreError::Internal(_) => ErrorKind::Internal,
     }
