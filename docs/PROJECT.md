@@ -10964,6 +10964,11 @@ with the store untouched.
 they are unless a saved connection holds them. A "name (2)" that an earlier import made, equal in all else, counts as
 the same, so importing again piles up no copies. A missing `tls` is read as Verified. At most 5,000 folders too.
 
+**How C2 came out.** The result and "Open folder" stay in the dialog that did the work; an export of connections is
+not a background task. The import asks for the file first and opens on it. A row that could forget a password says so
+before Replace is chosen, as "If replaced, the saved password will be asked for again". A folder marked in part goes
+into the file with its marked connections.
+
 ### 33.4 What runs in the background
 
 **Decision.** A text in the status bar, only while there is something to say, that opens a small list. No new panel,
