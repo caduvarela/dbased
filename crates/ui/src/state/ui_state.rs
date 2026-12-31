@@ -149,6 +149,8 @@ pub struct UiState {
     pub folder_requests: FolderRequests,
     /// The settings the editor tabs indent by.
     pub indentation: crate::settings::IndentPreference,
+    /// The style "Format SQL" writes in.
+    pub format: crate::settings::format::FormatPreference,
     /// The numbers in force (docs/PROJECT.md Part 24).
     pub limits: Limits,
     /// The value viewer, one for every grid.

@@ -13,6 +13,7 @@ mod share;
 mod sort;
 mod transaction;
 mod tunnel;
+mod update;
 mod values;
 
 use dbased_commands::CoreSentence;
@@ -212,6 +213,7 @@ pub(super) struct Dispatcher {
     results: ResultStore,
     /// The copies the system's applications were handed.
     opened: Arc<OpenedFiles>,
+    updates: update::Updates,
     /// The copy that a newer one or `CancelCopy` stops.
     copying: Option<RunningCopy>,
     browses: HashMap<BrowseId, BrowseEntry>,
@@ -251,6 +253,7 @@ impl Dispatcher {
             exports: HashMap::new(),
             results: ResultStore::default(),
             opened: Arc::new(OpenedFiles::new(dependencies.opened_directory)),
+            updates: update::Updates::default(),
             copying: None,
             browses: HashMap::new(),
             opening: HashMap::new(),
@@ -523,12 +526,11 @@ impl Dispatcher {
             } => {
                 self.import_connections(request, path, plan, actions).await;
             }
-            Command::CheckForUpdate { request }
-            | Command::DownloadUpdate { request }
-            | Command::InstallUpdate { request } => {
-                self.not_implemented(request, "updating").await;
-            }
-            Command::CancelBrowse { .. } | Command::CancelUpdate { .. } => {}
+            Command::CheckForUpdate { request } => self.check_for_update(request),
+            Command::DownloadUpdate { request } => self.download_update(request),
+            Command::CancelUpdate { request } => self.cancel_update(request),
+            Command::InstallUpdate { request } => self.install_update(request),
+            Command::CancelBrowse { .. } => {}
             Command::CancelExport { request } => {
                 if let Some(entry) = self.exports.get(&request) {
                     entry.token.cancel();

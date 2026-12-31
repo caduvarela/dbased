@@ -300,6 +300,8 @@ fn the_longer_portuguese_labels_fit_the_settings_dialog(cx: &mut TestAppContext)
     let right_edges: Vec<f32> = [
         "settings-theme",
         "settings-interface-size",
+        "settings-format-style",
+        "settings-format-keywords",
         "font-larger",
         "settings-language",
     ]

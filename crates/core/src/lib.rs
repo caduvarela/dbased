@@ -15,6 +15,7 @@ mod service;
 pub mod session;
 pub mod ssh;
 mod transaction;
+mod update;
 mod user_sql;
 
 pub use driver::{

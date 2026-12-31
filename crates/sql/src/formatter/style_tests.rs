@@ -404,3 +404,38 @@ fn markers_stay_whole_and_touching_colons_stay_colons() {
         }
     }
 }
+
+#[test]
+fn a_block_comment_ending_a_list_formats_the_same_twice() {
+    postgres("select a, b\n/* c */ from t", "SELECT a, b /* c */\nFROM t");
+    postgres(
+        "update t set a = 1, b = 2 /* c */ where c",
+        "UPDATE t\nSET a = 1, b = 2 /* c */\nWHERE c",
+    );
+    postgres(
+        "insert into t (a, b) values (1, 2), (3, 4) /* c */ returning a",
+        "INSERT INTO t (a, b)\nVALUES (1, 2), (3, 4) /* c */\nRETURNING a",
+    );
+    // Inside the list it still ends its line.
+    postgres(
+        "select a, /* c */\n b from t",
+        "SELECT\n    a, /* c */\n    b\nFROM t",
+    );
+}
+
+#[test]
+fn an_alias_named_filter_or_over_keeps_its_case() {
+    mysql(
+        "select max(a) Filter from t",
+        "SELECT max(a) Filter\nFROM t",
+    );
+    mysql(
+        "select (1) Over, (2) Filter from t",
+        "SELECT (1) Over, (2) Filter\nFROM t",
+    );
+    mysql("select sum(a) Over from t", "SELECT sum(a) Over\nFROM t");
+    postgres(
+        "select count(*) filter (where a), sum(a) over w, sum(b) over (order by c) from t",
+        "SELECT count(*) FILTER (WHERE a), sum(a) OVER w, sum(b) OVER (ORDER BY c)\nFROM t",
+    );
+}

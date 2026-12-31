@@ -37,6 +37,9 @@ mod sort_tests;
 mod transaction;
 #[cfg(test)]
 mod transaction_tests;
+mod update;
+#[cfg(test)]
+mod update_tests;
 mod values;
 
 #[cfg(test)]
@@ -86,6 +89,7 @@ pub use count::COUNTED_AT;
 use count::PendingCount;
 pub use rows::MAX_ROWS;
 pub use samples::{LARGE_BYTES, LARGE_ROW};
+pub use update::FAKE_UPDATE_VERSION;
 pub use values::WAITING_ROW;
 
 /// A server at this host has no TLS: `require` against it fails with `TlsUnsupported`.
@@ -166,6 +170,7 @@ pub struct FakeCore {
     stalled: HashMap<TabId, (RequestId, ResultId)>,
     commits_fail: bool,
     identity: identity::IdentityState,
+    update: update::UpdateState,
 }
 
 impl Default for FakeCore {
@@ -205,6 +210,7 @@ impl FakeCore {
             stalled: HashMap::new(),
             commits_fail: false,
             identity: identity::IdentityState::default(),
+            update: update::UpdateState::default(),
         }
     }
 
@@ -386,10 +392,11 @@ impl FakeCore {
                 plan,
                 actions,
             } => self.import_connections(request, &path, plan, &actions),
-            Command::CheckForUpdate { request }
-            | Command::DownloadUpdate { request }
-            | Command::InstallUpdate { request } => vec![not_implemented(request)],
-            Command::CancelBrowse { .. } | Command::CancelUpdate { .. } => Vec::new(),
+            Command::CheckForUpdate { request } => self.check_for_update(request),
+            Command::DownloadUpdate { request } => self.download_update(request),
+            Command::CancelUpdate { request } => self.cancel_update(request),
+            Command::InstallUpdate { request } => self.install_update(request),
+            Command::CancelBrowse { .. } => Vec::new(),
             Command::CountRows { request, target } => self.count_rows(request, target),
             Command::CancelCount { request } => self.cancel_count(request),
             Command::LoadSourceTable { request, result } => self.load_source_table(request, result),

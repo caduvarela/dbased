@@ -237,6 +237,8 @@ fn read_mysql_packet(stream: &mut impl Read, into: &mut Vec<u8>) -> io::Result<u
 }
 
 fn handshake(stream: &mut TcpStream, certificate: &str) -> io::Result<ServerConnection> {
+    // @NOTE: deprecated for lacking post-quantum key exchange, which no test needs.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let certificate = CertificateDer::from_pem_slice(certificate.as_bytes()).expect("fixture");
     let key = PrivateKeyDer::from_pem_slice(KEY.as_bytes()).expect("fixture");
