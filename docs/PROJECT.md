@@ -10038,6 +10038,8 @@ Release build, headless, whole layout but no GPU, on a **loaded** machine, so on
   off while there are several cursors, and back with one. This also opens every fold, so no cursor hides
   in one. *(2026-12, M2)* A block whose lines were edited meanwhile has no fold mark until they are edited
   again: the only way to ask for it is a new highlighter, which costs 0.1 to 0.3 s. Other blocks keep theirs.
+  The fold column goes with folding, so an empty strip of gutter marks of the same width keeps the text from
+  moving.
 - Up to about 100 cursors add 2 ms or less to a letter. Beyond that a letter takes more than a frame,
   which a deliberate mass edit can afford. Moving 1,000 cursors took 7 ms.
 - *(2026-12, M2)* Built, same kind of measure, p50 at 1 / 10 / 100 cursors, load about 10 (`tests/several_cursors_timing.rs`,
