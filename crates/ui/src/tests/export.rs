@@ -101,7 +101,8 @@ fn the_toolbar_button_exports_a_read_without_confirmation(cx: &mut TestAppContex
     assert_eq!(jobs[0].path, PathBuf::from(TARGET));
     assert_eq!(jobs[0].rows_written, 3);
 
-    click("dismiss-export", cx);
+    click("background-text", cx);
+    click("background-clear", cx);
     assert!(self::jobs(&workspace, cx).is_empty());
 }
 
@@ -202,9 +203,13 @@ fn progress_is_shown_and_cancel_ends_the_export(cx: &mut TestAppContext) {
         format!("Exporting to {TARGET}: 1,500 rows, 4.0 KiB")
     );
 
-    click("cancel-export", cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    click("background-text", cx);
+    click("background-cancel", cx);
     assert_eq!(jobs(&workspace, cx)[0].phase, ExportPhase::Cancelled);
-    assert!(cx.debug_bounds("dismiss-export").is_some());
+    assert!(cx.debug_bounds("background-clear").is_some());
 }
 
 #[gpui::test]

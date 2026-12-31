@@ -41,10 +41,10 @@ use crate::{
     state::{Ask, Departure, DetailView, NameIndex, PendingExecute, UiState},
 };
 
+mod background_list;
 mod chrome;
 mod details_actions;
 mod edit_menu;
-mod export_strip;
 mod folder_actions;
 mod history;
 mod indent_status;
@@ -65,6 +65,8 @@ pub use menu_bar::install_native_menus;
 mod perf;
 #[cfg(feature = "scenarios")]
 mod scenario;
+#[cfg(feature = "scenarios")]
+mod scenario_background;
 #[cfg(feature = "scenarios")]
 mod scenario_details;
 #[cfg(feature = "scenarios")]
@@ -143,6 +145,7 @@ pub struct Workspace {
     /// A zoom not yet written; dropping it cancels the wait.
     pending_zoom_save: Option<Task<()>>,
     session: session::Session,
+    background: background_list::Background,
     subscriptions: Vec<Subscription>,
     /// Frames drawn, for the benchmark and tests: the workspace renders on every one.
     #[cfg(any(test, feature = "perf"))]
@@ -177,13 +180,16 @@ impl Workspace {
             |workspace, _, event: &DockEvent, window, cx| {
                 if matches!(event, DockEvent::LayoutChanged) {
                     workspace.observe_session(window, cx);
+                    workspace.observe_background(cx);
                 }
             },
         );
         let observe_state = cx.observe_in(&state, window, |workspace, _, window, cx| {
             workspace.sync_panels(window, cx);
+            workspace.observe_background(cx);
             workspace.observe_session(window, cx);
             workspace.sync_dialogs(window, cx);
+            workspace.close_background_under_dialog(window, cx);
             workspace.sync_parameter_dialog(window, cx);
             workspace.sync_query_resave(window, cx);
             workspace.sync_query_conflict(window, cx);
@@ -246,6 +252,7 @@ impl Workspace {
             limits_awaiting_count: Vec::new(),
             pending_zoom_save: None,
             session,
+            background: Default::default(),
             #[cfg(any(test, feature = "perf"))]
             draws: 0,
             subscriptions: vec![
@@ -859,7 +866,7 @@ impl Render for Workspace {
             WORKSPACE_CONTEXT.to_string()
         };
         let body = self.render_body(cx);
-        let export_strip = self.render_export_strip(cx);
+        let background_list = self.render_background_list(cx);
         let root = v_flex()
             .id("workspace")
             .size_full()
@@ -892,12 +899,13 @@ impl Render for Workspace {
         let root = Self::register_zoom_actions(root, cx);
         let root = Self::register_folder_actions(root, cx);
         let root = Self::register_detail_actions(root, cx);
+        let root = Self::register_background_actions(root, cx);
         self.register_value_actions(Self::register_palette_actions(root, cx), cx)
             .child(self.bars.top())
             .child(div().flex_1().min_h_0().child(body))
-            .children(export_strip)
             .child(self.bars.status(cx))
             .child(value_layer::ValueLayer::new(cx.entity()))
+            .children(background_list)
             .children(modal::backdrop(window, cx))
             .children(self.render_window_controls_over_dialog(window, cx))
     }

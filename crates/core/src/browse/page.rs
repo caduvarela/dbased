@@ -1,6 +1,7 @@
 use dbased_commands::{SortDirection, SortKey, Value};
 
 use super::dialect::{EditDialect, Template};
+use super::filter::push_filter;
 use super::shape::{ShapeColumn, ShapeIdentity, TableShape};
 
 /// Where the next portion of a browse starts (docs/PROJECT.md 13.1).
@@ -59,46 +60,59 @@ pub fn page_template(
     cursor: &PageCursor,
     limit: u64,
 ) -> Template {
+    let mut out = ordered_select(dialect, shape, cursor);
+    out.sql(&format!(" LIMIT {}", limit.saturating_add(1)));
+    let offset = match cursor {
+        PageCursor::Sorted { offset, .. } => Some(*offset).filter(|offset| *offset > 0),
+        PageCursor::Offset(offset) if key_columns(shape).is_empty() => Some(*offset),
+        PageCursor::Start | PageCursor::After(_) | PageCursor::Offset(_) => None,
+    };
+    if let Some(offset) = offset {
+        out.sql(&format!(" OFFSET {offset}"));
+    }
+    out
+}
+
+/// Every row of the browse from `cursor` on, filtered and ordered as its pages are.
+pub fn export_template(
+    dialect: &dyn EditDialect,
+    shape: &TableShape,
+    cursor: &PageCursor,
+) -> Template {
+    ordered_select(dialect, shape, cursor)
+}
+
+fn ordered_select(dialect: &dyn EditDialect, shape: &TableShape, cursor: &PageCursor) -> Template {
     let mut out = Template::default();
     out.sql("SELECT ")
         .sql(&dialect.select_list(shape))
         .sql(" FROM ")
         .sql(&dialect.table_name(&shape.table));
+    let filtered = push_filter(&mut out, dialect, shape);
     let keys = key_columns(shape);
     if let PageCursor::Sorted {
-        column,
-        descending,
-        offset,
+        column, descending, ..
     } = cursor
     {
         push_sorted(&mut out, dialect, shape, &keys, (*column, *descending));
-        out.sql(&format!(" LIMIT {}", limit.saturating_add(1)));
-        if *offset > 0 {
-            out.sql(&format!(" OFFSET {offset}"));
-        }
         return out;
     }
     if keys.is_empty() {
         if let Some(order) = dialect.keyless_order(shape) {
             out.sql(" ORDER BY ").sql(&order);
         }
-    } else {
-        if let PageCursor::After(values) = cursor
-            && values.len() == keys.len()
-        {
-            push_after(&mut out, dialect, shape, &keys, values);
-        }
-        out.sql(" ORDER BY ");
-        out.sql(&key_terms(dialect, shape, &keys, |name, column| {
-            dialect.order_term(name, column)
-        }));
+        return out;
     }
-    out.sql(&format!(" LIMIT {}", limit.saturating_add(1)));
-    if let PageCursor::Offset(offset) = cursor
-        && keys.is_empty()
+    if let PageCursor::After(values) = cursor
+        && values.len() == keys.len()
     {
-        out.sql(&format!(" OFFSET {offset}"));
+        out.sql(if filtered { " AND " } else { " WHERE " });
+        push_after(&mut out, dialect, shape, &keys, values);
     }
+    out.sql(" ORDER BY ");
+    out.sql(&key_terms(dialect, shape, &keys, |name, column| {
+        dialect.order_term(name, column)
+    }));
     out
 }
 
@@ -139,7 +153,7 @@ fn push_after(
     let terms = key_terms(dialect, shape, keys, |name, column| {
         dialect.after_term(name, column)
     });
-    out.sql(" WHERE (").sql(&terms).sql(") > (");
+    out.sql("(").sql(&terms).sql(") > (");
     for (position, (column, value)) in keys.iter().zip(values).enumerate() {
         if position > 0 {
             out.sql(", ");

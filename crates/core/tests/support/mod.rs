@@ -13,6 +13,7 @@ pub mod details_corpus;
 pub mod details_corpus_18;
 pub mod details_corpus_more;
 pub mod details_server;
+pub mod filtering;
 pub mod footprint;
 pub mod image;
 pub mod mysql;

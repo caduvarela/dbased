@@ -340,6 +340,7 @@ impl Workspace {
             ActionId::CommandPalette
             | ActionId::Search
             | ActionId::History
+            | ActionId::BackgroundTasks
             | ActionId::NewFolder
             | ActionId::NewConnection
             | ActionId::ToggleTheme

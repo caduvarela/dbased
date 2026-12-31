@@ -16,6 +16,7 @@ mod details_text;
 mod details_triggers;
 mod dialect;
 mod errors;
+mod filter;
 mod metadata;
 mod objects;
 mod session;
@@ -48,8 +49,8 @@ use super::session_support::{SessionSettings, close_connection, within};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::driver::CancelPatience;
 use crate::{
-    CancelHandle, Column, CoreError, Driver, DriverFactory, ObjectList, Routine, Schema, Session,
-    SessionId, SessionLimits, TableRef, ViewRef,
+    CancelHandle, Column, CoreError, Driver, DriverFactory, ObjectList, Routine, RowSink, Schema,
+    Session, SessionId, SessionLimits, TableRef, ViewRef,
 };
 
 pub use self::config::MysqlConfig;
@@ -270,12 +271,30 @@ impl Driver for MysqlDriver {
         browse::fetch_page(&self.pool, canceller, shape, cursor, limit, stop).await
     }
 
+    async fn stream_browse(
+        &self,
+        shape: &TableShape,
+        cursor: &PageCursor,
+        sink: RowSink,
+        stop: &CancellationToken,
+    ) -> Result<bool, CoreError> {
+        browse::stream_rows(
+            &self.pool,
+            self.canceller.as_ref(),
+            shape,
+            cursor,
+            sink,
+            stop,
+        )
+        .await
+    }
+
     async fn count_table(
         &self,
-        table: &TableRef,
+        shape: &TableShape,
         stop: &CancellationToken,
     ) -> Result<Option<u64>, CoreError> {
-        count::count_table(&self.pool, self.canceller.as_ref(), table, stop).await
+        count::count_table(&self.pool, self.canceller.as_ref(), shape, stop).await
     }
 
     async fn apply_edits(&self, plan: &EditPlan) -> Result<ApplyReport, CoreError> {

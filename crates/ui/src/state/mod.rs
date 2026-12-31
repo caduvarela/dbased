@@ -1,6 +1,7 @@
 //! View models of the UI, free of GPUI so they can be unit tested (docs/PROJECT.md 6.2, 7.1).
 
 mod at_risk;
+pub mod background;
 mod browse;
 mod column_fit;
 mod connection_flow;

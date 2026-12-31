@@ -7,14 +7,14 @@ use tokio_util::sync::CancellationToken;
 use super::dialect::DIALECT;
 use super::errors::map_sqlx_error;
 use super::interrupt::Interrupt;
-use crate::browse::count_template;
+use crate::browse::{TableShape, count_template};
 use crate::drivers::binding::query_builder;
 use crate::drivers::session_support::run_stoppable;
-use crate::{CoreError, SessionId, TableRef};
+use crate::{CoreError, SessionId};
 
 pub(super) async fn count_table(
     pool: &SqlitePool,
-    table: &TableRef,
+    shape: &TableShape,
     stop: &CancellationToken,
 ) -> Result<Option<u64>, CoreError> {
     let mut pooled = pool.acquire().await.map_err(map_sqlx_error)?;
@@ -26,18 +26,18 @@ pub(super) async fn count_table(
     // @NOTE: the connection now carries this count's interrupt, so it never goes back to the
     // pool.
     let mut connection = pooled.detach();
-    let counted = count(&mut connection, table, &interrupt, stop).await;
+    let counted = count(&mut connection, shape, &interrupt, stop).await;
     connection.close_hard().await.ok();
     counted
 }
 
 async fn count(
     connection: &mut SqliteConnection,
-    table: &TableRef,
+    shape: &TableShape,
     interrupt: &Interrupt,
     stop: &CancellationToken,
 ) -> Result<Option<u64>, CoreError> {
-    let template = count_template(&DIALECT, table);
+    let template = count_template(&DIALECT, shape);
     let mut builder = query_builder::<Sqlite>(&template);
     let counting = builder.build().fetch_one(connection);
     // @NOTE: each connection has its own flag, so the id names nothing.

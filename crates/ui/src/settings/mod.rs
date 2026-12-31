@@ -1,13 +1,15 @@
 //! The user's preferences (docs/PROJECT.md 5.2): a handful of values, each applied at once
 //! and sent to the Core to be written as it changes.
 
+pub mod format;
 mod store;
 
 pub use store::SettingsStore;
 
 use dbased_commands::{SettingValue, SettingsTable};
-use dbased_sql::MAX_INDENT;
+use dbased_sql::{FormatLayout, KeywordCase, MAX_INDENT};
 
+use self::format::{FormatPreference, keywords_name, layout_name};
 use crate::{
     i18n,
     look::{Density, ValueColors},
@@ -27,6 +29,8 @@ const ADAPT_INDENTATION: &str = "adapt_indentation";
 const ASK_QUERY_NAME: &str = "ask_query_name";
 const DENSITY: &str = "density";
 const VALUE_COLORS: &str = "value_colors";
+const FORMAT_STYLE: &str = "format_style";
+const FORMAT_KEYWORDS: &str = "format_keywords";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -40,6 +44,7 @@ pub struct Settings {
     pub ask_query_name: bool,
     pub density: Density,
     pub value_colors: ValueColors,
+    pub format: FormatPreference,
 }
 
 impl Default for Settings {
@@ -54,6 +59,7 @@ impl Default for Settings {
             ask_query_name: false,
             density: Density::default(),
             value_colors: ValueColors::default(),
+            format: FormatPreference::default(),
         }
     }
 }
@@ -70,6 +76,8 @@ pub enum Setting {
     AskQueryName(bool),
     Density(Density),
     ValueColors(ValueColors),
+    FormatStyle(FormatLayout),
+    FormatKeywords(KeywordCase),
 }
 
 /// What the settings say about indenting, as the editor tabs need it.
@@ -120,6 +128,16 @@ impl Setting {
             Self::ValueColors(colors) => {
                 (SettingsTable::Appearance, VALUE_COLORS, text(colors.name()))
             }
+            Self::FormatStyle(layout) => (
+                SettingsTable::Appearance,
+                FORMAT_STYLE,
+                text(layout_name(layout)),
+            ),
+            Self::FormatKeywords(keywords) => (
+                SettingsTable::Appearance,
+                FORMAT_KEYWORDS,
+                text(keywords_name(keywords)),
+            ),
         }
     }
 }
@@ -136,6 +154,8 @@ impl Settings {
             Setting::AskQueryName(ask) => self.ask_query_name = ask,
             Setting::Density(density) => self.density = density,
             Setting::ValueColors(colors) => self.value_colors = colors,
+            Setting::FormatStyle(layout) => self.format.layout = layout,
+            Setting::FormatKeywords(keywords) => self.format.keywords = keywords,
         }
     }
 

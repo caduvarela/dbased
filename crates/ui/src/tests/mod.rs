@@ -1,6 +1,7 @@
 //! Interaction tests (docs/PROJECT.md 7.1, layer 2): the real UI over `FakeCore`, driven
 //! with simulated keystrokes, no display and no GPU. The helpers they share live here.
 
+mod background;
 mod bars;
 mod browse;
 mod browse_edit;
@@ -22,6 +23,7 @@ mod export;
 mod export_formats;
 mod folders;
 mod format;
+mod format_settings;
 mod grid;
 mod grid_copy;
 #[cfg(not(feature = "table-grid"))]

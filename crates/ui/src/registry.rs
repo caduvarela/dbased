@@ -9,6 +9,7 @@ use gpui_component::{
     kbd::Kbd,
 };
 
+use crate::actions::ShowBackgroundTasks;
 use crate::actions::ToggleLineComment;
 use crate::actions::{
     AddRow, ApplyChanges, AutosizeColumns, CancelExecution, CloseActiveTab, ConnectSelected,
@@ -50,6 +51,7 @@ pub enum ActionId {
     CloseTab,
     ReopenTab,
     History,
+    BackgroundTasks,
     NextTab,
     PreviousTab,
     ZoomIn,
@@ -192,6 +194,8 @@ pub const SUGGEST_NAMES_ALTERNATE: &str = secondary!("i");
 /// The search box's second way to act on a row (docs/PROJECT.md 14.5).
 pub const INSERT_NAME_KEYS: &str = secondary!("enter");
 
+/// Opens the folder of the highlighted background task.
+pub const OPEN_TASK_FOLDER_KEYS: &str = secondary!("enter");
 /// The Query History's keys for the highlighted entry.
 pub const COPY_HISTORY_KEYS: &str = secondary!("shift-c");
 pub const REMOVE_HISTORY_KEYS: &str = "shift-delete";
@@ -395,6 +399,7 @@ pub const ACTIONS: &[ActionSpec] = &[
         "action.history",
         bound(secondary!("shift-h"), ANYWHERE_IN_WORKSPACE),
     ),
+    spec::<ShowBackgroundTasks>(ActionId::BackgroundTasks, "action.background_tasks", None),
     // @NOTE: Ctrl on macOS too, where Cmd+Tab switches applications.
     spec::<NextTab>(
         ActionId::NextTab,

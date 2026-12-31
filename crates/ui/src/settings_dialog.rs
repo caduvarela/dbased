@@ -28,6 +28,8 @@ use crate::{
     workspace::Workspace,
 };
 
+mod format;
+
 const WIDTH: f32 = 520.0;
 const LIMITS_WIDTH: f32 = 620.0;
 
@@ -294,6 +296,7 @@ impl SettingsDialog {
                 crate::i18n::text("settings.adapt_indentation"),
                 toolbar::tagged("settings-adapt-indentation", adapt),
             ))
+            .child(self.format_rows(settings, cx))
     }
 
     /// The Core writes the setting and deletes the entries (docs/PROJECT.md 20.5).

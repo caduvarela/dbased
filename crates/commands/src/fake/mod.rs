@@ -2,6 +2,7 @@
 //! machine behind the same `Command`/`Event` contract. Time never passes inside it.
 
 mod browse;
+mod browse_filter;
 mod browse_tables;
 mod catalog;
 mod columns;
@@ -35,6 +36,9 @@ mod sort_tests;
 mod transaction;
 #[cfg(test)]
 mod transaction_tests;
+mod update;
+#[cfg(test)]
+mod update_tests;
 mod values;
 
 #[cfg(test)]
@@ -74,8 +78,8 @@ use std::path::PathBuf;
 use dbased_sql::{SchemaChangeTracker, first_keyword};
 
 use crate::{
-    Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary, CoreLink,
-    DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
+    ColumnOrigin, Command, ConnectionId, ConnectionSettings, ConnectionState, ConnectionSummary,
+    CoreLink, DatabaseError, DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecuteTarget,
     ExecutionStatus, FileEndpoint, FolderId, FolderSummary, Limits, MetadataNode, Parameters,
     PasswordSource, PasswordUpdate, PathProblem, RequestId, ResultId, ResultOutcome, ResultStatus,
     SessionState, SshLogin, StatementSpan, TabId, TransactionMode, Value, shortened,
@@ -86,6 +90,7 @@ pub use count::COUNTED_AT;
 use count::PendingCount;
 pub use rows::MAX_ROWS;
 pub use samples::{LARGE_BYTES, LARGE_ROW};
+pub use update::FAKE_UPDATE_VERSION;
 pub use values::WAITING_ROW;
 
 /// A server at this host has no TLS: `require` against it fails with `TlsUnsupported`.
@@ -138,6 +143,7 @@ pub struct FakeCore {
     // @NOTE: counts that stay running until cancelled.
     counts: HashMap<RequestId, PendingCount>,
     source_table: Option<String>,
+    column_origins: Vec<Option<ColumnOrigin>>,
     // @NOTE: the fake never touches the disk; it only remembers what it was asked to create.
     created_files: HashSet<PathBuf>,
     browsing: BrowseStore,
@@ -166,6 +172,7 @@ pub struct FakeCore {
     stalled: HashMap<TabId, (RequestId, ResultId)>,
     commits_fail: bool,
     identity: identity::IdentityState,
+    update: update::UpdateState,
 }
 
 impl Default for FakeCore {
@@ -183,6 +190,7 @@ impl FakeCore {
             exports: HashMap::new(),
             counts: HashMap::new(),
             source_table: None,
+            column_origins: Vec::new(),
             created_files: HashSet::new(),
             browsing: BrowseStore::default(),
             overlays: HashMap::new(),
@@ -205,6 +213,7 @@ impl FakeCore {
             stalled: HashMap::new(),
             commits_fail: false,
             identity: identity::IdentityState::default(),
+            update: update::UpdateState::default(),
         }
     }
 
@@ -331,9 +340,8 @@ impl FakeCore {
                 browse,
                 connection,
                 table,
-                // @TODO: rows by filter come with step K1 (docs/PROJECT.md 33.8).
-                filter: _,
-            } => self.open_browse(request, browse, connection, table),
+                filter,
+            } => self.open_browse(request, browse, connection, table, filter),
             Command::BrowseMore { request, browse } => self.browse_more(request, browse),
             Command::SortBrowse {
                 request,
@@ -368,16 +376,23 @@ impl FakeCore {
                 ..
             } => self.export(request, connection, &sql, &format, (confirmed, &parameters)),
             Command::CancelExport { request } => self.cancel_export(request),
-            Command::ExportBrowse { request, .. } | Command::LoadColumnOrigins { request, .. } => {
-                vec![not_implemented(request)]
+            Command::ExportBrowse {
+                request,
+                browse,
+                format,
+                ..
+            } => self.export_browse(request, browse, &format),
+            Command::LoadColumnOrigins { request, result } => {
+                self.load_column_origins(request, result)
             }
             Command::ExportConnections { request, .. }
             | Command::ReadConnectionsFile { request, .. }
             | Command::ImportConnections { request, .. } => vec![not_implemented(request)],
-            Command::CheckForUpdate { request }
-            | Command::DownloadUpdate { request }
-            | Command::InstallUpdate { request } => vec![not_implemented(request)],
-            Command::CancelBrowse { .. } | Command::CancelUpdate { .. } => Vec::new(),
+            Command::CheckForUpdate { request } => self.check_for_update(request),
+            Command::DownloadUpdate { request } => self.download_update(request),
+            Command::CancelUpdate { request } => self.cancel_update(request),
+            Command::InstallUpdate { request } => self.install_update(request),
+            Command::CancelBrowse { request } => self.cancel_browse(request),
             Command::CountRows { request, target } => self.count_rows(request, target),
             Command::CancelCount { request } => self.cancel_count(request),
             Command::LoadSourceTable { request, result } => self.load_source_table(request, result),

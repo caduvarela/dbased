@@ -88,8 +88,9 @@ pub use query_file::{
 };
 pub use sentences::CoreSentence;
 pub use session::{
-    CLOSED_TAB_LIMIT, RestoredSession, SavedConnection, SavedEditor, SavedNode, SavedPanel,
-    SavedTab, SavedText, SavedWindow, SessionLayout, SessionNotice, StorageProblem,
+    CLOSED_TAB_LIMIT, PANE_DEPTH_LIMIT, PANE_SHARES, RestoredSession, SavedConnection, SavedEditor,
+    SavedNode, SavedPane, SavedPanel, SavedSide, SavedTab, SavedText, SavedWindow, SessionLayout,
+    SessionNotice, SplitDirection, StorageProblem,
 };
 pub use setting::{SettingValue, SettingsTable};
 pub use share::{

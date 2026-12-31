@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use dbased_commands::{
     ConnectionId, FileStamp, FolderId, MetadataNode, SavedConnection, SavedEditor, SavedNode,
-    SavedPanel, SavedTab, SavedTabId, SavedWindow, SessionLayout, TableName,
+    SavedPane, SavedPanel, SavedSide, SavedTab, SavedTabId, SavedWindow, SessionLayout,
+    SplitDirection, TableName,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::CoreError;
 use crate::saved_parameters::{ParameterRecord, parameters, records};
@@ -31,6 +32,13 @@ struct SessionFile {
     tabs: Vec<TabRecord>,
     #[serde(default)]
     active: Option<usize>,
+    // @NOTE: an older DBased ignores it and shows one group, so the version stays.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "readable_or_none"
+    )]
+    layout: Option<PaneRecord>,
     #[serde(default)]
     closed: Vec<EditorRecord>,
     #[serde(default)]
@@ -56,6 +64,41 @@ enum TabRecord {
         schema: String,
         name: String,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum PaneRecord {
+    Split {
+        direction: DirectionRecord,
+        sides: Vec<SideRecord>,
+    },
+    Group {
+        tabs: Vec<usize>,
+        #[serde(default)]
+        active: usize,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum DirectionRecord {
+    Row,
+    Column,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SideRecord {
+    share: f32,
+    pane: PaneRecord,
+}
+
+/// A damaged arrangement costs only the arrangement, never the list of tabs around it.
+fn readable_or_none<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<PaneRecord>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -160,6 +203,7 @@ impl From<&SessionLayout> for SessionFile {
             version: VERSION,
             tabs: layout.tabs.iter().map(TabRecord::from).collect(),
             active: layout.active,
+            layout: layout.panes.as_ref().map(PaneRecord::from),
             closed: layout.closed.iter().map(EditorRecord::from).collect(),
             window: WindowRecord {
                 bounds,
@@ -182,9 +226,15 @@ impl From<SessionFile> for SessionLayout {
                 open: record.open,
             })
         };
+        let tabs: Vec<SavedTab> = file.tabs.into_iter().map(SavedTab::from).collect();
+        let panes = file
+            .layout
+            .map(SavedPane::from)
+            .filter(|panes| panes.fits(tabs.len()));
         Self {
-            tabs: file.tabs.into_iter().map(SavedTab::from).collect(),
+            tabs,
             active: file.active,
+            panes,
             closed: file.closed.into_iter().map(SavedEditor::from).collect(),
             window: SavedWindow {
                 bounds: file.window.bounds,
@@ -198,6 +248,51 @@ impl From<SessionFile> for SessionLayout {
             }),
             closed_folders: file.closed_folders.into_iter().map(FolderId).collect(),
             expanded: file.expanded.into_iter().map(SavedNode::from).collect(),
+        }
+    }
+}
+
+impl From<&SavedPane> for PaneRecord {
+    fn from(pane: &SavedPane) -> Self {
+        match pane {
+            SavedPane::Split { direction, sides } => Self::Split {
+                direction: match direction {
+                    SplitDirection::Row => DirectionRecord::Row,
+                    SplitDirection::Column => DirectionRecord::Column,
+                },
+                sides: sides
+                    .iter()
+                    .map(|side| SideRecord {
+                        share: finite(side.share),
+                        pane: (&side.pane).into(),
+                    })
+                    .collect(),
+            },
+            SavedPane::Group { tabs, active } => Self::Group {
+                tabs: tabs.clone(),
+                active: *active,
+            },
+        }
+    }
+}
+
+impl From<PaneRecord> for SavedPane {
+    fn from(record: PaneRecord) -> Self {
+        match record {
+            PaneRecord::Split { direction, sides } => Self::Split {
+                direction: match direction {
+                    DirectionRecord::Row => SplitDirection::Row,
+                    DirectionRecord::Column => SplitDirection::Column,
+                },
+                sides: sides
+                    .into_iter()
+                    .map(|side| SavedSide {
+                        share: side.share,
+                        pane: side.pane.into(),
+                    })
+                    .collect(),
+            },
+            PaneRecord::Group { tabs, active } => Self::Group { tabs, active },
         }
     }
 }

@@ -66,6 +66,7 @@ impl UiState {
         model.load_failure = None;
         model.scroll_blocked = false;
         model.load_all = None;
+        model.loading_all = false;
         model.rows_buffered = model.outcome.as_ref().map_or(0, |o| o.rows_received);
         let mut commands = Vec::new();
         if let Some(tab) = self.tabs.get_mut(tab_id) {
@@ -133,6 +134,11 @@ impl UiState {
     /// One `LoadMore` of exactly `rows`, which leaves the tab's portion as it is.
     fn load_rows(&mut self, result: ResultId, rows: u64) -> Vec<Command> {
         let mut commands = self.load_more_result(result, None);
+        if !commands.is_empty()
+            && let Some(model) = self.results.get_mut(&result)
+        {
+            model.loading_all = true;
+        }
         for command in &mut commands {
             if let Command::LoadMore { rows: asked, .. } = command {
                 *asked = Some(rows);

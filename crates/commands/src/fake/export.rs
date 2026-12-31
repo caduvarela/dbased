@@ -87,6 +87,26 @@ impl FakeCore {
         }
     }
 
+    /// The export of a table: the rows of its browse, or none for the one that never ends.
+    pub(super) fn export_rows(
+        &mut self,
+        request: RequestId,
+        connection: ConnectionId,
+        rows: Option<u64>,
+        format: &ExportFormat,
+    ) -> Vec<Event> {
+        if let Some((kind, problem)) = format_problem(format) {
+            return vec![failed(request, kind, problem)];
+        }
+        match rows {
+            Some(rows) => completed_export(request, rows),
+            None => {
+                self.exports.insert(request, connection);
+                Vec::new()
+            }
+        }
+    }
+
     pub(super) fn cancel_export(&mut self, request: RequestId) -> Vec<Event> {
         match self.exports.remove(&request) {
             Some(_) => vec![cancelled_export(request)],

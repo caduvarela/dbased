@@ -47,6 +47,7 @@ mod suggestions;
 mod transaction_bar;
 mod word_motion;
 
+pub(crate) use cancel_wait::QUIET_CANCEL;
 pub use cursors::CursorCommand;
 pub use line_commands::LineCommand;
 pub use parameter_strip::entry_text;

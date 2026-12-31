@@ -1,13 +1,13 @@
 use dbased_commands::{
-    BrowseReadOnly, CellEdit, ChangeSet, EditValue, KeyMode, RowChange, SortDirection, SortKey,
-    Value,
+    BrowseReadOnly, CellEdit, ChangeSet, EditValue, FilterCondition, KeyMode, RowChange, RowFilter,
+    SortDirection, SortKey, Value,
 };
 
 use super::fixtures::{items, loaded, primary_key};
 use super::{
-    Bind, BrowseRow, EditDialect, LoadedRow, PageCursor, ShapeColumn, ShapeIdentity, TableShape,
-    Template, choose_identity, finish_page, page_template, plan_changes, render_preview,
-    validate_changes,
+    Bind, BrowseRow, EditDialect, LoadedRow, PageCursor, Part, ShapeColumn, ShapeIdentity,
+    TableShape, Template, check_filter, choose_identity, count_template, export_template,
+    finish_page, page_template, plan_changes, render_preview, validate_changes,
 };
 use crate::CoreError;
 
@@ -489,4 +489,63 @@ fn a_cell_holding_a_blob_is_read_only_where_the_dialect_says_so() {
     );
     assert!(validate_changes(&Typed, &shape, &delete, 1, &rows).is_ok());
     assert!(validate_changes(&Plain, &shape, &edit, 1, &rows).is_ok());
+}
+
+fn filtered_items(conditions: &[(&str, Value)]) -> Result<TableShape, CoreError> {
+    let mut shape = items(primary_key());
+    let filter = RowFilter {
+        conditions: conditions
+            .iter()
+            .map(|(column, value)| FilterCondition {
+                column: (*column).to_owned(),
+                value: value.clone(),
+            })
+            .collect(),
+    };
+    shape.filter = check_filter(&Plain, &shape, &filter)?;
+    Ok(shape)
+}
+
+#[test]
+fn a_filter_stays_around_every_page_and_the_count_with_its_values_bound() {
+    let injected = Value::Text("' OR 1=1".to_owned());
+    let shape = filtered_items(&[("name", injected), ("qty", Value::Int(3))]).unwrap();
+    let next = PageCursor::After(vec![Value::Int(7)]);
+    let templates = [
+        page_template(&Plain, &shape, &next, 10),
+        export_template(&Plain, &shape, &PageCursor::Start),
+        count_template(&Plain, &shape),
+    ];
+
+    for template in templates {
+        let mut text = String::new();
+        let mut binds = 0;
+        for part in template.parts() {
+            match part {
+                Part::Sql(sql) => text.push_str(sql),
+                Part::Bind(_) => binds += 1,
+            }
+        }
+        assert!(text.contains("WHERE \"items\".\"name\" = "), "{text}");
+        assert!(text.contains(" AND \"items\".\"qty\" = "), "{text}");
+        assert!(!text.contains("OR 1=1"), "{text}");
+        assert!(binds >= 2, "{text}");
+        assert_eq!(text.matches("WHERE").count(), 1, "{text}");
+    }
+}
+
+#[test]
+fn a_filter_that_does_not_fit_the_shape_is_refused_without_its_value() {
+    for conditions in [
+        &[][..],
+        &[("missing", Value::Int(1))],
+        &[("name", Value::Null)],
+    ] {
+        let refused = filtered_items(conditions);
+
+        assert!(matches!(refused, Err(CoreError::InvalidFilter)));
+    }
+    let secret = Value::Text("very private".to_owned());
+    let shape = filtered_items(&[("name", secret)]).unwrap();
+    assert!(!format!("{shape:?}").contains("very private"));
 }

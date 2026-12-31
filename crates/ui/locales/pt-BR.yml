@@ -12,6 +12,7 @@ menu:
   help: "Ajuda"
 
 action:
+  background_tasks: "Tarefas em segundo plano"
   new_query_here: "Nova consulta nesta conexão"
   save_query: "Salvar consulta"
   rename_query: "Renomear consulta…"
@@ -175,6 +176,13 @@ settings:
   editor: "Editor"
   tab_size: "Tamanho do Tab"
   adapt_indentation: "Seguir o recuo do texto"
+  format_style: "Estilo de formatação"
+  format_standard: "Padrão"
+  format_river: "Alinhado"
+  format_keywords: "Palavras-chave"
+  keywords_upper: "MAIÚSCULAS"
+  keywords_lower: "minúsculas"
+  keywords_keep: "Como digitado"
   invalid_file: "o config.toml não é válido: %{reason}"
   not_loaded: "As configurações não foram carregadas: %{problem}"
   not_saved: "A configuração não foi salva: %{error}"
@@ -1377,3 +1385,30 @@ update:
   storage: "Não foi possível salvar ou iniciar a nova versão"
   cancelled: "O download foi cancelado"
   nothing_to_install: "Não há versão baixada para instalar"
+
+background:
+  title: "Tarefas em segundo plano"
+  running:
+    one: "%{count} em segundo plano"
+    other: "%{count} em segundo plano"
+  failed:
+    one: "%{count} com falha"
+    other: "%{count} com falha"
+  finished:
+    one: "%{count} concluída"
+    other: "%{count} concluídas"
+  export_finished: "Exportação concluída"
+  query: "Consulta"
+  load_all: "Carregar tudo"
+  count: "Contagem de linhas"
+  export: "Exportação"
+  copy: "Cópia"
+  connect: "Conexão"
+  names: "Leitura de nomes"
+  cancelled: "Cancelada"
+  cancelling: "Cancelando..."
+  cancel_tooltip: "Parar esta tarefa"
+  open_folder: "Abrir pasta"
+  clear: "Limpar"
+  empty: "Nada em segundo plano"
+  too_large: "A seleção é grande demais para copiar"

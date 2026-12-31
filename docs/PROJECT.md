@@ -2414,6 +2414,8 @@ language = "system"        # "system", "en" or "pt-BR"
 theme = "dark"             # "light", "dark" or "system"
 editor_font_size = 13      # 8 to 40
 interface_size = "default" # "small", "default" or "large"
+format_style = "standard"  # "standard" or "river" (33.6)
+format_keywords = "upper"  # "upper", "lower" or "keep"
 ```
 
 A missing or unknown value is its default. A file that is not valid TOML is
@@ -2948,8 +2950,21 @@ maintenance fee for its binaries.
 3. Try the files on a real Windows machine and a real Linux desktop (window,
    icon, menu entry, connecting, a saved password after a restart, upgrade from
    the previous release).
-4. From 0.4, sign `SHA256SUMS` before publishing (33.5).
+4. From 0.4, sign before publishing (33.5): download the draft's files into an
+   empty folder (`gh release download v<version> --dir <folder>`), run
+   `scripts/release/sign.sh <version> <folder> <secret-key> <public-key-file>`
+   from a checkout of the tag, and add `SHA256SUMS.minisig` to the draft. The
+   script refuses files of another version and a key the app does not hold,
+   and checks the signature it made. Without the signature installed copies see
+   the new version and download nothing.
 5. Edit the notes and publish the draft. Nothing is published automatically.
+
+**Signing keys** *(new 2026-12)*. Two Ed25519 minisign key pairs, the one in
+use and a spare kept offline, each with a password (`minisign -G`; from minisign
+2.0, `minisign -G -E`). The secret keys never enter the repository or GitHub.
+The second line of each public key file goes into `PUBLIC_KEYS`
+(`crates/core/src/update/verify.rs`); while that list is empty a build checks
+for versions and downloads none.
 
 **Unsigned builds.** Windows SmartScreen warns about the installer and the exe,
 and the warning returns with each new file until it gains reputation. Signing
@@ -6734,7 +6749,7 @@ after a crash or a power cut.
 |---|---|
 | Editor tabs: text, title, connection, cursor, selection, scroll | Results, messages, undo history |
 | Browse tabs: connection and table | Loaded rows and staged edits (13.4) |
-| Tab order and the active tab | Splits of the tab area: tabs return in one group (until 33.7) |
+| Tab order, the active tab and, since 0.4, the splits (33.7) | |
 | Explorer width, results height, whether each is open | Sessions and open transactions |
 | Closed folders, expanded explorer nodes | Metadata, search index |
 | Window size, position and maximized state | Passwords, ever |
@@ -11002,6 +11017,12 @@ Texts: "{n} in the background" / "{n} em segundo plano" · "{n} failed" / "{n} c
 and from the tab give the same end state. Two exports, one failing: "1 failed", then nothing after the list is
 opened. A 1 s query never shows. With the list closed and a task running, the window does not redraw each second.
 
+**How B1 came out.** Four points add to the text above. A task that ended well and is not an export says
+"{n} finished" until it is seen, since something unseen is in the list. An export is listed however quick it was, and a
+failure or an export that was not seen is not dropped by `finished_tasks`. "On screen" is every tab a split group
+displays, not only the active one. A page loaded by hand with "Load more" is not a task, as one loaded by scrolling is
+not.
+
 ### 33.5 Updating from the app
 
 **Facts (2026-12-31).**
@@ -11183,8 +11204,12 @@ starts at the edge (`returning`, `intersect`, `natural`), and its content follow
 **Files.** `sql/src/formatter/{mod,casing,render,river,statement}.rs`; `ui/src/editor_panel/format_command.rs`,
 `settings_dialog.rs`; the settings of `core`.
 
-Texts: "Format style" / "Estilo de formatação" · "Standard" / "Padrão" · "River (aligned)" / "Rio (alinhado)" ·
+Texts: "Format style" / "Estilo de formatação" · "Standard" / "Padrão" · "River (aligned)" / "Alinhado" ·
 "Keywords" / "Palavras-chave" · "UPPER, lower, as typed" / "MAIÚSCULAS, minúsculas, como digitado".
+
+**How the settings came out.** Both keys are in `[appearance]`, beside `tab_size`, so the Core needed no change. The
+dialog shows the two choices under Editor with a fixed statement formatted as chosen. The settings are now taller
+than a 900 px window and scroll there.
 
 **Acceptance.** The whole corpus of today's formatter tests, in both styles and three cases: same tokens, stable the
 second time, no line over 100 that could be broken. A table test for each row above. Speed within 20% of the
@@ -11200,6 +11225,13 @@ An index twice, missing or out of range, a share out of 5-95% or a depth over 8:
 *Files:* `ui/src/workspace/session/{restore,quit}.rs`, `state/session.rs`, the session types. *Acceptance:* three
 groups, a restart, the same three with the same active tabs; a damaged `layout` keeps every tab and its text; 0.3
 opens the file of 0.4.
+
+**How it came out.** In the file, `layout` is `{"kind": "split", "direction": "row"|"column", "sides": [{"share",
+"pane"}]}` or `{"kind": "group", "tabs", "active"}`; it is left out for one group, and the version stays 1, which 0.3
+reads. The contract's name is `SessionLayout::panes`. The Core adds a recovered or taken-over tab to the first group,
+so the splits stay. When saving, a side under 5% pulls all sides towards equal just enough. Reading sizes uses
+`DockArea::dump`, the only place that has the measured ones. At start the sizes are estimated from the window for
+the first frame, and the dock keeps their proportions when it has measured itself.
 
 **A 2 px focus ring.** Library 1.1.0 and 1.2.0 (2026-12-28) offer an outer band of 3 px or a line of 1 px, with no
 width to choose.
@@ -11245,6 +11277,19 @@ asks `LoadDetails` with `DetailSection::Keys` once per table, after the first ro
 A browse could not be exported before, so `ExportBrowse` is new. The groups of 33.2 that were open are not saved with
 the session: an older version would refuse the whole file over a node it does not know. Stopping is `CancelBrowse`
 with the request to stop, and lists tell what they cannot show with `ListLimit`.
+
+**How U1 came out** *(2026-12)*.
+
+- The trusted comment is exactly `dbased <version>`.
+- Addresses of files and of the release page are built by the app from the tag,
+  which must parse as a version; nothing of the answer is used as an address or
+  a path. Redirects are followed one by one, to HTTPS on GitHub's hosts only.
+- The proxy is that of the environment (`HTTPS_PROXY`, `NO_PROXY`) and, on
+  Windows, the fixed proxy of the system; a proxy script (PAC) is not read.
+- A `tar.gz` installation is a writable folder that holds `dbased` and
+  `THIRD-PARTY-LICENSES.txt`, so that a build of one's own is never replaced.
+- `DownloadUpdate` without a check that found a version answers `NoFile`.
+- `rustls` rose to 0.23.48, the least `ureq` 3.6.1 takes.
 
 K1 and U1 get a security review before joining: one builds SQL from data, the other runs a downloaded program.
 

@@ -109,6 +109,7 @@ pub const MENUS: &[MenuSpec] = &[
             Separator,
             Action(Id::ToggleExplorer),
             Action(Id::ShowValue),
+            Action(Id::BackgroundTasks),
             Separator,
             Action(Id::ViewData),
             Action(Id::ViewColumns),

@@ -6,6 +6,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Completion, Dispatcher, TaskRole, blocking};
 use crate::CoreError;
+use crate::service::copy::column_origins;
 use crate::service::copy::{CopyJob, Origin, ROWS_PER_READ, ResultSource, find_table, run_copy};
 use crate::service::error_info::error_info;
 
@@ -77,6 +78,26 @@ impl Dispatcher {
                 .send(Event::SourceTableLoaded { request, table })
                 .await
                 .ok();
+            Completion::Done
+        });
+    }
+
+    pub(super) async fn load_column_origins(&mut self, request: RequestId, result: ResultId) {
+        let held = match self.results.copy_source(result) {
+            Ok(Some(held)) => held,
+            Ok(None) => return self.fail(request, &CoreError::UnknownResult).await,
+            Err(error) => return self.fail(request, &error).await,
+        };
+        let events = self.events.clone();
+        self.spawn_task(TaskRole::Request(request), async move {
+            let event = match column_origins(&held.source).await {
+                Ok(origins) => Event::ColumnOriginsLoaded { request, origins },
+                Err(error) => Event::RequestFailed {
+                    request,
+                    error: error_info(&error),
+                },
+            };
+            events.send(event).await.ok();
             Completion::Done
         });
     }

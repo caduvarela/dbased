@@ -167,7 +167,9 @@ fn merge(ours: &Found, theirs: Found) -> Merged {
         incoming
     } else {
         let mut layout = ours.layout.clone();
-        layout.tabs.extend(incoming.tabs);
+        for tab in incoming.tabs {
+            layout.push_tab(tab);
+        }
         layout.closed.extend(incoming.closed);
         layout
     };

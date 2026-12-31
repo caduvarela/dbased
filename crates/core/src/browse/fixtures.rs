@@ -38,6 +38,7 @@ pub(crate) fn items(identity: ShapeIdentity) -> TableShape {
         read_only: None,
         rows_from_children: false,
         row_estimate: None,
+        filter: Vec::new(),
     }
 }
 
