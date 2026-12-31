@@ -10536,11 +10536,24 @@ the app as it is; the mock-up decides colors, density and content, not details.
 | Ctrl+[ | New query on the current connection |
 | Ctrl+\ | Run into a new result tab |
 | Ctrl+1, Ctrl+2, Ctrl+Shift+E | Editor, results, explorer (exist; shown in the Go menu and tooltips) |
-| Ctrl+Shift+O | Connection picker of the tab (exists; shown in its tooltip) |
+| Ctrl+Shift+O | Connect (no key opens the tab's connection picker; its tooltip names this one) |
 
 - Ctrl+S saves without a question, in the folder of the settings (default: `DBased` in the user's documents), named after
   the tab and never over another file. "Rename" changes it. Setting "Ask for a name when saving", off.
 - The list of Ctrl+K scrolls as smoothly as the grids.
+- The current connection of Ctrl+[ is the active tab's, else the one selected in the explorer. Ctrl+[ also outdents in
+  the input library; ours wins and Shift+Tab outdents. Both `[` and `\` are unshifted keys of ABNT2 on Linux and Windows.
+- Ctrl+\ numbers its results after the ones kept. A plain run still replaces them all.
+- A middle click closes through the same path as the close button. On a tab that asks before closing, it works over the
+  tab's label.
+- Ctrl+S names a new file after the tab, as `name.sql`, then `name (2).sql`; the name is made safe for both systems. A tab
+  with a file writes over it, also when something else changed it. A tab saves once at a time: a save asked for during a
+  write is made after it.
+- "Rename" renames the tab, and its file when it has one. The name and the file are kept with the session.
+- The default folder follows `XDG_DOCUMENTS_DIR` on Linux. On Windows it is `%USERPROFILE%\Documents`; a Documents
+  folder moved elsewhere (OneDrive) is not followed. Settings: `[general] query_folder`, `ask_query_name`.
+- Deleting by word at several cursors follows the rules of one cursor at each. Linux binds Ctrl+Alt+Up/Down to add a
+  cursor, which the library binds on Windows only; some desktops keep these keys for themselves.
 
 ### 32.8 Steps
 
