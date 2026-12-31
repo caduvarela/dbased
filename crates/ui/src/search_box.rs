@@ -430,13 +430,22 @@ fn item(serial: usize, row: &SearchRow) -> CommandItem {
                 .min_w_0()
                 .gap_2()
                 .items_center()
-                .child(
-                    with_hint(("search-kind", serial), hint, Icon::new(icon).small())
+                .child(match drawn.connection {
+                    Some(state) => environment::marked_icon(
+                        "search-connection",
+                        serial as u64,
+                        drawn.environment.as_ref(),
+                        state,
+                        cx,
+                    )
+                    .into_any_element(),
+                    None => with_hint(("search-kind", serial), hint, Icon::new(icon).small())
                         .flex_shrink_0()
                         .text_color(muted)
                         .role(Role::Image)
-                        .aria_label(hint),
-                )
+                        .aria_label(hint)
+                        .into_any_element(),
+                })
                 .child(
                     div()
                         .flex_1()
@@ -445,10 +454,8 @@ fn item(serial: usize, row: &SearchRow) -> CommandItem {
                         .child(StyledText::new(drawn.name.clone()).with_highlights(highlights)),
                 )
                 .children(drawn.environment.as_ref().map(|environment| {
-                    environment::environment_badge(environment, cx)
+                    environment::environment_name(environment, cx)
                         .debug_selector(|| "search-environment".to_string())
-                        .flex_shrink_0()
-                        .text_xs()
                 }))
                 .child(
                     div()

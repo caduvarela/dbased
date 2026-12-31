@@ -181,3 +181,21 @@ fn a_refused_write_names_the_setting_in_the_user_language() {
 
     assert!(message.ends_with(sentence), "{message}");
 }
+
+#[gpui::test]
+fn a_tab_shows_its_icon_then_what_is_open_then_the_connection(cx: &mut TestAppContext) {
+    for (core, icon) in [
+        (FakeCore::with_production(), "tab-environment"),
+        (FakeCore::new(), "tab-connection"),
+    ] {
+        let (workspace, _sent, cx) = launch_on(core, cx);
+        run_script(&workspace, "select 1", cx);
+
+        let mut part = |selector| cx.debug_bounds(selector).expect("a part of the tab");
+        let (icon, title) = (part(icon), part("tab-title"));
+        let connection = part("tab-connection-name");
+        assert!(icon.right() <= title.origin.x);
+        assert!(title.right() <= connection.origin.x);
+        assert!(connection.size.width <= gpui::px(90.0));
+    }
+}

@@ -7,7 +7,6 @@ use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px,
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _,
@@ -25,12 +24,10 @@ use crate::{
     actions::{CancelExecution, NewTab, RunAll, RunCurrent},
     client::{self, CommandSink},
     colors::Palette,
-    environment,
-    icons::with_hint,
-    look,
+    environment, look,
     moved_panel::Placed,
     registry::ActionId,
-    state::{TabStatus, UiState, kind_label, state_label},
+    state::{TabStatus, UiState, kind_label},
     toolbar,
 };
 
@@ -53,7 +50,7 @@ pub use parameter_strip::entry_text;
 pub use session_content::{EditorView, TabText};
 pub use statement_selection::Step;
 
-/// The connection dot colour, label and engine shown by the selector.
+/// What the selector shows of a connection.
 struct ConnectionRow {
     id: ConnectionId,
     /// The explorer folder it is in.
@@ -66,24 +63,21 @@ struct ConnectionRow {
 
 impl ConnectionRow {
     fn render(&self, cx: &App) -> Div {
-        let dot = match self.state {
-            ConnectionState::Connected => cx.theme().success,
-            ConnectionState::Connecting => cx.theme().warning,
-            ConnectionState::Disconnected => cx.theme().muted_foreground,
-        };
         h_flex()
             .gap_2()
             .items_center()
-            .child(with_hint(
-                ("connection-dot", self.id.0),
-                state_label(self.state),
-                div().size(px(8.0)).rounded_full().bg(dot),
+            .child(environment::marked_icon(
+                "connection-mark",
+                self.id.0,
+                self.environment.as_ref(),
+                self.state,
+                cx,
             ))
             .child(SharedString::from(self.name.clone()))
             .children(
                 self.environment
                     .as_ref()
-                    .map(|environment| environment::environment_badge(environment, cx).text_xs()),
+                    .map(|environment| environment::environment_name(environment, cx)),
             )
             .child(
                 div()
@@ -593,18 +587,9 @@ impl BasePanel for EditorPanel {
 }
 
 impl Panel for EditorPanel {
-    fn tab_name(&self, cx: &App) -> Option<SharedString> {
-        // @NOTE: the dock draws a name as plain text, so a tab with a badge has none.
-        if self.environment(cx).is_some() {
-            return None;
-        }
-        let state = self.state.read(cx);
-        // @NOTE: without a name the dock draws `title`, which carries the close button.
-        state
-            .tabs
-            .get(self.tab)
-            .filter(|tab| !tab.in_transaction())
-            .map(|tab| SharedString::from(self.marked_title(&tab.title)))
+    fn tab_name(&self, _cx: &App) -> Option<SharedString> {
+        // @NOTE: the dock draws a name as plain text, and every tab has its icon.
+        None
     }
 
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -628,15 +613,18 @@ impl Panel for EditorPanel {
                     })),
             )
         });
-        let badge = self
-            .environment(cx)
-            .map(|environment| environment::tab_badge(&environment, self.tab.0, cx));
-        h_flex()
-            .gap_1()
-            .items_center()
-            .children(badge)
-            .child(SharedString::from(self.marked_title(&title)))
-            .children(close)
+        let tab = state.tabs.get(self.tab);
+        let connection = tab.and_then(|tab| state.connections.get(tab.connection));
+        let connection = connection.filter(|_| tab.is_some_and(|tab| tab.unbound.is_none()));
+        let name = tab.map_or_else(String::new, |tab| state.tab_connection_name(tab));
+        environment::tab_label(
+            connection,
+            name.into(),
+            self.marked_title(&title).into(),
+            self.tab.0,
+            cx,
+        )
+        .children(close)
     }
 
     fn inner_padding(&self, _cx: &App) -> bool {

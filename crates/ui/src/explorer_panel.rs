@@ -1,85 +1,45 @@
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
-
-use dbased_commands::{
-    Command, ConnectionId, ConnectionState, DatabaseKind, Environment, FolderId, TableName,
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
 };
+
+use dbased_commands::{Command, ConnectionId, ConnectionState, DatabaseKind, FolderId, TableName};
 use gpui::{
-    Action as _, AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle,
-    Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    Action as _, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollStrategy,
+    SharedString, Styled as _, Subscription, WeakEntity, Window, div,
 };
 use gpui_base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
-    h_flex,
-    list::ListItem,
-    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
-    tree::{Tree, TreeEvent, TreeItem, TreeState, tree},
+    menu::ContextMenuExt as _,
+    tree::{TreeEvent, TreeItem, TreeState},
     v_flex,
 };
 use gpui_kit_assets::IconName;
 
 use crate::{
-    actions::{EXPLORER_CONTEXT, OpenSelectedTable, RefreshMetadata},
+    actions::{EXPLORER_CONTEXT, RefreshMetadata},
     client::{self, CommandSink},
-    colors::Palette,
-    environment,
-    icons::with_hint,
-    look,
     menus::{self, EntryState},
     registry::{self, ActionId},
     smooth_scroll::{Scrolled, SmoothScroll},
-    state::{
-        Direction, ExplorerItem, ExplorerNode, NodeActivity, NodeKey, NodeKind, Routine, UiState,
-        kind_label,
-    },
+    state::{ExplorerItem, ExplorerNode, NodeKey, NodeKind, Routine, UiState},
     toolbar,
 };
 
+mod clicks;
 mod dragging;
+mod drawing;
+mod menu;
+mod pinned;
+mod row;
 
 use dragging::{DraggedConnection, RowDrop};
-
-/// What the row renderer needs to know about a tree item, by item id.
-#[derive(Clone)]
-struct RowInfo {
-    key: Option<NodeKey>,
-    icon: Option<IconName>,
-    tint: Tint,
-    /// What the icon stands for, shown on hover.
-    hint: SharedString,
-    detail: Option<String>,
-    unencrypted: bool,
-    read_only: bool,
-    /// Only on a connection's own row.
-    environment: Option<Environment>,
-    muted: bool,
-    online: bool,
-    activity: NodeActivity,
-    drop: RowDrop,
-}
-
-/// Which rows have a colored icon (docs/PROJECT.md 32.2): few, so that they stand out.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tint {
-    Folder,
-    Table,
-    View,
-    Plain,
-}
-
-impl Tint {
-    fn of(kind: &NodeKind) -> Self {
-        match kind {
-            NodeKind::Folder { .. } => Self::Folder,
-            NodeKind::Table => Self::Table,
-            NodeKind::View => Self::View,
-            _ => Self::Plain,
-        }
-    }
-}
+use menu::{RowMenu, folder_menu};
+use row::{RowInfo, row_info};
 
 /// What the user asked of a connection; the workspace carries it out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,10 +49,6 @@ pub enum ExplorerEvent {
     Disconnect(ConnectionId),
     NewTab(ConnectionId),
 }
-
-const CONNECTION_NAME_WIDTH: f32 = 130.0;
-/// How much more than its neighbours a connection's detail shrinks.
-const DETAIL_SHRINK: f32 = 1000.0;
 
 type RowTable = Rc<RefCell<HashMap<SharedString, RowInfo>>>;
 
@@ -109,6 +65,12 @@ pub struct ExplorerPanel {
     /// The rows that are folders of connections.
     folders: HashMap<SharedString, FolderId>,
     rows: RowTable,
+    /// The shape of the tree, for the pinned path.
+    outline: Rc<RefCell<Vec<pinned::Outlined>>>,
+    /// The selected row when it was last looked at.
+    seen_selection: Option<usize>,
+    /// A right click may have left its row outlined.
+    menu_opened: Rc<Cell<bool>>,
     /// What the tree was last built from: the models' revisions and the language.
     built_from: Option<(u64, u64, String)>,
     focus_handle: FocusHandle,
@@ -128,7 +90,10 @@ impl ExplorerPanel {
             panel.on_tree_event(event, cx);
         });
         // @NOTE: selecting a row only notifies the tree, and the toolbar follows the selection.
-        let observe_selection = cx.observe(&tree, |_, _, cx| cx.notify());
+        let observe_selection = cx.observe(&tree, |panel, _, cx| {
+            panel.reveal_selection(cx);
+            cx.notify();
+        });
         // @NOTE: the focus may be anywhere while the pointer drags.
         let observe_escape = cx.intercept_keystrokes(|event, window, cx| {
             if event.keystroke.key == "escape" && cx.has_active_drag() {
@@ -145,6 +110,9 @@ impl ExplorerPanel {
             routines: HashMap::new(),
             folders: HashMap::new(),
             rows: Rc::new(RefCell::new(HashMap::new())),
+            outline: Rc::default(),
+            seen_selection: None,
+            menu_opened: Rc::default(),
             built_from: None,
             focus_handle: cx.focus_handle(),
             smooth_scroll: SmoothScroll::new(cx),
@@ -199,10 +167,12 @@ impl ExplorerPanel {
     /// Selects the row with this tree id, scrolls to it and takes the keyboard.
     pub fn select_row(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let id = SharedString::from(id.to_string());
-        self.tree.update(cx, |tree, cx| {
+        let tree = self.tree.clone();
+        tree.update(cx, |tree, cx| {
             let Some(index) = tree.index_of(&id) else {
                 return;
             };
+            self.seen_selection = Some(index);
             tree.set_selected_index(Some(index), cx);
             tree.scroll_to_item(index, ScrollStrategy::Center);
             tree.focus(window, cx);
@@ -374,6 +344,7 @@ impl ExplorerPanel {
         let menu_tree = self.tree.clone();
         let menu_focus = self.focus_handle.clone();
         let panel = cx.weak_entity();
+        let menu_opened = self.menu_opened.clone();
         let scrolled = Scrolled {
             vertical: Rc::new(self.tree.read(cx).scroll_handle().clone()),
             horizontal: None,
@@ -394,6 +365,7 @@ impl ExplorerPanel {
                     }
                     // @NOTE: a right click does not select, and the actions work on the
                     // selection. Deferred, because the tree is borrowed while it builds.
+                    menu_opened.set(true);
                     let tree = menu_tree.clone();
                     window.defer(cx, move |_, cx| {
                         tree.update(cx, |tree, cx| tree.set_selected_index(Some(index), cx));
@@ -416,154 +388,15 @@ impl ExplorerPanel {
                     };
                     target.build(menu, &key, menu_state.read(cx))
                 });
-        self.smooth_scroll
-            .wrap(scrolled, self.tree.entity_id(), rows_tree)
+        let wrapped = self
+            .smooth_scroll
+            .wrap(scrolled, self.tree.entity_id(), rows_tree);
+        div()
+            .relative()
+            .size_full()
+            .child(wrapped)
+            .child(self.pinned_path(cx))
             .into_any_element()
-    }
-
-    fn tree_element(&self, cx: &App) -> Tree {
-        let rows = self.rows.clone();
-        let success = cx.theme().success;
-        let muted_foreground = cx.theme().muted_foreground;
-        let foreground = cx.theme().foreground;
-        let warning = cx.theme().warning;
-        let panel = self.weak_panel.clone();
-        let palette = Palette::of(cx);
-        let sizes = look::sizes(cx);
-        let row_height = sizes.tree_row(cx.theme().font_size);
-        tree(&self.tree, move |index, entry, selected, _window, cx| {
-            let info = rows.borrow().get(&entry.item().id).cloned();
-            let info = info.unwrap_or(RowInfo {
-                key: None,
-                icon: None,
-                tint: Tint::Plain,
-                hint: SharedString::default(),
-                detail: None,
-                unencrypted: false,
-                read_only: false,
-                environment: None,
-                muted: true,
-                online: false,
-                activity: NodeActivity::Idle,
-                drop: RowDrop::Nothing,
-            });
-            let icon_color = match info.tint {
-                Tint::Folder => palette.folder(),
-                Tint::Table => palette.table(),
-                Tint::View => palette.view(),
-                Tint::Plain if info.online => success,
-                Tint::Plain => muted_foreground,
-            };
-            let label_color = if info.muted {
-                muted_foreground
-            } else {
-                foreground
-            };
-            let mut line = h_flex()
-                .w_full()
-                .min_w_0()
-                .gap_1p5()
-                .items_center()
-                .child(chevron(
-                    entry.is_folder(),
-                    entry.is_expanded(),
-                    muted_foreground,
-                ))
-                .children(
-                    info.icon
-                        .map(|icon| node_icon(index, icon, icon_color, info.hint)),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || format!("explorer-name-{index}"))
-                        .truncate()
-                        .text_color(label_color)
-                        // @NOTE: a connection's detail gives way before its name; its
-                        // environment never does.
-                        .map(|name| match (&info.drop, &info.environment) {
-                            (RowDrop::Connection(_), None) => {
-                                name.flex_shrink_0().max_w(px(CONNECTION_NAME_WIDTH))
-                            }
-                            _ => name.min_w_0(),
-                        })
-                        .child(SharedString::from(entry.item().label.to_string())),
-                );
-            if let Some(environment) = &info.environment {
-                line = line.child(
-                    environment::environment_badge(environment, cx)
-                        .debug_selector(move || format!("explorer-environment-{index}"))
-                        .text_xs(),
-                );
-            }
-            if let Some(detail) = info.detail {
-                let mut detail = div()
-                    .debug_selector(move || format!("explorer-detail-{index}"))
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(muted_foreground)
-                    .child(SharedString::from(detail));
-                // @NOTE: it takes practically all of the shrinking, so the name stays whole.
-                detail.style().flex_shrink = Some(DETAIL_SHRINK);
-                line = line.child(detail);
-            }
-            match info.activity {
-                NodeActivity::Idle => {}
-                NodeActivity::Refreshing => {
-                    line = line.child(
-                        div()
-                            .text_xs()
-                            .text_color(muted_foreground)
-                            .child(crate::i18n::text("explorer.refreshing")),
-                    );
-                }
-                NodeActivity::RefreshFailed => {
-                    line = line.child(
-                        div()
-                            .text_xs()
-                            .text_color(warning)
-                            .child(crate::i18n::text("explorer.outdated")),
-                    );
-                }
-            }
-            // @NOTE: pushed right by its margin, not by a spacer, which would cost a gap.
-            let unencrypted = info
-                .unencrypted
-                .then(|| unencrypted_mark(index, warning).into_any_element());
-            let read_only = info
-                .read_only
-                .then(|| read_only_mark(index, muted_foreground).into_any_element());
-            let marks = unencrypted.into_iter().chain(read_only);
-            if info.unencrypted || info.read_only {
-                line = line.child(h_flex().ml_auto().flex_shrink_0().gap_1().children(marks));
-            }
-            // @NOTE: the row's own padding, so that all of it takes a drop.
-            let line = div()
-                .debug_selector(move || format!("explorer-row-{index}"))
-                .pl(px(4.0 + 16.0 * entry.depth() as f32))
-                .pr_3()
-                .h(row_height)
-                .flex()
-                .items_center()
-                .text_size(sizes.tree_text)
-                .child(line);
-            let name = entry.item().label.clone();
-            let line = dragging::draggable(line, index, info.drop, name, panel.clone());
-            ListItem::new(index)
-                .selected(selected)
-                .on_click(|event, window, cx| {
-                    if event.click_count() != 2 {
-                        return;
-                    }
-                    // @NOTE: deferred so the tree selects the row first.
-                    window.defer(cx, |window, cx| {
-                        window.dispatch_action(OpenSelectedTable.boxed_clone(), cx);
-                    });
-                })
-                .px_0()
-                .py_0()
-                .child(line)
-        })
     }
 
     /// Follows a change of the state: the toolbar every time, the tree only when what it
@@ -602,14 +435,24 @@ impl ExplorerPanel {
             .read(cx)
             .selected_item()
             .map(|item| item.id.clone());
-        self.tree.update(cx, |tree, cx| {
+        self.seen_selection = self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
             if let Some(id) = selected
                 && let Some(index) = tree.index_of(&id)
             {
                 tree.set_selected_index(Some(index), cx);
             }
+            tree.selected_index()
         });
+        self.outline_tree(cx);
+    }
+
+    fn outline_tree(&self, cx: &App) {
+        let tree = self.tree.read(cx);
+        let depths = (0..)
+            .map_while(|index| tree.entry(index))
+            .map(|entry| entry.depth());
+        *self.outline.borrow_mut() = pinned::outline(depths);
     }
 
     fn mark_environments(&self, cx: &App) {
@@ -623,7 +466,7 @@ impl ExplorerPanel {
                 continue;
             };
             row.environment = known.settings.environment.clone();
-            // @NOTE: a server row has no room for both the badge and the engine, which the
+            // @NOTE: a server row has no room for both the environment and the engine, which the
             // icon's tooltip also tells; a file row keeps the file's name.
             if row.environment.is_some() && known.settings.kind() != DatabaseKind::Sqlite {
                 row.detail = None;
@@ -674,227 +517,14 @@ impl ExplorerPanel {
             .children(children)
     }
 
+    /// The tree opened or closed a row itself, from the keyboard.
     fn on_tree_event(&mut self, event: &TreeEvent, cx: &mut Context<Self>) {
-        let (id, expand) = match event {
+        let (id, open) = match event {
             TreeEvent::Expanded(id) => (id, true),
             TreeEvent::Collapsed(id) => (id, false),
         };
-        // @NOTE: toggling only when the model disagrees keeps the two views from drifting.
-        if let Some(folder) = self.folders.get(id).copied() {
-            if self.state.read(cx).explorer.is_folder_open(folder) != expand {
-                self.state.update(cx, |state, cx| {
-                    state.explorer.set_folder_open(folder, expand);
-                    cx.notify();
-                });
-            }
-            return;
-        }
-        let Some(key) = self.keys.get(id).cloned() else {
-            return;
-        };
-        if self.state.read(cx).explorer.is_expanded(&key) == expand {
-            return;
-        }
-        self.send(cx, |state| state.toggle_node(&key));
-    }
-}
-
-/// The right-click menu of one row.
-struct RowMenu {
-    connection: ConnectionId,
-    connected: bool,
-    disconnected: bool,
-    focus: FocusHandle,
-    panel: WeakEntity<ExplorerPanel>,
-}
-
-impl RowMenu {
-    fn build(&self, menu: PopupMenu, key: &NodeKey, state: &UiState) -> PopupMenu {
-        let menu = match key {
-            NodeKey::Connection(_) => {
-                let menu = self.connection_entries(menu);
-                self.ordering_entries(menu, state)
-            }
-            NodeKey::Table { .. } => {
-                let menu = self.entry(menu, ActionId::OpenTable, self.connected);
-                self.entry(menu, ActionId::ShowStructure, self.connected)
-                    .separator()
-            }
-            _ => menu,
-        };
-        self.entry(menu, ActionId::RefreshMetadata, self.connected)
-    }
-
-    /// Where the connection goes in the explorer.
-    fn ordering_entries(&self, menu: PopupMenu, state: &UiState) -> PopupMenu {
-        let item = ExplorerItem::Connection(self.connection);
-        let up = state.can_move_item(item, Direction::Up);
-        let down = state.can_move_item(item, Direction::Down);
-        let menu = self.entry(menu, ActionId::MoveToFolder, true);
-        let menu = self.entry(menu, ActionId::MoveRowUp, up);
-        self.entry(menu, ActionId::MoveRowDown, down).separator()
-    }
-
-    fn connection_entries(&self, menu: PopupMenu) -> PopupMenu {
-        let panel = self.panel.clone();
-        let connection = self.connection;
-        let new_tab = PopupMenuItem::new(crate::i18n::text("explorer.new_query_tab")).on_click(
-            move |_, _, cx| {
-                panel
-                    .update(cx, |_, cx| cx.emit(ExplorerEvent::NewTab(connection)))
-                    .ok();
-            },
-        );
-        let toggle = if self.disconnected {
-            ActionId::Connect
-        } else {
-            ActionId::Disconnect
-        };
-        let menu = menu.item(new_tab).separator();
-        let menu = self.entry(menu, toggle, true);
-        let menu = self.entry(menu, ActionId::EditConnection, true);
-        self.entry(menu, ActionId::DeleteConnection, true)
-            .separator()
-    }
-
-    fn entry(&self, menu: PopupMenu, id: ActionId, enabled: bool) -> PopupMenu {
-        menus::entry(menu, EntryState::new(id, enabled), &self.focus)
-    }
-}
-
-/// The right-click menu of a folder.
-fn folder_menu(
-    menu: PopupMenu,
-    folder: FolderId,
-    state: &UiState,
-    focus: &FocusHandle,
-) -> PopupMenu {
-    let item = ExplorerItem::Folder(folder);
-    let keeps = state.connections.ids_in(Some(folder)).next().is_some();
-    let mut delete = EntryState::new(ActionId::DeleteFolder, true);
-    delete.title = keeps.then(|| crate::i18n::text("explorer.delete_folder_keeps").into());
-    let entry = |menu, id, enabled| menus::entry(menu, EntryState::new(id, enabled), focus);
-    let menu = entry(menu, ActionId::NewConnectionInFolder, true);
-    let menu = entry(menu.separator(), ActionId::RenameFolder, true);
-    let menu = menus::entry(menu, delete, focus);
-    let up = state.can_move_item(item, Direction::Up);
-    let menu = entry(menu.separator(), ActionId::MoveRowUp, up);
-    let down = state.can_move_item(item, Direction::Down);
-    let menu = entry(menu, ActionId::MoveRowDown, down);
-    entry(menu.separator(), ActionId::NewFolder, true)
-}
-
-/// The slot before a row's icon; empty on rows that cannot be opened, so icons line up.
-fn chevron(expandable: bool, expanded: bool, color: Hsla) -> Div {
-    let icon = if expanded {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
-    div()
-        .w(px(14.0))
-        .flex_shrink_0()
-        .children(expandable.then(|| Icon::new(icon).small().text_color(color)))
-}
-
-fn node_icon(
-    row_index: usize,
-    icon: IconName,
-    color: Hsla,
-    hint: SharedString,
-) -> impl IntoElement {
-    with_hint(
-        ("node-icon", row_index),
-        hint.clone(),
-        Icon::new(icon).small().text_color(color),
-    )
-    .debug_selector(move || format!("node-icon-{row_index}"))
-    .flex_shrink_0()
-    .role(Role::Image)
-    .aria_label(hint)
-}
-
-fn unencrypted_mark(row_index: usize, color: Hsla) -> impl IntoElement {
-    with_hint(
-        ("unencrypted", row_index),
-        crate::i18n::text("explorer.unencrypted"),
-        Icon::new(IconName::LockOpen).small().text_color(color),
-    )
-    .flex_shrink_0()
-    .role(Role::Image)
-    .aria_label(crate::i18n::text("explorer.unencrypted"))
-}
-
-fn read_only_mark(row_index: usize, color: Hsla) -> impl IntoElement {
-    with_hint(
-        ("read-only", row_index),
-        crate::i18n::text("explorer.read_only"),
-        Icon::new(IconName::Lock).small().text_color(color),
-    )
-    .debug_selector(move || format!("explorer-read-only-{row_index}"))
-    .flex_shrink_0()
-    .role(Role::Image)
-    .aria_label(crate::i18n::text("explorer.read_only"))
-}
-
-fn row_info(node: &ExplorerNode) -> RowInfo {
-    let icon = match &node.kind {
-        NodeKind::Folder { .. } if node.expanded => Some(IconName::FolderOpen),
-        NodeKind::Folder { .. } => Some(IconName::Folder),
-        NodeKind::Connection { .. } => Some(IconName::Database),
-        NodeKind::Schema => Some(IconName::Layers),
-        NodeKind::Table => Some(IconName::Table),
-        NodeKind::View => Some(IconName::Eye),
-        NodeKind::RoutineGroup => Some(IconName::Folder),
-        NodeKind::Function(_) => Some(IconName::SquareFunction),
-        NodeKind::Procedure(_) => Some(IconName::SquareTerminal),
-        NodeKind::Column { .. } => Some(IconName::Columns3),
-        NodeKind::Placeholder => None,
-    };
-    let muted = node.kind == NodeKind::Placeholder;
-    let online = matches!(
-        node.kind,
-        NodeKind::Connection {
-            state: ConnectionState::Connected,
-            ..
-        }
-    );
-    let detail = match &node.kind {
-        NodeKind::Connection { database, .. } => {
-            Some(connection_detail(*database, node.detail.as_deref()))
-        }
-        _ => node.detail.clone(),
-    };
-    let (unencrypted, read_only) = match node.kind {
-        NodeKind::Connection {
-            unencrypted,
-            read_only,
-            ..
-        } => (unencrypted, read_only),
-        _ => (false, false),
-    };
-    RowInfo {
-        key: node.key.clone(),
-        icon,
-        tint: Tint::of(&node.kind),
-        hint: node.description().unwrap_or_default().into(),
-        detail,
-        unencrypted,
-        read_only,
-        environment: None,
-        muted,
-        online,
-        activity: node.activity,
-        drop: RowDrop::Nothing,
-    }
-}
-
-/// The driver, plus the file name when the connection is a file.
-fn connection_detail(database: DatabaseKind, endpoint: Option<&str>) -> String {
-    let driver = kind_label(database);
-    match endpoint {
-        Some(file_name) if database == DatabaseKind::Sqlite => format!("{driver} · {file_name}"),
-        _ => driver.to_string(),
+        self.outline_tree(cx);
+        self.set_row_open(id, open, cx);
     }
 }
 

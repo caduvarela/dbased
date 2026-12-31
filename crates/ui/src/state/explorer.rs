@@ -343,6 +343,24 @@ impl ExplorerModel {
         self.reloads_under(key, ids)
     }
 
+    /// Opens a node and keeps it open. A closed connection is connected first.
+    pub fn open(
+        &mut self,
+        key: &NodeKey,
+        connections: &ConnectionsModel,
+        ids: &mut IdAllocator,
+    ) -> Vec<Command> {
+        let connecting = matches!(key, NodeKey::Connection(id)
+            if connections.state_of(Some(*id)) == Some(ConnectionState::Connecting));
+        if connecting {
+            self.expanded.insert(key.clone());
+            return Vec::new();
+        }
+        // @NOTE: removed first, so that toggling is what opens it.
+        self.expanded.remove(key);
+        self.toggle(key, connections, ids)
+    }
+
     /// The Core answers `PasswordRequired` when the saved password is missing, and the prompt
     /// takes over; the load follows the connection (see `connected`).
     fn connect_for(

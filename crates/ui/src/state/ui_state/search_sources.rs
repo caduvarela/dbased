@@ -163,6 +163,7 @@ fn connection_source(connection: &ConnectionSummary, folder: Option<&str>) -> Co
         detail = format!("{detail} · {}", state_label(connection.state));
     }
     ConnectionSource {
+        state: connection.state,
         id: connection.id,
         name: connection.settings.name.clone(),
         detail,

@@ -153,7 +153,8 @@ impl Workspace {
             .map(|connection| {
                 let engine = kind_label(connection.settings.kind());
                 let environment = connection.settings.environment.clone();
-                (connection.settings.name.clone(), engine, environment)
+                let mark = (connection.id, environment, connection.state);
+                (connection.settings.name.clone(), engine, mark)
             });
         h_flex()
             .debug_selector(|| "title-context".to_string())
@@ -162,16 +163,25 @@ impl Workspace {
             .px_2()
             .text_sm()
             .child(div().font_weight(gpui::FontWeight::BOLD).child("DBased"))
-            .children(connection.map(|(name, engine, environment)| {
-                let badge = environment.map(|environment| {
-                    environment::environment_badge(&environment, cx)
+            .children(connection.map(|(name, engine, (id, environment, state))| {
+                let icon = environment::marked_icon(
+                    "title-connection",
+                    id.0,
+                    environment.as_ref(),
+                    state,
+                    cx,
+                );
+                let shown = environment.map(|environment| {
+                    environment::environment_name(&environment, cx)
                         .debug_selector(|| "title-environment".to_string())
                 });
                 h_flex()
                     .min_w_0()
                     .gap_2()
+                    .items_center()
+                    .child(icon)
                     .child(div().truncate().child(name))
-                    .children(badge)
+                    .children(shown)
                     .child(div().text_color(cx.theme().muted_foreground).child(engine))
             }))
             .into_any_element()

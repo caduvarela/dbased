@@ -107,7 +107,7 @@ impl ConnectionDialog {
             Some(Environment::Custom { name, .. }) if name.is_empty() => {
                 button.label(crate::i18n::text("environment.custom"))
             }
-            Some(environment) => button.child(environment::environment_badge(environment, cx)),
+            Some(environment) => button.child(environment::environment_choice(environment, cx)),
         };
         let picker = button.dropdown_menu(move |menu, _window, _cx| {
             let entry = |pick: EnvironmentPick, item: PopupMenuItem| {
@@ -121,7 +121,7 @@ impl ConnectionDialog {
             };
             let badge = |environment: Environment| {
                 PopupMenuItem::element(move |_, cx| {
-                    environment::environment_badge(&environment, cx)
+                    environment::environment_choice(&environment, cx)
                 })
             };
             let none = PopupMenuItem::new(crate::i18n::text("environment.none"))

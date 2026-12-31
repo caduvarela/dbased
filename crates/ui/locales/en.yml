@@ -456,9 +456,9 @@ copy:
 environment:
   field: "Environment"
   none: "None"
-  development: "Development"
-  staging: "Staging"
-  production: "Production"
+  development: "development"
+  staging: "staging"
+  production: "production"
   custom: "Custom…"
   name_placeholder: "Environment name, such as QA"
   custom_name: "Name"

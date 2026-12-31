@@ -209,7 +209,7 @@ impl ConnectionDialog {
             .when_some(environment, |label, environment| {
                 label
                     .child("·")
-                    .child(environment::environment_badge(&environment, cx))
+                    .child(environment::environment_name(&environment, cx))
             });
         Tab::new().child(label)
     }
