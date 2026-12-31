@@ -175,6 +175,8 @@ fn error_kind(error: &CoreError) -> ErrorKind {
         CoreError::UnknownBrowse => ErrorKind::UnknownBrowse,
         CoreError::BrowseBusy => ErrorKind::BrowseBusy,
         CoreError::StaleBrowse => ErrorKind::StaleBrowse,
+        CoreError::BrowseCancelled => ErrorKind::BrowseCancelled,
+        CoreError::InvalidFilter => ErrorKind::InvalidFilter,
         CoreError::InvalidChange(_) => ErrorKind::InvalidChange,
         CoreError::UnknownResult => ErrorKind::UnknownResult,
         CoreError::InvalidSelection(_) => ErrorKind::InvalidSelection,

@@ -41,6 +41,8 @@ pub(super) struct Streamer {
     on_write_failure: Option<CancellationToken>,
     /// Only for an `INSERT`.
     lookup: Option<TableLookup>,
+    /// The table of an export of one table, which needs no lookup.
+    table: Option<SourceTarget>,
     /// Held until the first row, because the sources arrive after them.
     columns: Option<Vec<ColumnMeta>>,
     sources: Vec<Option<ColumnSource>>,
@@ -65,6 +67,7 @@ impl Streamer {
             writer,
             on_write_failure,
             lookup: None,
+            table: None,
             columns: None,
             sources: Vec::new(),
             batch: Vec::new(),
@@ -80,6 +83,11 @@ impl Streamer {
         if matches!(format, ExportFormat::SqlInsert { .. }) {
             self.lookup = Some(lookup);
         }
+        self
+    }
+
+    pub fn naming_the_table(mut self, table: SourceTarget) -> Self {
+        self.table = Some(table);
         self
     }
 
@@ -110,7 +118,10 @@ impl Streamer {
         let Some(columns) = self.columns.take() else {
             return;
         };
-        let found = self.find_table(&columns).await;
+        let found = match self.table.take() {
+            Some(table) => Some(table),
+            None => self.find_table(&columns).await,
+        };
         self.send(ToWriter::Begin(columns, found)).await;
     }
 

@@ -1,19 +1,23 @@
 //! Describing, paging and editing a table on the pool (docs/PROJECT.md Part 13).
 
 use dbased_commands::{BrowseReadOnly, ChangeCounts, ChangeRejection, ColumnReadOnly, Value};
-use sqlx::sqlite::SqlitePool;
+use sqlx::sqlite::{SqlitePool, SqliteRow};
 use sqlx::{Connection as _, Row as _, Sqlite, SqliteConnection};
 
 use super::dialect::DIALECT;
 use super::errors::{database_error_info, map_sqlx_error};
+use super::interrupt::Interrupt;
 use super::values::convert_row;
 use crate::browse::{
     ApplyReport, BrowsePage, BrowseRow, EditDialect as _, EditPlan, PageCursor, ShapeColumn,
-    ShapeIdentity, TableKind, TableShape, choose_identity, finish_page, page_template,
+    ShapeIdentity, TableKind, TableShape, choose_identity, export_template, finish_page,
+    page_template,
 };
 use crate::drivers::binding::query_builder;
+use crate::drivers::session_support::{browse_stopped, close_connection, run_stoppable, send_rows};
 use crate::service::database_error;
-use crate::{CoreError, DatabaseErrorInfo, TableRef};
+use crate::{CoreError, DatabaseErrorInfo, RowSink, SessionId, TableRef};
+use tokio_util::sync::CancellationToken;
 
 /// One row of `table_xinfo`.
 pub(super) struct ColumnRecord {
@@ -54,6 +58,7 @@ pub(super) async fn describe_table(
         read_only,
         rows_from_children: false,
         row_estimate: None,
+        filter: Vec::new(),
     })
 }
 
@@ -330,29 +335,74 @@ pub(super) async fn fetch_page(
     shape: &TableShape,
     cursor: &PageCursor,
     limit: u64,
+    stop: &CancellationToken,
 ) -> Result<BrowsePage, CoreError> {
-    let template = page_template(&DIALECT, shape, cursor, limit);
-    let mut builder = query_builder::<Sqlite>(&template);
-    let rows = builder
-        .build()
-        .fetch_all(pool)
+    let mut connection = pool.acquire().await.map_err(map_sqlx_error)?;
+    let interrupt = Interrupt::default();
+    interrupt
+        .install(&mut connection)
         .await
         .map_err(map_sqlx_error)?;
-    let hidden = DIALECT.hidden_select_items(shape);
+    let template = page_template(&DIALECT, shape, cursor, limit);
+    let mut builder = query_builder::<Sqlite>(&template);
+    let fetching = builder.build().fetch_all(&mut *connection);
+    // @NOTE: each connection has its own flag, so the id names nothing.
+    let Some(fetched) = run_stoppable(fetching, stop, &interrupt, SessionId(0)).await else {
+        connection.detach().close_hard().await.ok();
+        return Err(browse_stopped());
+    };
+    // @NOTE: back to the pool without the flag, or a later read would carry this one's.
+    let mut handle = connection.lock_handle().await.map_err(map_sqlx_error)?;
+    handle.remove_progress_handler();
+    drop(handle);
+    let rows = fetched.map_err(map_sqlx_error)?;
     let mut decoded = Vec::with_capacity(rows.len());
     for row in &rows {
-        let mut values = convert_row(row)?;
-        let visible = values.split_off(hidden.min(values.len()));
-        let rowid = match values.first() {
-            Some(Value::Int(rowid)) => Some(*rowid),
-            _ => None,
-        };
-        decoded.push(BrowseRow {
-            values: visible,
-            rowid,
-        });
+        decoded.push(decode_row(shape, row)?);
     }
     Ok(finish_page(shape, cursor, decoded, limit))
+}
+
+/// Streams every row from `cursor` on, on a connection taken out of the pool so that a long
+/// export does not hold one of its two places. `false` when `stop` ended it.
+pub(super) async fn stream_rows(
+    pool: &SqlitePool,
+    shape: &TableShape,
+    cursor: &PageCursor,
+    sink: RowSink,
+    stop: &CancellationToken,
+) -> Result<bool, CoreError> {
+    let mut connection = pool.acquire().await.map_err(map_sqlx_error)?.detach();
+    let interrupt = Interrupt::default();
+    interrupt
+        .install(&mut connection)
+        .await
+        .map_err(map_sqlx_error)?;
+    let template = export_template(&DIALECT, shape, cursor);
+    let mut builder = query_builder::<Sqlite>(&template);
+    let rows = builder.build().fetch(&mut connection);
+    let decode = |row: &SqliteRow| decode_row(shape, row).map(|row| row.values);
+    let sending = send_rows(rows, decode, map_sqlx_error, &sink);
+    let Some(sent) = run_stoppable(sending, stop, &interrupt, SessionId(0)).await else {
+        connection.close_hard().await.ok();
+        return Ok(false);
+    };
+    close_connection(connection).await;
+    sent.map(|()| true)
+}
+
+fn decode_row(shape: &TableShape, row: &SqliteRow) -> Result<BrowseRow, CoreError> {
+    let hidden = DIALECT.hidden_select_items(shape);
+    let mut values = convert_row(row)?;
+    let visible = values.split_off(hidden.min(values.len()));
+    let rowid = match values.first() {
+        Some(Value::Int(rowid)) => Some(*rowid),
+        _ => None,
+    };
+    Ok(BrowseRow {
+        values: visible,
+        rowid,
+    })
 }
 
 /// Runs the plan in one `BEGIN IMMEDIATE` transaction (13.6): the write lock is taken up front,

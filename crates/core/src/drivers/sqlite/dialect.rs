@@ -60,6 +60,15 @@ pub(super) fn typed_bind(text: &str) -> Bind {
 }
 
 impl EditDialect for SqliteDialect {
+    fn names_ignore_case(&self) -> bool {
+        true
+    }
+
+    // @NOTE: a column holds any type, so every value compares; a `NaN` would bind as `NULL`.
+    fn can_filter_by(&self, _column: &ShapeColumn, value: &Value) -> bool {
+        !matches!(value, Value::Float(number) if number.is_nan())
+    }
+
     fn quote_identifier(&self, identifier: &str) -> String {
         super::quote_identifier(identifier)
     }

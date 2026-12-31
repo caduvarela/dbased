@@ -1,4 +1,4 @@
-use crate::{Dialect, names_table_once};
+use crate::{Dialect, combines_result_sets, names_table_once};
 
 const DIALECTS: [Dialect; 3] = [Dialect::Postgres, Dialect::MySql, Dialect::Sqlite];
 
@@ -108,4 +108,28 @@ fn quoted_names_count_as_each_database_writes_them() {
         "orders",
         Dialect::MySql
     ));
+}
+
+#[test]
+fn a_set_operator_counts_wherever_it_is_a_word() {
+    for statement in [
+        "select id from a UNION all select id from b",
+        "select * from (select id from a except select id from b) t",
+        "select 1 /*! union select 2 */",
+    ] {
+        assert!(
+            combines_result_sets(statement, Dialect::MySql),
+            "{statement}"
+        );
+    }
+    for statement in [
+        "select 'union' from a",
+        "select id from a -- union",
+        "select \"except\" from a",
+    ] {
+        assert!(
+            !combines_result_sets(statement, Dialect::Postgres),
+            "{statement}"
+        );
+    }
 }

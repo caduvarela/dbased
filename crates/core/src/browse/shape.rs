@@ -2,6 +2,7 @@ use dbased_commands::{
     BrowseColumn, BrowseInfo, BrowseReadOnly, ColumnMeta, ColumnReadOnly, ResultId, RowIdentity,
 };
 
+use super::filter::FilterTerm;
 use crate::TableRef;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +49,7 @@ pub enum ShapeIdentity {
     None,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TableShape {
     pub table: TableRef,
     pub kind: TableKind,
@@ -60,6 +61,8 @@ pub struct TableShape {
     pub rows_from_children: bool,
     /// The server's statistics, read with the shape (docs/PROJECT.md 26.2).
     pub row_estimate: Option<u64>,
+    /// Only these rows are read and counted (docs/PROJECT.md 33.1); empty for the whole table.
+    pub filter: Vec<FilterTerm>,
 }
 
 impl TableShape {

@@ -6,15 +6,15 @@ use tokio_util::sync::CancellationToken;
 
 use super::dialect::DIALECT;
 use super::errors::map_sqlx_error;
-use crate::browse::count_template;
+use crate::browse::{TableShape, count_template};
 use crate::drivers::binding::query_builder;
 use crate::drivers::session_support::run_stoppable;
-use crate::{Canceller, CoreError, SessionId, TableRef};
+use crate::{Canceller, CoreError, SessionId};
 
 pub(super) async fn count_table(
     pool: &MySqlPool,
     canceller: &dyn Canceller,
-    table: &TableRef,
+    shape: &TableShape,
     stop: &CancellationToken,
 ) -> Result<Option<u64>, CoreError> {
     let mut connection = pool.acquire().await.map_err(map_sqlx_error)?;
@@ -23,7 +23,7 @@ pub(super) async fn count_table(
         .await
         .map_err(map_sqlx_error)?;
     let session = SessionId(backend);
-    let template = count_template(&DIALECT, table);
+    let template = count_template(&DIALECT, shape);
     let mut builder = query_builder::<MySql>(&template);
     let counting = builder.build().fetch_one(&mut *connection);
     let Some(counted) = run_stoppable(counting, stop, canceller, session).await else {

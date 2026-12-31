@@ -4,6 +4,7 @@
 
 mod json;
 mod markdown;
+mod origins;
 mod output;
 mod source;
 mod sql;
@@ -32,8 +33,8 @@ use tokio_util::sync::CancellationToken;
 
 use self::json::Json;
 use self::markdown::Markdown;
+pub(super) use self::origins::column_origins;
 use self::output::Output;
-#[cfg(test)]
 pub(super) use self::source::TargetColumn;
 pub(super) use self::source::{SourceTarget, find_table};
 use self::sql::{InList, Insert, InsertTarget, Literals};

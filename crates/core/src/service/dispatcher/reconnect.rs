@@ -57,6 +57,9 @@ impl Dispatcher {
                 target: CountTarget::Statement { connection, .. },
             } => (*request, *connection),
             Command::BrowseMore { request, browse }
+            | Command::ExportBrowse {
+                request, browse, ..
+            }
             | Command::ApplyChanges {
                 request, browse, ..
             }
@@ -82,7 +85,12 @@ impl Dispatcher {
         let is_unwanted = |command: &Command| match unwanted {
             Command::CancelExport { request } | Command::CancelCount { request } => {
                 matches!(command, Command::Export { request: waiting, .. }
+                    | Command::ExportBrowse { request: waiting, .. }
                     | Command::CountRows { request: waiting, .. } if waiting == request)
+            }
+            Command::CancelBrowse { request } => {
+                matches!(command, Command::OpenBrowse { request: waiting, .. }
+                    | Command::BrowseMore { request: waiting, .. } if waiting == request)
             }
             Command::Cancel { request, .. } => {
                 matches!(command, Command::LoadMore { request: waiting, .. } if waiting == request)
@@ -101,6 +109,10 @@ impl Dispatcher {
                     .extract_if(.., |held| is_unwanted(held)),
             );
         }
-        self.fail_commands(dropped, &abandoned_attempt()).await;
+        let why = match unwanted {
+            Command::CancelBrowse { .. } => CoreError::BrowseCancelled,
+            _ => abandoned_attempt(),
+        };
+        self.fail_commands(dropped, &why).await;
     }
 }

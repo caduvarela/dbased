@@ -411,6 +411,15 @@ pub trait Driver: Send + Sync {
         Ok(None)
     }
 
+    /// The table and column name of each `(table, column number)`, in one look; `None` for
+    /// one the server no longer has or cannot number. Read-only, on the pool.
+    async fn name_columns(
+        &self,
+        columns: &[(u32, i16)],
+    ) -> Result<Vec<Option<(TableRef, String)>>, CoreError> {
+        Ok(vec![None; columns.len()])
+    }
+
     /// One portion of a browse: up to `limit` rows after `cursor`, values decoded like an
     /// ad-hoc `SELECT *` (13.1). Runs on the pool.
     async fn fetch_browse_page(
@@ -434,11 +443,28 @@ pub trait Driver: Send + Sync {
         self.fetch_browse_page(shape, cursor, limit).await
     }
 
-    /// How many rows the table or view holds, asked on the pool. `None` when `stop` ended the
-    /// count on the server.
+    /// Lets the server refuse a filter value it cannot read, before the first page.
+    async fn check_filter(&self, _shape: &TableShape) -> Result<(), CoreError> {
+        Ok(())
+    }
+
+    /// Sends every row of the browse from `cursor` on to `sink`, outside the pool's budget.
+    /// `false` when `stop` ended the read on the server.
+    async fn stream_browse(
+        &self,
+        _shape: &TableShape,
+        _cursor: &PageCursor,
+        _sink: RowSink,
+        _stop: &CancellationToken,
+    ) -> Result<bool, CoreError> {
+        Err(CoreError::NotImplemented("stream_browse"))
+    }
+
+    /// How many rows the table or view holds, those its filter keeps, asked on the pool. `None`
+    /// when `stop` ended the count on the server.
     async fn count_table(
         &self,
-        _table: &TableRef,
+        _shape: &TableShape,
         _stop: &CancellationToken,
     ) -> Result<Option<u64>, CoreError> {
         Err(CoreError::NotImplemented("count_table"))

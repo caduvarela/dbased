@@ -6,8 +6,9 @@ use super::contract::{check_one_terminal, event_shape, send_and_collect};
 use super::*;
 use crate::{
     ApplyOutcome, BrowseColumn, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, CellEdit,
-    ChangeCounts, ChangeSet, ColumnReadOnly, EditValue, Endpoint, KeyMode, LoadedRows,
-    PasswordUpdate, RowChange, RowIdentity, TableName, bridge,
+    ChangeCounts, ChangeSet, ColumnReadOnly, CountOutcome, CountTarget, EditValue, Endpoint,
+    ExportFormat, FilterCondition, KeyMode, LoadedRows, PasswordUpdate, RowChange, RowFilter,
+    RowIdentity, TableName, bridge,
 };
 
 const POSTGRES: ConnectionId = ConnectionId(1);
@@ -718,4 +719,106 @@ fn a_delete_of_a_row_changed_elsewhere_is_a_conflict() {
     });
 
     assert_eq!(shapes(&events), ["ChangesApplied(Conflict(0))"]);
+}
+
+fn filtered(column: &str, value: Value) -> Option<RowFilter> {
+    Some(RowFilter {
+        conditions: vec![FilterCondition {
+            column: column.to_string(),
+            value,
+        }],
+    })
+}
+
+fn open_filtered(core: &mut FakeCore, name: &str, filter: Option<RowFilter>) -> Vec<Event> {
+    core.handle(Command::OpenBrowse {
+        request: RequestId(70),
+        browse: BrowseId(7),
+        connection: POSTGRES,
+        table: TableName {
+            schema: "public".to_string(),
+            name: name.to_string(),
+        },
+        filter,
+    })
+}
+
+fn failure(events: &[Event]) -> ErrorKind {
+    match events.last() {
+        Some(Event::RequestFailed { error, .. }) => error.kind.clone(),
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_filter_keeps_its_rows_in_the_browse_count_and_export() {
+    let mut core = connected();
+    let filter = filtered("user_id", Value::Int(3));
+
+    let events = open_filtered(&mut core, "orders", filter);
+
+    let Some(Event::BrowseOpened { info, rows, .. }) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert_eq!((rows.count, info.row_estimate), (1, None));
+    let counted = core.handle(Command::CountRows {
+        request: RequestId(71),
+        target: CountTarget::Table {
+            browse: BrowseId(7),
+        },
+    });
+    assert!(matches!(
+        &counted[..],
+        [Event::RowsCounted {
+            outcome: CountOutcome::Counted(count),
+            ..
+        }] if count.rows == 1
+    ));
+    let exported = core.handle(Command::ExportBrowse {
+        request: RequestId(72),
+        browse: BrowseId(7),
+        path: "unused.json".into(),
+        format: ExportFormat::Json,
+    });
+    assert!(matches!(
+        exported.last(),
+        Some(Event::ExportFinished {
+            rows_written: 1,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_filter_that_does_not_fit_is_refused() {
+    let mut core = connected();
+    for filter in [
+        filtered("nothing", Value::Int(1)),
+        filtered("user_id", Value::Null),
+        filtered("user_id", Value::Text("' OR 1=1".into())),
+        Some(RowFilter {
+            conditions: Vec::new(),
+        }),
+    ] {
+        let events = open_filtered(&mut core, "orders", filter);
+
+        assert_eq!(failure(&events), ErrorKind::InvalidFilter);
+    }
+}
+
+#[test]
+fn a_slow_filtered_read_waits_for_its_cancel() {
+    let mut core = connected();
+    let filter = filtered("id", Value::Int(1));
+    assert!(open_filtered(&mut core, "sleep", filter).is_empty());
+
+    let events = core.handle(Command::CancelBrowse {
+        request: RequestId(70),
+    });
+
+    assert_eq!(failure(&events), ErrorKind::BrowseCancelled);
+    let again = core.handle(Command::CancelBrowse {
+        request: RequestId(70),
+    });
+    assert!(again.is_empty());
 }

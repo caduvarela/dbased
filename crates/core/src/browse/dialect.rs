@@ -118,6 +118,17 @@ pub trait EditDialect: Send + Sync {
     /// The conflict check: the stored rendering still equals the loaded one (13.3).
     fn value_match(&self, out: &mut Template, column: &ShapeColumn, value: &Value);
 
+    /// Whether a column name differing only in case is the same column.
+    fn names_ignore_case(&self) -> bool {
+        false
+    }
+
+    /// Whether a filter may compare the column with this value: a database that converts a
+    /// value it cannot read to something else refuses it here.
+    fn can_filter_by(&self, _column: &ShapeColumn, _value: &Value) -> bool {
+        true
+    }
+
     /// A comment the preview needs before `sql` can be trusted to run elsewhere.
     fn preview_note(&self, _sql: &str) -> Option<&'static str> {
         None
