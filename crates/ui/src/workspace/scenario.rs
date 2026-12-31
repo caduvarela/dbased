@@ -844,7 +844,7 @@ fn several_cursors() -> Vec<Step> {
         Key("ctrl-home"),
         Key("down"),
     ];
-    steps.push(Key("home"));
+    steps.extend([Key("end"), Key("left")]);
     steps.extend([Key("ctrl-d"), Key("ctrl-d"), Key("ctrl-d"), Key("ctrl-d")]);
     steps
 }

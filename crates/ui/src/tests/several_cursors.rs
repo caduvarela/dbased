@@ -401,3 +401,28 @@ fn the_palette_runs_them_on_the_editor(cx: &mut TestAppContext) {
     let panel = active_editor(&workspace, cx);
     assert!(panel.update_in(cx, |panel, window, cx| panel.is_focused(window, cx)));
 }
+
+#[gpui::test]
+fn the_text_does_not_move_when_folding_goes_and_comes_back(cx: &mut TestAppContext) {
+    let (workspace, cx) = launch(cx);
+    let editor = write(&workspace, "id id", 0, cx);
+    let left = |cx: &mut VisualTestContext| {
+        settle(cx);
+        editor.read_with(cx, |editor, _| {
+            let bounds = editor.range_to_bounds(&(0..0));
+            bounds.map(|bounds| bounds.left())
+        })
+    };
+    let before = left(cx);
+    assert!(before.is_some());
+
+    for _ in 0..2 {
+        press("ctrl-d", cx);
+        press("ctrl-d", cx);
+        assert_eq!(count(&editor, cx), 2);
+        assert_eq!(left(cx), before);
+        press("escape", cx);
+        assert_eq!(left(cx), before);
+        put_cursor(&editor, 0, cx);
+    }
+}

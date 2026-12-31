@@ -2,7 +2,8 @@
 //! cursors changes around the editor.
 
 use dbased_commands::LimitKey;
-use gpui::{Context, Window};
+use gpui::{Context, Pixels, Window, px};
+use gpui_component::input::{GutterColumn, GutterDecorationCollection};
 
 use super::EditorPanel;
 use crate::{
@@ -28,11 +29,18 @@ const REPLACE_KEYS: &str = if cfg!(target_os = "macos") {
     "Ctrl+H"
 };
 
+// @NOTE: the library's widths of its fold column and of the gap it adds to a strip of
+// marks; a test checks that the text does not move.
+const FOLD_COLUMN: Pixels = px(18.);
+const STRIP_GAP: Pixels = px(4.);
+
 #[derive(Default)]
 pub(super) struct Cursors {
     occurrences: Occurrences,
     /// As last seen; zero before the editor was looked at.
     count: usize,
+    /// An empty strip that keeps the room of the fold column while folding is off.
+    fold_room: Option<GutterDecorationCollection>,
 }
 
 impl EditorPanel {
@@ -154,12 +162,27 @@ impl EditorPanel {
         let was_several = self.cursors.count > 1;
         self.cursors.count = count;
         if was_several != (count > 1) {
-            self.editor.update(cx, |editor, cx| {
-                editor.set_folding(count <= 1, window, cx);
-            });
+            self.set_folding(count <= 1, window, cx);
         }
         cx.notify();
         let state = self.state.clone();
         cx.defer(move |cx| state.update(cx, |_, cx| cx.notify()));
+    }
+
+    fn set_folding(&mut self, folding: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(room) = self.cursors.fold_room.take() {
+            room.dispose(cx);
+        }
+        self.cursors.fold_room = self.editor.update(cx, |editor, cx| {
+            editor.set_folding(folding, window, cx);
+            if folding {
+                editor.set_gutter_order([], cx);
+                return None;
+            }
+            // @NOTE: the strip takes the place of the fold column, next to the text.
+            editor.set_gutter_order([GutterColumn::Decorations], cx);
+            editor.set_gutter_decorations_width(FOLD_COLUMN - STRIP_GAP, cx);
+            Some(editor.create_gutter_decorations_collection(Vec::new(), cx))
+        });
     }
 }
