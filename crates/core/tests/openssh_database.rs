@@ -6,6 +6,8 @@
 #[allow(dead_code)]
 #[path = "support/certificates.rs"]
 mod certificates;
+#[path = "support/image.rs"]
+mod image;
 #[allow(dead_code)]
 #[path = "support/rig.rs"]
 mod rig;
@@ -23,9 +25,9 @@ use certificates::{DATABASES, PASSWORD, server};
 use dbased_commands::TlsMode;
 use rig::Rig;
 use ssh::{Isolated, save, trust_and_connect};
+use testcontainers::ImageExt;
 use testcontainers::core::{Host, IntoContainerPort, WaitFor};
-use testcontainers::runners::{AsyncBuilder, AsyncRunner};
-use testcontainers::{GenericBuildableImage, ImageExt};
+use testcontainers::runners::AsyncRunner;
 
 const DOCKERFILE: &str = include_str!("fixtures/openssh.Dockerfile");
 /// The machine running the containers, where the databases' ports are.
@@ -33,11 +35,7 @@ const OUTSIDE: &str = "host.docker.internal";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn openssh_carries_everything_to_postgres_and_mysql() {
-    let image = GenericBuildableImage::new("dbased-test-openssh-core", "1")
-        .with_dockerfile_string(DOCKERFILE)
-        .build_image()
-        .await
-        .unwrap();
+    let image = image::build("dbased-test-openssh-core", "1", DOCKERFILE).await;
     let container = image
         .with_exposed_port(22.tcp())
         .with_wait_for(WaitFor::message_on_stderr("Server listening"))
