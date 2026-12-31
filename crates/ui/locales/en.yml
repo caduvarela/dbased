@@ -842,7 +842,7 @@ error:
   tls: "TLS failure: %{detail}"
   tls_unsupported: "What answers at this address does not accept encryption (TLS), so an encrypted connection could not be made. It may be a pooler or proxy in front of the database."
   tls_missing_here: "The server has no TLS, so nothing was sent."
-  tls_missing_verified: "What answers at %{address} does not accept encryption (TLS), so nothing was sent, not even the password. It may be a pooler, such as PgBouncer, in front of the database. Ask its administrator for TLS or, if you trust the network (a VPN, for example), connect without encryption."
+  tls_missing_verified: "What answers at %{address} does not accept encryption (TLS), so nothing was sent, not even the password. It is often a pooler such as PgBouncer, but an impostor could answer this way too. Ask its administrator for TLS or, if you trust the network (a VPN, for example), connect without encryption."
   tls_unknown_authority: "This computer does not know who signed the server's certificate."
   tls_wrong_name: "The certificate is for %{names}, not for this host."
   tls_wrong_name_host: "The certificate is for %{names}, not for %{host}."
