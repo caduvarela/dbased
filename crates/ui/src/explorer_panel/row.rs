@@ -17,7 +17,7 @@ use crate::{
     state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, kind_label},
 };
 
-use super::dragging::RowDrop;
+use super::{dragging::RowDrop, pinned::SCROLLBAR_ROOM};
 
 const CONNECTION_NAME_WIDTH: f32 = 130.0;
 /// How much more than its neighbours a connection's detail shrinks.
@@ -183,10 +183,15 @@ pub(super) fn row_line(row: Row, style: RowStyle, cx: &App) -> Div {
             .child(crate::i18n::text(text))
     }));
     let trailing = trailing(place, index, &info, style, cx);
+    // @NOTE: the pinned path already stops short of the scrollbar, so its rows pad less.
+    let end = match place {
+        "pinned" => look::TREE_END_MARGIN - SCROLLBAR_ROOM,
+        _ => look::TREE_END_MARGIN,
+    };
     div()
         .debug_selector(move || format!("{place}-row-{index}"))
         .pl(px(4.0 + INDENT * depth as f32))
-        .pr_3()
+        .pr(end)
         .h(style.height)
         .flex()
         .items_center()

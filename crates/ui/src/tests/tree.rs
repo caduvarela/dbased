@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use super::{Sent, commands, labels, launch_on, open_public, run_script, select, settle};
+use crate::look::{self, Density, Look};
 use crate::workspace::Workspace;
 
 fn bounds(selector: &str, cx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
@@ -216,5 +217,31 @@ fn a_row_the_keyboard_reaches_is_never_under_the_path(cx: &mut TestAppContext) {
                 "step {step}: row {index}"
             );
         }
+    }
+}
+
+#[gpui::test]
+fn environment_names_end_in_one_column_pinned_or_not(cx: &mut TestAppContext) {
+    let (workspace, _sent, cx) = launch_on(FakeCore::new().with_environments(), cx);
+    open_public(&workspace, cx);
+    select(&workspace, "generated", cx);
+    cx.simulate_keystrokes("right");
+    settle(cx);
+    for density in Density::ALL {
+        cx.update(|_, cx| {
+            cx.set_global(Look {
+                density,
+                ..look::current(cx)
+            })
+        });
+        scroll_to(&workspace, 0, cx);
+        let body = bounds("explorer-body", cx).expect("the tree");
+        let column = body.right() - look::TREE_END_MARGIN;
+        let first = bounds("explorer-environment-0", cx).expect("the first connection");
+        assert_eq!(first.right(), column, "{density:?}");
+
+        scroll_to(&workspace, row_of(&workspace, "generated", cx) + 30, cx);
+        let pinned = bounds("pinned-environment-0", cx).expect("pinned");
+        assert_eq!(pinned.right(), column, "{density:?}");
     }
 }

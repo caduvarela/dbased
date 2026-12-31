@@ -14,7 +14,7 @@ const ROW_LIMIT: usize = 4;
 /// Nor more than this share of the tree's height.
 const HEIGHT_SHARE: f32 = 3.0;
 /// Left free at the right, so that the scrollbar stays visible and takes the pointer.
-const SCROLLBAR_ROOM: Pixels = px(12.0);
+pub(super) const SCROLLBAR_ROOM: Pixels = px(12.0);
 /// The line under the last row.
 pub(super) const LINE: Pixels = px(1.0);
 
