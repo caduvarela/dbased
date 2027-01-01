@@ -285,6 +285,11 @@ fn is_plain_name(name: &str) -> bool {
 // @NOTE: there is a binary at `executable` at every moment: the old one is linked aside and
 // the new one renamed over it.
 fn swap(executable: &Path, binary: &[u8]) -> io::Result<()> {
+    // @NOTE: another window may have installed it already; going on would lose the version
+    // before, kept as `.previous`.
+    if fs::read(executable)? == binary {
+        return Ok(());
+    }
     let new = with_suffix(executable, ".new");
     let previous = with_suffix(executable, ".previous");
     fs::remove_file(&new).ok();

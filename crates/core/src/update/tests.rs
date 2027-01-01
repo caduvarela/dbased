@@ -872,6 +872,24 @@ fn a_folder_that_cannot_be_written_keeps_the_program() {
     assert_eq!(names_in(folder), ["THIRD-PARTY-LICENSES.txt", "dbased"]);
 }
 
+// @NOTE: another window of DBased still runs the old version and offers the same update.
+#[test]
+fn installing_the_same_version_again_keeps_the_one_before() {
+    let bytes = new_release_of(b"new");
+    let (scene, updater) = downloaded_archive(&bytes);
+    updater.install().unwrap();
+    let other_window = scene.install.updater(&scene.server, &[&scene.key]);
+    other_window.check().unwrap();
+    fetch(&other_window).unwrap();
+
+    other_window.install().unwrap();
+
+    let executable = scene.install.executable();
+    let previous = executable.parent().unwrap().join("dbased.previous");
+    assert_eq!(fs::read(&executable).unwrap(), b"new");
+    assert_eq!(fs::read(previous).unwrap(), b"old");
+}
+
 /// A program just written can be busy for a moment, while another test forks.
 #[cfg(target_os = "linux")]
 fn when_free<T>(mut run: impl FnMut() -> std::io::Result<T>) -> T {
