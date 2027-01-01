@@ -7,7 +7,7 @@ use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext};
 
 use super::{POSTGRES, active, answer, clipboard, has, keys, loads, open_sleeping, users};
 use crate::{
-    state::Routine,
+    state::{Routine, SourceObject},
     tests::{launch_on, open_public, panel, settle},
     workspace::Workspace,
 };
@@ -66,7 +66,7 @@ fn an_aggregate_shows_what_it_takes_and_returns(cx: &mut TestAppContext) {
             result: Some("numeric".to_string()),
             procedure: false,
         };
-        workspace.open_routine(POSTGRES, aggregate, window, cx);
+        workspace.open_routine(POSTGRES, SourceObject::Routine(aggregate), window, cx);
     });
     settle(cx);
 

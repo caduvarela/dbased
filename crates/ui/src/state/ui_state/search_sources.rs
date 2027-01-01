@@ -62,8 +62,8 @@ impl UiState {
             id: TabKind::Browse(
                 open.id,
                 TableName {
-                    schema: open.routine.schema.clone(),
-                    name: open.routine.name.clone(),
+                    schema: open.routine.schema().to_string(),
+                    name: open.routine.name().to_string(),
                 },
             ),
             title: open.routine.title(),

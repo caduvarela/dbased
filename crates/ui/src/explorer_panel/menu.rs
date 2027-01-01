@@ -1,13 +1,13 @@
 //! The right-click menus of the tree.
 
 use dbased_commands::{ConnectionId, FolderId};
-use gpui::{FocusHandle, WeakEntity};
+use gpui::{ClipboardItem, FocusHandle, WeakEntity};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 
 use crate::{
     menus::{self, EntryState},
     registry::ActionId,
-    state::{Direction, ExplorerItem, NodeKey, UiState},
+    state::{Direction, ExplorerItem, NodeKey, SourceObject, UiState},
 };
 
 use super::{ExplorerEvent, ExplorerPanel};
@@ -35,6 +35,20 @@ impl RowMenu {
             }
             _ => menu,
         };
+        self.entry(menu, ActionId::RefreshMetadata, self.connected)
+    }
+
+    /// The menu of a row that opens a DDL tab: nothing here changes the object.
+    pub fn build_for_source(&self, menu: PopupMenu, source: &SourceObject) -> PopupMenu {
+        let mut show = EntryState::new(ActionId::ShowStructure, self.connected);
+        show.title = Some(crate::i18n::text("explorer.show_ddl").into());
+        let menu = menus::entry(menu, show, &self.focus);
+        let name = source.name().to_string();
+        let copy =
+            PopupMenuItem::new(crate::i18n::text("sort.copy_name")).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(name.clone()))
+            });
+        let menu = menu.item(copy).separator();
         self.entry(menu, ActionId::RefreshMetadata, self.connected)
     }
 

@@ -27,7 +27,7 @@ use crate::{
     popup,
     registry::{self, ActionId},
     smooth_scroll::{Scrolled, SmoothScroll},
-    state::{ExplorerItem, ExplorerNode, NodeKey, NodeKind, Routine, UiState},
+    state::{ExplorerItem, ExplorerNode, NodeKey, NodeKind, SourceObject, UiState},
     toolbar,
 };
 
@@ -61,8 +61,8 @@ pub struct ExplorerPanel {
     keys: HashMap<SharedString, NodeKey>,
     /// The connection each row sits under, including the rows that cannot be expanded.
     owners: HashMap<SharedString, ConnectionId>,
-    /// The rows that are functions and procedures.
-    routines: HashMap<SharedString, Routine>,
+    /// The rows that open a DDL tab: functions, procedures and the objects of the groups.
+    sources: HashMap<SharedString, SourceObject>,
     /// The rows that are folders of connections.
     folders: HashMap<SharedString, FolderId>,
     rows: RowTable,
@@ -108,7 +108,7 @@ impl ExplorerPanel {
             tree,
             keys: HashMap::new(),
             owners: HashMap::new(),
-            routines: HashMap::new(),
+            sources: HashMap::new(),
             folders: HashMap::new(),
             rows: Rc::new(RefCell::new(HashMap::new())),
             outline: Rc::default(),
@@ -159,6 +159,18 @@ impl ExplorerPanel {
     #[cfg(any(test, feature = "scenarios"))]
     pub fn tree(&self) -> &Entity<TreeState> {
         &self.tree
+    }
+
+    /// Scrolls until the row of this node is the first one on screen.
+    #[cfg(feature = "perf")]
+    pub fn scroll_to_row(&mut self, key: &NodeKey, cx: &mut Context<Self>) {
+        let id = SharedString::from(key.tree_id());
+        self.tree.update(cx, |tree, cx| {
+            if let Some(index) = tree.index_of(&id) {
+                tree.scroll_to_item(index, ScrollStrategy::Top);
+                cx.notify();
+            }
+        });
     }
 
     pub fn focus_tree(&self, window: &mut Window, cx: &mut App) {
@@ -240,12 +252,12 @@ impl ExplorerPanel {
         Some((*connection, table))
     }
 
-    /// The function or procedure the selected row stands for.
-    pub fn selected_routine(&self, cx: &App) -> Option<(ConnectionId, Routine)> {
+    /// The object with a DDL tab the selected row stands for.
+    pub fn selected_source(&self, cx: &App) -> Option<(ConnectionId, SourceObject)> {
         let item = self.tree.read(cx).selected_item()?;
-        let routine = self.routines.get(&item.id)?;
+        let source = self.sources.get(&item.id)?;
         let connection = self.owners.get(&item.id)?;
-        Some((*connection, routine.clone()))
+        Some((*connection, source.clone()))
     }
 
     /// Changes the state and sends what it asks for.
@@ -362,7 +374,7 @@ impl ExplorerPanel {
                         RowDrop::Folder(folder) => Some(folder),
                         RowDrop::Connection(_) | RowDrop::IntoFolder(_) | RowDrop::Nothing => None,
                     };
-                    if row.key.is_none() && folder.is_none() {
+                    if row.key.is_none() && folder.is_none() && row.source.is_none() {
                         return menu;
                     }
                     // @NOTE: a right click does not select, and the actions work on the
@@ -372,6 +384,17 @@ impl ExplorerPanel {
                     window.defer(cx, move |_, cx| {
                         tree.update(cx, |tree, cx| tree.set_selected_index(Some(index), cx));
                     });
+                    if let Some((connection, source)) = row.source {
+                        let state = menu_state.read(cx).connections.state_of(Some(connection));
+                        let target = RowMenu {
+                            connection,
+                            connected: state == Some(ConnectionState::Connected),
+                            disconnected: state == Some(ConnectionState::Disconnected),
+                            focus: menu_focus.clone(),
+                            panel: panel.clone(),
+                        };
+                        return target.build_for_source(menu, &source);
+                    }
                     let Some(key) = row.key else {
                         let folder = folder.map(|folder| (folder, menu_state.read(cx)));
                         return match folder {
@@ -424,7 +447,7 @@ impl ExplorerPanel {
         };
         self.keys.clear();
         self.owners.clear();
-        self.routines.clear();
+        self.sources.clear();
         self.folders.clear();
         self.rows.borrow_mut().clear();
         let items: Vec<TreeItem> = nodes
@@ -490,10 +513,11 @@ impl ExplorerPanel {
         if let Some(owner) = owner {
             self.owners.insert(id.clone(), owner);
         }
-        if let NodeKind::Function(routine) | NodeKind::Procedure(routine) = &node.kind {
-            self.routines.insert(id.clone(), routine.clone());
-        }
         let mut info = row_info(node);
+        if let Some(source) = node.source() {
+            self.sources.insert(id.clone(), source.clone());
+            info.source = owner.map(|owner| (owner, source));
+        }
         let inside = match node.kind {
             NodeKind::Folder { id: folder } => {
                 self.folders.insert(id.clone(), folder);

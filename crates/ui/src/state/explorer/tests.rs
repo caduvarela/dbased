@@ -4,6 +4,8 @@ use dbased_commands::{
 
 use super::*;
 
+mod groups;
+
 const ROOT: ConnectionId = ConnectionId(1);
 
 fn connections_in(state: ConnectionState) -> ConnectionsModel {
@@ -99,7 +101,7 @@ fn open(
 ) {
     let commands = explorer.toggle(key, &connections(), ids);
     let request = only_load(&commands);
-    assert!(explorer.apply_children(request, ROOT, &key.metadata_node(), items));
+    assert!(explorer.apply_children(request, ROOT, &key.metadata_node(), items, Vec::new()));
 }
 
 /// public (orders, users) open under an open connection.
@@ -147,7 +149,13 @@ fn expanding_a_disconnected_connection_connects_first_and_loads_once_open() {
 
     let loaded = explorer.connected(ROOT, &mut ids);
     let request = only_load(&loaded);
-    assert!(explorer.apply_children(request, ROOT, &MetadataNode::Connection, Vec::new()));
+    assert!(explorer.apply_children(
+        request,
+        ROOT,
+        &MetadataNode::Connection,
+        Vec::new(),
+        Vec::new()
+    ));
 }
 
 #[test]
@@ -203,8 +211,9 @@ fn loaded_children_replace_the_placeholder() {
         &mut ids,
     );
     let nodes = explorer.nodes(&connections());
-    assert_eq!(nodes[0].children.len(), 1);
+    assert_eq!(nodes[0].children.len(), 2);
     assert_eq!(nodes[0].children[0].label, "public");
+    assert_eq!(nodes[0].children[1].label, "Roles");
     assert!(nodes[0].children[0].key.is_some());
 }
 
@@ -256,8 +265,13 @@ fn a_stale_answer_is_ignored() {
     let mut explorer = ExplorerModel::default();
     let mut ids = IdAllocator::default();
     explorer.toggle(&root(), &connections(), &mut ids);
-    let applied =
-        explorer.apply_children(RequestId(99), ROOT, &MetadataNode::Connection, Vec::new());
+    let applied = explorer.apply_children(
+        RequestId(99),
+        ROOT,
+        &MetadataNode::Connection,
+        Vec::new(),
+        Vec::new(),
+    );
     assert!(!applied);
 }
 
@@ -269,7 +283,17 @@ fn a_loaded_schema_offers_routine_folders_without_loading_them() {
     let nodes = explorer.nodes(&connections());
     let folders = &nodes[0].children[0].children;
     let names: Vec<&str> = folders.iter().map(|node| node.label.as_str()).collect();
-    assert_eq!(names, vec!["orders", "users", "Functions", "Procedures"]);
+    assert_eq!(
+        names,
+        vec![
+            "orders",
+            "users",
+            "Functions",
+            "Procedures",
+            "Triggers",
+            "Sequences"
+        ]
+    );
     assert!(folders.iter().all(|node| !node.expanded));
 }
 
@@ -299,6 +323,7 @@ fn expanding_the_functions_folder_loads_overloads_as_distinct_rows() {
             overload("side integer"),
             overload("width integer, height integer"),
         ],
+        Vec::new(),
     );
     let nodes = explorer.nodes(&connections());
     let folders = &nodes[0].children[0].children;
@@ -340,7 +365,10 @@ fn invalidating_reloads_what_is_visible_and_keeps_it_on_screen() {
             "users",
             "(empty)",
             "Functions",
-            "Procedures"
+            "Procedures",
+            "Triggers",
+            "Sequences",
+            "Roles"
         ],
         "nothing flickers to a placeholder"
     );
@@ -361,7 +389,7 @@ fn an_answer_replaces_the_children_in_place_and_keeps_the_expansion() {
         .expect("the schema reloads");
 
     let items = vec![table_item("fresh"), table_item("users")];
-    assert!(explorer.apply_children(request, ROOT, &node, items));
+    assert!(explorer.apply_children(request, ROOT, &node, items, Vec::new()));
 
     assert!(labels(&explorer).contains(&"fresh".to_string()));
     assert!(explorer.is_expanded(&table("public", "users")));
@@ -412,7 +440,13 @@ fn a_node_that_disappeared_takes_its_expansion_with_it() {
         .find(|(_, node)| matches!(node, MetadataNode::Table { .. }))
         .expect("the table reloads");
 
-    explorer.apply_children(tables.0, ROOT, &tables.1, vec![table_item("orders")]);
+    explorer.apply_children(
+        tables.0,
+        ROOT,
+        &tables.1,
+        vec![table_item("orders")],
+        Vec::new(),
+    );
 
     assert!(!explorer.is_expanded(&table("public", "users")));
     // @NOTE: the table's own answer, whatever it is, must not surface any more.
@@ -438,7 +472,7 @@ fn a_dropped_schema_takes_everything_under_it() {
         .into_iter()
         .find(|(_, node)| *node == MetadataNode::Connection)
         .expect("the connection reloads");
-    explorer.apply_children(request, ROOT, &node, vec![schema_item("other")]);
+    explorer.apply_children(request, ROOT, &node, vec![schema_item("other")], Vec::new());
     assert!(!explorer.is_expanded(&schema("public")));
 }
 
@@ -485,8 +519,20 @@ fn a_second_invalidation_supersedes_the_reload_in_flight() {
     let first = only_load(&explorer.invalidate(ROOT, &mut ids));
     let second = only_load(&explorer.invalidate(ROOT, &mut ids));
     assert_ne!(first, second);
-    assert!(!explorer.apply_children(first, ROOT, &MetadataNode::Connection, Vec::new()));
-    assert!(explorer.apply_children(second, ROOT, &MetadataNode::Connection, Vec::new()));
+    assert!(!explorer.apply_children(
+        first,
+        ROOT,
+        &MetadataNode::Connection,
+        Vec::new(),
+        Vec::new()
+    ));
+    assert!(explorer.apply_children(
+        second,
+        ROOT,
+        &MetadataNode::Connection,
+        Vec::new(),
+        Vec::new()
+    ));
 }
 
 #[test]
@@ -495,8 +541,20 @@ fn invalidating_a_first_load_in_flight_asks_again() {
     let mut ids = IdAllocator::default();
     let first = only_load(&explorer.toggle(&root(), &connections(), &mut ids));
     let second = only_load(&explorer.invalidate(ROOT, &mut ids));
-    assert!(!explorer.apply_children(first, ROOT, &MetadataNode::Connection, Vec::new()));
-    assert!(explorer.apply_children(second, ROOT, &MetadataNode::Connection, Vec::new()));
+    assert!(!explorer.apply_children(
+        first,
+        ROOT,
+        &MetadataNode::Connection,
+        Vec::new(),
+        Vec::new()
+    ));
+    assert!(explorer.apply_children(
+        second,
+        ROOT,
+        &MetadataNode::Connection,
+        Vec::new(),
+        Vec::new()
+    ));
 }
 
 fn sqlite_connections() -> ConnectionsModel {
@@ -533,6 +591,7 @@ fn load_root(
         ROOT,
         &MetadataNode::Connection,
         vec![schema_item("main")],
+        Vec::new(),
     );
     explorer.open_default_schema(ROOT, &MetadataNode::Connection, connections, ids)
 }
@@ -636,7 +695,7 @@ fn every_row_with_an_icon_describes_it() {
         Some("View")
     );
     assert_eq!(
-        describe(NodeKind::RoutineGroup, "Functions", None).as_deref(),
+        describe(NodeKind::Group, "Functions", None).as_deref(),
         Some("Folder of functions")
     );
     let column = NodeKind::Column { nullable: false };

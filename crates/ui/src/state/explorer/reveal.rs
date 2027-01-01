@@ -2,7 +2,7 @@
 
 use dbased_commands::{Command, ConnectionId, ConnectionState, MetadataItemKind};
 
-use super::{ExplorerModel, Freshness, LoadState, NodeKey};
+use super::{ExplorerModel, Freshness, LoadState, NodeKey, routine_tree_id};
 use crate::state::{connections::ConnectionsModel, ids::IdAllocator};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +137,7 @@ impl ExplorerModel {
                 // @NOTE: every schema has its two routine folders.
                 (Some(_), _) => true,
                 (None, RevealTarget::Routine { name, .. }) => {
-                    return self.routine_end(target, key, loaded, name);
+                    return routine_end(target, key, loaded, name);
                 }
                 (None, _) => return Some(RevealEnd::Found(key.tree_id())),
             };
@@ -152,24 +152,28 @@ impl ExplorerModel {
         }
         None
     }
+}
 
-    fn routine_end(
-        &self,
-        target: &RevealTarget,
-        folder: &NodeKey,
-        loaded: &super::Loaded,
-        name: &str,
-    ) -> Option<RevealEnd> {
-        let row = self
-            .children_of(folder)
-            .into_iter()
-            .zip(&loaded.items)
-            .find(|(_, item)| item.name == name)
-            .map(|(row, _)| row.id);
-        match row {
-            Some(id) => Some(RevealEnd::Found(id)),
-            None => missing(target, loaded, name),
-        }
+fn routine_end(
+    target: &RevealTarget,
+    folder: &NodeKey,
+    loaded: &super::Loaded,
+    name: &str,
+) -> Option<RevealEnd> {
+    let row = loaded
+        .items
+        .iter()
+        .filter(|item| item.name == name)
+        .find_map(|item| match &item.kind {
+            MetadataItemKind::Function { arguments, .. }
+            | MetadataItemKind::Procedure { arguments } => {
+                Some(routine_tree_id(folder, name, arguments))
+            }
+            _ => None,
+        });
+    match row {
+        Some(id) => Some(RevealEnd::Found(id)),
+        None => missing(target, loaded, name),
     }
 }
 

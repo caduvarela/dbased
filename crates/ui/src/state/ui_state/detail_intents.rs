@@ -5,7 +5,7 @@ use dbased_commands::{
 };
 
 use super::UiState;
-use crate::state::details::{DetailView, DetailViews, Routine, RoutineModel};
+use crate::state::details::{DetailView, DetailViews, RoutineModel, SourceObject};
 use crate::state::table_is_locked;
 
 impl UiState {
@@ -157,11 +157,11 @@ impl UiState {
         true
     }
 
-    /// Opens the tab of a routine, or focuses the one already open for it.
+    /// Opens the DDL tab of an object, or focuses the one already open for it.
     pub fn open_routine(
         &mut self,
         connection: ConnectionId,
-        routine: Routine,
+        routine: SourceObject,
     ) -> Option<(BrowseId, Vec<Command>)> {
         let existing = self
             .browses
