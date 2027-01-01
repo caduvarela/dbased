@@ -203,7 +203,7 @@ reasoning kept, rather than deleted.
   what 0.3 left over. Ten product calls are listed as OPEN-65 to OPEN-74.
 - **2027-01 — Changing tables.** For version 0.5. New Part 35 **(new 2027-01)**: columns, indexes and keys are edited in
   the lists of Part 19, with the SQL always in sight; the Core writes it and runs exactly what was shown. Part 19 is no
-  longer read-only. Of five product calls (OPEN-85 to OPEN-89) only OPEN-85 is open.
+  longer read-only. Its five product calls (OPEN-85 to OPEN-89) are answered.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -10544,10 +10544,8 @@ fallback paths (a wrapped or custom editor element) remain available.
     last.
 
 - **Changing tables (Part 35), product calls** *(new 2027-01)*:
-  - **OPEN-85, where the SQL is.** Always under the list while there are changes, or in a dialog before Apply.
-    *Recommendation:* always under the list, with the only Apply button (35.6).
-  - OPEN-86 to OPEN-89 were answered by the product owner on 2027-01-01: dropping or emptying a table where the
-    connection asks before writing also needs the table's name typed (35.6); no SQLite table rebuild in 0.5; PostgreSQL
+  - OPEN-85 to OPEN-89 were answered by the product owner on 2027-01-01: the SQL is always under the list while there
+    are changes; dropping or emptying a table where the connection asks before writing also needs the table's name typed (35.6); no SQLite table rebuild in 0.5; PostgreSQL
     indexes block writes unless asked otherwise; creating tables is in 0.5.
 
 - **Query parameters (Part 29), product calls** *(new 2026-12)*:
