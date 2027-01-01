@@ -41,13 +41,13 @@ const TICK: Duration = Duration::from_secs(1);
 /// What the workspace keeps of the background tasks.
 #[derive(Default)]
 pub(super) struct Background {
-    open: Option<OpenList>,
+    pub(super) open: Option<OpenList>,
     /// Waits for the next running task to be old enough to be said.
     wake: Option<(Instant, Task<()>)>,
 }
 
-struct OpenList {
-    list: Entity<BackgroundList>,
+pub(super) struct OpenList {
+    pub(super) list: Entity<BackgroundList>,
     _follow: Subscription,
 }
 

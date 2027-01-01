@@ -36,15 +36,15 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 pub(super) struct Updates {
     /// The checks after the first, with the hours between them.
     timer: Option<(u64, Task<()>)>,
-    panel: Option<OpenPanel>,
+    pub(super) panel: Option<OpenPanel>,
     /// The window is to be handed to the installer once the last save is done.
     install_on_close: bool,
     /// Read by the binary after the window is gone.
     relaunch: Rc<Cell<bool>>,
 }
 
-struct OpenPanel {
-    focus: FocusHandle,
+pub(super) struct OpenPanel {
+    pub(super) focus: FocusHandle,
     previous: Option<FocusHandle>,
 }
 

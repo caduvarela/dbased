@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use dbased_commands::{BrowseId, ConnectionId, ResultId, TabId};
-use gpui::{App, AppContext as _, Context, Entity, Window, px};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, Window, px};
 use gpui_component::{
     WindowExt as _,
     dock::{BasePanelView, DockPlacement, PanelId, panel_handle},
@@ -166,6 +166,16 @@ impl Workspace {
         self.editor_for(tab, cx)
     }
 
+    /// The list or panel open over the workspace, when one is.
+    fn open_overlay_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let list = self.background.open.as_ref();
+        let list = list.map(|open| open.list.focus_handle(cx));
+        list.or_else(|| {
+            let panel = self.updates.panel.as_ref()?;
+            Some(panel.focus.clone())
+        })
+    }
+
     /// Whatever had the keyboard is gone: the table on screen takes it, as when a dialog
     /// opened over a cell closes, or else the workspace.
     ///
@@ -173,6 +183,11 @@ impl Workspace {
     pub(super) fn recover_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // @NOTE: a dialog under the one that closed gets the focus back by itself.
         if window.has_active_dialog(cx) {
+            return;
+        }
+        // @NOTE: a button that goes away once pressed leaves the keyboard to what holds it.
+        if let Some(holder) = self.open_overlay_focus(cx) {
+            holder.focus(window, cx);
             return;
         }
         if !self.focus_object_tab(window, cx) {

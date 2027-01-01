@@ -165,6 +165,22 @@ fn the_update_panel_is_walked_and_gives_the_focus_back(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_panel_keeps_the_keyboard_when_its_button_goes_away(cx: &mut TestAppContext) {
+    let (_workspace, _sent, cx) = found(installed_as(InstallKind::Deb), cx);
+    let before = focused(cx);
+    click("update-text", cx);
+
+    // @NOTE: downloading takes the button away, whichever way it was pressed.
+    press_key("tab", cx);
+    press_key("enter", cx);
+    assert!(shown("update-panel", cx));
+    press_key("escape", cx);
+
+    assert!(!shown("update-panel", cx));
+    assert_eq!(focused(cx), before);
+}
+
+#[gpui::test]
 fn show_all_over_followed_rows_is_one_step_back_from_the_grid(cx: &mut TestAppContext) {
     const STRIP: &str = "filter-strip:users · id = 3";
     let (workspace, _sent, browse, cx) = open_orders(FakeCore::new(), cx);
