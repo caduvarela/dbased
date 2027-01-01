@@ -203,7 +203,7 @@ reasoning kept, rather than deleted.
   what 0.3 left over. Ten product calls are listed as OPEN-65 to OPEN-74.
 - **2027-01 — Changing tables.** For version 0.5. New Part 35 **(new 2027-01)**: columns, indexes and keys are edited in
   the lists of Part 19, with the SQL always in sight; the Core writes it and runs exactly what was shown. Part 19 is no
-  longer read-only. Five product calls are listed as OPEN-85 to OPEN-89.
+  longer read-only. Of five product calls (OPEN-85 to OPEN-89) only OPEN-85 is open.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -10546,15 +10546,9 @@ fallback paths (a wrapped or custom editor element) remain available.
 - **Changing tables (Part 35), product calls** *(new 2027-01)*:
   - **OPEN-85, where the SQL is.** Always under the list while there are changes, or in a dialog before Apply.
     *Recommendation:* always under the list, with the only Apply button (35.6).
-  - **OPEN-86, dropping or emptying a table on Production.** The SQL and a click, or also typing the table's name.
-    *Recommendation:* the SQL and a click, as for every other write; typing a name becomes a habit too.
-  - **OPEN-87, the SQLite table rebuild.** Type, default and keys of an existing SQLite table wait for it.
-    *Recommendation:* not in 0.5 (35.5).
-  - **OPEN-88, indexes on PostgreSQL.** Blocking writes unless asked otherwise, or without blocking from the start, which
-    is slower, cannot be undone with the rest and can leave an invalid index. *Recommendation:* blocking by default; on a
-    large table the warning offers the other with one click.
-  - **OPEN-89, creating tables in 0.5.** It uses the same screen and is asked for less often than changing one.
-    *Recommendation:* yes, as the last step, and the first to go if 0.5 gets long.
+  - OPEN-86 to OPEN-89 were answered by the product owner on 2027-01-01: dropping or emptying a table where the
+    connection asks before writing also needs the table's name typed (35.6); no SQLite table rebuild in 0.5; PostgreSQL
+    indexes block writes unless asked otherwise; creating tables is in 0.5.
 
 - **Query parameters (Part 29), product calls** *(new 2026-12)*:
   - **OPEN-56, asking again.** DBeaver asks at each run. We could too, or run a read at once with the values
@@ -11722,7 +11716,13 @@ Adding an index or key needs choices, so it opens a small dialog. OK only adds t
 **Starting.** On a cell of these lists: `Enter`, `F2`, double click or typing, as in Data. In Keys `Enter` still goes
 to the other table, so there it is `F2`. In the tree, a table's menu gains "New column", "Rename", "Empty table…" and
 "Drop table…", and a schema's "New table". Empty and Drop show the same pane, alone, in a dialog with the connection's
-icon and name; `Cancel` has the focus. A tab of Part 19 with no change looks as it does today.
+icon and name; `Cancel` has the focus.
+
+Where the connection asks before writing (16.3), a field under the SQL says "Type `orders` to confirm" / "Digite `orders` para
+confirmar", and Apply stays off until the text is the table's name, letter case included, without schema or quotes.
+Pasting is allowed: the name is there to be read, not to be a test.
+
+A tab of Part 19 with no change looks as it does today.
 
 | Key | Does |
 |---|---|
@@ -11796,7 +11796,7 @@ servers'. The fixed 5 s of 13.6 stays as it is.
 - **UI** (`#[gpui::test]`, real keymap): typing a type opens the pane with its SQL; putting it back closes it; no key
   applies with the pane closed or while a plan is on its way; `Ctrl+S` sends nothing by itself; on Production
   `Ctrl+S`, `Enter` sends nothing and `Ctrl+S`, `Space` sends one; undo across two lists; a failure selects its line;
-  closing asks once; a read-only connection has no editing. Both themes, densities and languages.
+  closing asks once; on Production Drop and Empty send nothing until the name is typed; a read-only connection has no editing. Both themes, densities and languages.
 - **Speed:** `scripts/perf.sh` gains a list of 500 columns with 100 of them changed: scrolling, and typing in a cell
   with the pane open. p95 under 6 ms.
 
