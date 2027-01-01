@@ -2,7 +2,7 @@
 
 Working notes. This file never reaches `master`.
 
-## State (2026-12-31)
+## State (2027-01-01)
 
 - `v0.1.0` and `v0.2.0` are published as previews. `master` is 0.2.0.
 - 0.3 is finished on `feat/version-0.3` (`d587a99`). The owner is testing its installers. No PR, merge, tag or release
@@ -15,13 +15,18 @@ Working notes. This file never reaches `master`.
 |---|---|
 | River style, contract (F0), updates (U1, U2), foreign keys (K1 to K3), tree groups (T1, T2), share connections (C1, C2), background list (B1), splits that come back (S1), focus ring (O1) | joined |
 
+Every suite and CI passed on `43ab5ec`.
 
-Next: every suite and CI on the final commit, then test installers for the owner.
+## 0.5
+
+Design first, on `design/query-plan` and `design/alter-table` (from `feat/version-0.4`). No code before the design is reviewed.
 
 ## Waiting for the owner
 
-- Whether each version is signed with a key only they hold. Until then `PUBLIC_KEYS` (`crates/core/src/update/verify.rs`)
-  is empty and DBased announces a version and opens its page, but installs nothing.
+- Decided 2027-01-01: every version is signed with a key only the owner holds. They still have to create the two
+  minisign pairs; then both public keys go into `PUBLIC_KEYS` (`crates/core/src/update/verify.rs`). Until then DBased
+  announces a version and opens its page, but installs nothing.
+- Their test of 0.3 and 0.4. The test installers of 0.4.0 are the ones of `43ab5ec`.
 
 ## Before 0.4 is released
 
