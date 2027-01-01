@@ -10900,6 +10900,16 @@ a closed group.
   `OWNED BY`. A MySQL event made in another time zone than the server's says so in a comment.
 - A trigger, event or account a MySQL user may not see answers "source hidden", not an error.
 
+**How T2 came out.**
+
+- Under a schema the order is Functions, Procedures, Triggers, Sequences, Events; Roles follow the schemas. SQLite
+  draws Triggers only: the Functions and Procedures folders it used to show could never hold anything.
+- The limits of a list are quiet rows after its items, and stand in for "(empty)".
+- A row of a group, and of a function or procedure, has a menu: Show DDL, Copy name and Refresh. The DDL is copied
+  from its tab.
+- A refresh drops the lists of the closed Triggers, Sequences, Events and Roles groups and reads the open ones again.
+- There is no filter box in the tree, so nothing searches a group; the global search does not list these objects.
+
 ### 33.3 Taking connections along
 
 **Decision.** One TOML file, `dbased-connections.toml`, that a person can read and compare. It is not a copy of
