@@ -13,11 +13,10 @@ Working notes. This file never reaches `master`.
 
 | Step | State |
 |---|---|
-| River style, contract (F0), updates (U1, U2), foreign keys (K1 to K3), tree groups (T1, T2), share connections (C1, C2), background list (B1), splits that come back (S1) | joined |
-| Gaps in the tests of K2 and K3, and the frame budget of the explorer | `fix/foreign-key-gaps` |
-| Focus ring (O1) | `feat/focus-ring` |
+| River style, contract (F0), updates (U1, U2), foreign keys (K1 to K3), tree groups (T1, T2), share connections (C1, C2), background list (B1), splits that come back (S1), focus ring (O1) | joined |
 
-Next: join the last two, run every suite and CI, set the version to 0.4.0, build test installers for the owner.
+
+Next: every suite and CI on the final commit, then test installers for the owner.
 
 ## Waiting for the owner
 
@@ -28,7 +27,7 @@ Next: join the last two, run every suite and CI, set the version to 0.4.0, build
 
 - The update on Windows is proven only by the CI test of the installer. Nothing of 0.4 was tried by hand on Windows.
 - The `tar.gz` update starts DBased again: not covered by a test.
-- Explorer scroll with 10,000 rows takes 6.3 to 8.4 ms a frame; the budget is 6 ms.
+- Explorer scroll with 10,000 rows takes 5.9 ms a frame (p95 6.9); the budget is 6 ms.
 - The tree groups were drawn over the fake only; their queries ran on PostgreSQL 17 and MySQL 8.4.
 
 ## Traps
