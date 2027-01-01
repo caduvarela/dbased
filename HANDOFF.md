@@ -30,7 +30,8 @@ Design first, on `design/query-plan` and `design/alter-table` (from `feat/versio
 ## Before 0.4 is released
 
 - The update on Windows is proven only by the CI test of the installer. Nothing of 0.4 was tried by hand on Windows.
-- The `tar.gz` update starts DBased again: not covered by a test.
+- The `tar.gz` update is proven by tests and once by hand with a throwaway key. If a new version cannot start, nothing
+  goes back by itself: the one before is `dbased.previous`.
 - Explorer scroll with 10,000 rows takes 5.9 ms a frame (p95 6.9); the budget is 6 ms.
 - The tree groups were drawn over the fake only; their queries ran on PostgreSQL 17 and MySQL 8.4.
 
