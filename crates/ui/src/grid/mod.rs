@@ -39,6 +39,8 @@ pub use delegate::GridDelegate;
 /// What a grid tells its panel. It also notifies its observers when what it shows or has
 /// selected changes. Both carry the grid row and the column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// @NOTE: the library's table draws no arrow and follows no mouse.
+#[cfg_attr(feature = "table-grid", allow(dead_code))]
 pub enum GridEvent {
     DoubleClickedCell(usize, usize),
     RightClickedCell(usize, usize),

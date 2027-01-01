@@ -3,7 +3,9 @@
 use dbased_commands::{
     BrowseId, Command, KeyDetail, KeyKind, ReferentialAction, TableName, Value, fake::FakeCore,
 };
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+#[cfg(not(feature = "table-grid"))]
+use gpui::Modifiers;
+use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use super::{
     Sent, browse_ids, commands, dialog_open, grid_rows, launch_on, open_public, open_with_enter,
