@@ -5,9 +5,9 @@
 use std::{cell::Cell, time::Duration};
 
 use gpui::{
-    Action, App, Div, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent,
+    Action, App, Div, FocusHandle, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent,
     Keystroke, ParentElement as _, PlatformInput, SharedString, Styled as _, Window, actions,
-    black, div, prelude::FluentBuilder as _,
+    black, div,
 };
 use gpui_base::{
     Easing,
@@ -16,7 +16,7 @@ use gpui_base::{
 };
 use gpui_component::{
     ActiveTheme as _, Theme, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    button::{ButtonVariant, ButtonVariants as _},
     dialog::{AlertDialog, Dialog, DialogEntrance, DialogFooter},
     input::Enter,
 };
@@ -110,19 +110,6 @@ pub fn focus_on_open(
     }
 }
 
-/// Draws the ring on a button the app focused itself, which says what Enter will do.
-///
-/// The library draws it only when the last input was the keyboard.
-/// The ring is the button's own border: a filled one passes `color` that stands out of it.
-pub fn show_focus(button: Button, focus: &FocusHandle, window: &Window, cx: &App) -> Button {
-    show_focus_in(button, cx.theme().ring, focus, window)
-}
-
-fn show_focus_in(button: Button, color: Hsla, focus: &FocusHandle, window: &Window) -> Button {
-    let unmarked = focus.is_focused(window) && !window.last_input_was_keyboard();
-    button.when(unmarked, |button| button.border_2().border_color(color))
-}
-
 /// An alert that asks before a yes: Cancel, with the focus, and the button that agrees.
 pub fn question(
     ok_label: impl Into<SharedString>,
@@ -136,12 +123,12 @@ pub fn question(
     alert(window, cx, move |alert, window, cx| {
         focus_on_open(&first_build, &cancel_focus, window, cx);
         // @NOTE: the library's own buttons cannot be given the focus.
-        let cancel = Button::new("cancel")
+        let cancel = crate::focus::button("cancel", cx)
             .label(crate::i18n::text("common.cancel"))
             .track_focus(&cancel_focus)
             .on_click(|_, window, cx| answer(&Cancel, window, cx));
-        let cancel = show_focus(cancel, &cancel_focus, window, cx);
-        let ok = Button::new("ok")
+        let cancel = crate::focus::marked(cancel, &cancel_focus, window, cx);
+        let ok = crate::focus::button("ok", cx)
             .label(ok_label.clone())
             .with_variant(ButtonVariant::Danger)
             .on_click(|_, window, cx| answer(&Confirm { secondary: false }, window, cx));
@@ -159,13 +146,12 @@ pub fn message(
     let first_build = Cell::new(true);
     alert(window, cx, move |alert, window, cx| {
         focus_on_open(&first_build, &ok_focus, window, cx);
-        let ok = Button::new("ok")
+        let ok = crate::focus::button("ok", cx)
             .label(crate::i18n::text("common.ok"))
             .primary()
             .track_focus(&ok_focus)
             .on_click(|_, window, cx| window.close_dialog(cx));
-        let on_fill = cx.theme().foreground;
-        let ok = show_focus_in(ok, on_fill, &ok_focus, window);
+        let ok = crate::focus::marked(ok, &ok_focus, window, cx);
         build(alert, window, cx).footer(DialogFooter::new().child(ok))
     });
 }

@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _, DropdownButton},
+    button::{ButtonVariants as _, DropdownButton},
     h_flex,
     menu::PopupMenuItem,
     spinner::Spinner,
@@ -100,7 +100,7 @@ impl ResultPanel {
         } else {
             tr!("totals.read_on_tooltip")
         };
-        let mut button = Button::new("load-more")
+        let mut button = crate::focus::button("load-more", cx)
             .label(load_label(rows))
             .tooltip(tooltip)
             .disabled(!enabled)
@@ -141,7 +141,7 @@ impl ResultPanel {
             Some(total) => tr!("totals.load_all_counted", count = format_count(total)),
             None => tr!("totals.load_all"),
         };
-        let button = Button::new("load-all")
+        let button = crate::focus::button("load-all", cx)
             .label(label)
             .tooltip(tr!("totals.load_all_tooltip"))
             .disabled(!enabled)
@@ -193,12 +193,12 @@ impl ResultPanel {
         if model.status() == Some(ResultStatus::MoreRows) {
             text = format!("{text} {}", tr!("totals.ask_runs_again"));
         }
-        let yes = Button::new("load-all-yes")
+        let yes = crate::focus::button("load-all-yes", cx)
             .label(tr!("totals.ask_yes"))
             .primary()
             .xsmall()
             .on_click(cx.listener(|panel, _, _, cx| panel.confirm_load_all(cx)));
-        let no = Button::new("load-all-no")
+        let no = crate::focus::button("load-all-no", cx)
             .label(tr!("totals.ask_no"))
             .ghost()
             .xsmall()
@@ -219,7 +219,7 @@ impl ResultPanel {
     }
 
     fn render_cancel_load(&self, cx: &mut Context<Self>) -> Div {
-        let button = Button::new("cancel-load")
+        let button = crate::focus::button("cancel-load", cx)
             .label(tr!("totals.cancel_load"))
             .tooltip(tr!("totals.cancel_load_tooltip"))
             .outline()
@@ -239,7 +239,7 @@ impl ResultPanel {
             })
             .text_color(color);
         if model.total.counting().is_some() {
-            let cancel = Button::new("cancel-count")
+            let cancel = crate::focus::button("cancel-count", cx)
                 .label(tr!("totals.counting"))
                 .tooltip(tr!("totals.cancel_count_tooltip"))
                 .ghost()
@@ -258,7 +258,7 @@ impl ResultPanel {
             Total::Counted(count) => counted_tooltip(*count),
             _ => tr!("totals.count_tooltip"),
         };
-        let count = Button::new("count-rows")
+        let count = crate::focus::button("count-rows", cx)
             .icon(IconName::Sigma)
             .label(status)
             .tooltip(tooltip)
@@ -273,7 +273,7 @@ impl ResultPanel {
         let export = exportable.then(|| {
             toolbar::tagged(
                 "export-csv",
-                toolbar::icon_button("export-csv", IconName::Download, ActionId::ExportResult)
+                toolbar::icon_button("export-csv", IconName::Download, ActionId::ExportResult, cx)
                     .xsmall()
                     .on_click(cx.listener(|panel, _, window, cx| panel.open_export(window, cx))),
             )
@@ -285,6 +285,7 @@ impl ResultPanel {
                     "autosize-columns",
                     IconName::MoveHorizontal,
                     ActionId::AutosizeColumns,
+                    cx,
                 )
                 .xsmall()
                 .on_click(cx.listener(|panel, _, window, cx| panel.autosize_columns(window, cx))),
@@ -293,7 +294,7 @@ impl ResultPanel {
         let value = self.has_grid().then(|| {
             toolbar::tagged(
                 "show-value",
-                toolbar::icon_button("show-value", IconName::PanelRight, ActionId::ShowValue)
+                toolbar::icon_button("show-value", IconName::PanelRight, ActionId::ShowValue, cx)
                     .xsmall()
                     .on_click(cx.listener(|panel, _, _, cx| panel.toggle_value(cx))),
             )

@@ -10,8 +10,8 @@ use gpui::{
     div, px, uniform_list,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, button::Button, checkbox::Checkbox, h_flex,
-    scroll::ScrollableElement as _, v_flex,
+    ActiveTheme as _, Sizable as _, checkbox::Checkbox, h_flex, scroll::ScrollableElement as _,
+    v_flex,
 };
 
 use super::{
@@ -326,7 +326,7 @@ impl ShareContent for ExportShareDialog {
         let buttons = match &self.phase {
             Phase::Done { path, .. } => {
                 let path = path.clone();
-                let open = Button::new("share-open-folder")
+                let open = crate::focus::button("share-open-folder", cx)
                     .label(crate::i18n::text("share.open_folder"))
                     .outline()
                     .small()
@@ -349,7 +349,7 @@ impl ShareContent for ExportShareDialog {
                 if !empty {
                     let disabled = waiting || !self.selection.can_export();
                     let label = crate::i18n::text("share.export_button");
-                    let export = primary_button("share-export", label, disabled).on_click(
+                    let export = primary_button("share-export", label, disabled, cx).on_click(
                         cx.listener(|dialog, _, window, cx| dialog.choose_file(window, cx)),
                     );
                     buttons.push(toolbar::tagged("share-export", export).into_any_element());

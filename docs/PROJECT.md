@@ -10663,9 +10663,8 @@ thing and no new colored backgrounds. Yellow stays the accent: selection, focus,
   and closed: our title bar draws its buttons and drag area again above the dialog.
 - Limits: the default is not written beside each field. A changed field has a reset button whose tooltip says it.
 - Focus ring: the library's outer band (`Theme::focus_ring`) is off, as it leaves a dark gap and is cut by dialog
-  bodies. The button a dialog focuses has a 2 px border of its own. Elsewhere a bordered control tints its 1 px border
-  and a filled button draws the library's line inside its edge: 2 px there needs a wrapper at every control, or an
-  option upstream, and is open (33.7).
+  bodies. Buttons draw a 2 px ring of their own inside their edge (33.7); other bordered controls tint their 1 px
+  border.
 - Texts are read again in both languages: short, natural, naming the thing. "Guardar histórico de execução".
 - The error in the status bar leaves on the next run of that tab, on the next success, with Escape or its own X.
 - Transaction modes have the description of each in the menu. There is no isolation option to describe.
@@ -11290,6 +11289,14 @@ width to choose.
 
 Inputs keep the tinted 1 px border until the option exists: they also have a caret. *Acceptance:* Tab through the
 main window and each dialog, in both themes: focus is always visible, no control changes size, no ring is cut.
+
+**How it came out.** `ui/src/focus.rs` makes every button of the app (a test checks it) and turns the library's mark
+off on them. The ring is the button's border plus shadows inside its edge, not `show_focus`: 2 px of `ring` and 1 px
+of the background, so it shows on a filled button, takes no room and is not cut. Keyboard focus only; the button a
+dialog focuses keeps it after a click too. A switch has a wrapper with an outer ring, its own mark being invisible
+when on. Checkboxes and radios keep the library's 1 px line around them, and tabs its inset ring. A button that goes
+away once pressed gives the keyboard back to the list or panel that held it. The library's own buttons (close of a
+dialog, the caret of a split button, menus) are as the library draws them.
 
 ### 33.8 Steps
 

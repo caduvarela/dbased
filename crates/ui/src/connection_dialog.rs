@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{InputEvent, InputState},
     v_flex,
@@ -394,7 +394,7 @@ impl ConnectionDialog {
         let mut row = h_flex().gap_1();
         for (index, (value, label)) in options.iter().copied().enumerate() {
             let on_pick = on_pick.clone();
-            let button = Button::new(SharedString::from(format!("{id}-{index}")))
+            let button = crate::focus::button(SharedString::from(format!("{id}-{index}")), cx)
                 .label(label)
                 .small()
                 .on_click(cx.listener(move |dialog, _, window, cx| {
@@ -450,7 +450,7 @@ impl Render for ConnectionDialog {
                     .justify_between()
                     .pt_2()
                     .child(
-                        Button::new("test-connection")
+                        crate::focus::button("test-connection", cx)
                             .label(crate::i18n::text("form.test"))
                             .outline()
                             .disabled(testing)
@@ -460,14 +460,14 @@ impl Render for ConnectionDialog {
                         h_flex()
                             .gap_2()
                             .child(
-                                Button::new("cancel-connection")
+                                crate::focus::button("cancel-connection", cx)
                                     .label(crate::i18n::text("common.cancel"))
                                     .outline()
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             )
                             .child(toolbar::tagged(
                                 "save-connection",
-                                Button::new("save-connection")
+                                crate::focus::button("save-connection", cx)
                                     .label(crate::i18n::text("common.save"))
                                     .primary()
                                     .disabled(saving)

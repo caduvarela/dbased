@@ -18,6 +18,7 @@ mod editor_panel;
 mod environment;
 mod explorer_panel;
 mod export_dialog;
+mod focus;
 mod folder_dialog;
 mod follow;
 mod grid;

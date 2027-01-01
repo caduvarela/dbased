@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{ActiveTheme as _, button::Button, h_flex, input::Input, v_flex};
+use gpui_component::{ActiveTheme as _, h_flex, input::Input, v_flex};
 
 use super::{ConnectionDialog, LABEL_WIDTH, PromptRow};
 use crate::state::{FormErrors, may_be_unencrypted, tls_explanation, tls_label};
@@ -82,7 +82,7 @@ impl ConnectionDialog {
         let browse = div()
             .debug_selector(|| "browse-certificate".to_string())
             .child(
-                Button::new("browse-certificate")
+                crate::focus::button("browse-certificate", cx)
                     .label(crate::i18n::text("form.browse"))
                     .outline()
                     .on_click(

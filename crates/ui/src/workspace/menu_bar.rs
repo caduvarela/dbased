@@ -7,8 +7,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use gpui_component::{
-    ActiveTheme as _, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT, button::ButtonVariants as _,
     h_flex,
 };
 
@@ -213,7 +212,7 @@ impl Workspace {
             .bg(cx.theme().title_bar)
             .child(self.render_menu_words(cx))
             .child(div().flex_1())
-            .child(search_box::entry_button());
+            .child(search_box::entry_button(cx));
         Some(row.into_any_element())
     }
 
@@ -229,7 +228,7 @@ impl Workspace {
                     .as_ref()
                     .filter(|open| open.index == index)
                     .map(|open| open.popup.element(cx));
-                let button = Button::new(spec.selector)
+                let button = crate::focus::button(spec.selector, cx)
                     .label(SharedString::from(spec.title()))
                     .small()
                     .compact()

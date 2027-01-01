@@ -1,7 +1,7 @@
 //! Applying and keeping the settings, and the dialogs about the application.
 
 use gpui::{Context, ParentElement as _, Window, WindowAppearance};
-use gpui_component::{Sizable as _, WindowExt as _, button::Button, h_flex};
+use gpui_component::{Sizable as _, WindowExt as _, h_flex};
 
 use super::Workspace;
 use crate::{
@@ -163,9 +163,9 @@ impl Workspace {
 
     pub(super) fn show_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = cx.weak_entity();
-        modal::message(window, cx, move |alert, _, _| {
+        modal::message(window, cx, move |alert, _, cx| {
             let workspace = workspace.clone();
-            let check = Button::new("about-check-updates")
+            let check = crate::focus::button("about-check-updates", cx)
                 .label(crate::i18n::text("action.check_updates"))
                 .outline()
                 .small()

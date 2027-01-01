@@ -12,7 +12,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
@@ -157,7 +157,7 @@ impl LimitsPage {
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let unchanged = self.workspace.read(cx).limits(cx) == Limits::default();
-        let reset_all = Button::new("limits-reset-all")
+        let reset_all = crate::focus::button("limits-reset-all", cx)
             .label(crate::i18n::text("limits.reset_all"))
             .ghost()
             .small()

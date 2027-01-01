@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::{
     WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    button::{ButtonVariant, ButtonVariants as _},
     h_flex, v_flex,
 };
 
@@ -85,7 +85,7 @@ impl QuestionDialog {
 
     fn accept_button(&self, id: &'static str, answer: &Answer, cx: &mut Context<Self>) -> Div {
         let chosen = answer.clone();
-        let button = Button::new(id)
+        let button = crate::focus::button(id, cx)
             .label(SharedString::from(answer.label))
             .with_variant(answer.variant)
             .on_click(cx.listener(move |dialog, event: &ClickEvent, window, cx| {
@@ -102,12 +102,12 @@ impl QuestionDialog {
 impl Render for QuestionDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = (self.question.body)(cx);
-        let dismiss = Button::new("dismiss-question")
+        let dismiss = crate::focus::button("dismiss-question", cx)
             .label(SharedString::from(self.question.dismiss))
             .outline()
             .track_focus(&self.dismiss_focus)
             .on_click(cx.listener(|dialog, _, window, cx| dialog.dismiss(window, cx)));
-        let dismiss = modal::show_focus(dismiss, &self.dismiss_focus, window, cx);
+        let dismiss = crate::focus::marked(dismiss, &self.dismiss_focus, window, cx);
         let answers = [
             ("other-question", self.question.other.clone()),
             ("accept-question", self.question.answer.clone()),

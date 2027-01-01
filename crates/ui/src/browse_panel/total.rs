@@ -6,9 +6,7 @@ use gpui::{
     Context, Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _, button::ButtonVariants as _, h_flex,
     spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
@@ -61,7 +59,7 @@ impl BrowsePanel {
             }
         };
         let shown = SharedString::from(offer.text.clone());
-        let button = Button::new("count-table")
+        let button = crate::focus::button("count-table", cx)
             .icon(IconName::Sigma)
             .label(shown)
             .tooltip(offer.tooltip)
@@ -85,7 +83,7 @@ impl BrowsePanel {
     }
 
     fn render_counting(&self, cx: &mut Context<Self>) -> Div {
-        let cancel = Button::new("cancel-count-table")
+        let cancel = crate::focus::button("cancel-count-table", cx)
             .label(tr!("totals.counting"))
             .tooltip(tr!("totals.cancel_count_tooltip"))
             .ghost()

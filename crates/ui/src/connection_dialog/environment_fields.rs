@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     checkbox::Checkbox,
     h_flex,
     input::Input,
@@ -98,7 +98,7 @@ impl ConnectionDialog {
         let current = self.form.environment;
         let known = self.known_custom_environments(cx);
         let dialog = cx.weak_entity();
-        let button = Button::new("environment-picker")
+        let button = crate::focus::button("environment-picker", cx)
             .small()
             .outline()
             .dropdown_caret(true);
@@ -162,7 +162,7 @@ impl ConnectionDialog {
         let mut row = h_flex().gap_1().items_center();
         for (index, color) in environment::COLORS.into_iter().enumerate() {
             let selected = color == self.form.custom_color;
-            let button = Button::new(("environment-color", index))
+            let button = crate::focus::button(("environment-color", index), cx)
                 .small()
                 .ghost()
                 .selected(selected)

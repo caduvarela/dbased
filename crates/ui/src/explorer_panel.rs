@@ -13,7 +13,7 @@ use gpui::{
 use gpui_base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     menu::ContextMenuExt as _,
     tree::{TreeEvent, TreeItem, TreeState},
     v_flex,
@@ -307,16 +307,16 @@ impl ExplorerPanel {
                 "disconnect-connection",
                 IconName::Unplug,
                 ActionId::Disconnect,
+                cx,
             )
             .on_click(cx.listener(|panel, _, _, cx| {
                 panel.emit_for_selection(ExplorerEvent::Disconnect, cx);
             }))
         } else {
-            toolbar::icon_button("connect-connection", IconName::Plug, ActionId::Connect).on_click(
-                cx.listener(|panel, _, _, cx| {
+            toolbar::icon_button("connect-connection", IconName::Plug, ActionId::Connect, cx)
+                .on_click(cx.listener(|panel, _, _, cx| {
                     panel.emit_for_selection(ExplorerEvent::Connect, cx);
-                }),
-            )
+                }))
         };
         toolbar::bar(cx)
             .child(
@@ -330,8 +330,13 @@ impl ExplorerPanel {
                     .child(crate::i18n::text("explorer.title")),
             )
             .child(
-                toolbar::icon_button("new-connection", IconName::Plus, ActionId::NewConnection)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ExplorerEvent::NewConnection))),
+                toolbar::icon_button(
+                    "new-connection",
+                    IconName::Plus,
+                    ActionId::NewConnection,
+                    cx,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ExplorerEvent::NewConnection))),
             )
             .child(toolbar::tagged(
                 "connection-toggle",
@@ -342,6 +347,7 @@ impl ExplorerPanel {
                     "refresh-metadata",
                     IconName::RefreshCw,
                     ActionId::RefreshMetadata,
+                    cx,
                 )
                 .disabled(!refreshable)
                 .on_click(|_, window, cx| {
@@ -600,7 +606,7 @@ impl Render for ExplorerPanel {
                 .text_color(muted_foreground)
                 .child(crate::i18n::text("explorer.empty"))
                 .child(
-                    Button::new("first-connection")
+                    crate::focus::button("first-connection", cx)
                         .icon(IconName::Plus)
                         .label(crate::i18n::text("explorer.new_connection"))
                         .small()

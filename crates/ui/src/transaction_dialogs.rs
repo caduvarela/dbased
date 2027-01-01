@@ -9,9 +9,7 @@ use gpui::{
     Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    ActiveTheme as _, Sizable as _, WindowExt as _, button::ButtonVariants as _, h_flex, v_flex,
 };
 
 use crate::{
@@ -87,7 +85,7 @@ pub fn open_notices(
         modal::focus_on_open(&first_build, &body_focus, window, cx);
         let (title, content) = body(state.read(cx));
         let seen = workspace.clone();
-        let ok = Button::new("notice-ok")
+        let ok = crate::focus::button("notice-ok", cx)
             .label(crate::i18n::text("common.ok"))
             .primary()
             .small()
@@ -125,15 +123,15 @@ pub fn open_implicit(
     let initial_focus = Cell::new(true);
     modal::open(window, cx, move |shell, window, cx| {
         modal::focus_on_open(&initial_focus, &cancel_focus, window, cx);
-        let cancel = Button::new("implicit-cancel")
+        let cancel = crate::focus::button("implicit-cancel", cx)
             .label(crate::i18n::text("common.cancel"))
             .outline()
             .small()
             .track_focus(&cancel_focus)
             .on_click(|_, window, cx| window.close_dialog(cx));
-        let cancel = modal::show_focus(cancel, &cancel_focus, window, cx);
+        let cancel = crate::focus::marked(cancel, &cancel_focus, window, cx);
         let (running, asked) = (workspace.clone(), question.clone());
-        let run = Button::new("implicit-run")
+        let run = crate::focus::button("implicit-run", cx)
             .label(crate::i18n::text("transaction.run_and_save"))
             .danger()
             .small()

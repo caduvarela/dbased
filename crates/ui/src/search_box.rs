@@ -13,7 +13,7 @@ use gpui::{
 use gpui_base::actions::Cancel;
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     command::{Command, CommandGroup, CommandItem, CommandState},
     h_flex,
     kbd::Kbd,
@@ -580,9 +580,9 @@ fn resting_pointer_shield(resting: Point<Pixels>, cx: &mut Context<SearchBox>) -
 }
 
 /// The visible way into the box: it says what it does and by which keys.
-pub fn entry_button() -> impl IntoElement {
+pub fn entry_button(cx: &App) -> impl IntoElement {
     let spec = registry::find(ActionId::Search);
-    let button = Button::new("search-entry")
+    let button = crate::focus::button("search-entry", cx)
         .small()
         .ghost()
         .icon(IconName::Search)

@@ -9,11 +9,7 @@ use gpui::{
     AnyElement, App, ClipboardItem, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, Styled as _, Window, div, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariant},
-    h_flex, v_flex,
-};
+use gpui_component::{ActiveTheme as _, Sizable as _, button::ButtonVariant, h_flex, v_flex};
 
 use crate::{
     client::{self, CommandSink},
@@ -238,7 +234,7 @@ impl Facts {
         }
         let command = remove_command(&self.key, &known.file)?;
         let copied = command.clone();
-        let copy = Button::new("copy-command")
+        let copy = crate::focus::button("copy-command", cx)
             .label(crate::i18n::text("host_key.copy_command"))
             .outline()
             .small()

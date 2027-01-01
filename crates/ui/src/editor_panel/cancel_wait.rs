@@ -8,7 +8,7 @@ use dbased_commands::RequestId;
 use gpui::{
     Context, Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Task, div,
 };
-use gpui_component::{ActiveTheme as _, Sizable as _, button::Button, h_flex, spinner::Spinner};
+use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, spinner::Spinner};
 
 use super::EditorPanel;
 use crate::{client, state::Activity, toolbar};
@@ -82,7 +82,7 @@ impl EditorPanel {
         if in_transaction {
             text = format!("{text} {}", crate::i18n::text("cancel_wait.loses_work"));
         }
-        let give_up = Button::new(("cancel-give-up", self.tab.0))
+        let give_up = crate::focus::button(("cancel-give-up", self.tab.0), cx)
             .label(crate::i18n::text("cancel_wait.give_up"))
             .small()
             .on_click(cx.listener(|panel, _, _, cx| panel.give_up_cancel(cx)));

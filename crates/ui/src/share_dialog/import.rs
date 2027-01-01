@@ -566,7 +566,7 @@ impl ShareContent for ImportShareDialog {
         } else {
             let cancel = crate::i18n::text("common.cancel");
             let label = crate::i18n::text("share.import_button");
-            let import = primary_button("share-import", label, !self.can_import())
+            let import = primary_button("share-import", label, !self.can_import(), cx)
                 .on_click(cx.listener(|dialog, _, _, cx| dialog.import(cx)));
             vec![
                 close_button(cancel, &self.close_focus, window, cx),

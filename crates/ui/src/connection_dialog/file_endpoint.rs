@@ -8,9 +8,7 @@ use gpui::{
     ParentElement as _, PathPromptOptions, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::Button,
-    h_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _, h_flex,
     input::{Input, InputState},
     v_flex,
 };
@@ -187,7 +185,7 @@ impl ConnectionDialog {
                 div()
                     .debug_selector(|| "browse-database".to_string())
                     .child(
-                        Button::new("browse-database")
+                        crate::focus::button("browse-database", cx)
                             .label(crate::i18n::text("form.browse"))
                             .outline()
                             .on_click(
@@ -199,7 +197,7 @@ impl ConnectionDialog {
         let create = div()
             .debug_selector(|| "create-database".to_string())
             .child(
-                Button::new("create-database")
+                crate::focus::button("create-database", cx)
                     .label(crate::i18n::text("form.create_file"))
                     .small()
                     .outline()

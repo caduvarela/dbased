@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
@@ -220,7 +220,7 @@ impl Render for PasswordDialog {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("cancel-password")
+                        crate::focus::button("cancel-password", cx)
                             .label(crate::i18n::text("common.cancel"))
                             .outline()
                             .small()
@@ -230,7 +230,7 @@ impl Render for PasswordDialog {
                             })),
                     )
                     .child(
-                        Button::new("connect-password")
+                        crate::focus::button("connect-password", cx)
                             .label(self.texts.accept)
                             .primary()
                             .small()

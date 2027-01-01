@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputState, SelectAll},
     v_flex,
@@ -169,7 +169,7 @@ impl Render for RenameQueryDialog {
                 .text_color(cx.theme().danger)
                 .child(message)
         });
-        let save = Button::new("save-query-name")
+        let save = crate::focus::button("save-query-name", cx)
             .label(crate::i18n::text("common.save"))
             .primary()
             .small()
@@ -178,7 +178,7 @@ impl Render for RenameQueryDialog {
                     window.close_dialog(cx);
                 }
             }));
-        let cancel = Button::new("close-query-name")
+        let cancel = crate::focus::button("close-query-name", cx)
             .label(crate::i18n::text("common.cancel"))
             .outline()
             .small()

@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _, Theme,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     dock::{BasePanel, Panel, PanelEvent, TabGroup},
     h_flex,
     input::{Editor, EditorState},
@@ -450,6 +450,7 @@ impl EditorPanel {
                     "run-current",
                     run_icon(IconName::Play, can_run, cx),
                     ActionId::RunCurrent,
+                    cx,
                 )
                 .disabled(!can_run)
                 .on_click(cx.listener(|panel, _, window, cx| {
@@ -461,6 +462,7 @@ impl EditorPanel {
                     "run-all",
                     run_icon(IconName::FastForward, can_run, cx),
                     ActionId::RunAll,
+                    cx,
                 )
                 .disabled(!can_run)
                 .on_click(cx.listener(|panel, _, window, cx| {
@@ -468,7 +470,7 @@ impl EditorPanel {
                 })),
             )
             .child(
-                toolbar::icon_button("cancel", IconName::Square, ActionId::Cancel)
+                toolbar::icon_button("cancel", IconName::Square, ActionId::Cancel, cx)
                     .disabled(!can_cancel)
                     .on_click(cx.listener(|panel, _, window, cx| {
                         panel.act(CancelExecution.boxed_clone(), window, cx);
@@ -489,7 +491,7 @@ impl EditorPanel {
             }))
             .child(div().flex_1())
             .child(
-                toolbar::icon_button("new-tab", IconName::FilePlus, ActionId::NewTab).on_click(
+                toolbar::icon_button("new-tab", IconName::FilePlus, ActionId::NewTab, cx).on_click(
                     cx.listener(|panel, _, window, cx| {
                         panel.act(NewTab.boxed_clone(), window, cx);
                     }),
@@ -567,7 +569,7 @@ impl Panel for EditorPanel {
         let close = asks_to_close.then(|| {
             toolbar::tagged(
                 "close-transaction-tab",
-                Button::new(("close-transaction-tab", self.tab.0))
+                crate::focus::button(("close-transaction-tab", self.tab.0), cx)
                     .icon(IconName::Close)
                     .xsmall()
                     .ghost()

@@ -31,8 +31,13 @@ pub fn divider(cx: &App) -> Div {
 }
 
 /// An icon-only button whose tooltip names the action and its shortcut.
-pub fn icon_button(id: impl Into<ElementId>, icon: impl Into<Icon>, action: ActionId) -> Button {
-    Button::new(id)
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon: impl Into<Icon>,
+    action: ActionId,
+    cx: &App,
+) -> Button {
+    crate::focus::button(id, cx)
         .icon(icon.into())
         .small()
         .ghost()

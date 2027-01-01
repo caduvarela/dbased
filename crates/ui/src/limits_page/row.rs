@@ -7,11 +7,7 @@ use gpui::{
     Styled as _, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    input::Input,
-    v_flex,
+    ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex, input::Input, v_flex,
 };
 use gpui_kit_assets::IconName;
 
@@ -85,7 +81,7 @@ impl LimitsPage {
         spec: &'static LimitSpec,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let button = Button::new(("limit-reset", spec.key as usize))
+        let button = crate::focus::button(("limit-reset", spec.key as usize), cx)
             .icon(IconName::Undo2)
             .ghost()
             .xsmall()

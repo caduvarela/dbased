@@ -1,7 +1,7 @@
 //! The toolbar of a browse tab: the views, and the actions of the one on screen.
 
 use gpui::{
-    Action as _, Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
+    Action as _, App, Context, Div, InteractiveElement as _, ParentElement as _, SharedString,
     Styled as _, div,
 };
 use gpui_component::ActiveTheme as _;
@@ -28,15 +28,15 @@ impl BrowsePanel {
         });
         let (words, words_width) = self.render_view_words(cx);
         // @NOTE: beside the one menu button the words take what is left and wrap in it.
-        let with_menu = |bar: Div, words: Div, actions| {
+        let with_menu = |bar: Div, words: Div, actions, cx: &App| {
             bar.child(words.flex_1().min_w_0())
-                .child(toolbar_actions::menu(actions))
+                .child(toolbar_actions::menu(actions, cx))
         };
         if self.view(cx) != DetailView::Data {
             let actions = self.details.read(cx).actions(&self.details, cx);
             let room = toolbar_actions::room(self.toolbar_width, words_width, &actions);
             if room == Room::Menu {
-                return with_menu(bar, words, actions);
+                return with_menu(bar, words, actions, cx);
             }
             return bar
                 .child(words)
@@ -65,7 +65,7 @@ impl BrowsePanel {
         if room == Room::Menu {
             actions.push(value.divided());
             actions.push(autosize);
-            return with_menu(bar, words, actions);
+            return with_menu(bar, words, actions, cx);
         }
         let summary = summary.filter(|_| room == Room::Labels);
         bar.child(words)

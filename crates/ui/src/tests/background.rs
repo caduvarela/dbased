@@ -14,14 +14,14 @@ use crate::{
     workspace::Workspace,
 };
 
-fn pass(seconds: u64, cx: &mut VisualTestContext) {
+pub(super) fn pass(seconds: u64, cx: &mut VisualTestContext) {
     for _ in 0..seconds {
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
     }
 }
 
-fn shown(selector: &'static str, cx: &mut VisualTestContext) -> bool {
+pub(super) fn shown(selector: &'static str, cx: &mut VisualTestContext) -> bool {
     cx.debug_bounds(selector).is_some()
 }
 
@@ -34,7 +34,7 @@ fn seconds_shown(cx: &mut VisualTestContext) -> Option<u32> {
     })
 }
 
-fn open_list(cx: &mut VisualTestContext) {
+pub(super) fn open_list(cx: &mut VisualTestContext) {
     click("background-text", cx);
     assert!(shown("background-list", cx), "the list opens");
 }
@@ -53,13 +53,13 @@ fn said(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Str
 }
 
 /// A run that never ends by itself, left behind on its tab.
-fn leave_a_run(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+pub(super) fn leave_a_run(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
     run_script(workspace, "sleep", cx);
     cx.simulate_keystrokes("ctrl-t");
     settle(cx);
 }
 
-fn cancels(sent: &Sent) -> usize {
+pub(super) fn cancels(sent: &Sent) -> usize {
     commands(sent)
         .iter()
         .filter(|command| matches!(command, Command::Cancel { .. }))

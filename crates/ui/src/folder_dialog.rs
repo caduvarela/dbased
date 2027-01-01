@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputState, SelectAll},
     list::ListItem,
@@ -167,12 +167,12 @@ impl Render for FolderNameDialog {
                 .text_color(cx.theme().danger)
                 .child(SharedString::from(message))
         });
-        let save = Button::new("save-folder")
+        let save = crate::focus::button("save-folder", cx)
             .label(crate::i18n::text("common.save"))
             .primary()
             .small()
             .on_click(cx.listener(|dialog, _, _, cx| dialog.submit(cx)));
-        let cancel = Button::new("close-folder")
+        let cancel = crate::focus::button("close-folder", cx)
             .label(crate::i18n::text("common.cancel"))
             .outline()
             .small()

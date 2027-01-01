@@ -11,8 +11,7 @@ use gpui::{
     IntoElement as _, ParentElement as _, SharedString, Styled as _, Subscription, Window, div,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Disableable as _, Sizable as _, button::ButtonVariants as _,
 };
 use gpui_kit_assets::IconName;
 
@@ -356,20 +355,20 @@ impl BrowsePanel {
         let reading = model.filtered_read().is_some();
         let has_back = self.can_step(false, cx);
         let shown = SharedString::from(text.clone());
-        let back = Button::new("filter-back")
+        let back = crate::focus::button("filter-back", cx)
             .icon(IconName::ArrowLeft)
             .tooltip(registry::tooltip(ActionId::StepBack))
             .ghost()
             .xsmall()
             .disabled(!has_back)
             .on_click(cx.listener(|panel, _, window, cx| panel.step(false, window, cx)));
-        let show_all = Button::new("filter-show-all")
+        let show_all = crate::focus::button("filter-show-all", cx)
             .label(crate::i18n::text("keys.show_all"))
             .ghost()
             .xsmall()
             .on_click(cx.listener(|panel, _, window, cx| panel.show_all_rows(window, cx)));
         let cancel = reading.then(|| {
-            let button = Button::new("filter-cancel")
+            let button = crate::focus::button("filter-cancel", cx)
                 .label(crate::i18n::text("common.cancel"))
                 .ghost()
                 .xsmall()

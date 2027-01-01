@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, FocusableExt as _, Sizable as _, Size,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     input::Copy,
     scroll::{Scrollbar, ScrollbarMode},
     table::{DataTable, TableState},
@@ -153,7 +153,7 @@ impl DetailsPane {
                 .into_any_element();
         }
         let message = vec![crate::i18n::text("detail.not_connected").to_string()];
-        let connect = Button::new("detail-connect-body")
+        let connect = crate::focus::button("detail-connect-body", cx)
             .label(crate::i18n::text("common.connect"))
             .small()
             .primary()
