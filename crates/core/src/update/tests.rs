@@ -707,15 +707,33 @@ fn archive(entries: &[Entry<'_>]) -> Vec<u8> {
 
 const FOLDER: &str = "dbased-0.5.0-linux-x64/";
 
-fn install_archive(bytes: &[u8]) -> (Scene, Result<(), UpdateProblem>) {
+fn downloaded_archive(bytes: &[u8]) -> (Scene, Updater) {
     let scene = Scene::new(InstallKind::TarGz, NAME, bytes);
     let executable = scene.install.executable();
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     fs::write(&executable, b"old").unwrap();
     let updater = scene.checked();
     fetch(&updater).unwrap();
+    (scene, updater)
+}
+
+fn install_archive(bytes: &[u8]) -> (Scene, Result<(), UpdateProblem>) {
+    let (scene, updater) = downloaded_archive(bytes);
     let outcome = updater.install();
     (scene, outcome)
+}
+
+fn new_release_of(binary: &[u8]) -> Vec<u8> {
+    archive(&[entry("dbased-0.5.0-linux-x64/dbased", binary)])
+}
+
+fn names_in(folder: &Path) -> Vec<std::ffi::OsString> {
+    let mut names: Vec<_> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    names
 }
 
 #[test]
@@ -785,6 +803,127 @@ fn an_archive_with_anything_else_is_refused() {
         assert_eq!(fs::read(scene.install.executable()).unwrap(), b"old");
         assert!(scene.install.downloaded().is_empty());
     }
+}
+
+#[test]
+fn a_tarball_changed_after_the_download_is_not_installed() {
+    let (scene, updater) = downloaded_archive(&new_release_of(b"new"));
+    let download = scene.install.downloaded().remove(0);
+    fs::write(download.join(NAME), new_release_of(b"bad")).unwrap();
+
+    let outcome = updater.install();
+
+    assert!(matches!(
+        outcome,
+        Err(UpdateProblem::NothingToInstall | UpdateProblem::NotVerified)
+    ));
+    assert_eq!(fs::read(scene.install.executable()).unwrap(), b"old");
+    assert!(scene.install.downloaded().is_empty());
+}
+
+// @NOTE: what stands in the way also stops an administrator, and is the same on Windows.
+#[test]
+fn a_swap_that_cannot_finish_leaves_the_program_and_can_be_tried_again() {
+    for in_the_way in ["dbased.new", "dbased.previous"] {
+        let (scene, updater) = downloaded_archive(&new_release_of(b"new"));
+        let executable = scene.install.executable();
+        let folder = executable.parent().unwrap();
+        file_at(folder, &format!("{in_the_way}/file"), "");
+
+        assert_eq!(updater.install(), Err(UpdateProblem::Storage));
+
+        assert_eq!(fs::read(&executable).unwrap(), b"old", "{in_the_way}");
+        assert_eq!(names_in(folder), ["dbased", in_the_way]);
+        fs::remove_dir_all(folder.join(in_the_way)).unwrap();
+        updater.install().unwrap();
+        assert_eq!(fs::read(&executable).unwrap(), b"new", "{in_the_way}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_written_keeps_the_program() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (scene, updater) = downloaded_archive(&new_release_of(b"new"));
+    let executable = scene.install.executable();
+    let folder = executable.parent().unwrap();
+    fs::write(folder.join("THIRD-PARTY-LICENSES.txt"), "").unwrap();
+    let mode = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    // @NOTE: an administrator writes anyway, and then there is nothing to see here.
+    if fs::write(folder.join("probe"), "").is_ok() {
+        return;
+    }
+    let linux = Machine {
+        system: System::Linux,
+        x86_64: true,
+        executable: Some(executable.clone()),
+        root: folder.to_owned(),
+    };
+
+    let kind = linux.install_kind();
+    let outcome = updater.install();
+    mode(0o700);
+
+    assert_eq!(kind, InstallKind::Other);
+    assert_eq!(outcome, Err(UpdateProblem::Storage));
+    assert_eq!(fs::read(&executable).unwrap(), b"old");
+    assert_eq!(names_in(folder), ["THIRD-PARTY-LICENSES.txt", "dbased"]);
+}
+
+/// A program just written can be busy for a moment, while another test forks.
+#[cfg(target_os = "linux")]
+fn when_free<T>(mut run: impl FnMut() -> std::io::Result<T>) -> T {
+    let limit = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match run() {
+            Ok(value) => return value,
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                assert!(std::time::Instant::now() < limit, "the program stayed busy");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("cannot run the program: {error}"),
+        }
+    }
+}
+
+// @NOTE: the `tar.gz` is for Linux, where a running program cannot be written over.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_running_program_goes_on_and_its_place_holds_the_new_one() {
+    use std::process::{Command, Stdio};
+
+    let scene = Scene::new(
+        InstallKind::TarGz,
+        NAME,
+        &new_release_of(b"#!/bin/sh\necho new\n"),
+    );
+    let executable = scene.install.executable();
+    let folder = executable.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    // @NOTE: a shell under our name stands in for DBased: a real program, waiting for a line.
+    fs::copy("/bin/sh", &executable).unwrap();
+    let mut running = when_free(|| {
+        Command::new(&executable)
+            .args(["-c", "read line; echo still here"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+    });
+    let updater = scene.checked();
+    fetch(&updater).unwrap();
+
+    updater.install().unwrap();
+
+    running.stdin.take().unwrap().write_all(b"go\n").unwrap();
+    let old = running.wait_with_output().unwrap();
+    assert_eq!(old.stdout, b"still here\n");
+    let new = when_free(|| Command::new(&executable).output());
+    assert_eq!(new.stdout, b"new\n");
+    let previous = folder.join("dbased.previous");
+    let kept = when_free(|| Command::new(&previous).args(["-c", "echo old"]).output());
+    assert_eq!(kept.stdout, b"old\n");
 }
 
 fn machine(system: System, root: &Path, executable: &str) -> Machine {
