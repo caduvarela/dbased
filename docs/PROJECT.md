@@ -201,6 +201,9 @@ reasoning kept, rather than deleted.
 - **2026-12 — Finding your way and sharing.** For version 0.4. New Part 33 **(new 2026-12)**: foreign keys
   as links, the rest of the tree, connections in a file, background tasks, signed updates, river style and
   what 0.3 left over. Ten product calls are listed as OPEN-65 to OPEN-74.
+- **2027-01 — Changing tables.** For version 0.5. New Part 35 **(new 2027-01)**: columns, indexes and keys are edited in
+  the lists of Part 19, with the SQL always in sight; the Core writes it and runs exactly what was shown. Part 19 is no
+  longer read-only. Its five product calls (OPEN-85 to OPEN-89) are answered.
 - **2026-12 — Our own title bar.** Product owner: a slim bar that hides the menu
   behind a button, as the Zed editor does. It replaces the system's title bar
   and the menu row (6.4).
@@ -258,7 +261,8 @@ Part 29, Query Parameters ·
 Part 30, Several Cursors ·
 Part 31, What DBased Leaves on a Server ·
 Part 32, Daily Use ·
-Part 33, Finding Your Way and Sharing · Open Decisions · Part 8, Constitution and Philosophy Alignment
+Part 33, Finding Your Way and Sharing ·
+Part 35, Changing Tables · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
 
@@ -7084,7 +7088,7 @@ in E6 and E8.
 
 Product owner, for version 0.2: see how a table is built, and its DDL, without leaving
 the tab that shows its rows. Read-only: nothing here changes the structure, and there is
-no "edit" affordance to suggest it. Serves UX First and No Magic. Not in the first
+no "edit" affordance to suggest it *(until 0.5: Part 35)*. Serves UX First and No Magic. Not in the first
 version: opening from a name in the editor, comparing two tables, DDL of a whole schema,
 foreign tables, sequences and types as objects of their own, an exact row count.
 
@@ -10539,6 +10543,11 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-74, roles in the tree.** They are of use to few and seen by all. *Recommendation:* show them, closed and
     last.
 
+- **Changing tables (Part 35), product calls** *(new 2027-01)*:
+  - OPEN-85 to OPEN-89 were answered by the product owner on 2027-01-01: the SQL is always under the list while there
+    are changes; dropping or emptying a table where the connection asks before writing also needs the table's name typed (35.6); no SQLite table rebuild in 0.5; PostgreSQL
+    indexes block writes unless asked otherwise; creating tables is in 0.5.
+
 - **Query parameters (Part 29), product calls** *(new 2026-12)*:
   - **OPEN-56, asking again.** DBeaver asks at each run. We could too, or run a read at once with the values
     it had, which are in the strip. *Recommendation:* reads at once, writes always ask (29.3); other values
@@ -11344,6 +11353,503 @@ with the request to stop, and lists tell what they cannot show with `ListLimit`.
 - `rustls` rose to 0.23.48, the least `ureq` 3.6.1 takes.
 
 K1 and U1 get a security review before joining: one builds SQL from data, the other runs a downloaded program.
+
+---
+
+## Part 35 — Changing Tables *(new 2027-01)*
+
+For version 0.5: change how a table is built from the tab that already shows it (Part 19). **The product owner's
+condition: the SQL is always shown before it is applied.** Serves UX First and No Magic. It follows Part 13: changes
+wait in the UI, the Core writes the SQL, nothing runs before Apply. Nothing here is built. What the servers do was
+run on 2027-01-01 (35.10); the rest is marked.
+
+### 35.1 What 0.5 offers
+
+| Change | PostgreSQL 14-18 | MySQL 8.0, 8.4, 9 | SQLite (ours, 3.54.1) |
+|---|---|---|---|
+| Add a column | yes | yes | yes, with the server's limits: a constant default, no stored generated column |
+| Rename a column | yes | yes | yes |
+| Drop a column | yes | yes | yes; refused for a key or unique column, or one that an index, check, view or trigger uses |
+| Type | yes | yes | **no** (35.5) |
+| Accepts NULL | yes | yes | yes |
+| Default | yes | yes | **no** (35.5) |
+| Comment, column and table | yes | yes | SQLite has none |
+| Index: add, rename, drop | yes; "without blocking writes" on add | yes | add, drop |
+| Primary key, unique: add, drop | yes | yes | unique as an index; no primary key |
+| Foreign key: add, drop | yes | yes | only when the table is created, or with a new column |
+| Check: add, drop | yes | yes | add; drop needs its name, which SQLite does not report (19.2), so **no** |
+| Rename table | yes | yes | yes |
+| Create table | yes | yes | yes, with all keys |
+| Empty table, drop table | `TRUNCATE`, `DROP` | `TRUNCATE`, `DROP` | `DELETE FROM`, `DROP` |
+
+**Waits:** column order; changing the columns of an index or key in place (drop one and add another: both are in one
+Apply); generated columns, identity of an existing column, collation, storage, partitions; index methods other than
+the default, expressions, `WHERE` and `INCLUDE`; `NOT VALID` followed by `VALIDATE`; `CASCADE`; a `USING` of one's
+own; views, triggers, sequences, types, privileges; comparing two tables. Each of these is still one "Open in New
+Query" away.
+
+**Refused, with a sentence:**
+
+| Case | Text |
+|---|---|
+| View, virtual or foreign table, system schema | no editing; the reason is where the action would be |
+| Read-only connection (32.3) | "This connection is read only" |
+| PostgreSQL partition: its inherited columns | "This column belongs to `parent`. Change it there". Indexes of its own are allowed |
+| MySQL older than 8.0, MariaDB, or a table that is not InnoDB | "Changing tables was checked on MySQL 8.0 and newer, with InnoDB" |
+| A MySQL column whose definition has something DBased does not know | "This column has options DBased cannot keep. Change it in a query" |
+
+`CASCADE` is never written. PostgreSQL then refuses to drop what a view or foreign key uses and lists who uses it;
+that list is shown whole.
+
+### 35.2 Where the SQL comes from
+
+**Decision.** The UI sends *what* should change. The Core answers with a **plan**: the exact statements, numbered,
+with its warnings. Apply names the plan, not the changes, so **what runs is the text that was shown, byte for byte**;
+there is no second generation. Part 13 needs two renderings because it binds values. DDL binds none.
+
+```rust
+pub struct StructureId(pub u64);                // allocated by the UI, like BrowseId
+pub struct StructurePlanId(pub u64);            // allocated by the Core, never reused
+
+pub enum StructureTarget { Existing(TableName), New { schema: String } }
+
+/// Text the user typed as SQL. `Debug` prints only its length.
+pub struct SqlText(String);
+
+pub enum StructureDraft {
+    Alter(TableChanges),
+    Create { name: String, table: TableChanges },     // only Add entries
+    Empty,
+    Drop,
+}
+pub struct TableChanges {                       // the whole set, in the order of the lists
+    pub rename: Option<String>,
+    pub comment: Option<String>,                // Some(""): remove it
+    pub columns: Vec<ColumnChange>,
+    pub indexes: Vec<IndexChange>,
+    pub keys: Vec<KeyChange>,
+}
+pub enum ColumnChange {
+    Add { line: LineId, column: NewColumn },
+    Change { line: LineId, name: String, to: ColumnEdits },   // name as read
+    Drop { line: LineId, name: String },
+}
+pub struct ColumnEdits {                        // None: leave as it is
+    pub name: Option<String>, pub type_sql: Option<SqlText>, pub nullable: Option<bool>,
+    pub default: Option<DefaultEdit>, pub comment: Option<String>,
+}
+pub enum DefaultEdit { Remove, Set(SqlText) }
+pub struct NewColumn {
+    pub name: String, pub type_sql: SqlText, pub nullable: bool, pub default: Option<SqlText>,
+    pub comment: String, pub counts_up: bool,   // identity, AUTO_INCREMENT, INTEGER PRIMARY KEY
+}
+pub enum IndexChange {
+    Add { line: LineId, name: String, columns: Vec<IndexColumnName>, unique: bool, keep_writes: bool },
+    Rename { line: LineId, name: String, to: String },
+    Drop { line: LineId, name: String },
+}
+pub enum KeyChange {
+    AddPrimary { line: LineId, name: Option<String>, columns: Vec<String> },
+    AddUnique  { line: LineId, name: Option<String>, columns: Vec<String> },
+    AddForeign { line: LineId, name: Option<String>, columns: Vec<String>, target: TableName,
+                 target_columns: Vec<String>, on_update: ReferentialAction, on_delete: ReferentialAction },
+    AddCheck   { line: LineId, name: Option<String>, condition: SqlText },
+    Drop { line: LineId, kind: DroppedKey, name: String },
+}
+pub struct LineId(pub u32);                     // the UI's; comes back in problems and errors
+
+pub struct StructureInfo {                      // answer of OpenStructure
+    pub refused: Option<StructureRefusal>,      // the whole table
+    pub columns: Vec<ColumnAbility>,            // per column: which parts cannot change, and why
+    pub offers: StructureOffers,                // what this database has: comments, types, keys...
+    pub types: Vec<String>,                     // suggested while typing a type
+}
+pub enum StructureAnswer { Plan(StructurePlan), Problems(Vec<DraftProblem>) }
+pub struct StructurePlan {
+    pub id: StructurePlanId,
+    pub statements: Vec<PlannedStatement>,
+    pub text: String,                           // what the pane shows and Copy copies
+    pub warnings: Vec<StructureWarning>,        // { line: Option<LineId>, kind: WarningKind }
+    pub undone_together: bool,                  // false: a failure can leave part of it done
+}
+pub struct PlannedStatement { pub text: Range<usize>, pub lines: Vec<(Range<usize>, LineId)> }
+pub struct DraftProblem { pub line: LineId, pub part: ColumnPart, pub reason: ProblemReason }
+
+pub enum StructureOutcome {
+    Applied { table: Option<TableName> },       // the new name; None after a drop
+    Nothing { failure: StructureFailure },      // the table is as it was
+    Partly { done: u32, failure: StructureFailure },
+    Unknown { error: ErrorInfo },               // 35.3
+}
+pub struct StructureFailure { pub statement: u32, pub line: Option<LineId>, pub reason: FailureReason }
+pub enum FailureReason { Database(DatabaseError), ChangedMeanwhile, Cancelled, Lost }
+```
+
+| Command | Terminal event |
+|---|---|
+| `OpenStructure { request, structure, connection, target }` | `StructureOpened { info }` |
+| `PlanStructure { request, structure, draft }` | `StructurePlanned { answer }` |
+| `ApplyStructure { request, structure, plan, confirmed }` | `StructureApplied { outcome }` |
+| `CancelStructure { request }` | none; the apply answers |
+| `CloseStructure { structure }` | none |
+
+- `OpenStructure` reads the table once and the Core keeps what it read. **`PlanStructure` then asks the server
+  nothing**, so the SQL follows each edit at once. A newer plan replaces the older one, which can no longer be applied
+  (`ErrorKind::StalePlan`). One apply at a time per table: `StructureBusy`.
+- In the Core: `structure/{draft,fragment,plan}.rs` are pure; a `StructureDialect` for each database writes the
+  statements, as `EditDialect` does in Part 13. `Driver` gains `read_structure` and `apply_structure`.
+
+**Names** go through each driver's `quote_identifier`. A name is refused when it is empty, has a NUL, or is too long:
+over 63 bytes PostgreSQL cuts it with only a notice. Comments are text literals written by the Core.
+
+**What the user types as SQL** is a type, a default or a check condition. It is the user's SQL, but it stands inside
+ours, so it can be neither `UserSql` (1.2: a whole statement, sent as typed) nor plain text. It is a type of its own in
+the Core, `SqlFragment`, with one constructor that checks it with the scanner of `dbased-sql`:
+
+1. no `;` outside a string or quoted name, no comment of any kind, no NUL, nothing unterminated, no parameter;
+2. parentheses and brackets balanced, never closing one it did not open;
+3. a **type** has only words, quoted names, `.`, and parentheses or brackets with numbers or strings; no comma outside
+   them; none of the words that start another clause (`NOT`, `NULL`, `DEFAULT`, `CHECK`, `UNIQUE`, `PRIMARY`,
+   `REFERENCES`, `CONSTRAINT`, `GENERATED`, `USING`, `COMMENT`, `FIRST`, `AFTER`, `ON`, `AUTO_INCREMENT`);
+4. a **default** that is one literal, signed or not, `NULL`, `CURRENT_TIMESTAMP` or `CURRENT_TIMESTAMP(n)` is written
+   as typed; anything else, and every check, is written by us **inside parentheses**;
+5. where the server reads `\` in another way than the scanner (MySQL's `NO_BACKSLASH_ESCAPES`, PostgreSQL's
+   `standard_conforming_strings = off`), a fragment with a `\` is refused.
+
+Why all five, when the preview shows the text anyway: a second statement is not the only risk. Typed as a default,
+`0, DROP COLUMN b` is one valid `ALTER TABLE` that drops a column; the server ran it. With `NO_BACKSLASH_ESCAPES`,
+`'\', DROP COLUMN y, ADD COLUMN w varchar(9) DEFAULT 'a'` is one string for the scanner and a dropped column for
+MySQL; that ran too. And the warnings of 35.4 are only true if a fragment stays in its place.
+
+**A second guard, in the server.** Statements are sent as prepared ones, through `QueryBuilder` (13.8), whose `push`
+may now also take a `SqlFragment`, never `raw_sql`: PostgreSQL and MySQL refuse a second command there. SQLite does not, so the splitter's check (12.8) runs on
+each finished statement, for all three.
+
+**How each database is written:**
+
+- **PostgreSQL:** `BEGIN`, `SET LOCAL lock_timeout`, one statement for each change, `COMMIT`, all of it in the preview.
+  Type changes share one `ALTER TABLE`, so that the table is rewritten once. When the two types have no cast for
+  assignment, the Core writes `USING "c"::type` and the preview shows it. When type and default both change, the
+  default is dropped first and set after.
+- **MySQL: everything in one `ALTER TABLE`**, because MySQL commits after each statement and one statement is all or
+  nothing (run: five changes, the last one failing, left nothing). `CHANGE` and `MODIFY` must repeat the whole column,
+  and what is left out is lost. So the Core takes the column's own line from `SHOW CREATE TABLE`, replaces only what
+  was changed, and keeps every other token, `/*!80023 INVISIBLE */` too. A change of name or default alone uses
+  `RENAME COLUMN` and `ALTER COLUMN`, which repeat nothing.
+- **SQLite:** `BEGIN IMMEDIATE`, one statement for each change, `COMMIT`. A foreign key of a new column is written in
+  that column.
+- **Order:** drop keys and indexes; drop columns; rename columns; types; defaults and NULL; new columns; primary,
+  unique and check; indexes; foreign keys; comments; the table's own name. Checks are written with the new names.
+  Two columns that trade names are a problem shown on the line, except on MySQL, which can do it.
+
+### 35.3 Applying
+
+**Decision.** On a connection of its own from the pool, as a table's row edits are, never in a tab's session.
+
+1. Refuse what was not confirmed, a read-only connection and an old plan.
+2. Read the table again and compare with what `OpenStructure` read. Any difference: `ChangedMeanwhile`, nothing ran.
+   "This table was changed by someone else. Reload to see it": the waiting changes stay, and each that no longer fits
+   shows why. Between this look and the first statement there are a few milliseconds without a lock. In them
+   PostgreSQL and SQLite can only fail; a MySQL `MODIFY` could undo another person's change to the same column.
+3. Run the plan. Afterwards send `MetadataInvalidated` (4.2), whatever came of it.
+
+| | PostgreSQL | MySQL | SQLite |
+|---|---|---|---|
+| A statement fails | all undone | its one statement is undone | all undone |
+| Waiting for a lock | `lock_timeout` = `change_lock_seconds` | `lock_wait_timeout`, the same. The server's own default is **a year** | busy timeout (12.6) |
+| Other settings | none | `STRICT_ALL_TABLES` added; the connection is closed after (13.6) | foreign keys on, as always |
+| Cancel | all undone | `KILL QUERY`: undone | interrupt, all undone |
+| Connection lost | **undone**: the server finishes the statement and then rolls back | **Unknown**: the server goes on and may finish it | does not happen; an I/O error at `COMMIT` is Unknown |
+| Lost during `COMMIT` | Unknown | | |
+
+- **When statement 3 of 5 fails**, nothing is left behind in all three. Only one case can be partial: an index made
+  "without blocking writes" runs after the `COMMIT`. It may wait for older transactions but stops nobody, so it has no
+  lock limit, only Cancel, and no setting to leave on a pooler. If it fails: "The table was changed, but the index `x` was not created",
+  the finished lines leave the list, and the index stays waiting. PostgreSQL leaves such an index behind as invalid,
+  also after a cancel. DBased says so and offers to add its `DROP INDEX` to the changes, and drops nothing by itself.
+- **Unknown** keeps the changes, asks for Reload before another Apply, and says: "The connection was lost. MySQL may
+  still be working on this table".
+- **An open transaction in a tab** is not touched: this is a transaction of its own, in every mode of Part 27, as row
+  edits are. But a tab that read the table holds a lock on PostgreSQL and MySQL. The timeout message names DBased's own
+  tabs of that connection with a transaction open, the one thing the user can solve here.
+- **Production** (16.3): the SQL pane is the question, so no dialog comes after it. Apply takes a click or `Space`,
+  never `Enter`, and sends `confirmed: true`. DDL always counts as a write.
+- **Cancel**, unlike in Part 13, exists: a rewrite can take minutes. The apply is a line of the background list
+  (33.4): "Change · `orders` · 0:42".
+- **Row edits waiting in Data** block Apply: "Apply or discard the 3 changes in Data first", since columns would move
+  under them. After an Apply, Data is opened again when next shown.
+- Not kept in the query history, like row edits. Copy and Open in New Query keep the text for a migration file.
+
+### 35.4 Locks and losses: what is said
+
+**Measured.** PostgreSQL 14 and 18 gave the same answers; so did MySQL 8.0, 8.4 and 9.7.
+
+| Change | PostgreSQL | MySQL |
+|---|---|---|
+| Add a column | instant; **rewrites** for a default that differs per row (`gen_random_uuid()`, `clock_timestamp()`), identity, stored generated | instant; not for stored generated |
+| Rename, drop column, default, comment | instant | instant (table comment: no blocking) |
+| NULL allowed | instant | no blocking |
+| NOT NULL | reads all rows, blocks all | no blocking |
+| Longer `varchar` | instant | no blocking, until the size in bytes passes 255: then a **copy** |
+| `varchar` to `text` | instant | **copy** |
+| `numeric`, more digits, same decimals | instant | not measured: treated as a copy |
+| Any other type | **rewrites**, blocks reading and writing | **copy**, blocks writing |
+| Index, unique | blocks writing | no blocking |
+| Check | reads all rows, blocks all | **copy** |
+| Foreign key | reads all rows, blocks writing in **both** tables | **copy** |
+
+For scale: on this machine PostgreSQL rewrote 2 million small rows in 5 s and MySQL copied 1.5 million in 4 s.
+
+- **A waiting change also stops others.** On both, a reader that came after the waiting `ALTER` waited behind it.
+  That is why the lock wait is short, and why the timeout says "Nothing was changed. Try again when it is free".
+- **MySQL checks us.** On a table over `change_warn_mb`, a plan we believe does not block ends in `ALGORITHM=INSTANT`
+  or `ALGORITHM=INPLACE, LOCK=NONE`. If we are wrong, the server refuses instead of copying in silence. That includes
+  the limit of 64 instant changes of a table (error 4092): "MySQL has to rebuild the table this time", and the next
+  plan is without the clause and with the warning. PostgreSQL has no such clause; a test holds our table for it (35.8).
+
+**Said**, as plain lines above the SQL, each once and marked on its line:
+
+| When | English | Português |
+|---|---|---|
+| Rewrite or copy, table over `change_warn_mb` | Rewrites the table (1.2 GB). Nobody can read or write it until it ends. | Reescreve a tabela (1,2 GB). Ninguém lê nem grava nela até terminar. |
+| The same on MySQL | Copies the table (1.2 GB). Nobody can write to it until it ends. | Copia a tabela (1,2 GB). Ninguém grava nela até terminar. |
+| Reads all rows, over the limit | Checks every row (1.2 GB). Nobody can use the table until it ends. | Confere todas as linhas (1,2 GB). Ninguém usa a tabela até terminar. |
+| PostgreSQL foreign key, over the limit | Nobody can write to `orders` or `customers` until it ends. | Ninguém grava em `orders` nem em `customers` até terminar. |
+| PostgreSQL index, over the limit | Nobody can write to the table until the index is ready. **Create it without blocking** | Ninguém grava na tabela até o índice ficar pronto. **Criar sem bloquear** |
+| Column dropped | Deletes the data in `total`. | Apaga os dados de `total`. |
+| It takes others along | Also removes the index `ix_total`. | Também remove o índice `ix_total`. |
+| MySQL, column in a larger index | The index `ix_a_b` will have only `b`. | O índice `ix_a_b` ficará só com `b`. |
+| Type that can lose digits or time | Values are rounded or cut without an error. | Os valores são arredondados ou cortados sem erro. |
+| MySQL, column or table dropped or renamed | These views use the table and may stop working: `v_orders` | Estas views usam a tabela e podem parar de funcionar: `v_orders` |
+| MySQL, new `NOT NULL` column without default | Existing rows get 0 or an empty text. | As linhas existentes ficam com 0 ou texto vazio. |
+| Empty, drop | Deletes all rows (about 1.2 M). · Deletes the table and its rows (about 1.2 M). | Apaga todas as linhas (cerca de 1,2 mi). · Apaga a tabela e suas linhas (cerca de 1,2 mi). |
+| SQLite empty | Triggers run, and rows that point here may be deleted too. | Os gatilhos disparam, e linhas que apontam para cá podem ser apagadas também. |
+| MySQL empty or drop | This cannot be undone. | Não pode ser desfeito. |
+
+**Silent:** anything instant; anything that only reads or rewrites under `change_warn_mb`; a shorter `varchar`, since
+a value that does not fit is an error and nothing changes. Loss is said at any size. Rounding is said because it is
+quiet on both: `1.25` became `1.3`, a timestamp became its date and `1.6` became `2` with no error, even in strict mode.
+Unsure whether a type change is safe: it is said.
+
+On PostgreSQL the size is that of the table with its indexes; on MySQL "about" (19.2); on SQLite the size of the file,
+where the sentence is "Nobody can write to the file until it ends".
+
+### 35.5 SQLite: no table rebuild in 0.5
+
+`ALTER TABLE` of our bundled SQLite does more than most documentation says: besides add, rename and drop it sets and
+drops `NOT NULL` and adds checks. What is left for a rebuild is the type, the default, and adding or dropping foreign
+keys, unique and primary keys.
+
+**Decision.** Not offered in 0.5. The line says: "SQLite cannot change this in place".
+
+- The rebuild switches foreign keys off outside a transaction, writes a new table, copies all rows, drops the old one
+  and creates indexes, triggers and views again. A mistake there loses data. It deserves a step and a test corpus of
+  its own.
+- It needs the user's `CREATE TABLE` rewritten with everything in it, which 19.2 decided not to parse.
+- It is missed little: a type in SQLite is mostly a label, since each value has its own.
+
+If it comes, it uses SQLite's own 12 steps, shows all of them in the same pane, and compares the row count and
+`PRAGMA foreign_key_check` before the `COMMIT`. (OPEN-87)
+
+### 35.6 The screen
+
+**Decision.** Editing happens in the lists of Part 19, Columns, Indexes and Keys, the way it does in Data. No new tab,
+no form, no "edit mode". With the first change a **SQL pane** opens under the list and stays until there is none.
+
+Three ways were considered: a dialog before Apply (the SQL is seen late, and covers what it talks about), a separate
+"Design table" tab (a second place for the same list), and the pane. With the pane the SQL is learned while editing,
+and **the only Apply button is in it**, so the condition of the product owner cannot be skipped.
+
+```
+ Data  Columns (3)  Indexes (1)  Keys  Triggers  DDL                       [+] [-] [undo] [reload]
+────────────────────────────────────────────────────────────────────────────────────────────────
+  #  Name            Type            NULL   Default     Key   Extra        Comment
+  1  id              bigint          no                 PK    identity
+  2  customer_id     bigint          no                 FK
+  3  total           ▒numeric(14,2)▒ no     0
+  4  ~notes~         ~text~          ~yes~
+  5  created_at      timestamptz     no     now()
+  +  ▒paid_at▒       ▒timestamptz▒   ▒yes▒
+═══════════════════════════════ drag ═══════════════════════════════════════════════════════════
+  Deletes the data in notes.                                    [Discard all]  [Copy]  [ Apply ]
+────────────────────────────────────────────────────────────────────────────────────────────────
+  BEGIN;
+  SET LOCAL lock_timeout = '5s';
+  ALTER TABLE "public"."orders" DROP COLUMN "notes";
+  ALTER TABLE "public"."orders" ALTER COLUMN "total" TYPE numeric(14,2);
+  ALTER TABLE "public"."orders" ADD COLUMN "paid_at" timestamptz;
+  CREATE INDEX "orders_paid_at_idx" ON "public"."orders" ("paid_at");
+  COMMIT;
+```
+`▒` is the tint of a staged cell in Data, `~` a line struck through. Nothing else is colored.
+
+A problem in what was typed, with no SQL to apply until it is solved:
+
+```
+  3  total           [numeric(14,2]  no     0
+────────────────────────────────────────────────────────────────────────────────────────────────
+  total: a parenthesis is not closed.                           [Discard all]  [Copy]  [ Apply ] off
+```
+
+After an Apply that failed: the line has the border of a rejected row (13.11) and the selection goes to it. The
+statement is marked as the editor marks an error.
+
+```
+ !3  total           ▒numeric(4,2)▒  no     0
+────────────────────────────────────────────────────────────────────────────────────────────────
+  Nothing was changed. numeric field overflow                   [Discard all]  [Copy]  [ Apply ]
+```
+
+Adding an index or key needs choices, so it opens a small dialog. OK only adds the line; the SQL is in the pane.
+
+```
+  New index                                     New foreign key
+  Columns  [customer_id, created_at     v]      Columns     [customer_id  v]
+  Unique   [ ]                                  Points to   [customers    v]  ( id )
+  Create without blocking writes [ ]            On delete   [No action v]   On update [No action v]
+  Name     [orders_customer_id_created…]        Name        [orders_customer_id_fkey]
+                         [Cancel]  [OK]                                [Cancel]  [OK]
+```
+
+**Starting.** On a cell of these lists: `Enter`, `F2`, double click or typing, as in Data. In Keys `Enter` still goes
+to the other table, so there it is `F2`. In the tree, a table's menu gains "New column", "Rename", "Empty table…" and
+"Drop table…", and a schema's "New table". Empty and Drop show the same pane, alone, in a dialog with the connection's
+icon and name; `Cancel` has the focus.
+
+Where the connection asks before writing (16.3), a field under the SQL says "Type `orders` to confirm" / "Digite `orders` para
+confirmar", and Apply stays off until the text is the table's name, letter case included, without schema or quotes.
+Pasting is allowed: the name is there to be read, not to be a test.
+
+A tab of Part 19 with no change looks as it does today.
+
+| Key | Does |
+|---|---|
+| `Enter`, `Tab` in a cell | keeps it; `Tab` goes to the next cell that can change |
+| `Escape` | leaves the cell as it was |
+| `Space` on NULL | yes or no |
+| `Alt+Insert`, `Alt+Delete` | new line, drop line (the keys of Data) |
+| `Ctrl+Z`, `Ctrl+Shift+Z` in the list | undoes and redoes the last change, in any of the three lists |
+| `Ctrl+Alt+Z`, `Ctrl+Alt+Backspace` | this line as it was; discard all |
+| `Ctrl+S` | goes to the **Apply** button; does not press it |
+| `Escape` in the pane | back to the list |
+
+- `Ctrl+S` then `Enter` applies. When something is lost, or the connection asks before writing, `Enter` does nothing
+  there, and a click or `Space` is needed (16.4). Apply is red only in those cases.
+- **Lines.** A dropped line is struck through and muted; a new one is at the end, where the column will be, with `+` in
+  place of its number. Putting the old value back unstages it (13.4). Dropping a new line removes it. A cell that cannot
+  change says why when tried, in the status line.
+- **Type** suggests the common types of the database and the enums and domains of the schema. Any text is accepted.
+- **Which line failed.** In this order: the only line of the statement; the position the server gives; the column,
+  constraint or index it names. Otherwise no line is marked and the pane says "The database does not say which line".
+  Needed on MySQL, where one statement holds all: `Invalid use of NULL value` names nothing.
+- **Closing** the tab, the app or the connection with changes waiting asks as Data does, once for both: "Discard 3
+  changes in the structure of `orders`?". They are not in the saved session (18.4).
+- **While applying**, the lists do not take edits; the button becomes Cancel, with the time.
+- **New table** opens this same tab titled "New table", with one empty line and a Name field where the summary is. Data,
+  Triggers and DDL say "Available once the table is created". After Apply it is the table's tab.
+- **Look.** Colors, tints and row heights come from `look.rs` and the two themes, in Compact and Comfortable: no new
+  color, no tag, no shadow. The pane has the editor's font and highlighting, one 1 px line above it, and takes a third of
+  the height at first; the dragged share lasts as long as the tab.
+
+**Frame budget.** Under 6 ms with 500 columns. The list only builds what is on screen, as today; a staged cell is one
+map lookup; text is made when a line changes, not when it is drawn. The plan is made in the Core. The pane is a
+read-only editor as the DDL view, given new text once per plan, without highlighting over the limit of 6.1. At most one
+`PlanStructure` is in flight: the last edit wins, and the old text stays, with Apply off, until the new one is there.
+
+Texts: Apply / Aplicar · Discard all / Descartar tudo · "Nothing was changed." / "Nada foi alterado." · "Empty table…" /
+"Esvaziar tabela…" · "Drop table…" / "Excluir tabela…" · "New table" / "Nova tabela" · "New column" / "Nova coluna" ·
+"Create without blocking writes" / "Criar sem bloquear gravações" · "This table was changed by someone else. Reload to
+see it." / "Esta tabela foi alterada por outra pessoa. Recarregue para ver." · "SQLite cannot change this in place." /
+"O SQLite não consegue alterar isso diretamente."
+
+### 35.7 Settings
+
+| Key, in `[limits]` | Default | Range | Group |
+|---|---|---|---|
+| `change_lock_seconds` | 5 | 1 to 300 | Connections: how long a change waits for a table in use |
+| `change_warn_mb` | 50 | 0 to 100,000; 0 always warns | Connections: from this size a slow change is announced |
+
+50 MB is about 2 s on the machine above. Not settings: the 63 bytes of a name and the 64 instant changes, which are the
+servers'. The fixed 5 s of 13.6 stays as it is.
+
+### 35.8 Tests
+
+- **Pure** (`core/src/structure`): literal SQL for each row of 35.1 in each dialect; order; names with quotes, capitals,
+  reserved words, 63 and 64 bytes; each rule of a fragment with text that breaks it and text that does not, the two
+  attacks of 35.2 among them; a MySQL column line with each known option keeps every other token; an unknown one is
+  refused. Property: any fragment that is accepted leaves the statement one statement with the same number of actions.
+- **Servers** (`integration`; SQLite in the default suite), PostgreSQL 14 and 18, MySQL 8.0, 8.4 and 9:
+  - each row of 35.1 applied, then read back with Part 19: the lists equal the draft;
+  - the text of the plan, run by hand on a copy, gives the same DDL (19.9);
+  - **the table of 35.4 is a test**: `relfilenode` before and after with the locks held, and `ALGORITHM` on MySQL.
+    A new server version that differs fails here;
+  - a MySQL `MODIFY` with nothing changed passes as `ALGORITHM=INSTANT` for every kind of column: nothing was lost;
+  - the last change fails: nothing left. Cancel in the middle of a rewrite. Connection cut before and during `COMMIT`.
+    Table changed between open and apply. Lock held by another session: fails in time. Index without blocking over
+    duplicate rows: `Partly`, and it is invalid;
+  - a pooler that shares connections (Part 31): no setting is left behind, and "without blocking" works.
+- **FakeCore:** plans from its catalog with a fixed text, and applies to its overlay, so lists and DDL change. Scripted:
+  a name `fail` fails on its line, `nowhere` without a line, `lost` is Unknown, `slow` waits for Cancel, `changed` is
+  `ChangedMeanwhile`, `partly` is `Partly`.
+- **UI** (`#[gpui::test]`, real keymap): typing a type opens the pane with its SQL; putting it back closes it; no key
+  applies with the pane closed or while a plan is on its way; `Ctrl+S` sends nothing by itself; on Production
+  `Ctrl+S`, `Enter` sends nothing and `Ctrl+S`, `Space` sends one; undo across two lists; a failure selects its line;
+  closing asks once; on Production Drop and Empty send nothing until the name is typed; a read-only connection has no editing. Both themes, densities and languages.
+- **Speed:** `scripts/perf.sh` gains a list of 500 columns with 100 of them changed: scrolling, and typing in a cell
+  with the pane open. p95 under 6 ms.
+
+### 35.9 Security, trade-offs, steps
+
+**Security.** SQL is built from names and fragments here, so A2 and A3 get a review before joining. Names, fragments and
+plan text are never logged; `SqlText` and the plan have a `Debug` without text. The Core holds the plan: a UI that is
+wrong can only apply what the Core wrote. The confirmation prevents accidents and is not a permission (16.3).
+
+**Trade-offs.**
+
+- MySQL in one statement undoes everything, but the server often names no line, and an instant change beside a slow one
+  becomes slow. Two Applies avoid that.
+- The preview has our `BEGIN` and `SET LOCAL`. They are noise in a migration file, and they are what runs.
+- The five rules refuse some valid SQL, such as a comment in a default. An editor tab is next door.
+- A table that changes while it is open costs a reload. Comparing only the touched lines would be smarter and wrong in
+  cases nobody would notice.
+- About thirty types in the contract. All are plain data.
+
+Part 19 said that the structure has no editing. Its lists, loading and DDL stay as they are; only that sentence ends.
+
+| Step | Content | Needs | Shares files with |
+|---|---|---|---|
+| A1 | Contract, two limits, FakeCore with its scripts | | everyone: short and alone |
+| A2 | `structure/` pure: fragments, draft, plans of the three dialects | A1 | nobody |
+| A3 | `read_structure`, `apply_structure`, dispatcher, cancel; PostgreSQL | A2 | A4 (dispatcher) |
+| A4 | The same for MySQL and SQLite | A3 | nobody |
+| A5 | UI: staging, undo, editing Columns (pure state first), SQL pane | A1 | A6 |
+| A6 | UI: indexes and keys with their dialogs; failures; closing | A5 | |
+| A7 | UI: empty, drop, new table, tree menu | A6 | explorer menu |
+| A8 | Contract test, pooler, speed, run by hand on the dev databases, both themes | all | |
+
+After A1, Core (A2 to A4) and UI (A5 to A7) go in parallel. If 0.5 must be shorter, new table in A7 is what can go.
+
+### 35.10 What was checked, and how
+
+**On servers**, in containers of our own, 2027-01-01: PostgreSQL 14.25, 17.12 and 18.7; MySQL 8.0.46, 8.4.10 and
+9.7.4; the SQLite 3.54.1 that `libsqlite3-sys` 0.39.1 bundles, compiled alone.
+
+- Rewrites by `relfilenode`, locks by `pg_locks`, MySQL by asking for each `ALGORITHM` in turn on a filled table. 17
+  was used for partitions, indexes of a dropped column, name length and casts, not for the table of 35.4.
+- One failing change among five in MySQL; waiting readers; both lock timeouts; cancel in a rewrite; a client killed in
+  the middle (PostgreSQL undid it, MySQL finished it 20 s later at the latest).
+- `CREATE INDEX CONCURRENTLY` in a transaction (refused), prepared (works), on a partitioned table (refused), with
+  duplicates and with a lock timeout (an invalid index stays both times).
+- Views: PostgreSQL follows a rename and refuses a drop or type change. MySQL accepts a drop and a rename, and the view breaks.
+  SQLite follows a rename and refuses a drop.
+- Each row of SQLite in 35.1, and that a rollback brings all of it back.
+
+**In documentation:** PostgreSQL 18 `ALTER TABLE` (dropped indexes, rewrites, locks) and SQLite's `ALTER TABLE` page
+(the forms above, the 12 steps). MySQL's manual refused automated reading, so what is said of MySQL is from the
+servers.
+
+**Not checked:** a MySQL view after its table is renamed; the same through sqlx (MySQL was asked with `PREPARE`, not the binary protocol); MariaDB; poolers;
+partitioned MySQL tables; MySQL replicas, which a long copy delays; SQLite with a large file; the speed of the pane.
 
 ---
 
