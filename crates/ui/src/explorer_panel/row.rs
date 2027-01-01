@@ -163,9 +163,21 @@ pub(super) fn row_line(row: Row, style: RowStyle, cx: &App) -> Div {
             .into_any_element(),
         None => name.into_any_element(),
     };
+    // @NOTE: one element for the padding and the line: every element of a row is laid out
+    // again for each row on screen, each frame.
+    // @NOTE: the pinned path already stops short of the scrollbar, so its rows pad less.
+    let end = match place {
+        "pinned" => look::TREE_END_MARGIN - SCROLLBAR_ROOM,
+        _ => look::TREE_END_MARGIN,
+    };
     let mut line = h_flex()
+        .debug_selector(move || format!("{place}-row-{index}"))
         .w_full()
         .min_w_0()
+        .h(style.height)
+        .pl(px(4.0 + INDENT * depth as f32))
+        .pr(end)
+        .text_size(style.text)
         .gap_1p5()
         .items_center()
         .child(chevron)
@@ -195,20 +207,7 @@ pub(super) fn row_line(row: Row, style: RowStyle, cx: &App) -> Div {
             .child(crate::i18n::text(text))
     }));
     let trailing = trailing(place, index, &info, style, cx);
-    // @NOTE: the pinned path already stops short of the scrollbar, so its rows pad less.
-    let end = match place {
-        "pinned" => look::TREE_END_MARGIN - SCROLLBAR_ROOM,
-        _ => look::TREE_END_MARGIN,
-    };
-    div()
-        .debug_selector(move || format!("{place}-row-{index}"))
-        .pl(px(4.0 + INDENT * depth as f32))
-        .pr(end)
-        .h(style.height)
-        .flex()
-        .items_center()
-        .text_size(style.text)
-        .child(line.children(trailing))
+    line.children(trailing)
 }
 
 /// What sits at the right end of a row: what to watch out for, and the environment.
@@ -270,7 +269,9 @@ fn icon_of(
     let icon = info.icon?;
     let hint = info.hint.clone();
     let drawn = match info.connection {
-        Some(state) => environment::connection_icon(info.environment.as_ref(), state, cx),
+        Some(state) => {
+            environment::connection_icon(info.environment.as_ref(), state, cx).into_any_element()
+        }
         None => {
             let color = match info.tint {
                 Tint::Folder => style.palette.folder(),
@@ -278,7 +279,7 @@ fn icon_of(
                 Tint::View => style.palette.view(),
                 Tint::Plain => style.muted,
             };
-            div().child(Icon::new(icon).small().text_color(color))
+            Icon::new(icon).small().text_color(color).into_any_element()
         }
     };
     let element = with_hint(("node-icon", index), hint.clone(), drawn)

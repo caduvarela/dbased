@@ -3,7 +3,9 @@
 use dbased_commands::{
     BrowseId, Command, KeyDetail, KeyKind, ReferentialAction, TableName, Value, fake::FakeCore,
 };
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+#[cfg(not(feature = "table-grid"))]
+use gpui::Modifiers;
+use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use super::{
     Sent, browse_ids, commands, dialog_open, grid_rows, launch_on, open_public, open_with_enter,
@@ -118,7 +120,7 @@ fn f12_opens_the_referenced_row_in_the_same_tab(cx: &mut TestAppContext) {
 fn going_back_keeps_the_selection_and_asks_nothing(cx: &mut TestAppContext) {
     let (workspace, sent, browse, cx) = open_orders(FakeCore::new(), cx);
     let orders = panel(&workspace, browse, cx);
-    select_cell(&orders, 300, USER_ID, cx);
+    select_cell(&orders, 150, USER_ID, cx);
     press_key("f12", cx);
     let asked = commands(&sent).len();
 
@@ -128,7 +130,7 @@ fn going_back_keeps_the_selection_and_asks_nothing(cx: &mut TestAppContext) {
     let selected = orders.read_with(cx, |panel, cx| {
         panel.table().expect("a grid").read(cx).selected_cell(cx)
     });
-    assert_eq!(selected, Some((300, USER_ID)));
+    assert_eq!(selected, Some((150, USER_ID)));
     let since: Vec<_> = commands(&sent).split_off(asked);
     assert!(
         !since
@@ -333,6 +335,8 @@ fn a_result_opens_the_referenced_row_in_a_new_tab(cx: &mut TestAppContext) {
     assert_eq!(browse_ids(&workspace, cx).len(), 1);
 }
 
+// @NOTE: the library's table draws no arrow.
+#[cfg(not(feature = "table-grid"))]
 #[gpui::test]
 fn the_arrow_area_follows_and_the_rest_of_the_cell_selects(cx: &mut TestAppContext) {
     let (workspace, sent, browse, cx) = open_orders(FakeCore::new(), cx);
@@ -361,4 +365,261 @@ fn the_arrow_area_follows_and_the_rest_of_the_cell_selects(cx: &mut TestAppConte
     settle(cx);
 
     assert_eq!(filters(&sent).len(), 2);
+}
+
+fn foreign_in(schema: &str, columns: &[&str], target: &str) -> KeyDetail {
+    let mut key = foreign(columns, target, &["id"]);
+    if let KeyKind::Foreign { target, .. } = &mut key.kind {
+        target.schema = schema.into();
+    }
+    key
+}
+
+#[cfg(not(feature = "table-grid"))]
+mod pointer {
+    use dbased_commands::LimitKey;
+    use gpui::{MouseButton, Pixels, Point, point};
+
+    use super::*;
+    use crate::tests::grid::{Grid, cell_center, grid};
+
+    fn arrow_of(grid: &Grid, row: usize, column: usize, cx: &mut VisualTestContext) -> bool {
+        grid.read_with(cx, |grid, cx| grid.delegate(cx).has_arrow(row, column, cx))
+    }
+
+    fn row_number(grid: &Grid, row: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
+        let left = grid.read_with(cx, |grid, cx| grid.viewport(cx).left());
+        let width = grid.read_with(cx, |grid, cx| grid.gutter_width(cx));
+        point(left + width / 2., cell_center(grid, row, 0, cx).y)
+    }
+
+    fn right_click(position: Point<Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+        settle(cx);
+        cx.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
+        settle(cx);
+    }
+
+    /// Takes the first entry of the submenu the menu starts with.
+    pub(super) fn take_first_reference(cx: &mut VisualTestContext) {
+        for key in ["down", "right", "enter"] {
+            press_key(key, cx);
+        }
+    }
+
+    #[gpui::test]
+    fn null_has_no_arrow(cx: &mut TestAppContext) {
+        let mut core = FakeCore::new();
+        core.add_key(public("users"), foreign(&["nickname"], "orders", &["id"]));
+        let (workspace, sent, cx) = launch_on(core, cx);
+        open_public(&workspace, cx);
+        open_with_enter(&workspace, "users", cx);
+        settle(cx);
+        let browse = browse_ids(&workspace, cx)[0];
+        let users = panel(&workspace, browse, cx);
+        let grid = grid(&users, cx);
+        assert!(!arrow_of(&grid, 0, 2, cx), "the first nickname is NULL");
+        assert!(arrow_of(&grid, 1, 2, cx));
+
+        select_cell(&users, 0, 2, cx);
+        press_key("f12", cx);
+
+        assert!(filters(&sent).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_ctrl_press_dragged_away_selects_and_does_not_jump(cx: &mut TestAppContext) {
+        let (workspace, sent, browse, cx) = open_orders(FakeCore::new(), cx);
+        let orders = panel(&workspace, browse, cx);
+        let grid = grid(&orders, cx);
+        let from = cell_center(&grid, 1, USER_ID, cx);
+        let to = cell_center(&grid, 3, USER_ID, cx);
+        let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+
+        cx.simulate_mouse_down(from, MouseButton::Left, secondary);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), secondary);
+        // @NOTE: back over the cell it left, which is no longer a click on it.
+        cx.simulate_mouse_move(from, Some(MouseButton::Left), secondary);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), secondary);
+        cx.simulate_mouse_up(to, MouseButton::Left, secondary);
+        settle(cx);
+
+        assert!(filters(&sent).is_empty());
+        let rows = grid.read_with(cx, |grid, cx| {
+            let extent = grid.delegate(cx).extent(cx);
+            grid.selection(cx).row_ranges(extent)
+        });
+        assert_eq!(rows, std::iter::once(1..4).collect::<Vec<_>>());
+    }
+
+    #[gpui::test]
+    fn a_row_number_offers_what_refers_to_the_row(cx: &mut TestAppContext) {
+        let (workspace, sent, cx) = launch_on(FakeCore::new(), cx);
+        open_public(&workspace, cx);
+        open_with_enter(&workspace, "users", cx);
+        settle(cx);
+        let browse = browse_ids(&workspace, cx)[0];
+        let grid = grid(&panel(&workspace, browse, cx), cx);
+
+        right_click(row_number(&grid, 2, cx), cx);
+        take_first_reference(cx);
+
+        assert_eq!(
+            filters(&sent),
+            [vec![("user_id".to_string(), Value::Int(3))]]
+        );
+        assert_eq!(browse_ids(&workspace, cx).len(), 2);
+    }
+
+    #[gpui::test]
+    fn the_back_limit_drops_the_oldest_step(cx: &mut TestAppContext) {
+        let mut core = FakeCore::new();
+        core.add_key(public("users"), foreign(&["id"], "orders", &["id"]));
+        let (workspace, sent, browse, cx) = open_orders(core, cx);
+        workspace.update_in(cx, |workspace, _, cx| {
+            workspace.state().update(cx, |state, _| {
+                state.limits.set(LimitKey::BackSteps, 1);
+            });
+        });
+        let tab = panel(&workspace, browse, cx);
+        select_cell(&tab, 2, USER_ID, cx);
+        press_key("f12", cx);
+        let second = current(&workspace, cx);
+        select_cell(&tab, 0, 0, cx);
+
+        press_key("f12", cx);
+
+        let third = current(&workspace, cx);
+        assert!(commands(&sent).iter().any(
+            |command| matches!(command, Command::CloseBrowse { browse: closed } if *closed == browse)
+        ));
+        assert_eq!(browse_ids(&workspace, cx), [second, third]);
+        press_key("alt-left", cx);
+        press_key("alt-left", cx);
+        assert_eq!(current(&workspace, cx), second);
+    }
+}
+
+/// The result of `script`, its columns coming from `origins`, with one cell selected.
+fn result_of_origins<'a>(
+    mut core: FakeCore,
+    script: &str,
+    origins: &[(&'static str, &'static str, bool)],
+    column: usize,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, Sent, &'a mut VisualTestContext) {
+    let origins = origins.iter().map(|(table, column, once)| {
+        Some(dbased_commands::ColumnOrigin {
+            table: public(table),
+            column: column.to_string(),
+            table_named_once: *once,
+        })
+    });
+    core.set_column_origins(origins.collect());
+    let (workspace, sent, cx) = launch_on(core, cx);
+    run_script(&workspace, script, cx);
+    let result = super::export::first_result(&workspace, cx);
+    result.update_in(cx, |panel, window, cx| {
+        panel.focus(window, cx);
+        let table = panel.table().expect("a grid").clone();
+        table.update(cx, |table, cx| table.set_selected_cell(1, column, cx));
+    });
+    settle(cx);
+    (workspace, sent, cx)
+}
+
+fn composite_key() -> KeyDetail {
+    foreign(&["id", "user_id"], "orders", &["id", "user_id"])
+}
+
+#[gpui::test]
+fn a_composite_key_of_a_result_filters_by_both(cx: &mut TestAppContext) {
+    let mut core = FakeCore::new();
+    core.add_key(public("orders"), composite_key());
+    let origins = [("orders", "id", true), ("orders", "user_id", true)];
+    let (_, sent, cx) = result_of_origins(core, "select 3 2", &origins, 0, cx);
+
+    press_key("f12", cx);
+
+    let opened = filters(&sent);
+    let columns: Vec<&str> = opened[0].iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(columns, ["id", "user_id"]);
+}
+
+#[gpui::test]
+fn a_table_named_twice_has_no_composite_key(cx: &mut TestAppContext) {
+    let mut core = FakeCore::new();
+    core.add_key(public("orders"), composite_key());
+    let origins = [("orders", "id", false), ("orders", "user_id", false)];
+    let (_, sent, cx) = result_of_origins(core, "select 3 2", &origins, 0, cx);
+
+    press_key("f12", cx);
+
+    assert!(filters(&sent).is_empty());
+}
+
+#[gpui::test]
+fn several_keys_of_a_result_offer_a_list(cx: &mut TestAppContext) {
+    let mut core = FakeCore::new();
+    core.add_key(
+        public("orders"),
+        foreign_in("sales", &["user_id"], "invoices"),
+    );
+    let origins = [("orders", "user_id", true)];
+    let (_, sent, cx) = result_of_origins(core, "select 3", &origins, 0, cx);
+
+    press_key("f12", cx);
+    assert!(filters(&sent).is_empty());
+    for _ in 0..2 {
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        settle(cx);
+    }
+    press_key("down", cx);
+    press_key("enter", cx);
+
+    let schemas: Vec<String> = commands(&sent)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::OpenBrowse { table, .. } => Some(table.schema),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(schemas, ["sales"]);
+}
+
+#[gpui::test]
+fn a_target_in_another_schema_is_opened_and_named(cx: &mut TestAppContext) {
+    let mut core = FakeCore::new();
+    core.add_key(public("orders"), foreign_in("sales", &["id"], "invoices"));
+    let (workspace, _, browse, cx) = open_orders(core, cx);
+    let orders = panel(&workspace, browse, cx);
+    select_cell(&orders, 0, 0, cx);
+
+    press_key("f12", cx);
+
+    let target = current(&workspace, cx);
+    let schema = workspace.read_with(cx, |workspace, cx| {
+        let state = workspace.state().read(cx);
+        state.browse(target).map(|model| model.table.schema.clone())
+    });
+    assert_eq!(schema.as_deref(), Some("sales"));
+    assert!(on_screen("filter-strip:invoices · id = 1", cx));
+}
+
+#[cfg(not(feature = "table-grid"))]
+#[gpui::test]
+fn a_result_cell_offers_what_refers_to_it(cx: &mut TestAppContext) {
+    let origins = [("users", "id", true)];
+    let (workspace, sent, cx) = result_of_origins(FakeCore::new(), "select 3", &origins, 0, cx);
+    let result = super::export::first_result(&workspace, cx);
+    let grid = result.read_with(cx, |panel, _| panel.table().expect("a grid").clone());
+    let cell = crate::tests::grid::cell_center(&grid, 1, 0, cx);
+
+    cx.simulate_mouse_down(cell, gpui::MouseButton::Right, Modifiers::none());
+    settle(cx);
+    pointer::take_first_reference(cx);
+
+    let opened = filters(&sent);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0][0].0, "user_id");
 }

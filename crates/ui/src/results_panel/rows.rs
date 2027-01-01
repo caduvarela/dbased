@@ -99,8 +99,8 @@ pub(super) fn listen_to(
 ) -> Subscription {
     // @NOTE: the keyboard reaches a column without the pointer doing so.
     let selected = cx.observe(table, |panel, table, cx| {
-        if let Some((_, column)) = table.read(cx).selection(cx).active() {
-            panel.reach_column(column, cx);
+        if table.read(cx).selection(cx).active().is_some() {
+            panel.reach_keys(cx);
         }
     });
     let events = cx.subscribe_in(table, window, |panel, _, event: &GridEvent, window, cx| {
@@ -115,7 +115,7 @@ pub(super) fn listen_to(
                 column,
                 new_tab: _,
             } => panel.follow_cell(row, column, window, cx),
-            GridEvent::ReachedColumn(column) => panel.reach_column(column, cx),
+            GridEvent::ReachedColumn(_) => panel.reach_keys(cx),
         }
     });
     Subscription::join(events, selected)
