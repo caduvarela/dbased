@@ -23,9 +23,8 @@ Design first, on `design/query-plan` and `design/alter-table` (from `feat/versio
 
 ## Waiting for the owner
 
-- Decided 2027-01-01: every version is signed with a key only the owner holds. They still have to create the two
-  minisign pairs; then both public keys go into `PUBLIC_KEYS` (`crates/core/src/update/verify.rs`). Until then DBased
-  announces a version and opens its page, but installs nothing.
+- Both public keys are in the app (2027-01-01). At each release the owner signs `SHA256SUMS` themselves with
+  `scripts/release/sign.sh`, before the draft is published.
 - Their test of 0.3 and 0.4. The test installers of 0.4.0 are the ones of `43ab5ec`.
 
 ## Before 0.4 is released

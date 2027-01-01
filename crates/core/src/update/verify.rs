@@ -12,9 +12,11 @@ use sha2::{Digest as _, Sha256};
 
 /// The keys a release may be signed with: the one in use and a spare kept offline, each as
 /// the second line of its `minisign.pub`.
-// @TODO: the product owner adds both before the release of 0.4 (docs/PROJECT.md 7.3); while
-// the list is empty, this build checks for versions but downloads none.
-pub(super) const PUBLIC_KEYS: &[&str] = &[];
+// @NOTE: removing a key strands every installed copy that only trusts that one.
+pub(super) const PUBLIC_KEYS: &[&str] = &[
+    "RWQZhIlLtqyKLj6NepHow7b5zEoxf2Cqwmwy+4KXIywSm0H5hdRlZhTf",
+    "RWSKaTwbaO/x/z78HcZg/EPJ/mjZ3m8V5bNkQAq/UBZLYPm35WhdISDu",
+];
 
 pub(super) const SUMS_LIMIT: u64 = 64 * 1024;
 /// An SLH-DSA signature of minisign 2 takes some 11 KB.
@@ -124,4 +126,19 @@ pub(super) fn check_file(file: &Path, size: u64, sha256: &[u8; 32]) -> Result<()
         return Err(UpdateProblem::NotVerified);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // @NOTE: a key that does not parse is skipped when checking, so nothing else would show it.
+    #[test]
+    fn the_app_holds_two_different_keys_that_can_be_read() {
+        assert_eq!(PUBLIC_KEYS.len(), 2);
+        assert_ne!(PUBLIC_KEYS[0], PUBLIC_KEYS[1]);
+        for key in PUBLIC_KEYS {
+            assert!(PublicKey::from_base64(key).is_ok(), "{key}");
+        }
+    }
 }

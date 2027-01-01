@@ -2963,8 +2963,8 @@ maintenance fee for its binaries.
 use and a spare kept offline, each with a password (`minisign -G`; from minisign
 2.0, `minisign -G -E`). The secret keys never enter the repository or GitHub.
 The second line of each public key file goes into `PUBLIC_KEYS`
-(`crates/core/src/update/verify.rs`); while that list is empty a build checks
-for versions and downloads none.
+(`crates/core/src/update/verify.rs`); both are there since 2027-01-01. A build
+with an empty list would check for versions and download none.
 
 **Unsigned builds.** Windows SmartScreen warns about the installer and the exe,
 and the warning returns with each new file until it gains reputation. Signing
