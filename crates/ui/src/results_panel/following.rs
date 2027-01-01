@@ -1,7 +1,7 @@
 //! Following foreign keys from a result (docs/PROJECT.md 33.1): the columns that come from a
 //! table are asked about as they are reached, and every jump opens a new tab.
 
-use std::{collections::HashSet, sync::Arc};
+use std::sync::Arc;
 
 use dbased_commands::{Command, DetailLimit, Details, Value};
 use gpui::{Context, Focusable as _, Window};
@@ -11,13 +11,14 @@ use crate::{
     client,
     follow::{Jump, table_label},
     key_menu::{self, Follows, KeyEntries},
-    state::{GridLinks, SourceTable, source_tables},
+    state::{GridLinks, GridSelection, SourceTable, source_tables},
 };
 
 /// What a result knows of the keys behind its columns.
 #[derive(Default)]
 pub(super) struct ResultLinks {
-    reached: HashSet<usize>,
+    /// The pointer or the selection has been on the grid.
+    reached: bool,
     /// The answers the grid's arrows come from.
     linked_from: Vec<Arc<Details>>,
     /// A jump waiting for the whole row it starts from, at this position.
@@ -25,24 +26,22 @@ pub(super) struct ResultLinks {
 }
 
 impl ResultPanel {
-    /// The pointer or the selection came to a column: its keys are wanted from now on.
-    pub(super) fn reach_column(&mut self, column: usize, cx: &mut Context<Self>) {
-        if !self.keys.reached.insert(column) {
+    /// The pointer or the selection came to a cell: the keys are wanted from now on.
+    pub(super) fn reach_keys(&mut self, cx: &mut Context<Self>) {
+        if self.keys.reached {
             return;
         }
+        self.keys.reached = true;
         self.sync_keys(cx);
     }
 
-    /// Asks for what the reached columns still lack, and arrows what is known.
+    /// Asks for what is still lacking, and arrows what is known.
     pub(super) fn sync_keys(&mut self, cx: &mut Context<Self>) {
-        if self.keys.reached.is_empty() || self.table.is_none() {
+        if !self.keys.reached || self.table.is_none() {
             return;
         }
         let result = self.result;
-        let reached = self.keys.reached.clone();
-        let commands = self
-            .state
-            .update(cx, |state, _| wanted(state, result, &reached));
+        let commands = self.state.update(cx, |state, _| wanted(state, result));
         client::dispatch(&self.sink, &self.state, commands, cx);
         self.show_links(cx);
     }
@@ -177,13 +176,14 @@ impl ResultPanel {
     pub(super) fn key_entries(&self, cx: &Context<Self>) -> Option<KeyEntries> {
         let (row, column) = self.active_cell(cx)?;
         let table = self.table.as_ref()?;
+        let whole_rows = matches!(table.read(cx).selection(cx), GridSelection::Rows { .. });
         let delegate = table.read(cx).delegate(cx);
         let row_ref = delegate.row_ref(row, cx);
         let keys = self.key_jumps(row, column, cx, |jump| table_label(&jump.table, None));
         let referenced_by = delegate.links().referenced_by.iter().filter(|link| {
             let mut columns = link.columns.iter();
             // @NOTE: the rows referring to another table of the statement are not this cell's.
-            link.columns.contains(&column)
+            (whole_rows || link.columns.contains(&column))
                 && columns.all(|column| delegate.has_value(row, *column, false, cx))
         });
         let referenced_by = referenced_by.map(|link| (link.label(), Jump::back(link, row_ref)));
@@ -252,12 +252,9 @@ impl ResultPanel {
     }
 }
 
-/// What must still be asked for the `reached` columns of a result.
-fn wanted(
-    state: &mut crate::state::UiState,
-    result: dbased_commands::ResultId,
-    reached: &HashSet<usize>,
-) -> Vec<Command> {
+/// What must still be asked for a result: where its columns come from, then the keys of each
+/// of those tables.
+fn wanted(state: &mut crate::state::UiState, result: dbased_commands::ResultId) -> Vec<Command> {
     let mut commands = state.want_origins(result);
     let Some(origins) = state.result_origins(result).cloned() else {
         return commands;
@@ -265,10 +262,8 @@ fn wanted(
     let Some(connection) = state.result_connection(result) else {
         return commands;
     };
-    for column in reached {
-        if let Some(Some(origin)) = origins.get(*column) {
-            commands.extend(state.want_table_keys(connection, &origin.table));
-        }
+    for (table, _) in source_tables(&origins) {
+        commands.extend(state.want_table_keys(connection, &table));
     }
     commands
 }
