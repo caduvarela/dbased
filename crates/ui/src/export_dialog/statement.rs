@@ -164,8 +164,9 @@ pub fn scrolling(
         statement.rows(),
         cx.processor(
             move |dialog: &mut ExportDialog, range: Range<usize>, _, _| {
+                let statement = dialog.statement();
                 range
-                    .map(|index| row(dialog.statement(), index, height))
+                    .filter_map(|index| Some(row(statement?, index, height)))
                     .collect::<Vec<_>>()
             },
         ),

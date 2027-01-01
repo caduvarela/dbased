@@ -50,6 +50,7 @@ fn main() -> ExitCode {
         history: scenario.has_history(),
         damaged_history: scenario.history_was_damaged(),
         portions: scenario.loads_in_portions(),
+        two_keys: scenario.has_two_keys(),
         parameter_history: scenario.has_parameter_history(),
     });
     #[cfg(not(feature = "fake-core"))]
@@ -145,6 +146,30 @@ struct Fixture {
     damaged_history: bool,
     portions: bool,
     parameter_history: bool,
+    two_keys: bool,
+}
+
+/// One more key on `orders.user_id`, so that its arrow offers a list.
+#[cfg(feature = "fake-core")]
+fn add_second_key(core: &mut dbased_commands::fake::FakeCore) {
+    use dbased_commands::{KeyDetail, KeyKind, ReferentialAction, TableName};
+
+    let public = |name: &str| TableName {
+        schema: "public".to_string(),
+        name: name.to_string(),
+    };
+    let key = KeyDetail {
+        kind: KeyKind::Foreign {
+            target: public("invoices"),
+            target_columns: vec!["id".to_string()],
+            on_update: ReferentialAction::NoAction,
+            on_delete: ReferentialAction::NoAction,
+        },
+        name: None,
+        columns: vec!["user_id".to_string()],
+        states: Vec::new(),
+    };
+    core.add_key(public("orders"), key);
 }
 
 #[cfg(feature = "fake-core")]
@@ -164,6 +189,9 @@ fn start_core(runtime: &Runtime, core_link: CoreLink, fixture: Fixture) -> Start
     } else {
         FakeCore::new()
     };
+    if fixture.two_keys {
+        add_second_key(&mut core);
+    }
     if fixture.environments {
         core = core.with_environments();
     }

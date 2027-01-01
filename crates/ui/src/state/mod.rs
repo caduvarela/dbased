@@ -19,6 +19,7 @@ mod grid_layout;
 mod grid_selection;
 mod history;
 mod ids;
+mod links;
 mod matcher;
 mod name_index;
 mod name_indexes;
@@ -45,6 +46,7 @@ mod value_viewer;
 mod window_cache;
 
 pub use at_risk::{WorkAtRisk, staged_consequence};
+pub use browse::{BrowseModel, Filtered};
 pub use column_fit::{MEASURED_CELLS, fit_content_width, longest_texts};
 pub use connection_flow::{CreateFileStatus, PendingExecute, SaveStatus, TestStatus};
 pub use connection_form::{
@@ -70,6 +72,7 @@ pub use grid_selection::{Extent, GridSelection};
 #[cfg(not(feature = "table-grid"))]
 pub use grid_selection::{GridMove, GridTarget, SelectModifiers, SelectionDrag};
 pub use history::{HistoryContent, HistoryModel, HistoryRow, Line, first_match, preview};
+pub use links::{BackLink, GridLinks, KeyLink, SourceTable, source_tables};
 pub use name_index::{NameIndex, is_routine};
 pub use parameters::{
     HIDDEN, RunValues, ShownValue, StripEntry, bare, join_list, parameter_text, shown_saved,

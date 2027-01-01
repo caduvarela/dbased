@@ -11,12 +11,13 @@ use crate::{
         AddRow, ApplyChanges, AutosizeColumns, ConnectSelected, CopyLineDown, CopyLineUp,
         DeleteRow, DeleteSelectedConnection, DiscardChanges, DisconnectSelected, EditCell,
         EditSelectedConnection, ExportResult, FocusEditor, FocusExplorer, FocusResults, FormatSql,
-        MoveLineDown, MoveLineUp, NewConnection, OpenCommandPalette, OpenHistory, OpenSearch,
-        OpenSelectedTable, OpenSettings, PreviewChanges, Quit, RefreshMetadata, ReopenClosedTab,
-        RevertRow, SelectAllOccurrences, SelectColumns, SelectNextOccurrence, SelectNextStatement,
-        SelectPreviousStatement, SelectRows, SetCellDefault, SetCellNull, ShowAbout,
-        SkipOccurrence, ToggleExplorer, ToggleLineComment, ToggleTheme, UndoLastCursor,
-        UseDarkTheme, UseLightTheme, UseSystemTheme,
+        GoToKey, MoveLineDown, MoveLineUp, NewConnection, OpenCommandPalette, OpenHistory,
+        OpenKeyInNewTab, OpenSearch, OpenSelectedTable, OpenSettings, PreviewChanges, Quit,
+        RefreshMetadata, ReopenClosedTab, RevertRow, SelectAllOccurrences, SelectColumns,
+        SelectNextOccurrence, SelectNextStatement, SelectPreviousStatement, SelectRows,
+        SetCellDefault, SetCellNull, ShowAbout, SkipOccurrence, StepBack, StepForward,
+        ToggleExplorer, ToggleLineComment, ToggleTheme, UndoLastCursor, UseDarkTheme,
+        UseLightTheme, UseSystemTheme,
     },
     actions::{ExportConnections, ImportConnections},
     browse_panel::BrowsePanel,
@@ -90,8 +91,27 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &RefreshMetadata, _, cx| {
                 workspace.refresh_metadata(cx);
             }))
+            .on_action(cx.listener(|workspace, _: &GoToKey, window, cx| {
+                workspace.follow_key(false, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &OpenKeyInNewTab, window, cx| {
+                workspace.follow_key(true, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &StepBack, window, cx| {
+                if let Some(panel) = workspace.browse_on_data(cx) {
+                    panel.update(cx, |panel, cx| panel.step(false, window, cx));
+                }
+            }))
+            .on_action(cx.listener(|workspace, _: &StepForward, window, cx| {
+                if let Some(panel) = workspace.browse_on_data(cx) {
+                    panel.update(cx, |panel, cx| panel.step(true, window, cx));
+                }
+            }))
             .on_action(cx.listener(|workspace, _: &ExportResult, window, cx| {
-                if let Some(panel) = workspace.shown_result(cx) {
+                if let Some(panel) = workspace.browse_on_data(cx) {
+                    panel.update(cx, |panel, cx| panel.open_export(window, cx));
+                } else if workspace.active_browse(cx).is_some() {
+                } else if let Some(panel) = workspace.shown_result(cx) {
                     panel.update(cx, |panel, cx| panel.open_export(window, cx));
                 }
             }))
@@ -486,9 +506,21 @@ impl Workspace {
             ActionId::SelectRows | ActionId::SelectColumns => {
                 !cfg!(feature = "table-grid") && self.columns_selected_on_screen(cx) > 0
             }
-            ActionId::ExportResult => self
-                .shown_result(cx)
-                .is_some_and(|panel| panel.read(cx).can_export(cx)),
+            ActionId::ExportResult => match self.active_browse(cx) {
+                Some(_) => self
+                    .browse_on_data(cx)
+                    .is_some_and(|panel| panel.read(cx).can_export(cx)),
+                None => self
+                    .shown_result(cx)
+                    .is_some_and(|panel| panel.read(cx).can_export(cx)),
+            },
+            ActionId::GoToKey => self.can_follow_key(false, cx),
+            ActionId::OpenKeyInNewTab => self.can_follow_key(true, cx),
+            ActionId::StepBack | ActionId::StepForward => {
+                let forward = id == ActionId::StepForward;
+                self.browse_on_data(cx)
+                    .is_some_and(|panel| panel.read(cx).can_step(forward, cx))
+            }
         }
     }
 

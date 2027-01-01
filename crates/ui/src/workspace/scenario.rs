@@ -55,6 +55,7 @@ use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
 use super::scenario_export::ExportShot;
 use super::scenario_grid::{GridShot, GridStep};
+use super::scenario_keys::{KeyShot, KeyStep};
 use super::scenario_parameters::{self, ParameterShot};
 use super::scenario_portions::{PortionShot, PortionStep};
 use super::scenario_questions::QuestionShot;
@@ -99,6 +100,7 @@ pub enum Scenario {
     Transaction(TransactionShot),
     Portions(PortionShot),
     Grid(GridShot),
+    Keys(KeyShot),
     Question(QuestionShot),
     ConnectedIdle,
     ConnectionPicker,
@@ -477,6 +479,7 @@ impl Scenario {
             _ if let Some(shot) = UpdateShot::parse(name) => Self::Update(shot),
             _ if let Some(shot) = PortionShot::parse(name) => Self::Portions(shot),
             _ if let Some(shot) = GridShot::parse(name) => Self::Grid(shot),
+            _ if let Some(shot) = KeyShot::parse(name) => Self::Keys(shot),
             _ if let Some(shot) = scenario_tls::parse(name) => Self::Tls(shot),
             _ if let Some(shot) = scenario_ssh::parse(name) => Self::Ssh(shot),
             _ if let Some(shot) = scenario_parameters::parse(name) => Self::Parameters(shot),
@@ -497,6 +500,11 @@ impl Scenario {
     /// Whether the scenario starts on a Core without saved connections.
     pub fn starts_empty(self) -> bool {
         self == Self::Empty
+    }
+
+    /// Whether a column leads along two keys.
+    pub fn has_two_keys(self) -> bool {
+        matches!(self, Self::Keys(KeyShot::Several))
     }
 
     /// Whether the Core loads results in portions.
@@ -605,6 +613,7 @@ impl Scenario {
         match self {
             Self::Portions(shot) => shot.steps(),
             Self::Grid(shot) => shot.steps(),
+            Self::Keys(shot) => shot.steps(),
             Self::Question(shot) => {
                 let mut staged = Self::BrowseEditing.steps();
                 // @NOTE: the conflicting edit of that scenario is not needed here.
@@ -987,6 +996,7 @@ pub(super) enum Step {
     Background(BackgroundStep),
     Update(UpdateShot),
     Grid(GridStep),
+    Keys(KeyStep),
     /// What no key or action reaches.
     Workspace(fn(&mut super::Workspace, &mut Window, &mut Context<super::Workspace>)),
 }
@@ -1136,6 +1146,7 @@ impl Workspace {
             Step::UseConnection(connection) => self.use_connection(*connection, cx),
             Step::Resize(width) => window.resize(size(px(*width), px(900.0))),
             Step::Grid(step) => self.apply_grid_step(*step, window, cx),
+            Step::Keys(step) => self.apply_key_step(*step, window, cx),
             Step::Portion(step) => self.apply_portion_step(*step, window, cx),
             Step::Background(step) => self.apply_background_step(*step, window, cx),
             Step::Update(shot) => self.apply_update_shot(*shot, window, cx),

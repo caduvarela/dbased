@@ -2,12 +2,13 @@ use std::collections::HashSet;
 
 use dbased_commands::{
     ApplyOutcome, BrowseEnd, BrowseId, BrowseInfo, BrowseReadOnly, ChangeCounts, ChangeRejection,
-    ColumnReadOnly, ConnectionId, KeyMode, LoadedRows, RequestId, ResultId, RowIdentity,
-    SavedConnection, SortKey, TableName,
+    ColumnReadOnly, ConnectionId, KeyMode, LoadedRows, RequestId, ResultId, RowFilter, RowIdentity,
+    SavedConnection, SortKey, TableName, Value,
 };
 
 use super::{
     details::{DetailView, DetailViews, RoutineModel},
+    format::copy_text,
     staging::{RowRef, StagedChanges},
     total::Total,
 };
@@ -41,6 +42,48 @@ pub enum Stale {
     ConnectionChanged,
     /// An apply may or may not have been committed.
     OutcomeUnknown,
+}
+
+/// The most characters of a value the filter strip writes out.
+const SHOWN_VALUE: usize = 40;
+
+/// The rows a browse is narrowed to (docs/PROJECT.md 33.1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Filtered {
+    pub filter: RowFilter,
+    /// The values are staged ones, which the other table may not have yet.
+    pub unapplied: bool,
+}
+
+impl Filtered {
+    /// `id = 42, code = a`, each value cut to fit a strip.
+    pub fn condition(&self) -> String {
+        let terms = self
+            .filter
+            .conditions
+            .iter()
+            .map(|condition| format!("{} = {}", condition.column, shown(&condition.value)));
+        terms.collect::<Vec<_>>().join(", ")
+    }
+}
+
+fn shown(value: &Value) -> String {
+    let text = copy_text(value);
+    let mut cut: String = text
+        .chars()
+        .take(SHOWN_VALUE)
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    if text.chars().count() > SHOWN_VALUE {
+        cut.push('…');
+    }
+    cut
 }
 
 /// One browse tab: a table or view read through the Core's result store. Rows are not
@@ -77,6 +120,9 @@ pub struct BrowseModel {
     pub details: DetailViews,
     /// The exact count of the table, once asked for.
     pub total: Total,
+    pub filtered: Option<Filtered>,
+    /// A read the user stopped, so that scrolling does not ask for it again.
+    pub read_stopped: bool,
 }
 
 impl BrowseModel {
@@ -105,6 +151,8 @@ impl BrowseModel {
             data_deferred: false,
             details: DetailViews::default(),
             total: Total::NotCounted,
+            filtered: None,
+            read_stopped: false,
         }
     }
 
@@ -158,6 +206,7 @@ impl BrowseModel {
         self.failure = None;
         self.not_loaded = None;
         self.data_deferred = false;
+        self.read_stopped = false;
     }
 
     pub fn opened(&mut self, info: BrowseInfo, rows: LoadedRows) {
@@ -215,6 +264,39 @@ impl BrowseModel {
         self.failure = Some(failure);
     }
 
+    /// The user stopped the read; what had arrived stays.
+    pub fn stopped(&mut self) {
+        self.request = None;
+        self.failure = Some(tr!("keys.cancelled"));
+        self.read_stopped = true;
+    }
+
+    /// Whether a filtered read that the user can stop is running.
+    pub fn filtered_read(&self) -> Option<RequestId> {
+        self.filtered.as_ref()?;
+        match self.request? {
+            BrowseRequest::Opening(request) | BrowseRequest::LoadingMore(request) => Some(request),
+            _ => None,
+        }
+    }
+
+    /// What to say where a filtered browse found nothing.
+    pub fn no_row_text(&self) -> Option<String> {
+        let filtered = self.filtered.as_ref()?;
+        if self.row_count() != 0 || self.loaded.is_none() {
+            return None;
+        }
+        Some(if filtered.unapplied {
+            tr!(
+                "keys.no_row_with",
+                table = self.table.name,
+                condition = filtered.condition()
+            )
+        } else {
+            tr!("keys.no_row")
+        })
+    }
+
     /// The Core refused because it was still serving another request of this browse. The
     /// UI sends one at a time, so this only happens when the two views drifted apart.
     pub fn found_busy(&mut self) {
@@ -226,7 +308,8 @@ impl BrowseModel {
         let more = self
             .loaded
             .is_some_and(|loaded| loaded.end == BrowseEnd::MoreAvailable);
-        more && connected && self.request.is_none() && self.stale.is_none()
+        let idle = self.request.is_none() && self.stale.is_none() && !self.read_stopped;
+        more && connected && idle
     }
 
     /// Whether edits can be staged right now, whatever the connection says: the table
@@ -464,10 +547,19 @@ fn rejection_message(reason: &ChangeRejection) -> String {
     }
 }
 
+/// The steps of one tab, the oldest first; `at` is the one on screen.
+#[derive(Debug)]
+struct Trail {
+    steps: Vec<BrowseId>,
+    at: usize,
+}
+
 /// The open browse tabs, in the order they were opened.
 #[derive(Debug, Default)]
 pub struct BrowsesModel {
     browses: Vec<BrowseModel>,
+    /// The tabs that hold more than the browse on screen.
+    trails: Vec<Trail>,
     routines: Vec<RoutineModel>,
     /// The browse or routine tab on screen, `None` while an editor tab is.
     active: Option<BrowseId>,
@@ -481,11 +573,107 @@ impl BrowsesModel {
         self.browses.push(browse);
     }
 
+    /// A tab that shows the whole of `table`.
     pub fn find(&self, connection: ConnectionId, table: &TableName) -> Option<BrowseId> {
+        self.tabs()
+            .find(|browse| {
+                let whole = browse.filtered.is_none();
+                whole && browse.connection == connection && &browse.table == table
+            })
+            .map(|browse| browse.id)
+    }
+
+    /// The browse on screen of each tab.
+    pub fn tabs(&self) -> impl Iterator<Item = &BrowseModel> {
         self.browses
             .iter()
-            .find(|browse| browse.connection == connection && &browse.table == table)
-            .map(|browse| browse.id)
+            .filter(|browse| self.current_of(browse.id) == browse.id)
+    }
+
+    fn trail(&self, id: BrowseId) -> Option<&Trail> {
+        self.trails.iter().find(|trail| trail.steps.contains(&id))
+    }
+
+    /// The browse on screen of the tab that holds `id`.
+    pub fn current_of(&self, id: BrowseId) -> BrowseId {
+        let current = self.trail(id).and_then(|trail| trail.steps.get(trail.at));
+        current.copied().unwrap_or(id)
+    }
+
+    /// Every browse of the tab that holds `id`.
+    pub fn steps_of(&self, id: BrowseId) -> Vec<BrowseId> {
+        self.trail(id)
+            .map_or_else(|| vec![id], |trail| trail.steps.clone())
+    }
+
+    /// The step before or after the one on screen.
+    pub fn neighbor(&self, id: BrowseId, forward: bool) -> Option<BrowseId> {
+        let trail = self.trail(id)?;
+        let position = if forward {
+            trail.at + 1
+        } else {
+            trail.at.checked_sub(1)?
+        };
+        trail.steps.get(position).copied()
+    }
+
+    /// Shows a neighbor of `id` in its tab.
+    pub fn step(&mut self, id: BrowseId, forward: bool) -> Option<BrowseId> {
+        let target = self.neighbor(id, forward)?;
+        let trail = self
+            .trails
+            .iter_mut()
+            .find(|trail| trail.steps.contains(&id))?;
+        trail.at = trail.steps.iter().position(|step| *step == target)?;
+        if self.active == Some(id) {
+            self.active = Some(target);
+        }
+        Some(target)
+    }
+
+    /// Puts `browse` after `from` in its tab and on screen. Returns the steps that the tab no
+    /// longer holds: those ahead of `from`, and the oldest past `back_steps`.
+    pub fn push_step(
+        &mut self,
+        from: BrowseId,
+        browse: BrowseModel,
+        back_steps: usize,
+    ) -> Vec<BrowseId> {
+        let id = browse.id;
+        let position = self.trails.iter().position(|t| t.steps.contains(&from));
+        let mut trail = match position {
+            Some(position) => self.trails.swap_remove(position),
+            None => Trail {
+                steps: vec![from],
+                at: 0,
+            },
+        };
+        let ahead = trail.steps.iter().position(|step| *step == from);
+        let mut dropped = trail
+            .steps
+            .split_off(ahead.map_or(trail.steps.len(), |at| at + 1));
+        trail.steps.push(id);
+        let extra = trail.steps.len().saturating_sub(back_steps + 1);
+        dropped.extend(trail.steps.drain(..extra));
+        trail.at = trail.steps.len() - 1;
+        self.trails.push(trail);
+        self.browses.push(browse);
+        if self.active == Some(from) {
+            self.active = Some(id);
+        }
+        dropped
+    }
+
+    fn leave_trail(&mut self, id: BrowseId) {
+        for trail in &mut self.trails {
+            if let Some(position) = trail.steps.iter().position(|step| *step == id) {
+                trail.steps.remove(position);
+                if position < trail.at || trail.at >= trail.steps.len() {
+                    trail.at = trail.at.saturating_sub(1);
+                }
+            }
+        }
+        self.trails.retain(|trail| trail.steps.len() > 1);
     }
 
     pub fn get(&self, id: BrowseId) -> Option<&BrowseModel> {
@@ -521,6 +709,7 @@ impl BrowsesModel {
     pub fn close(&mut self, id: BrowseId) -> Option<BrowseModel> {
         let position = self.browses.iter().position(|browse| browse.id == id)?;
         let closed = self.browses.remove(position);
+        self.leave_trail(id);
         if let Some(request) = closed.request {
             self.abandoned.insert(request.id());
         }

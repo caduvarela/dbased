@@ -1,7 +1,7 @@
 //! User intents and Core answers of the structure views (docs/PROJECT.md 19.3).
 
 use dbased_commands::{
-    BrowseId, Command, ConnectionId, DetailObject, Details, ErrorInfo, RequestId,
+    BrowseId, Command, ConnectionId, DetailObject, DetailSection, Details, ErrorInfo, RequestId,
 };
 
 use super::UiState;
@@ -63,7 +63,7 @@ impl UiState {
             return if deferred {
                 self.reopen(id)
             } else {
-                Vec::new()
+                self.wanted_keys(id)
             };
         }
         if !views.current().is_some_and(|state| state.wanted()) {
@@ -81,14 +81,21 @@ impl UiState {
     }
 
     fn request_view(&mut self, id: BrowseId) -> Vec<Command> {
+        let section = self
+            .details(id)
+            .and_then(|(_, views)| views.shown.section());
+        match section {
+            Some(section) => self.request_section(id, section),
+            None => Vec::new(),
+        }
+    }
+
+    pub(super) fn request_section(&mut self, id: BrowseId, section: DetailSection) -> Vec<Command> {
         let Some(object) = self.detail_object(id) else {
             return Vec::new();
         };
         let request = self.ids.request();
-        let Some((connection, section)) = self
-            .details(id)
-            .and_then(|(connection, views)| Some((connection, views.shown.section()?)))
-        else {
+        let Some((connection, _)) = self.details(id) else {
             return Vec::new();
         };
         let Some(views) = self.details_mut(id) else {
@@ -120,6 +127,7 @@ impl UiState {
     }
 
     pub(super) fn mark_details_stale(&mut self, connection: ConnectionId) {
+        self.forget_table_keys(connection);
         let tabs: Vec<BrowseId> = self.browses.detail_tabs().collect();
         for id in tabs {
             let of_connection = self
@@ -134,7 +142,7 @@ impl UiState {
 
     pub(super) fn details_loaded(&mut self, request: RequestId, details: Details) {
         // @NOTE: an answer to a superseded request or a closed tab is dropped.
-        if self.browses.take_abandoned(request) {
+        if self.browses.take_abandoned(request) || self.table_keys_loaded(request, &details) {
             return;
         }
         let Some(views) = self.browses.by_detail_request_mut(request) else {

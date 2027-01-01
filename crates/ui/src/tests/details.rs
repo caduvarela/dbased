@@ -227,10 +227,11 @@ fn each_key_shows_its_view_and_asks_only_for_it(cx: &mut TestAppContext) {
         keys(digit, cx);
         assert_eq!(view(&workspace, cx), expected);
     }
+    // @NOTE: the keys were asked for with the first rows, for their arrows.
     let asked = vec![
+        DetailSection::Keys,
         DetailSection::Columns,
         DetailSection::Indexes,
-        DetailSection::Keys,
         DetailSection::Triggers,
         DetailSection::Ddl,
     ];
@@ -306,23 +307,23 @@ fn a_change_of_the_database_reloads_the_shown_view_and_marks_the_others(cx: &mut
     keys("alt-2", cx);
     keys("ctrl-t", cx);
     run_script(&workspace, "create table audit (id int)", cx);
-    assert_eq!(sections(&sent).len(), 2, "nothing is loaded out of sight");
+    assert_eq!(sections(&sent).len(), 3, "nothing is loaded out of sight");
 
     // Closing the query tab brings the browse tab back.
     keys("ctrl-w", cx);
     assert_eq!(view(&workspace, cx), DetailView::Columns);
     let after_return = sections(&sent);
-    assert_eq!(after_return[2..], [DetailSection::Columns]);
+    assert_eq!(after_return[3..], [DetailSection::Columns]);
 
     keys("alt-3", cx);
     keys("alt-4", cx);
     keys("alt-3", cx);
     let now = sections(&sent);
-    assert_eq!(now[3..], [DetailSection::Indexes, DetailSection::Keys]);
+    assert_eq!(now[4..], [DetailSection::Indexes, DetailSection::Keys]);
     assert_eq!(opened_tables(&sent), 1, "Data is not reloaded");
 
     keys("f5", cx);
-    assert_eq!(sections(&sent)[5..], [DetailSection::Indexes]);
+    assert_eq!(sections(&sent)[6..], [DetailSection::Indexes]);
 }
 
 #[gpui::test]
@@ -358,15 +359,15 @@ fn a_disconnected_tab_keeps_what_it_loaded_and_offers_to_connect(cx: &mut TestAp
     assert_eq!(list(&workspace, 0, cx).len(), 2);
     assert!(has("detail-connect", cx));
     assert!(!has("detail-reload", cx));
-    keys("alt-4", cx);
+    keys("alt-5", cx);
     assert!(has("detail-not-connected", cx));
     assert!(has("detail-connect-offer", cx));
-    assert_eq!(sections(&sent).len(), 1);
+    assert_eq!(sections(&sent).len(), 2);
 
     super::click("detail-connect-offer", cx);
-    assert_eq!(sections(&sent)[1..], [DetailSection::Keys]);
+    assert_eq!(sections(&sent)[2..], [DetailSection::Triggers]);
     keys("alt-3", cx);
-    assert_eq!(sections(&sent)[2..], [DetailSection::Indexes]);
+    assert_eq!(sections(&sent)[3..], [DetailSection::Indexes]);
 }
 
 #[gpui::test]

@@ -22,6 +22,7 @@ mod error_underline;
 mod export;
 mod export_formats;
 mod folders;
+mod foreign_keys;
 mod format;
 mod format_settings;
 mod grid;

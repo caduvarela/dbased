@@ -7,6 +7,8 @@ const MAX_BYTES_SHOWN: usize = 32;
 pub struct DisplayCell {
     pub text: String,
     pub is_null: bool,
+    /// Only the start of the value is in `text`.
+    pub cut: bool,
 }
 
 /// `characters` is the most one cell draws (`cell_characters`); the full value stays in the
@@ -16,11 +18,15 @@ pub fn display_value(value: &Value, characters: usize) -> DisplayCell {
         Value::Null => DisplayCell {
             text: "NULL".to_string(),
             is_null: true,
+            cut: false,
         },
         Value::Bool(flag) => text_cell(flag.to_string()),
         Value::Int(number) => text_cell(number.to_string()),
         Value::Float(number) => text_cell(number.to_string()),
-        Value::Bytes(bytes) => text_cell(hex_preview(bytes)),
+        Value::Bytes(bytes) => DisplayCell {
+            cut: bytes.len() > MAX_BYTES_SHOWN,
+            ..text_cell(hex_preview(bytes))
+        },
         Value::Decimal(text)
         | Value::Text(text)
         | Value::Timestamp(text)
@@ -28,7 +34,7 @@ pub fn display_value(value: &Value, characters: usize) -> DisplayCell {
         | Value::Time(text)
         | Value::Uuid(text)
         | Value::Json(text)
-        | Value::Unknown(text) => text_cell(single_line(text, characters)),
+        | Value::Unknown(text) => long_cell(text, characters),
     }
 }
 
@@ -57,12 +63,21 @@ pub fn display_edit_value(value: &EditValue, characters: usize) -> DisplayCell {
         EditValue::Null => DisplayCell {
             text: "NULL".to_string(),
             is_null: true,
+            cut: false,
         },
         EditValue::Default => DisplayCell {
             text: "DEFAULT".to_string(),
             is_null: true,
+            cut: false,
         },
-        EditValue::Text(text) => text_cell(single_line(text, characters)),
+        EditValue::Text(text) => long_cell(text, characters),
+    }
+}
+
+fn long_cell(text: &str, characters: usize) -> DisplayCell {
+    DisplayCell {
+        cut: text.chars().nth(characters).is_some(),
+        ..text_cell(single_line(text, characters))
     }
 }
 
@@ -70,6 +85,7 @@ fn text_cell(text: String) -> DisplayCell {
     DisplayCell {
         text,
         is_null: false,
+        cut: false,
     }
 }
 

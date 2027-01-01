@@ -6,7 +6,7 @@ use super::details_catalog::{self as fixed, Known};
 use super::{FakeCore, failed, unknown_connection};
 use crate::{
     ConnectionId, ConnectionState, DatabaseKind, DetailObject, DetailSection, DetailUnavailable,
-    Details, ErrorKind, Event, MetadataItemKind, MetadataNode, RequestId, TableName,
+    Details, ErrorKind, Event, KeyDetail, MetadataItemKind, MetadataNode, RequestId, TableName,
 };
 
 impl FakeCore {
@@ -16,6 +16,19 @@ impl FakeCore {
             failing_details: Some(connection),
             ..Self::new()
         }
+    }
+
+    /// Gives a table one more key, as a schema of a test's own would have.
+    pub fn add_key(&mut self, table: TableName, key: KeyDetail) {
+        self.extra_keys.push((table, key));
+    }
+
+    fn with_extra_keys(&self, table: &TableName, mut details: Details) -> Details {
+        if let Details::Keys { own, .. } = &mut details {
+            let extra = self.extra_keys.iter().filter(|(known, _)| known == table);
+            own.extend(extra.map(|(_, key)| key.clone()));
+        }
+        details
     }
 
     pub(super) fn load_details(
@@ -61,7 +74,8 @@ impl FakeCore {
                 return Vec::new();
             }
             DetailObject::Relation(table) => {
-                self.relation_details(connection, kind, table, section)
+                let details = self.relation_details(connection, kind, table, section);
+                details.map(|details| self.with_extra_keys(table, details))
             }
         };
         let event = match details {

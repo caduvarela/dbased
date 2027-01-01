@@ -76,6 +76,8 @@ mod scenario_export;
 #[cfg(feature = "scenarios")]
 mod scenario_grid;
 #[cfg(feature = "scenarios")]
+mod scenario_keys;
+#[cfg(feature = "scenarios")]
 mod scenario_parameters;
 #[cfg(feature = "scenarios")]
 mod scenario_portions;
@@ -425,9 +427,15 @@ impl Workspace {
             panel.update(cx, |panel, cx| panel.apply_window(start, rows, whole, cx));
             return;
         }
+        let limits = &self.state.read(cx).limits;
+        let characters = limits.count(dbased_commands::LimitKey::CellCharacters);
         if let Some(panel) = self.browse_panel_of_result(result, cx) {
             panel.update(cx, |panel, cx| {
-                panel.apply_window(start, rows, whole, window, cx)
+                if panel.result() == Some(result) {
+                    panel.apply_window(start, rows, whole, window, cx);
+                } else {
+                    panel.apply_hidden_window(result, start, rows, characters, cx);
+                }
             });
         }
     }

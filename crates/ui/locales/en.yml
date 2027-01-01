@@ -18,6 +18,10 @@ action:
   save_query: "Save query"
   rename_query: "Rename query…"
   run_into_new_tab: "Run in a new result tab"
+  go_to_key: "Go to Referenced Row"
+  open_key_in_new_tab: "Open Referenced Row in New Tab"
+  step_back: "Back"
+  step_forward: "Forward"
   show_value: "Show Value"
   go_to_value: "Go to Value"
   save_value_as: "Save Value As…"
@@ -846,6 +850,16 @@ browse:
     one: "%{count} deleted"
     other: "%{count} deleted"
 
+keys:
+  go_to: "Go to %{table}"
+  open_new: "Open %{table} in a new tab"
+  referenced_by: "Referenced by"
+  show_all: "Show all rows"
+  no_row: "No row found, or you are not allowed to see it"
+  no_row_with: "No row in %{table} with %{condition}"
+  visible_only: "Only tables you have access to are listed"
+  cancelled: "The read was cancelled."
+  apply_first: "Apply or discard the pending changes first."
 error:
   connection: "could not connect: %{detail}"
   authentication: "authentication failed: %{detail}"

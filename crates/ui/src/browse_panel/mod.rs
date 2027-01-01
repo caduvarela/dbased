@@ -1,4 +1,6 @@
-use dbased_commands::{BrowseId, ConnectionId, Environment, LimitKey, ResultId, Value};
+use std::{collections::HashMap, sync::Arc};
+
+use dbased_commands::{BrowseId, ConnectionId, Details, Environment, LimitKey, ResultId, Value};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, EventEmitter,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
@@ -36,6 +38,7 @@ mod details;
 mod details_list;
 mod details_text;
 mod editing;
+mod following;
 mod preview;
 mod rows;
 mod total;
@@ -62,6 +65,12 @@ pub struct BrowsePanel {
     copy: GridCopy,
     /// How many reloads of the buffer the grid has taken in.
     seen_reloads: u64,
+    /// The steps of this tab that are not on screen.
+    kept: HashMap<BrowseId, following::KeptStep>,
+    /// The keys the grid's arrows come from.
+    linked_from: Option<Arc<Details>>,
+    /// A jump waiting for the whole row it starts from, at this position.
+    pending_jump: Option<(u64, crate::follow::Jump)>,
     preview_open: bool,
     /// The right-click menu of the grid, while it is up.
     context_menu: Option<Popup>,
@@ -98,6 +107,9 @@ impl BrowsePanel {
             pending_fetch: None,
             copy: GridCopy::default(),
             seen_reloads: 0,
+            kept: HashMap::new(),
+            linked_from: None,
+            pending_jump: None,
             preview_open: false,
             context_menu: None,
             viewer: ViewerSlot::default(),
@@ -223,7 +235,9 @@ impl BrowsePanel {
     ) {
         // @NOTE: a copy and an edit ask for the whole row; the grid's windows come cut.
         let copied = whole && self.copy.take(start, &rows, cx);
-        let fetched = copied || (whole && self.take_fetched_row(start, &rows, window, cx));
+        let jumped = !copied && whole && self.take_jump_row(start, &rows, cx);
+        let fetched =
+            copied || jumped || (whole && self.take_fetched_row(start, &rows, window, cx));
         // @NOTE: a one-row fetch of the first window would shrink that window in the cache.
         let total_rows = self
             .state
@@ -320,6 +334,7 @@ impl BrowsePanel {
     /// Makes the grid match the browse: built when the result is known, resized as rows
     /// are loaded.
     fn sync_from_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_closed_steps(cx);
         let Some(model) = self.state.read(cx).browse(self.browse).cloned() else {
             return;
         };
@@ -351,12 +366,20 @@ impl BrowsePanel {
             }
             let table = cx.new(|cx| Grid::new(delegate, window, cx));
             self.cancel_pending_edit(window, cx);
+            self.pending_jump = None;
+            self.linked_from = None;
             self._observe_table = Some(cx.subscribe_in(
                 &table,
                 window,
                 |panel, _, event: &GridEvent, window, cx| match *event {
                     GridEvent::DoubleClickedCell(..) => panel.edit_or_show(window, cx),
                     GridEvent::RightClickedCell(..) => panel.open_context_menu(window, cx),
+                    GridEvent::FollowCell {
+                        row,
+                        column,
+                        new_tab,
+                    } => panel.follow_cell(row, column, new_tab, window, cx),
+                    GridEvent::ReachedColumn(_) => {}
                 },
             ));
             // @NOTE: the panel held the focus while there was no grid yet.
@@ -387,6 +410,7 @@ impl BrowsePanel {
                 table.update_delegate(cx, |delegate, cx| delegate.set_total_rows(total, cx));
             });
         }
+        self.sync_links(cx);
         if model.preview.is_some() && !self.preview_open {
             self.open_preview(window, cx);
         }
@@ -730,6 +754,7 @@ impl Render for BrowsePanel {
             }
         };
         let body = self.beside_value(body, on_data, window, cx);
+        let filter_strip = self.render_filter_strip(cx).filter(|_| on_data);
         let mut root = v_flex().size_full().bg(cx.theme().background);
         // @NOTE: a grid tracks its own focus; without one the panel has to.
         if self.table.is_none() && on_data {
@@ -749,6 +774,7 @@ impl Render for BrowsePanel {
         ))
         .child(toolbar)
         .child(strip)
+        .children(filter_strip)
         .child(body)
         .children(context_menu)
     }

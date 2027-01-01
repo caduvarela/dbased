@@ -52,7 +52,7 @@ impl UiState {
             connection: tab.connection,
             connection_name: self.tab_connection_name(tab),
         });
-        let browses = self.browses.iter().map(|browse| TabSource {
+        let browses = self.browses.tabs().map(|browse| TabSource {
             id: TabKind::Browse(browse.id, browse.table.clone()),
             title: browse.title(),
             connection: browse.connection,

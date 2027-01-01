@@ -8,7 +8,7 @@ use gpui::{
     px,
 };
 
-use super::{GridEvent, view::GridView};
+use super::{GridEvent, input::PressedLink, view::GridView};
 use crate::state::{
     GridHit, GridSelection, GridTarget, SelectModifiers, SelectionDrag, edge_speed,
 };
@@ -72,7 +72,27 @@ impl GridView {
         {
             return;
         }
-        self.press(target, event.modifiers, event.position, cx);
+        let mut modifiers = event.modifiers;
+        self.pressed_link = None;
+        if let GridTarget::Cell(row, column) = target {
+            let cell = (row, column);
+            // @NOTE: the arrow never selects, so copying a cell is as it always was.
+            if self.on_arrow(row, column, event.position, cx) {
+                self.pressed_link = Some(PressedLink {
+                    cell,
+                    on_arrow: true,
+                });
+                return;
+            }
+            if modifiers.secondary(cx) && self.delegate.has_arrow(row, column, cx) {
+                self.pressed_link = Some(PressedLink {
+                    cell,
+                    on_arrow: false,
+                });
+                modifiers = Modifiers::none();
+            }
+        }
+        self.press(target, modifiers, event.position, cx);
     }
 
     /// A right press keeps a selection it lands in, and otherwise selects what is under it.
@@ -126,6 +146,11 @@ impl GridView {
         if event.pressed_button != Some(MouseButton::Left) {
             self.end_drag();
             return;
+        }
+        if let Some(pressed) = self.pressed_link.filter(|pressed| !pressed.on_arrow)
+            && self.hit(event.position, cx) != GridHit::Cell(pressed.cell.0, pressed.cell.1)
+        {
+            self.pressed_link = None;
         }
         let Some(dragging) = &mut self.dragging else {
             return;

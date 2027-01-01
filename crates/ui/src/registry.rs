@@ -38,6 +38,7 @@ use crate::actions::{
 };
 use crate::actions::{ExportConnections, ImportConnections};
 use crate::actions::{FocusValueViewer, SaveValueAs, ToggleValueViewer};
+use crate::actions::{GoToKey, OpenKeyInNewTab, StepBack, StepForward};
 use crate::actions::{NewQueryHere, RenameQuery, RunIntoNewTab, SaveQuery};
 use crate::actions::{PickConnection, ResetZoom, ZoomIn, ZoomOut};
 use crate::actions::{SelectAllOccurrences, SelectNextOccurrence, SkipOccurrence, UndoLastCursor};
@@ -101,6 +102,10 @@ pub enum ActionId {
     Find,
     PickConnection,
     ExportResult,
+    GoToKey,
+    OpenKeyInNewTab,
+    StepBack,
+    StepForward,
     AutosizeColumns,
     NewConnection,
     EditConnection,
@@ -601,6 +606,26 @@ pub const ACTIONS: &[ActionSpec] = &[
         ActionId::ExportResult,
         "action.export",
         bound(secondary!("shift-x"), WORKSPACE),
+    ),
+    spec::<GoToKey>(
+        ActionId::GoToKey,
+        "action.go_to_key",
+        bound("f12", WORKSPACE),
+    ),
+    spec::<OpenKeyInNewTab>(
+        ActionId::OpenKeyInNewTab,
+        "action.open_key_in_new_tab",
+        bound("shift-f12", WORKSPACE),
+    ),
+    spec::<StepBack>(
+        ActionId::StepBack,
+        "action.step_back",
+        bound("alt-left", WORKSPACE),
+    ),
+    spec::<StepForward>(
+        ActionId::StepForward,
+        "action.step_forward",
+        bound("alt-right", WORKSPACE),
     ),
     spec::<AutosizeColumns>(ActionId::AutosizeColumns, "action.autosize_columns", None),
     spec::<NewConnection>(
