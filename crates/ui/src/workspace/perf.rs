@@ -15,6 +15,7 @@ use super::{Workspace, scenario};
 use crate::{
     actions::{NewConnection, OpenSearch},
     editor_panel::RunMode,
+    state::NodeKey,
 };
 
 mod grid_cases;
@@ -457,6 +458,43 @@ async fn measure_explorer(
         GRID,
         (0.0, -78.0),
         SCROLL_FRAMES,
+        cx,
+    )
+    .await?;
+    measure_group(workspace, cx).await
+}
+
+/// Scrolls a group of 10,000 objects, below the 10k tables of its schema.
+async fn measure_group(
+    workspace: &gpui::Entity<Workspace>,
+    cx: &mut AsyncWindowContext,
+) -> Option<()> {
+    let key = NodeKey::Triggers {
+        connection: POSTGRES,
+        schema: "generated".to_string(),
+    };
+    cx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| {
+            let commands = workspace.state.update(cx, |state, cx| {
+                cx.notify();
+                state.open_node(&key)
+            });
+            workspace.dispatch(commands, cx);
+        });
+    })
+    .ok()?;
+    pause(cx, SETTLE).await;
+    cx.update(|_, cx| {
+        let explorer = workspace.read(cx).explorer.clone();
+        explorer.update(cx, |explorer, cx| explorer.scroll_to_row(&key, cx));
+    })
+    .ok()?;
+    pause(cx, SETTLE).await;
+    scroll(
+        "explorer scroll, 10k triggers",
+        EXPLORER,
+        (0.0, -72.0),
+        100,
         cx,
     )
     .await

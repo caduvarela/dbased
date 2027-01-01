@@ -76,6 +76,8 @@ mod scenario_export;
 #[cfg(feature = "scenarios")]
 mod scenario_grid;
 #[cfg(feature = "scenarios")]
+mod scenario_groups;
+#[cfg(feature = "scenarios")]
 mod scenario_parameters;
 #[cfg(feature = "scenarios")]
 mod scenario_portions;
