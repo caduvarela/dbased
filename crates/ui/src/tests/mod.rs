@@ -38,6 +38,7 @@ mod indentation;
 mod keys_and_saving;
 mod limits;
 mod local_server;
+mod memory;
 mod menu;
 mod menus_and_texts;
 mod metadata;
@@ -97,6 +98,33 @@ use crate::{
 /// Every command the UI sent, in order.
 type Sent = Arc<Mutex<Vec<Command>>>;
 
+/// Longer than any test advances the clock.
+const NEVER: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
+
+/// Frees the test's app, and all its windows hold, when the test is over. Call it wherever a
+/// test opens a window with `add_window_view`.
+// @NOTE: GPUI's test macro ends a test with `App::quit`, which does nothing on the test
+// platform, so the context `add_window_view` keeps is never freed and nothing in the window
+// is either. The macro does drop the pending timers last: the context goes with one of ours.
+fn release_app_at_end(cx: &TestAppContext) {
+    let ending = EndedOnDrop(cx.clone());
+    let never = cx.executor().timer(NEVER);
+    cx.foreground_executor()
+        .spawn(async move {
+            let _ending = ending;
+            never.await;
+        })
+        .detach();
+}
+
+struct EndedOnDrop(TestAppContext);
+
+impl Drop for EndedOnDrop {
+    fn drop(&mut self) {
+        self.0.quit();
+    }
+}
+
 /// Opens a window on a fresh `FakeCore` and lets the first events through.
 fn launch(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     let (workspace, _, cx) = launch_on(FakeCore::new(), cx);
@@ -123,6 +151,7 @@ fn launch_over(
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
     cx.update(init);
+    release_app_at_end(cx);
     let (root, cx) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| Workspace::new(ui_link, window, cx));
         Root::new(workspace, window, cx)

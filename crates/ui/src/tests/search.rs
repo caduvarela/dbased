@@ -83,6 +83,7 @@ fn launch_with(
         }
     })
     .detach();
+    super::release_app_at_end(cx);
     let (root, cx) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| Workspace::new(ui_link, window, cx));
         Root::new(workspace, window, cx)

@@ -110,6 +110,7 @@ fn start(
         })
         .detach();
     cx.update(init);
+    super::release_app_at_end(cx);
     let (root, cx) = cx.add_window_view(|window, cx| {
         let workspace = cx.new(|cx| {
             let mut workspace = Workspace::new(ui_link, window, cx);
