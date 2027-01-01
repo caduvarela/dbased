@@ -1,0 +1,92 @@
+[
+  {
+    "Plan": {
+      "Node Type": "ModifyTable",
+      "Operation": "Update",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Relation Name": "orders",
+      "Schema": "public",
+      "Alias": "orders",
+      "Startup Cost": 0.42,
+      "Total Cost": 9.77,
+      "Plan Rows": 0,
+      "Plan Width": 0,
+      "Actual Startup Time": 1.201,
+      "Actual Total Time": 1.202,
+      "Actual Rows": 0.00,
+      "Actual Loops": 1,
+      "Disabled": false,
+      "Shared Hit Blocks": 426,
+      "Shared Read Blocks": 0,
+      "Shared Dirtied Blocks": 1,
+      "Shared Written Blocks": 1,
+      "Local Hit Blocks": 0,
+      "Local Read Blocks": 0,
+      "Local Dirtied Blocks": 0,
+      "Local Written Blocks": 0,
+      "Temp Read Blocks": 0,
+      "Temp Written Blocks": 0,
+      "Plans": [
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Scan Direction": "Forward",
+          "Index Name": "orders_pkey",
+          "Relation Name": "orders",
+          "Schema": "public",
+          "Alias": "orders",
+          "Startup Cost": 0.42,
+          "Total Cost": 9.77,
+          "Plan Rows": 54,
+          "Plan Width": 22,
+          "Actual Startup Time": 0.030,
+          "Actual Total Time": 0.078,
+          "Actual Rows": 51.00,
+          "Actual Loops": 1,
+          "Disabled": false,
+          "Output": ["(total + '1'::numeric)", "ctid"],
+          "Index Cond": "((orders.id >= 10) AND (orders.id <= 60))",
+          "Rows Removed by Index Recheck": 0,
+          "Index Searches": 1,
+          "Shared Hit Blocks": 4,
+          "Shared Read Blocks": 0,
+          "Shared Dirtied Blocks": 0,
+          "Shared Written Blocks": 0,
+          "Local Hit Blocks": 0,
+          "Local Read Blocks": 0,
+          "Local Dirtied Blocks": 0,
+          "Local Written Blocks": 0,
+          "Temp Read Blocks": 0,
+          "Temp Written Blocks": 0
+        }
+      ]
+    },
+    "Settings": {
+    },
+    "Planning": {
+      "Shared Hit Blocks": 80,
+      "Shared Read Blocks": 0,
+      "Shared Dirtied Blocks": 0,
+      "Shared Written Blocks": 0,
+      "Local Hit Blocks": 0,
+      "Local Read Blocks": 0,
+      "Local Dirtied Blocks": 0,
+      "Local Written Blocks": 0,
+      "Temp Read Blocks": 0,
+      "Temp Written Blocks": 0
+    },
+    "Planning Time": 0.874,
+    "Triggers": [
+      {
+        "Trigger Name": "orders_changed",
+        "Relation": "orders",
+        "Time": 1.895,
+        "Calls": 51
+      }
+    ],
+    "Execution Time": 3.246
+  }
+]

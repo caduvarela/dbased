@@ -1,0 +1,2 @@
+-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=461e-6..531e-6 rows=1 loops=1)
+

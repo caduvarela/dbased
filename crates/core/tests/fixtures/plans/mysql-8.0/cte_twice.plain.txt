@@ -1,0 +1,10 @@
+-> Nested loop inner join  (cost=99.6e+6 rows=0)
+    -> Table scan on a  (cost=2.5..2.5 rows=0)
+        -> Materialize CTE totals if needed  (cost=0..0 rows=0)
+            -> Table scan on <temporary>
+                -> Aggregate using temporary table
+                    -> Table scan on orders  (cost=20104 rows=199680)
+    -> Filter: ((a.spent > b.spent) and (b.customer_id = (a.customer_id + 1)))  (cost=0.75..499 rows=665)
+        -> Covering index lookup on b using <auto_key2> (customer_id=(a.customer_id + 1))  (cost=0.25..499 rows=1996)
+            -> Materialize CTE totals if needed (query plan printed elsewhere)  (cost=0..0 rows=0)
+

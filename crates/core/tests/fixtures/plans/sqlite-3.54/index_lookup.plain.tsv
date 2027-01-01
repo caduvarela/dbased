@@ -1,0 +1,2 @@
+id	parent	notused	detail
+3	0	61	SEARCH orders USING INDEX orders_customer (customer_id=?)

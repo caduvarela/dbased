@@ -1,0 +1,35 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Sort",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 33386.64,
+      "Total Cost": 33886.64,
+      "Plan Rows": 200000,
+      "Plan Width": 21,
+      "Output": ["id", "customer_id", "status", "placed_at", "total"],
+      "Sort Key": ["orders.total", "orders.id"],
+      "Plans": [
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Relation Name": "orders",
+          "Schema": "public",
+          "Alias": "orders",
+          "Startup Cost": 0.00,
+          "Total Cost": 3471.00,
+          "Plan Rows": 200000,
+          "Plan Width": 21,
+          "Output": ["id", "customer_id", "status", "placed_at", "total"]
+        }
+      ]
+    },
+    "Settings": {
+      "max_parallel_workers_per_gather": "0",
+      "work_mem": "64kB"
+    }
+  }
+]

@@ -1,0 +1,21 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Seq Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Relation Name": "orders",
+      "Schema": "public",
+      "Alias": "orders",
+      "Startup Cost": 0.00,
+      "Total Cost": 3971.00,
+      "Plan Rows": 10,
+      "Plan Width": 8,
+      "Disabled": false,
+      "Output": ["id", "total"],
+      "Filter": "(orders.customer_id = 42)"
+    },
+    "Settings": {
+    }
+  }
+]

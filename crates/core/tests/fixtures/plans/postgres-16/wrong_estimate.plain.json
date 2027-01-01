@@ -1,0 +1,67 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Plain",
+      "Partial Mode": "Simple",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 5550.99,
+      "Total Cost": 5551.00,
+      "Plan Rows": 1,
+      "Plan Width": 8,
+      "Output": ["count(*)"],
+      "Plans": [
+        {
+          "Node Type": "Nested Loop",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Join Type": "Inner",
+          "Startup Cost": 0.42,
+          "Total Cost": 5550.95,
+          "Plan Rows": 15,
+          "Plan Width": 0,
+          "Inner Unique": false,
+          "Plans": [
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "orders",
+              "Schema": "public",
+              "Alias": "o",
+              "Startup Cost": 0.00,
+              "Total Cost": 5471.00,
+              "Plan Rows": 5,
+              "Plan Width": 4,
+              "Output": ["o.id", "o.customer_id", "o.status", "o.placed_at", "o.total"],
+              "Filter": "(((o.customer_id % 10) = 0) AND ((o.customer_id % 5) = 0))"
+            },
+            {
+              "Node Type": "Index Only Scan",
+              "Parent Relationship": "Inner",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Scan Direction": "Forward",
+              "Index Name": "order_items_pkey",
+              "Relation Name": "order_items",
+              "Schema": "public",
+              "Alias": "i",
+              "Startup Cost": 0.42,
+              "Total Cost": 15.96,
+              "Plan Rows": 3,
+              "Plan Width": 4,
+              "Output": ["i.order_id", "i.line"],
+              "Index Cond": "(i.order_id = o.id)"
+            }
+          ]
+        }
+      ]
+    },
+    "Settings": {
+      "max_parallel_workers_per_gather": "0"
+    }
+  }
+]

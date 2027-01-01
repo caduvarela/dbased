@@ -1,0 +1,4 @@
+-> Insert into log
+    -> Filter: (customers.country = 'BR')  (cost=2022 rows=1997)
+        -> Table scan on customers  (cost=2022 rows=19974)
+

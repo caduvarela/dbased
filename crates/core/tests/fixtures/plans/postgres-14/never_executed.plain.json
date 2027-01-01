@@ -1,0 +1,54 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Nested Loop",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Join Type": "Inner",
+      "Startup Cost": 0.84,
+      "Total Cost": 24.46,
+      "Plan Rows": 3,
+      "Plan Width": 37,
+      "Output": ["o.id", "o.customer_id", "o.status", "o.placed_at", "o.total", "i.order_id", "i.line", "i.product_id", "i.quantity"],
+      "Inner Unique": false,
+      "Plans": [
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Scan Direction": "Forward",
+          "Index Name": "orders_pkey",
+          "Relation Name": "orders",
+          "Schema": "public",
+          "Alias": "o",
+          "Startup Cost": 0.42,
+          "Total Cost": 8.44,
+          "Plan Rows": 1,
+          "Plan Width": 21,
+          "Output": ["o.id", "o.customer_id", "o.status", "o.placed_at", "o.total"],
+          "Index Cond": "(o.id = '-1'::integer)"
+        },
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Inner",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Scan Direction": "Forward",
+          "Index Name": "order_items_pkey",
+          "Relation Name": "order_items",
+          "Schema": "public",
+          "Alias": "i",
+          "Startup Cost": 0.42,
+          "Total Cost": 15.99,
+          "Plan Rows": 3,
+          "Plan Width": 16,
+          "Output": ["i.order_id", "i.line", "i.product_id", "i.quantity"],
+          "Index Cond": "(i.order_id = '-1'::integer)"
+        }
+      ]
+    },
+    "Settings": {
+    }
+  }
+]

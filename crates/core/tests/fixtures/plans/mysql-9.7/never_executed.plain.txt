@@ -1,0 +1,5 @@
+-> Nested loop inner join  (cost=36065 rows=59767)
+    -> Filter: (o.customer_id = <cache>(-(1)))  (cost=20104 rows=19968)
+        -> Table scan on o  (cost=20104 rows=199680)
+    -> Index lookup on i using PRIMARY (order_id = o.id)  (cost=0.5 rows=2.99)
+

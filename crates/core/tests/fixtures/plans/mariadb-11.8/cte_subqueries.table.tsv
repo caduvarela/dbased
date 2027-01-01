@@ -1,0 +1,5 @@
+id	select_type	table	type	possible_keys	key	key_len	ref	rows	Extra
+1	PRIMARY	c	range	PRIMARY	PRIMARY	4	NULL	5	Using where
+1	PRIMARY	orders	ALL	NULL	NULL	NULL	NULL	199680	Using where; Using join buffer (flat, BNL join)
+4	SUBQUERY	orders	ALL	NULL	NULL	NULL	NULL	199680	
+3	DEPENDENT SUBQUERY	o	ALL	NULL	NULL	NULL	NULL	199680	Using where

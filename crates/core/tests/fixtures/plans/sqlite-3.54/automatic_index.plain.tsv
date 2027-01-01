@@ -1,0 +1,4 @@
+id	parent	notused	detail
+3	0	216	SCAN o
+7	0	0	BLOOM FILTER ON p (title=?)
+16	0	53	SEARCH p USING AUTOMATIC COVERING INDEX (title=?)

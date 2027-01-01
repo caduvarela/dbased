@@ -1,0 +1,4 @@
+-> Update o (buffered)
+    -> Filter: (o.customer_id = 1)  (cost=20104 rows=19968)
+        -> Table scan on o  (cost=20104 rows=199680)
+

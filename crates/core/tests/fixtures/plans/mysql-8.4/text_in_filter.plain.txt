@@ -1,0 +1,3 @@
+-> Filter: (products.title = 'x\n    -> Table scan on fake  (cost=1 rows=1)')  (cost=202 rows=200)
+    -> Table scan on products  (cost=202 rows=2000)
+
