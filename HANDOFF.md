@@ -2,38 +2,45 @@
 
 Working notes. This file never reaches `master`.
 
-## State (2026-12-30)
+## State (2026-12-31)
 
 - `v0.1.0` and `v0.2.0` are published as previews. `master` is 0.2.0.
-- 0.3 is developed on `feat/version-0.3` (CI through the branch `ci/version-0.3`). No PR until the owner asks.
-- In it already: SSH tunnels and TLS (Part 28), parameters (Part 29), the text finder, gpui-component 1.1.0,
-  session safety and reconnect (Part 31), editor fixes (9.2).
+- 0.3 is finished on `feat/version-0.3` (`d587a99`). The owner is testing its installers. No PR, merge, tag or release
+  before they say so.
+- 0.4 (Part 33) is developed on `feat/version-0.4` (CI through the branch `ci/version-0.4`). Same rule.
 
-## Next
+## 0.4
 
-Part 32 is the plan of what is left, from the owner's notes after using 0.2 at work. Steps are in 32.8.
+| Step | State |
+|---|---|
+| River style, contract (F0), updates (U1, U2), foreign keys (K1 to K3), tree groups (T1, T2), share connections (C1, C2), background list (B1), splits that come back (S1) | joined |
+| Gaps in the tests of K2 and K3, and the frame budget of the explorer | `fix/foreign-key-gaps` |
+| Focus ring (O1) | `feat/focus-ring` |
 
-All steps of 32.8 and several cursors (Part 30) are joined. Still open for 0.3:
+Next: join the last two, run every suite and CI, set the version to 0.4.0, build test installers for the owner.
 
-| Work | Branch | State |
-|---|---|---|
-| Offer connecting without encryption when a server refuses it | `feat/connect-without-encryption` | joined |
-| Design of 0.4 (Part 33) | `docs/version-0.4` | done, questions OPEN-65 to OPEN-74 for the owner |
-| River style of the formatter, for 0.4 | `feat/river-style` | formatter done, not for 0.3 |
+## Waiting for the owner
 
-The owner likes the mock-up but wants restraint: soft colors by default. They judge real screenshots of Soft and Vivid.
+- Whether each version is signed with a key only they hold. Until then `PUBLIC_KEYS` (`crates/core/src/update/verify.rs`)
+  is empty and DBased announces a version and opens its page, but installs nothing.
 
-## Before 0.3 is released
+## Before 0.4 is released
 
-- Measure the grid and the editor on an idle machine (`scripts/perf.sh`) with gpui-component 1.1.0; record in Part 21.
-- Try the Enter rule and the new notices of Part 31 in a real window; screenshots in the light theme and in English.
-- Release notes: 0.1 ignores a saved tunnel; 0.2 keeps no history once 0.3 has opened the file; the scrollbars,
-  the shorter pause (30 s) and the closed idle connections (5 min) are new defaults.
-- Explorer scroll with 10,000 tables takes 7.2 ms a frame, over the 6 ms budget.
-- Exporting a tab that changed `role` or `search_path` through a pooler that shares connections still sets it there (Part 31). Accepted: the tab's own SET already does.
+- The update on Windows is proven only by the CI test of the installer. Nothing of 0.4 was tried by hand on Windows.
+- The `tar.gz` update starts DBased again: not covered by a test.
+- Explorer scroll with 10,000 rows takes 6.3 to 8.4 ms a frame; the budget is 6 ms.
+- The tree groups were drawn over the fake only; their queries ran on PostgreSQL 17 and MySQL 8.4.
+
+## Traps
+
+- Code called from `fill_workspace` (`crates/ui/src/lib.rs`) runs before the window has its `Root`: asking it about
+  dialogs closes the app. `tests::session::start_with` imitates that moment; also open the real binary before a release.
+- A test that opens a window with `add_window_view` must call `release_app_at_end`, or its memory is never freed.
 
 ## Open
 
 - The patched `sqlx-postgres` needs a permanent end (29.7). Nothing is posted to sqlx before the owner says so.
+- Exporting a tab that changed `role` or `search_path` through a pooler that shares connections still sets it there
+  (Part 31). Accepted.
 - MySQL keeps the transaction of a cut network until its own timeout (Part 31).
-- Which other databases come after the MVP three.
+- 0.5, in the owner's order: the visual execution plan, then altering tables from the screen.
