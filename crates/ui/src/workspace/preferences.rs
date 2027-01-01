@@ -40,7 +40,7 @@ impl Workspace {
             }
         });
         self.apply_settings(window.appearance(), cx);
-        self.sync_updates(window, cx);
+        self.schedule_update_checks(cx);
         if let Some(problem) = loaded.problem {
             self.notify_user(tr!("settings.not_loaded", problem = problem), cx);
         }

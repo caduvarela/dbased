@@ -108,17 +108,31 @@ pub fn run(link: UiLink, notices: Vec<StartupNotice>, restored: RestoredSession)
             }
         },
         move |workspace, window, cx| {
-            workspace.update(cx, |workspace, cx| {
-                workspace.set_relaunch_flag(asked);
-                if let Some(store) = settings::SettingsStore::in_config_dir() {
-                    workspace.load_settings(&store, window, cx);
-                }
-                workspace.restore_session(restored, window, cx);
-                workspace.show_startup_notices(&notices, window, cx);
-            });
+            workspace.update(cx, |workspace, _| workspace.set_relaunch_flag(asked));
+            let store = settings::SettingsStore::in_config_dir();
+            fill_workspace(workspace, store.as_ref(), restored, &notices, window, cx);
         },
     );
     relaunch.get()
+}
+
+/// What a start puts in a new workspace.
+// @NOTE: the window has no `Root` yet, so nothing here may ask it about dialogs.
+fn fill_workspace(
+    workspace: &gpui::Entity<Workspace>,
+    store: Option<&settings::SettingsStore>,
+    restored: RestoredSession,
+    notices: &[StartupNotice],
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    workspace.update(cx, |workspace, cx| {
+        if let Some(store) = store {
+            workspace.load_settings(store, window, cx);
+        }
+        workspace.restore_session(restored, window, cx);
+        workspace.show_startup_notices(notices, window, cx);
+    });
 }
 
 /// The window size `scripts/ui-shots.sh` asks for, as `1024x640`.

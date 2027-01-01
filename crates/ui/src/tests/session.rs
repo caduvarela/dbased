@@ -19,7 +19,10 @@ use super::{
     active_editor, browse_ids, click, confirm_alert, dialog_open, open_dialog, panel, set_text,
     settle, tab_count,
 };
-use crate::{connection_dialog::Field, init, workspace::Workspace};
+use crate::{
+    StartupNotice, connection_dialog::Field, fill_workspace, init, settings::SettingsStore,
+    workspace::Workspace,
+};
 
 mod panes;
 
@@ -80,6 +83,16 @@ fn start(
     restored: RestoredSession,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Recorded, &mut VisualTestContext) {
+    start_with(core, None, restored, &[], cx)
+}
+
+fn start_with<'a>(
+    core: FakeCore,
+    store: Option<&SettingsStore>,
+    restored: RestoredSession,
+    notices: &[StartupNotice],
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, Recorded, &'a mut VisualTestContext) {
     let (ui_link, core_link) = bridge(COMMAND_CAPACITY, EVENT_CAPACITY);
     let recorded = Recorded {
         core: Rc::new(RefCell::new(core)),
@@ -112,11 +125,8 @@ fn start(
     cx.update(init);
     super::release_app_at_end(cx);
     let (root, cx) = cx.add_window_view(|window, cx| {
-        let workspace = cx.new(|cx| {
-            let mut workspace = Workspace::new(ui_link, window, cx);
-            workspace.restore_session(restored, window, cx);
-            workspace
-        });
+        let workspace = cx.new(|cx| Workspace::new(ui_link, window, cx));
+        fill_workspace(&workspace, store, restored, notices, window, cx);
         Root::new(workspace, window, cx)
     });
     cx.run_until_parked();
@@ -131,6 +141,32 @@ fn fresh() -> RestoredSession {
     RestoredSession {
         saving: true,
         ..RestoredSession::default()
+    }
+}
+
+/// The whole start of the binary, whose settings are read before the window is complete.
+#[gpui::test]
+fn the_app_opens_whatever_the_settings_say_of_updates(cx: &mut TestAppContext) {
+    let notices = [StartupNotice::KeychainUnavailable {
+        reason: "no keychain".into(),
+    }];
+    for (config, checks) in [
+        ("", 0),
+        ("[general]\ncheck_updates = false\n", 0),
+        ("[general]\ncheck_updates = true\n", 1),
+        ("not a config", 0),
+    ] {
+        let directory = tempfile::tempdir().expect("a directory");
+        std::fs::write(directory.path().join("config.toml"), config).expect("a config file");
+        let store = SettingsStore::at(directory.path());
+
+        let (workspace, recorded, cx) =
+            start_with(FakeCore::new(), Some(&store), fresh(), &notices, cx);
+        settle(cx);
+
+        assert_eq!(tab_count(&workspace, cx), 1, "{config}");
+        let sent = recorded.sent(|command| matches!(command, Command::CheckForUpdate { .. }));
+        assert_eq!(sent, checks, "{config}");
     }
 }
 

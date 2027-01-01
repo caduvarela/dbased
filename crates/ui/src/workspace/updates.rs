@@ -56,7 +56,7 @@ impl Workspace {
 
     /// Follows the state: checks when allowed, shows answers and leaves after an install.
     pub(super) fn sync_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.schedule_checks(cx);
+        self.schedule_update_checks(cx);
         let (installed, to_show) = self.state.update(cx, |state, _| {
             let installed = state.updates.installed.take();
             let to_show = std::mem::take(&mut state.updates.to_show);
@@ -77,7 +77,7 @@ impl Workspace {
         }
     }
 
-    fn schedule_checks(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule_update_checks(&mut self, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         if state.updates.consent != Consent::Allowed {
             self.updates.timer = None;
