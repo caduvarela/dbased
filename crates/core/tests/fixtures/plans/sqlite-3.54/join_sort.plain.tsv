@@ -1,0 +1,4 @@
+id	parent	notused	detail
+5	0	216	SCAN c
+9	0	61	SEARCH o USING INDEX orders_customer (customer_id=?)
+21	0	0	USE TEMP B-TREE FOR ORDER BY

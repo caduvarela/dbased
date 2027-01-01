@@ -1,0 +1,3 @@
+-> Sort: orders.total, orders.id  (cost=20104 rows=199680)
+    -> Table scan on orders  (cost=20104 rows=199680)
+

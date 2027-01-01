@@ -1,0 +1,144 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Hash Join",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Join Type": "Inner",
+      "Startup Cost": 7952.07,
+      "Total Cost": 43917.34,
+      "Plan Rows": 8,
+      "Plan Width": 22,
+      "Output": ["c.name", "(SubPlan 2)"],
+      "Inner Unique": true,
+      "Hash Cond": "(r.customer_id = c.id)",
+      "Plans": [
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "InitPlan",
+          "Subplan Name": "CTE recent",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Relation Name": "orders",
+          "Schema": "public",
+          "Alias": "orders",
+          "Startup Cost": 0.00,
+          "Total Cost": 3971.00,
+          "Plan Rows": 8435,
+          "Plan Width": 12,
+          "Output": ["orders.id", "orders.customer_id", "orders.total"],
+          "Filter": "(orders.placed_at > '2025-11-01'::date)"
+        },
+        {
+          "Node Type": "Aggregate",
+          "Strategy": "Plain",
+          "Partial Mode": "Simple",
+          "Parent Relationship": "InitPlan",
+          "Subplan Name": "InitPlan 3 (returns $2)",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 3971.00,
+          "Total Cost": 3971.01,
+          "Plan Rows": 1,
+          "Plan Width": 32,
+          "Output": ["avg(orders_1.total)"],
+          "Plans": [
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "orders",
+              "Schema": "public",
+              "Alias": "orders_1",
+              "Startup Cost": 0.00,
+              "Total Cost": 3471.00,
+              "Plan Rows": 200000,
+              "Plan Width": 4,
+              "Output": ["orders_1.id", "orders_1.customer_id", "orders_1.status", "orders_1.placed_at", "orders_1.total"]
+            }
+          ]
+        },
+        {
+          "Node Type": "CTE Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "CTE Name": "recent",
+          "Alias": "r",
+          "Startup Cost": 0.00,
+          "Total Cost": 189.79,
+          "Plan Rows": 2812,
+          "Plan Width": 4,
+          "Output": ["r.id", "r.customer_id", "r.total"],
+          "Filter": "(r.total > $2)"
+        },
+        {
+          "Node Type": "Hash",
+          "Parent Relationship": "Inner",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 9.32,
+          "Total Cost": 9.32,
+          "Plan Rows": 59,
+          "Plan Width": 18,
+          "Output": ["c.name", "c.id"],
+          "Plans": [
+            {
+              "Node Type": "Index Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Scan Direction": "Forward",
+              "Index Name": "customers_pkey",
+              "Relation Name": "customers",
+              "Schema": "public",
+              "Alias": "c",
+              "Startup Cost": 0.29,
+              "Total Cost": 9.32,
+              "Plan Rows": 59,
+              "Plan Width": 18,
+              "Output": ["c.name", "c.id"],
+              "Index Cond": "(c.id < 60)"
+            }
+          ]
+        },
+        {
+          "Node Type": "Aggregate",
+          "Strategy": "Plain",
+          "Partial Mode": "Simple",
+          "Parent Relationship": "SubPlan",
+          "Subplan Name": "SubPlan 2",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 4471.00,
+          "Total Cost": 4471.01,
+          "Plan Rows": 1,
+          "Plan Width": 8,
+          "Output": ["count(*)"],
+          "Plans": [
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "orders",
+              "Schema": "public",
+              "Alias": "o",
+              "Startup Cost": 0.00,
+              "Total Cost": 4471.00,
+              "Plan Rows": 1,
+              "Plan Width": 0,
+              "Output": ["o.id", "o.customer_id", "o.status", "o.placed_at", "o.total"],
+              "Filter": "((o.customer_id = c.id) AND (o.status = 'late'::text))"
+            }
+          ]
+        }
+      ]
+    },
+    "Settings": {
+      "jit": "off",
+      "max_parallel_workers_per_gather": "0"
+    }
+  }
+]

@@ -1,0 +1,83 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Sorted",
+      "Partial Mode": "Finalize",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 2929.42,
+      "Total Cost": 2929.58,
+      "Plan Rows": 3,
+      "Plan Width": 45,
+      "Output": ["status", "count(*)", "sum(total)"],
+      "Group Key": ["orders.status"],
+      "Plans": [
+        {
+          "Node Type": "Gather Merge",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 2929.42,
+          "Total Cost": 2929.49,
+          "Plan Rows": 6,
+          "Plan Width": 45,
+          "Output": ["status", "(PARTIAL count(*))", "(PARTIAL sum(total))"],
+          "Workers Planned": 2,
+          "Plans": [
+            {
+              "Node Type": "Sort",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Startup Cost": 2929.39,
+              "Total Cost": 2929.40,
+              "Plan Rows": 3,
+              "Plan Width": 45,
+              "Output": ["status", "(PARTIAL count(*))", "(PARTIAL sum(total))"],
+              "Sort Key": ["orders.status"],
+              "Plans": [
+                {
+                  "Node Type": "Aggregate",
+                  "Strategy": "Hashed",
+                  "Partial Mode": "Partial",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Startup Cost": 2929.33,
+                  "Total Cost": 2929.37,
+                  "Plan Rows": 3,
+                  "Plan Width": 45,
+                  "Output": ["status", "PARTIAL count(*)", "PARTIAL sum(total)"],
+                  "Group Key": ["orders.status"],
+                  "Planned Partitions": 0,
+                  "Plans": [
+                    {
+                      "Node Type": "Seq Scan",
+                      "Parent Relationship": "Outer",
+                      "Parallel Aware": true,
+                      "Async Capable": false,
+                      "Relation Name": "orders",
+                      "Schema": "public",
+                      "Alias": "orders",
+                      "Startup Cost": 0.00,
+                      "Total Cost": 2304.33,
+                      "Plan Rows": 83333,
+                      "Plan Width": 9,
+                      "Output": ["id", "customer_id", "status", "placed_at", "total"]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Settings": {
+      "min_parallel_table_scan_size": "0",
+      "parallel_setup_cost": "0",
+      "parallel_tuple_cost": "0"
+    }
+  }
+]

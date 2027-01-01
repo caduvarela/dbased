@@ -1,0 +1,7 @@
+-> Table scan on <union temporary>  (cost=18..21.2 rows=58) (actual time=0.0766..0.0815 rows=29 loops=1)
+    -> Union materialize with deduplication  (cost=17.9..17.9 rows=58) (actual time=0.0754..0.0754 rows=29 loops=1)
+        -> Filter: (orders.id < 30)  (cost=6.07 rows=29) (actual time=0.031..0.0404 rows=29 loops=1)
+            -> Covering index range scan on orders using PRIMARY over (id < 30)  (cost=6.07 rows=29) (actual time=0.0173..0.0232 rows=29 loops=1)
+        -> Filter: (products.id < 30)  (cost=6.07 rows=29) (actual time=0.00826..0.0161 rows=29 loops=1)
+            -> Covering index range scan on products using PRIMARY over (id < 30)  (cost=6.07 rows=29) (actual time=0.00792..0.0122 rows=29 loops=1)
+

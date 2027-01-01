@@ -1,0 +1,4 @@
+-> Nested loop inner join  (cost=67555 rows=149891) (actual time=0.478..151 rows=150000 loops=1)
+    -> Table scan on i  (cost=15093 rows=149891) (actual time=0.47..20.6 rows=150000 loops=1)
+    -> Single-row index lookup on p using PRIMARY (id=i.product_id)  (cost=0.25 rows=1) (actual time=715e-6..741e-6 rows=1 loops=150000)
+

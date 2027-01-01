@@ -1,0 +1,8 @@
+-> Aggregate: count(0)  (cost=83383 rows=1) (actual time=0.845..0.846 rows=1 loops=1)
+    -> Inner hash join (i.quantity = o.total)  (cost=82636 rows=7470) (actual time=0.242..0.797 rows=1497 loops=1)
+        -> Filter: (i.order_id < 500)  (cost=150 rows=150) (actual time=0.0244..0.333 rows=1497 loops=1)
+            -> Index range scan on i using PRIMARY over (order_id < 500)  (cost=150 rows=1497) (actual time=0.0242..0.251 rows=1497 loops=1)
+        -> Hash
+            -> Filter: (o.id < 500)  (cost=100 rows=499) (actual time=0.0183..0.116 rows=499 loops=1)
+                -> Index range scan on o using PRIMARY over (id < 500)  (cost=100 rows=499) (actual time=0.0172..0.0874 rows=499 loops=1)
+

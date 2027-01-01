@@ -201,6 +201,9 @@ reasoning kept, rather than deleted.
 - **2026-12 — Finding your way and sharing.** For version 0.4. New Part 33 **(new 2026-12)**: foreign keys
   as links, the rest of the tree, connections in a file, background tasks, signed updates, river style and
   what 0.3 left over. Ten product calls are listed as OPEN-65 to OPEN-74.
+- **2027-01 — Execution plan.** For version 0.5. New Part 34 **(new 2027-01)**, checked on real servers: why a query is
+  slow, in sentences over a tree of steps; plain plans can write, so the server fences them too. Settles 9.7. Five
+  product calls are listed as OPEN-75 to OPEN-79.
 - **2027-01 — Changing tables.** For version 0.5. New Part 35 **(new 2027-01)**: columns, indexes and keys are edited in
   the lists of Part 19, with the SQL always in sight; the Core writes it and runs exactly what was shown. Part 19 is no
   longer read-only. Its five product calls (OPEN-85 to OPEN-89) are answered.
@@ -262,6 +265,7 @@ Part 30, Several Cursors ·
 Part 31, What DBased Leaves on a Server ·
 Part 32, Daily Use ·
 Part 33, Finding Your Way and Sharing ·
+Part 34, Execution Plan ·
 Part 35, Changing Tables · Open Decisions · Part 8, Constitution and Philosophy Alignment
 
 ---
@@ -3500,7 +3504,10 @@ maintain, and correctness risk (a formatter must never change meaning; the
 token check guards it). Scope creep is the main danger, so the rule set stays
 small and compatibility with other tools waits.
 
-### 9.7 Explain visualization (Later) *(new 2026-11)*
+### 9.7 Explain visualization (Later) *(new 2026-11, settled 2027-01)*
+
+**Designed in Part 34, for 0.5, which wins where they differ:** MySQL is read from its tree and not from JSON, a write is
+measured on PostgreSQL only, and plain plans are fenced too. The text below is the first idea.
 
 This is the Constitution's "Explain Visual" future feature (Part A, Future
 Features), worked out here.
@@ -10543,6 +10550,17 @@ fallback paths (a wrapped or custom editor element) remain available.
   - **OPEN-74, roles in the tree.** They are of use to few and seen by all. *Recommendation:* show them, closed and
     last.
 
+- **Execution plan (Part 34), product calls** *(new 2027-01)*:
+  - **OPEN-75, measuring a write on PostgreSQL.** It runs the command and undoes it, holding its locks meanwhile.
+    *Recommendation:* offer it, with the question every time, on any connection.
+  - **OPEN-76, asking before measuring a read on Production.** It costs as much as running it. *Recommendation:* do not
+    ask, as running does not; `plan_seconds` bounds it.
+  - **OPEN-77, names of the steps.** Ours in plain words, or the server's (`Seq Scan`). *Recommendation:* ours, with the
+    server's in the details; a switch only if someone misses it.
+  - **OPEN-78, the keys.** `Ctrl+E` shows, `Ctrl+Shift+M` measures. *Recommendation:* yes; both are free, and the one
+    that runs the query is the harder to press by accident.
+  - **OPEN-79, plans in the history.** *Recommendation:* no; they hold data, and comparing plans is not in 0.5.
+
 - **Changing tables (Part 35), product calls** *(new 2027-01)*:
   - OPEN-85 to OPEN-89 were answered by the product owner on 2027-01-01: the SQL is always under the list while there
     are changes; dropping or emptying a table where the connection asks before writing also needs the table's name typed (35.6); no SQLite table rebuild in 0.5; PostgreSQL
@@ -11353,6 +11371,511 @@ with the request to stop, and lists tell what they cannot show with `ListLimit`.
 - `rustls` rose to 0.23.48, the least `ureq` 3.6.1 takes.
 
 K1 and U1 get a security review before joining: one builds SQL from data, the other runs a downloaded program.
+
+---
+
+## Part 34 — Execution Plan *(new 2027-01)*
+
+First feature of version 0.5: why a query is slow, for a person who is not a DBA. Settles what 9.7 left open. Serves
+UX and Hidden Power.
+
+Facts marked **(server)** were seen on real servers on 2027-01-01: PostgreSQL 14, 15, 16, 17 and 18, MySQL 8.0.46,
+8.4.10 and 9.7.4, MariaDB 11.8.10, and the SQLite 3.54.1 we bundle. **(docs)** means the official documentation. The
+MySQL manual could not be opened from here, so nothing about MySQL comes from it. Nothing of this part is built. The
+plans collected are in `crates/core/tests/fixtures/plans/`, with the scripts that made them.
+
+### 34.1 What the user gets
+
+| Command | Key | Runs the statement? | Databases |
+|---|---|---|---|
+| **Show plan** | `Ctrl+E` | no: what the server intends to do, estimates only | all |
+| **Measure plan** | `Ctrl+Shift+M` | **yes**, to the end, and throws the rows away | PostgreSQL, MySQL |
+
+Both work on the statement at the cursor, or on a selection that holds one. The answer opens as a **Plan** tab beside
+the results: first what is slow and why, in sentences, then the steps as a tree, and the server's own text one click away.
+
+### 34.2 Where the plan comes from
+
+**Decision.** One plain and one measured source for each database.
+
+| Database | Plain | Measured |
+|---|---|---|
+| PostgreSQL 14-18 | `EXPLAIN (FORMAT JSON, VERBOSE, SETTINGS)` | `EXPLAIN (ANALYZE, BUFFERS, VERBOSE, SETTINGS, FORMAT JSON)` |
+| MySQL 8.0, 8.4, 9.x | `EXPLAIN FORMAT=TREE`, else `EXPLAIN FORMAT=TRADITIONAL` | `EXPLAIN ANALYZE FORMAT=TREE` |
+| MariaDB | `EXPLAIN FORMAT=TRADITIONAL` | none in 0.5 |
+| SQLite | `EXPLAIN QUERY PLAN` | none |
+
+What 9.7 asked, answered:
+
+- **MySQL's JSON for a measured plan** works on 8.4 only after `explain_json_format_version = 2`, by default on 9.7, and
+  never on 8.0 **(server)**. The tree works on all three, so there is one parser.
+- **The fallback table.** An `UPDATE` or `DELETE` of one table has no tree: the server answers `<not executable by
+  iterator executor>`, with `-> ` before it from 8.4 on **(server)**. MariaDB refuses `FORMAT=TREE` with error 1791
+  **(server)**. In both cases the same statement goes again as `TRADITIONAL`. The answer decides, not the version.
+- **MariaDB's** `ANALYZE FORMAT=JSON` exists, really changes the data, and is a third format **(server)**. Left out.
+- **SQLite** has no measures: they need a compile option our build does not set, and C calls we do not make. Its
+  documentation says the format of `EXPLAIN QUERY PLAN` may change **(docs)**: an unknown line is shown as it came.
+- `SETTINGS` lists planner settings that are not the default. `VERBOSE` gives the schema of each table and the numbers
+  of each worker. The keys are the same from 14 to 18, except four that 18 adds **(server)**.
+
+Always sent as a **prepared** statement, even without parameters. Then the server itself refuses a second command:
+`EXPLAIN SELECT 1; DROP TABLE t` is an error when prepared, on PostgreSQL and MySQL; in the simple protocol PostgreSQL
+drops the table **(server)**.
+
+### 34.3 What can be planned
+
+A new pure function in `sql`, `plan_target(statement, dialect)`, answers before anything is sent:
+
+| Answer | When | What happens |
+|---|---|---|
+| `Read` | `is_clearly_read_only` and a `SELECT`, `WITH`, `VALUES` or `TABLE` | 34.4 |
+| `Write` | `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `REPLACE`, a `WITH` that writes, `SELECT ... FOR UPDATE`; on PostgreSQL also `CREATE TABLE AS`, `CREATE MATERIALIZED VIEW AS`, `SELECT INTO`, `EXECUTE`, `DECLARE` | 34.4 |
+| `Unknown` | anything it does not recognise | treated as a write |
+| `NotPlannable` | `CREATE`, `ALTER`, `DROP`, `CALL`, `SET`, `SHOW`, `BEGIN`, `COPY`, `VACUUM`, ... | "This command has no plan" |
+| `AlreadyExplain` | starts with `EXPLAIN`, `ANALYZE SELECT`, `DESCRIBE` | "Remove EXPLAIN and ask again" |
+
+Several statements selected: "Select one statement". Never the first one silently, never all.
+
+### 34.4 Safety
+
+Measuring **executes**. And planning alone is not harmless either **(server)**:
+
+| Seen | Consequence |
+|---|---|
+| PostgreSQL: a function declared `IMMUTABLE` that calls one that writes ran during a plain `EXPLAIN` and the row stayed | plain plans are fenced too |
+| MySQL: a plain `EXPLAIN` ran a function that writes, from a subquery compared with a primary key. Undone by a rollback, **except in a MyISAM table** | a rollback is not enough; `READ ONLY` is, it refuses the function |
+| MySQL refuses even the plain plan of any write inside `READ ONLY` (1792) | those plans need another fence |
+| MySQL: measuring a write of several tables or an `INSERT ... SELECT` changes nothing and says 0 rows; of one table it is not supported | measured writes on MySQL would mislead: not offered |
+| PostgreSQL: a measured `UPDATE` rolled back is undone, but the sequence it used moved on | the dialog says so |
+
+**Decision.** The server holds the fence, not our reading of the text. Our reading only picks which fence.
+
+| | PostgreSQL | MySQL | MariaDB | SQLite |
+|---|---|---|---|---|
+| Plain, read | A | A | A | as is |
+| Plain, write or unknown | A | B, asks first if it calls a function we do not know | as MySQL | as is |
+| Measured, read | A | A | not offered | not offered |
+| Measured, write or unknown | **asks always**, then B | refused | not offered | not offered |
+| Plain, in the user's transaction | C | D; refused if it calls a function we do not know | as MySQL | as is |
+| Measured read, in the user's transaction | C | D; refused if it calls a function we do not know | not offered | not offered |
+| Measured write, in the user's transaction | refused | refused | not offered | not offered |
+| Transaction already failed | refused: "Roll back first" | does not happen | | |
+
+"A function we do not know" is `calls_unknown_function` of Part 31, made public. "As is": SQLite compiles the statement
+and runs nothing; writes left no trace **(server)**.
+
+The sequences. Each line is one message; the lines around the plan go through `Session::control`.
+
+```
+A  PostgreSQL   BEGIN READ ONLY                     B  BEGIN
+   MySQL        START TRANSACTION READ ONLY            START TRANSACTION
+                <plan>                                 <plan>
+                ROLLBACK                               ROLLBACK
+
+C  PostgreSQL   SAVEPOINT dbased_plan               D  MySQL
+                SET LOCAL transaction_read_only = on   SAVEPOINT dbased_plan
+                <plan>                                 <plan>
+                ROLLBACK TO SAVEPOINT dbased_plan      ROLLBACK TO SAVEPOINT dbased_plan
+                RELEASE SAVEPOINT dbased_plan          RELEASE SAVEPOINT dbased_plan
+```
+
+C was run on 14 to 18: writes are refused with 25006, then the transaction can write again and the user's waiting work is
+still there, also after an error and, on 17, after a cancel. D kept the waiting work and undid the function's row on 8.4.
+
+**What can go wrong in the middle.**
+
+| Event | Then |
+|---|---|
+| The plan fails | the last lines are sent the same, then the error is shown |
+| Cancel | server-side cancel and drain (3.2), then the last lines, then the health check of Part 31 |
+| The last lines fail, or the app is not sure they arrived | the session is closed, never reused. In C and D this loses the user's transaction, and is said as `TransactionLost` |
+| The connection drops | nothing is sent again. The server rolls back by itself. `LostWhileRunning`, and `TransactionLost` in C and D |
+| A read turns out to write (25006, 1792) | PostgreSQL: the dialog of a measured write, and A becomes B on yes. MySQL: "This statement changes data, so it cannot be measured here" |
+
+**Other cases.**
+
+- **Transaction modes** (Part 27). Our transaction never counts as the user's: it opens none in Smart or Manual, and
+  "Not saved" does not appear. In Smart and Manual with none open, A and B apply as in Off.
+- **MySQL with `autocommit = 0` or `LOCK TABLES`.** `START TRANSACTION` commits what waits in the first **(server)**. So
+  the server's own "in transaction" flag decides between A/B and C/D, never our memory of what was typed. With table
+  locks it let a table that was not locked be read, so the locks were gone **(server)**: after a `LOCK TABLES` in the
+  tab, measuring and planning are refused until `UNLOCK TABLES`.
+- **Read-only connections** (12.2, 32.3). A works. Plain plans of writes work on PostgreSQL. On MySQL the server refuses
+  them: "On a read-only connection MySQL does not show the plan of a command that writes". A measured write is refused
+  before the dialog, as the app knows the connection is read only; if it did not, the server refuses it.
+- **Production.** A measured read asks nothing (OPEN-76), as running it asks nothing. A measured write asks on every
+  connection, with the environment's name and color, like the dialog of Part 16.
+- **Confirmation is checked by the Core.** Without `confirmed` it answers `WriteNotConfirmed` and sends nothing. The flag
+  is for that one request; it is not remembered.
+- **What we cannot see on MySQL.** Where the fence is B or D, a view or a trigger may call a function we do not see. A
+  rollback undoes its writes, except in a table without transactions.
+- **What the fence does not stop.** A function may take an advisory lock, send a signal or reach another server also in
+  read only; `pg_advisory_lock` stayed after the rollback **(server)**. Running the statement does the same, so this is
+  no new risk. It goes in the trade-offs, not in a dialog.
+- **Parameters** (Part 29). The same question, the same values, bound the same way; PostgreSQL then plans for those
+  values **(server)**. Asked once for Show and Measure of the same text.
+- **A paused result** of the tab is ended first, as a run does (26.1). The rows on screen stay.
+- **Time.** New limit, below. When it ends the Core sends the same cancel as the user.
+
+**Stopped early.** PostgreSQL gives an error and no plan (57014). MySQL gives **a normal plan with the numbers up to
+there, and no error**; only `SHOW WARNINGS` says 1317 **(server)**. So the driver reads the warnings right after every
+measured plan on MySQL, before any other command, and the plan is marked as stopped.
+
+**The dialog of a measured write** (PostgreSQL). Focus on Cancel, `Enter` never runs it, as in Part 16.
+
+```
++-- Measure on Shop (Production)? ---------------------------------+
+| To be measured, this command has to run. DBased undoes it at     |
+| the end.                                                         |
+|                                                                  |
+|   update orders set total = total * 1.1 where placed_at > ...    |
+|                                                                  |
+| While it runs, the rows it changes stay locked. Undoing does not |
+| bring back numbers taken from sequences, nor what a trigger or   |
+| function did outside this database.                              |
+|                                                                  |
+|                                   [ Cancel ]   Run and undo      |
++------------------------------------------------------------------+
+```
+
+### 34.5 The plan model
+
+In `commands`, new file `plan.rs`. The UI sees only this. Sketch:
+
+```rust
+pub enum PlanKind { Estimated, Measured }
+
+pub struct Plan {
+    pub kind: PlanKind,
+    pub source: PlanSource,               // Postgres, MysqlTree, MysqlTable, Sqlite
+    pub nodes: Vec<PlanNode>,             // depth first; a parent always comes before its children
+    pub findings: Vec<Finding>,           // worst first
+    pub total_ms: Option<f64>,            // of the execution
+    pub planning_ms: Option<f64>,
+    pub compiling_ms: Option<f64>,        // JIT
+    pub triggers: Vec<TriggerTime>,       // name, calls, ms
+    pub settings: Vec<(String, String)>,
+    pub stopped_early: bool,
+    pub raw: Arc<str>,                    // the server's text, whole
+}
+
+pub struct PlanNode {
+    pub parent: Option<PlanNodeId>,       // index; several nodes may have none
+    pub depth: u16,
+    pub role: NodeRole,                   // Child, Cte(name), OnceSubquery, RepeatedSubquery
+    pub operation: Operation,             // what it is, for the sentence and the icon
+    pub server_name: String,              // "Seq Scan", as the server says it
+    pub relation: Option<PlanRelation>,   // schema, name, alias
+    pub index: Option<String>,
+    pub condition: Option<String>,
+    pub estimate: Option<Estimate>,       // rows for one loop, cost
+    pub actual: Actual,
+    pub details: Vec<(String, String)>,   // every field not modeled, as it came
+}
+
+pub enum Actual {
+    NotMeasured,
+    NeverRan,
+    Ran(Measures),
+}
+
+pub struct Measures {
+    pub loops: u64,
+    pub rows_per_loop: f64,
+    pub total_ms: f64,                    // wall time, all loops, with the children
+    pub own_ms: f64,                      // without them
+    pub rows_removed: Option<f64>,        // per loop
+    pub workers: Option<Workers>,         // planned, launched
+    pub blocks: Option<Blocks>,           // of this node alone: from memory, read, temporary
+    pub on_disk_kb: Option<u64>,
+}
+```
+
+`Operation` is a closed list: `FullScan`, `IndexScan`, `IndexOnlyScan`, `BitmapScan`, `NestedLoop`, `HashJoin`,
+`MergeJoin`, `Hash`, `Sort`, `Aggregate`, `Materialize`, `Limit`, `Filter`, `Union`, `Gather`, `Write`, `Other`. A new
+node of a new server is `Other` with its `server_name`: **an unknown node is never an error.** `Debug` of `Plan` and
+`PlanNode` prints counts only, since conditions hold values.
+
+**What each one fills.**
+
+| Field | PostgreSQL | MySQL tree | Table (MySQL, MariaDB) | SQLite |
+|---|---|---|---|---|
+| Estimated rows, cost | yes | most nodes | rows, no cost | no |
+| Measured | yes | yes | no | no |
+| Rows removed | yes | from the child of a filter | no | no |
+| Blocks, disk, workers, triggers, JIT, settings | yes | **no** | "Using filesort", "Using temporary" as details | no |
+| Shape | tree | tree, several roots | flat list, by `select_type` | tree; brothers are join steps in order |
+
+**Time.** Both servers give the average of one loop, children included. What people want is the time of the step itself.
+
+- *MySQL.* Total = time x loops. Own = total minus the children. A node without numbers that is not "never executed"
+  (`Hash`, `Select #2`) is a wrapper: its total is the sum of its children, its own is 0. The plan's total is the sum of
+  the roots: a subquery in the column list is a root of its own, outside the time of the first **(server)**.
+- *PostgreSQL.* Total = time x loops ÷ processes. Processes is 1 above a `Gather`; below it, loops of its child ÷ loops
+  of the `Gather`. A CTE is charged to the `CTE Scan` that took longest, as that one filled it. An `InitPlan` is charged
+  to the first node that names it: `$2` up to 16, `(InitPlan 3).col1` from 17 **(server)**. A `SubPlan` is a normal child.
+- Loops and never-executed nodes: 0 loops is `NeverRan`, no time, no findings.
+- Below 0 from rounding is 0. PostgreSQL rounds to 0.001 ms a loop, so a node with many loops may be off by 0.0005 ms x
+  loops. Over 10% of its own time, the UI writes "about".
+
+So that the sum holds on the screen too, `parent` is the node that **pays**: the CTE and the `InitPlan` are moved under
+it. Tried with a script over every measured fixture, no own time was below -0.04 ms. The sum is always right by
+construction, so the sign is the check: taking a MySQL wrapper as 0 ms gave -132 ms.
+
+**Rows.** "Rows" on screen is rows x loops, estimate and actual alike, so both compare. Up to PostgreSQL 17 the rows of
+one loop are rounded to a whole number, from 18 they have two decimals **(server)**.
+
+**Reading the MySQL tree.** One line is one node; four spaces are one level. Numbers are read **from the end of the
+line**: a text in the query may hold `(cost=1 rows=1)`, and a new line inside it comes as `\n` (fixture `text_in_filter`).
+Numbers may be `461e-6` or `3.8e+9`, rows may be `0.286`.
+
+**Size.** A table of 1,000 partitions gives 1,001 nodes, 0.9 MB measured and 0.35 MB plain **(server)**. Up to 20 MB
+of text and 20,000 nodes are read; above that the plan is the text alone, and says so. Nesting is read without
+recursion, up to 1,000 levels. Both are safety bounds, not settings.
+
+### 34.6 What is slow, and why
+
+Pure code in `core/src/plan/findings.rs`: `Plan` and thresholds in, `Finding`s out. A finding is a kind, a node and its
+numbers, never a text: the UI has the words. At most one finding of a kind per node, five in all, by time.
+
+**When everything is silent.** Under `plan_fast_ms` in total: "Fast: 14 ms. Nothing stands out." A full scan of a small
+table is the right plan, and saying otherwise teaches the wrong thing. *Own* below is own time as a share of the total.
+
+| Finding | Said when | Silent when |
+|---|---|---|
+| **Slowest step** | always one, the largest own time | no measures |
+| **Reads much, keeps little** | full scan, at least `plan_scan_rows` read in all loops, 5% or less kept, own ≥ 10% | fewer rows, more kept, or under a `Limit` that stopped it early |
+| **Repeated** | full scan with loops ÷ processes of 2 or more, own ≥ 30% | index lookups with many loops: that is how they work. A parallel scan: its 3 loops are 3 processes, not 3 readings |
+| **Went to disk** | sort in `Disk`, hash in more than 1 batch, aggregate with disk; own ≥ 10% | MySQL: it does not say; the sort may still be the slowest step |
+| **Wrong estimate** | actual ≥ `plan_estimate_factor` x estimate and 1,000 rows or more; only the deepest node of a chain | fewer rows than estimated (a `Limit` or a join may stop early), bitmap `And`/`Or`, never run |
+| **Fewer workers** | launched < planned | equal |
+| **Compiling** | JIT ≥ 30% of the total | MySQL |
+| **Triggers** | triggers ≥ 20% of the total | |
+| **Index built each time** | SQLite says `AUTOMATIC` | |
+
+**Estimated plans** have no time, so they never say "slow". They say at most two things: **"Reads the whole table"**, for
+a full scan with a filter (MySQL and MariaDB only from `plan_scan_rows` estimated rows; SQLite gives no number, and the
+sentence gives none), and **"Repeated"**, for a full scan as the second step of a nested loop. Then always: "These are
+estimates. Measure to see where the time goes."
+
+Tried over the fixtures, the thresholds speak on `cte_subplans` (scan, repeated), `sort_to_disk`, `wrong_estimate` and
+`computed_condition`, and stay silent on `index_lookup`, `never_executed`, `partitions` and the hash that went to disk for
+4% of the time. `scan_filter` keeps 10 rows of 200,000, and is silent for taking 14-22 ms.
+
+**Words.** The name of the step, then why, then what to look at. Never "create an index": we do not know the other
+queries, and an index costs every write.
+
+| Finding | en | pt-BR |
+|---|---|---|
+| Slowest step | "Most of the time is here: %{step}, %{own} of %{total}." | "A maior parte do tempo está aqui: %{step}, %{own} de %{total}." |
+| Reads much | "Reads %{read} rows of %{table} to keep %{kept}. An index on the columns of the condition may help." | "Lê %{read} linhas de %{table} para ficar com %{kept}. Um índice nas colunas da condição pode ajudar." |
+| Repeated | "%{table} is read whole %{loops} times, once for each row of the step before." | "%{table} é lida inteira %{loops} vezes, uma para cada linha da etapa anterior." |
+| To disk | "Did not fit in memory and used %{size} of disk. Fewer rows or columns, or a larger work_mem, may help." | "Não coube na memória e usou %{size} de disco. Menos linhas ou colunas, ou um work_mem maior, podem ajudar." |
+| Wrong estimate | "The server expected %{estimated} rows and found %{actual}, so it may have chosen a bad path. ANALYZE updates what it knows about the table." | "O servidor esperava %{estimated} linhas e encontrou %{actual}, e pode ter escolhido um caminho ruim. O ANALYZE atualiza o que ele sabe da tabela." |
+| Fewer workers | "Used %{launched} of %{planned} planned workers; the server was busy or at its limit." | "Usou %{launched} de %{planned} processos previstos; o servidor estava ocupado ou no limite." |
+| Compiling | "%{time} went to preparing the query (JIT), not to reading data." | "%{time} foram para preparar a consulta (JIT), não para ler dados." |
+| Triggers | "The trigger %{name} took %{time} in %{calls} calls." | "O trigger %{name} levou %{time} em %{calls} chamadas." |
+| Index each time | "SQLite builds an index on %{table} each time this runs. A permanent one may help." | "O SQLite cria um índice em %{table} a cada execução. Um permanente pode ajudar." |
+| Whole table | "Reads the whole table %{table}." | "Lê a tabela %{table} inteira." |
+| Nothing | "Fast: %{total}. Nothing stands out." | "Rápida: %{total}. Nada chama a atenção." |
+
+**Settings.** Added to the Limits page (Part 24), groups Results and Connections:
+
+| Key | Default | Range | For |
+|---|---|---|---|
+| `plan_seconds` (Connections, Seconds) | 300 | 0-3,600, 0 is no limit | longest measured plan |
+| `plan_fast_ms` (Results, Milliseconds, a new unit) | 100 | 0-60,000 | below it, nothing is pointed out |
+| `plan_scan_rows` (Results, Rows) | 10,000 | 100-100,000,000 | a large read |
+| `plan_estimate_factor` (Results, Times, a new unit) | 10 | 2-1,000 | a wrong estimate |
+
+The shares (5, 10, 20, 30%) are constants in one table of `findings.rs`: nobody could say what changing them does.
+
+### 34.7 The screen
+
+**Where it opens.**
+
+| Option | For | Against |
+|---|---|---|
+| A tab of its own in the center | room | leaves the query; one more tab each time |
+| A window over the editor | room | hides the query it explains |
+| **A tab in the results panel** | query above, plan below, as with rows; the results stay one click away | less height; the divider moves, as for rows |
+
+**Decision.** One Plan tab for each query tab, last in the row of results. A new plan replaces the old one. Running the
+query keeps it. It is not saved with the session.
+
+**Found in:** the Query menu after "Run all" ("Show plan", "Measure plan"), the palette, the editor's context menu, and
+one button in the editor's toolbar, after Stop, whose tooltip says "Show plan (Ctrl+E)". Measure is also a button inside
+the Plan tab, where its meaning is clear. On SQLite "Measure plan" is disabled, and the tooltip says why; on
+MariaDB the answer says it.
+pt-BR: "Mostrar plano", "Medir plano". On macOS both keys use `Cmd`. Neither key is used by us or by the library.
+
+**Measured.** With the numbers of fixture `postgres-17/cte_subplans`:
+
+```
+| Result 1 | Result 2 | Plan |                                                             |
+| Measured · 374 ms · planning 1 ms                [Measure again] [Copy] (Steps | Text)  |
+|-----------------------------------------------------------------------------------------|
+| Most of the time is here: Read orders, 302 ms of 374 ms.                                |
+| orders is read whole 18 times, once for each row of the step before.                    |
+| Reads 3,600,000 rows of orders to keep 0. An index on the columns of the condition...   |
+|-----------------------------------------------------------------------------------------|
+| Step                                   Rows      Expected   Own time                    |
+| v Join by hash                         18        8          0.7 ms                      |
+|   v Read the step "recent"             4,959     2,750      3.6 ms                      |
+|       Read orders                      8,265     8,251      18 ms    |                  |
+|     v Calculate one value              1         1          31 ms    ||                 |
+|         Read orders                    200,000   200,000    19 ms    |                  |
+|   v Keep in memory                     59        59         0.0 ms                      |
+|       Find in customers, by index      59        59         0.0 ms                      |
+|   v Calculate, once for each row       18        18         0.2 ms                      |
+|>      Read orders                      0         18         302 ms   |||||||||||||||    |
+|-----------------------------------------------------------------------------------------|
+| Read orders  ·  Seq Scan on public.orders o                                             |
+| Condition    customer_id = c.id and status = 'late'                                     |
+| 18 times, 17 ms each  ·  read 3,600,000, dropped 3,600,000  ·  26,478 blocks from memory |
+```
+
+- **A sentence is a link**: a click, or `Enter`, selects its step and scrolls to it. The slowest step is selected at the
+  start, so the details are never empty.
+- **The bar** is own time over the total: one color, the accent, in every step. Only the number of the slowest step is
+  bold. Nothing is red: slow is not an error. "Expected" is bold in a wrong estimate.
+- **Names** are ours, in plain words; the server's name is in the details and in the tooltip, for who knows it. "Read
+  orders" is a full scan, "Find in customers, by index" an index one. In pt-BR "Ler orders", "Buscar em customers, pelo
+  índice". A switch to the server's names is OPEN-77.
+- **Steps that never ran** are in the muted color with "did not run" in place of numbers.
+- **Details** below the tree, at the right when the panel is wider than 1,100 px, with the same rule as the value viewer
+  (Part 23). Every field that came and is not modeled is there, under "More".
+- **Text** is the server's answer as it came, read-only, with search. **Copy** copies it, for a colleague or another
+  tool; with a step selected, `Ctrl+C` copies the line of that step. Before the first copy nothing warns that the text
+  holds values of the query, as it is the same as copying the query.
+
+**Estimated.** No bar and no time: a bar of cost would be read as time. Fixture `mysql-8.4/scan_filter`:
+
+```
+| Estimated · the query did not run                    [Measure] [Copy] (Steps | Text)    |
+| Reads the whole table orders.                                                           |
+| These are estimates. Measure to see where the time goes.                                |
+| Step                                   Expected    Cost                                 |
+| v Filter                               19,968      20,104                               |
+|     Read orders                        199,680     20,104                               |
+```
+
+On SQLite only "Step" is there. The columns that a source cannot fill do not appear, rather than show empty.
+
+**Other states.**
+
+| State | What is shown |
+|---|---|
+| Running | "Measuring... 12 s" and Stop; under 200 ms nothing, so a fast one does not blink. The previous plan stays, muted |
+| Refused | the sentence of 34.3 or 34.4, and the button that solves it when there is one ("Roll back first" has Roll back) |
+| Error of the server | as an error of a run (Part 3), with its position in the query; the `EXPLAIN` we add is taken off the position |
+| Stopped early | MySQL: the plan, and above it "Stopped after 300 s. The numbers go only up to there." No findings but the slowest step. PostgreSQL: "Stopped after 300 s. PostgreSQL gives no plan for a query that did not finish." and the button Show plan |
+| Nothing to show | `EXPLAIN` of a command without steps: the text |
+| The query changed | a muted line "The query changed since this plan" and nothing else |
+
+**Keyboard.** `Up`, `Down`, `Home`, `End`, `Page` keys; `Left` and `Right` close, open and move to the parent, as the
+explorer; `Tab` goes sentences, steps, details, buttons; `Enter` on a sentence goes to its step; `Esc` goes back to the
+editor.
+
+**Look.** Sizes from `look.rs`: rows `tree_row` (24 compact, 30 comfortable), the line above `strip`. No tags, no
+shadows, no icons in the rows but the arrow. Both themes use tokens that exist: accent, muted, border.
+
+**Speed.** 6 ms a frame, also with 1,000 steps.
+
+- Names, numbers, widths and the order of rows are made once, when the plan arrives or a branch opens, not in a frame.
+- The tree is a fixed-height list that builds only the rows in sight, and the text and bar of a row are painted as the
+  grid does (Part 21), one element for the body.
+- A branch of more than 50 brothers of the same kind (partitions) starts closed, as "1,000 parts of wide".
+- Measured by a new case in `workspace/perf`, over a fake plan of 1,000 steps, before P4 is done.
+
+### 34.8 Contract
+
+```rust
+Command::Explain {
+    request: RequestId, tab: TabId, script: Arc<str>, target: ExecuteTarget,
+    kind: PlanKind, confirmed: bool, parameters: Parameters,
+}
+Event::PlanStarted  { request: RequestId, tab: TabId, kind: PlanKind, statement: Arc<str> }
+Event::PlanFinished { request: RequestId, tab: TabId, outcome: PlanOutcome }
+
+pub enum PlanOutcome { Ready(Arc<Plan>), Cancelled, TimedOut }
+```
+
+Ends with `PlanFinished` or `RequestFailed`. `Cancel { tab, request }` stops it. It takes the running slot of the tab: one
+thing at a time. New `ErrorKind`s: `NotPlannable(reason)`, `MeasureNotOffered(reason)` and `TransactionOpen` (a measured
+write inside the user's transaction). `WriteNotConfirmed`, `ParametersMissing`, `TabBusy`, `TransactionAborted`,
+`TransactionLost` and `LostWhileRunning` are reused.
+
+The UI knows SQLite from the connection, and disables Measure there. It does not know MariaDB: the press is answered with
+`MeasureNotOffered`. The Core learns it the cheap way: `EXPLAIN ANALYZE` fails as a syntax error, and only then it asks
+`SELECT VERSION()`.
+
+`FakeCore` answers by the text: `plan` a small one, `slow plan` every finding, `big plan` 1,000 steps, `plan stopped`,
+`plan fail`, `plan write` (asks), and `sleep` runs until the cancel. Estimated or measured as asked.
+
+In `core`: `plan/` is pure (`postgres.rs`, `mysql_tree.rs`, `mysql_table.rs`, `sqlite.rs`, `time.rs`, `findings.rs`),
+with no sqlx. `UserSql::explaining(prefix)` is the only place that puts text before the user's, beside `counting`. The
+service has its own file, `service/tab/plan.rs`. History does not record plans (OPEN-79).
+
+### 34.9 Security
+
+- The prefixes are constants. The user's text is never cut, joined or quoted; prepared, so always one command.
+- The Core checks `confirmed`, the fence and the connection's read-only flag again; the UI is not trusted for them.
+- Plan texts hold values of the query and of planner settings: never logged, never in `Debug`, not on disk.
+- What the server sends is data: size, nodes and depth have bounds (34.5), and no number of it is used to reserve memory.
+- The server's names and conditions are drawn as plain text, never as markup.
+
+### 34.10 Left out of 0.5
+
+Comparing two plans; the plan of each step in the debug mode (9.5); measured plans on MariaDB and SQLite; measured writes
+on MySQL; a drawing with boxes and arrows; saved plans; opening a plan from a file; `auto_explain` and the plans of other
+sessions; `SERIALIZE`, `WAL` and `MEMORY` of newer servers; advice that names an index; the plan of a browse.
+
+### 34.11 Tests
+
+| Where | What |
+|---|---|
+| `sql` | `plan_target` over a table of statements in the three dialects, with comments, quotes and CTEs that write |
+| `core`, pure | every fixture parses; each parent before its children; no own time below -0.05 ms; the findings of each fixture, by name and node; `text_in_filter`; an unknown node, a cut text, 1,000 levels, 20 MB: never a panic |
+| `core`, integration | on PostgreSQL 14 and 18, MySQL 8.0 and 8.4: each cell of the table of 34.4; for each, rows in the tables before and after, the transaction still open or not, and the waiting work still there. A function that writes, in a plain plan, leaves nothing (also in a MyISAM table). Cancel and time limit in A, B, C and D. A killed connection in each |
+| Contract test | `Explain` in the fake and in the Core gives the same order of events |
+| `ui` | each state of 34.7; the dialog does not run on `Enter`; a sentence goes to its step; keyboard only; both languages, themes and densities; no column without data |
+| Performance | 1,000 steps: scroll and opening of the tab |
+
+The fixtures are made again with `postgres.sh` and `mysql.sh` beside them. Times differ at each run, so tests never
+compare a time with a constant.
+
+### 34.12 Trade-offs
+
+- **Two parsers of texts that servers may change**, the MySQL one without a documented format. Unknown lines become
+  plain nodes, and the text is always there.
+- **A fence made by the server costs three to five more messages** for each plan. Over a slow network that is seen; it is
+  the price of not trusting our reading of SQL.
+- **Read only is not a sandbox**: locks by function and calls to other servers pass, as in a normal run.
+- **Plain words instead of the server's** help most people and slow an expert down. The server's name is one look away.
+- **Fixed rules miss things and may point at the wrong step.** They say "may help", give their numbers, and stay silent
+  when in doubt.
+
+### 34.13 Steps
+
+P0 alone and first; then Core and UI at once, the UI over the fake.
+
+| Step | Content | Needs | Shares files with |
+|---|---|---|---|
+| P0 | `plan.rs`, command, events, errors, limits with their two units, fake plans | | everyone, so it is short |
+| P1 | `plan_target`, `calls_unknown_function` made public (`sql`) | | nobody |
+| P2 | Parsers, times, findings (`core/src/plan`), over the fixtures | P0 | nobody |
+| P3 | `UserSql::explaining`, the sequences in the drivers and in `service/tab/plan.rs`, time limit | P0, P1 | altering tables (`driver.rs`, `dispatcher.rs`) |
+| P4 | The Plan tab: sentences, tree, details, text, keyboard, speed | P0 | `results_panel.rs` |
+| P5 | Commands, menus, button, dialog, parameters, states of refusal | P4 | altering tables (`registry.rs`, `menus.rs`, locales) |
+| P6 | Real servers through the screen, both languages, performance table, security review of P3 | all | |
+
+P1, P2, P3 and P4 can go at once, with four people. **P3 gets a security review before joining**: it runs statements that
+were asked only to be explained.
+
+**Not verified.** The MySQL manual; MySQL older than 8.0.46 and MariaDB other than 11.8; the cancel in C on versions
+other than 17; all of it through PgBouncer; the time of a frame with 1,000 steps; whether a desktop or an input method
+takes `Ctrl+E` or `Ctrl+Shift+M`.
 
 ---
 

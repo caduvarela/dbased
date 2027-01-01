@@ -1,0 +1,12 @@
+-> Nested loop inner join  (cost=23431 rows=22182)
+    -> Filter: ((orders.total > (select #4)) and (orders.customer_id < 6) and (orders.placed_at > DATE'2025-11-01'))  (cost=15667 rows=22182)
+        -> Table scan on orders  (cost=15667 rows=199680)
+        -> Select #4 (subquery in condition; run only once)
+            -> Aggregate: avg(orders.total)  (cost=66113 rows=1)
+                -> Table scan on orders  (cost=20104 rows=199680)
+    -> Single-row index lookup on c using PRIMARY (id = orders.customer_id)  (cost=0.25 rows=1)
+-> Select #2 (subquery in projection; dependent)
+    -> Aggregate: count(0)  (cost=18767 rows=1)
+        -> Filter: ((o.`status` = 'late') and (o.customer_id = c.id))  (cost=18307 rows=1997)
+            -> Table scan on o  (cost=18307 rows=199680)
+
