@@ -2,19 +2,17 @@
 // startup messages stay visible.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod relaunch;
+
 use std::process::ExitCode;
 
 #[cfg(not(feature = "fake-core"))]
 use std::sync::Arc;
-use std::time::Duration;
 
 use dbased_commands::{COMMAND_CAPACITY, CoreLink, EVENT_CAPACITY, RestoredSession, bridge};
 use dbased_ui::StartupNotice;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
-
-/// The Core's drain timeout plus a margin (docs/PROJECT.md 11.3).
-const SHUTDOWN_BUDGET: Duration = Duration::from_secs(12);
 
 fn main() -> ExitCode {
     // @NOTE: GPUI owns the main thread, so database work runs on the runtime's own workers.
@@ -55,10 +53,7 @@ fn main() -> ExitCode {
     });
     #[cfg(not(feature = "fake-core"))]
     let fixture = Fixture::default();
-    // @NOTE: read now: once an update replaced the binary, the system no longer says where it
-    // was.
-    #[cfg(not(feature = "fake-core"))]
-    let executable = std::env::current_exe().ok();
+    let this_start = relaunch::Start::current();
     let Started {
         core_task,
         notices,
@@ -66,43 +61,23 @@ fn main() -> ExitCode {
     } = start_core(&runtime, core_link, fixture);
 
     #[cfg(feature = "fake-core")]
-    match scenario {
-        Some((scenario, dark, portuguese)) => {
-            dbased_ui::run_scenario(ui_link, scenario, dark, portuguese);
+    let updated = {
+        match scenario {
+            Some((scenario, dark, portuguese)) => {
+                dbased_ui::run_scenario(ui_link, scenario, dark, portuguese);
+            }
+            None => {
+                dbased_ui::run(ui_link, notices, restored);
+            }
         }
-        None => {
-            dbased_ui::run(ui_link, notices, restored);
-        }
-    }
-    #[cfg(not(feature = "fake-core"))]
-    let relaunch = dbased_ui::run(ui_link, notices, restored);
-
-    // @NOTE: the UI link is gone, so the Core sees the closed channel and shuts down on its own.
-    // @NOTE: the timer must be created inside the runtime, hence the async block.
-    let shutdown =
-        runtime.block_on(async { tokio::time::timeout(SHUTDOWN_BUDGET, core_task).await });
-    if shutdown.is_err() {
-        eprintln!("the Core did not shut down within {SHUTDOWN_BUDGET:?}; exiting anyway");
-    }
-    #[cfg(not(feature = "fake-core"))]
-    if relaunch {
-        // @NOTE: only now, so that the new one finds the session files free.
-        drop(runtime);
-        start_again(executable);
-    }
-    ExitCode::SUCCESS
-}
-
-/// Opens the version an update has just put in place.
-#[cfg(not(feature = "fake-core"))]
-fn start_again(executable: Option<std::path::PathBuf>) {
-    let Some(executable) = executable else {
-        eprintln!("DBased was updated; open it again");
-        return;
+        // @NOTE: the fake Core installs nothing, so there is nothing to start again.
+        false
     };
-    if let Err(error) = std::process::Command::new(&executable).spawn() {
-        eprintln!("DBased was updated but did not start again: {error}");
-    }
+    #[cfg(not(feature = "fake-core"))]
+    let updated = dbased_ui::run(ui_link, notices, restored);
+
+    relaunch::finish(runtime, core_task, updated.then_some(this_start));
+    ExitCode::SUCCESS
 }
 
 /// `--perf <run>`: one benchmark of scripts/perf.sh (dev/README.md).

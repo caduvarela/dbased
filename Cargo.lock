@@ -1813,6 +1813,7 @@ dependencies = [
  "dbased-core",
  "dbased-ui",
  "embed-resource",
+ "tempfile",
  "tokio",
 ]
 
