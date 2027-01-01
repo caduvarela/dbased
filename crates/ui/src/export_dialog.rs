@@ -17,7 +17,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{InputEvent, InputState},
     v_flex,
@@ -531,7 +531,7 @@ impl ExportDialog {
         let count = tr_count!("export.lines", lines);
         let show = (!self.statement_open).then(|| {
             div().debug_selector(|| "show-statement".to_string()).child(
-                Button::new("show-statement")
+                crate::focus::button("show-statement", cx)
                     .label(crate::i18n::text("export.show_all"))
                     .link()
                     .xsmall()
@@ -552,7 +552,7 @@ impl ExportDialog {
         let waits = self.collect(cx).table_problem().is_some();
         let accept = if self.risks.is_empty() {
             div().debug_selector(|| "start-export".to_string()).child(
-                Button::new("start-export")
+                crate::focus::button("start-export", cx)
                     .label(crate::i18n::text("common.export"))
                     .primary()
                     .small()
@@ -564,7 +564,7 @@ impl ExportDialog {
                     })),
             )
         } else {
-            let anyway = Button::new("confirm-export")
+            let anyway = crate::focus::button("confirm-export", cx)
                 .label(crate::i18n::text("export.anyway"))
                 .danger()
                 .small()
@@ -579,8 +579,8 @@ impl ExportDialog {
             .justify_end()
             .gap_2()
             .pt_2()
-            .child(modal::show_focus(
-                Button::new("close-export")
+            .child(crate::focus::marked(
+                crate::focus::button("close-export", cx)
                     .label(crate::i18n::text("common.cancel"))
                     .outline()
                     .small()

@@ -10,7 +10,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TITLE_BAR_HEIGHT,
-    WindowExt as _, button::Button, h_flex,
+    WindowExt as _, h_flex,
 };
 
 use super::Workspace;
@@ -109,7 +109,7 @@ impl Workspace {
             .children(menu_words)
             .child(drag_area)
             // @NOTE: outside the drag area, so that pressing it never moves the window.
-            .child(search_box::entry_button())
+            .child(search_box::entry_button(cx))
             .child(right)
             .into_any_element()
     }
@@ -167,7 +167,7 @@ impl Workspace {
     }
 
     fn render_menu_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let button = Button::new("menu-button")
+        let button = crate::focus::button("menu-button", cx)
             .icon(IconName::Menu)
             .small()
             .outline()

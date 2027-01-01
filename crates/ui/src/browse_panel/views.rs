@@ -3,9 +3,7 @@
 
 use dbased_commands::{DetailSection, Details};
 use gpui::{Context, Div, ParentElement as _, Styled as _, Window};
-use gpui_component::{
-    Selectable as _, Sizable as _, button::Button, button::ButtonVariants as _, h_flex,
-};
+use gpui_component::{Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex};
 
 use super::BrowsePanel;
 use crate::{
@@ -108,7 +106,7 @@ impl BrowsePanel {
                 ),
                 _ => registry::tooltip(action),
             };
-            let button = Button::new(selector)
+            let button = crate::focus::button(selector, cx)
                 .label(label)
                 .small()
                 .ghost()

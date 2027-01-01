@@ -6,9 +6,7 @@ use gpui::{
     SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
 };
 
 use super::{HistoryDialog, list, texts};
@@ -136,12 +134,12 @@ impl HistoryDialog {
             || !history.connections().is_empty()
             || history.leftover().is_some();
         let button = |id: &'static str, key: &'static str| {
-            Button::new(id)
+            crate::focus::button(id, cx)
                 .label(crate::i18n::text(key))
                 .small()
                 .outline()
         };
-        let open = Button::new("history-open")
+        let open = crate::focus::button("history-open", cx)
             .label(crate::i18n::text("history.open"))
             .small()
             .primary()

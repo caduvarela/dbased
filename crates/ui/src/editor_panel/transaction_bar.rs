@@ -149,7 +149,7 @@ impl EditorPanel {
         cx: &mut Context<Self>,
         action: fn() -> Box<dyn Action>,
     ) -> Button {
-        Button::new((id, self.tab.0))
+        crate::focus::button((id, self.tab.0), cx)
             .label(crate::i18n::text(label))
             .small()
             .on_click(cx.listener(move |panel, _, window, cx| {
@@ -170,7 +170,7 @@ impl EditorPanel {
         let panel = cx.weak_entity();
         let app_state = self.state.clone();
         let id = self.tab;
-        let button = Button::new(("transaction-mode", id.0))
+        let button = crate::focus::button(("transaction-mode", id.0), cx)
             .label(label)
             .small()
             .ghost()

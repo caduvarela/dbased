@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     dock::{BasePanel, Panel, PanelEvent, TabGroup},
     input::{Copy, Escape},
     v_flex,
@@ -282,7 +282,7 @@ impl BrowsePanel {
             .is_some_and(|model| state.connections.get(model.connection).is_some());
         toolbar::tagged(
             "browse-load",
-            Button::new("browse-load")
+            crate::focus::button("browse-load", cx)
                 .label(crate::i18n::text("browse.load"))
                 .tooltip(crate::i18n::text("browse.load_tooltip"))
                 .small()
@@ -489,7 +489,7 @@ impl BrowsePanel {
             .children(offers_all_columns.then(|| {
                 toolbar::tagged(
                     "browse-all-columns",
-                    Button::new("browse-all-columns")
+                    crate::focus::button("browse-all-columns", cx)
                         .label(crate::i18n::text("browse.all_columns"))
                         .tooltip(crate::i18n::text("browse.all_columns_tooltip"))
                         .xsmall()

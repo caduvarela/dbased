@@ -9,9 +9,7 @@ use gpui::{
     div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    ActiveTheme as _, Sizable as _, WindowExt as _, button::ButtonVariants as _, h_flex, v_flex,
 };
 
 use crate::{
@@ -197,7 +195,7 @@ impl ParametersDialog {
             Some(_) => crate::i18n::text("confirm_write.run").into(),
             None => crate::i18n::text("parameters.run").into(),
         };
-        let written = Button::new("parameters-written")
+        let written = crate::focus::button("parameters-written", cx)
             .label(crate::i18n::text("parameters.run_as_written"))
             .ghost()
             .small()
@@ -206,13 +204,13 @@ impl ParametersDialog {
                     window.close_dialog(cx);
                 }
             }));
-        let cancel = Button::new("parameters-cancel")
+        let cancel = crate::focus::button("parameters-cancel", cx)
             .label(crate::i18n::text("common.cancel"))
             .outline()
             .small()
             .track_focus(&self.cancel_focus)
             .on_click(|_, window, cx| window.close_dialog(cx));
-        let run = Button::new("parameters-run")
+        let run = crate::focus::button("parameters-run", cx)
             .label(run_label)
             .small()
             .on_click(cx.listener(|dialog, _, window, cx| {

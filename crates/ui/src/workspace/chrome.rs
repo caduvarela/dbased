@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _, TITLE_BAR_HEIGHT,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     tooltip::Tooltip,
@@ -273,7 +273,7 @@ impl Workspace {
         };
         let current = self.settings.theme;
         let workspace = cx.weak_entity();
-        let button = Button::new("theme-choice")
+        let button = crate::focus::button("theme-choice", cx)
             .icon(icon)
             .xsmall()
             .ghost()
@@ -374,7 +374,7 @@ impl Workspace {
                     }))
             }))
             .children(offer.map(|(connection, retry)| {
-                let button = Button::new("retry-connection")
+                let button = crate::focus::button("retry-connection", cx)
                     .label(retry_alert::action_label(retry))
                     .outline()
                     .xsmall()

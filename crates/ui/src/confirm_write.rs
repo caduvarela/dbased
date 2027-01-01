@@ -8,9 +8,7 @@ use gpui::{
     Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    ActiveTheme as _, Sizable as _, WindowExt as _, button::ButtonVariants as _, h_flex, v_flex,
 };
 
 use crate::{
@@ -143,14 +141,14 @@ pub fn open(
     modal::open(window, cx, move |shell, window, cx| {
         modal::focus_on_open(&initial_focus, &cancel_focus, window, cx);
         let on_run = on_run.clone();
-        let cancel = Button::new("write-cancel")
+        let cancel = crate::focus::button("write-cancel", cx)
             .label(crate::i18n::text("common.cancel"))
             .outline()
             .small()
             .track_focus(&cancel_focus)
             .on_click(|_, window, cx| window.close_dialog(cx));
-        let cancel = modal::show_focus(cancel, &cancel_focus, window, cx);
-        let run = Button::new("write-run")
+        let cancel = crate::focus::marked(cancel, &cancel_focus, window, cx);
+        let run = crate::focus::button("write-run", cx)
             .label(run_label.clone())
             .danger()
             .small()

@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
@@ -167,7 +167,7 @@ impl ValuePanel {
         } else {
             title = title.child(div().text_sm().child(crate::i18n::text("value.title")));
         }
-        let close = toolbar::icon_button("value-close", IconName::Close, ActionId::ShowValue)
+        let close = toolbar::icon_button("value-close", IconName::Close, ActionId::ShowValue, cx)
             .xsmall()
             .on_click(cx.listener(|panel, _, window, cx| {
                 panel.leave(window, cx);
@@ -192,7 +192,7 @@ impl ValuePanel {
             .as_ref()
             .map_or(ViewAs::Auto, |shown| self.view_of(shown.key.column));
         let panel = cx.entity().downgrade();
-        let view_as = Button::new("value-view-as")
+        let view_as = crate::focus::button("value-view-as", cx)
             .label(SharedString::from(tr!(
                 "value.view_as",
                 view = words::view_name(view)
@@ -214,7 +214,7 @@ impl ValuePanel {
                     menu.item(item)
                 })
             });
-        let stored = Button::new("value-stored")
+        let stored = crate::focus::button("value-stored", cx)
             .label(crate::i18n::text("value.stored"))
             .tooltip(crate::i18n::text("value.stored_tooltip"))
             .xsmall()
@@ -247,7 +247,7 @@ impl ValuePanel {
         };
         let mut buttons = Vec::new();
         if told.holds_json {
-            let open = Button::new("value-read-json")
+            let open = crate::focus::button("value-read-json", cx)
                 .label(crate::i18n::text("value.read_json"))
                 .tooltip(crate::i18n::text("value.read_json_tooltip"))
                 .xsmall()
@@ -256,7 +256,7 @@ impl ValuePanel {
             buttons.push(toolbar::tagged("value-read-json", open).into_any_element());
         }
         if told.json_level > 0 {
-            let back = Button::new("value-original")
+            let back = crate::focus::button("value-original", cx)
                 .label(crate::i18n::text("value.original"))
                 .xsmall()
                 .ghost()
@@ -268,7 +268,7 @@ impl ValuePanel {
 
     fn render_copy(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let can_copy = self.copy_text(CopyWhat::Shown).is_some();
-        let copy = Button::new("value-copy")
+        let copy = crate::focus::button("value-copy", cx)
             .icon(IconName::Copy)
             .tooltip(SharedString::from(self.copy_tooltip()))
             .xsmall()
@@ -278,7 +278,7 @@ impl ValuePanel {
         let panel = cx.entity().downgrade();
         let shown = self.copy_tooltip();
         let more = self.copies_formatted().then(|| {
-            let menu = Button::new("value-copy-more")
+            let menu = crate::focus::button("value-copy-more", cx)
                 .icon(IconName::ChevronDown)
                 .xsmall()
                 .ghost()
@@ -302,7 +302,7 @@ impl ValuePanel {
     }
 
     fn render_save(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let save = Button::new("value-save")
+        let save = crate::focus::button("value-save", cx)
             .icon(IconName::Save)
             .tooltip(crate::i18n::text("value.save"))
             .xsmall()
@@ -311,7 +311,7 @@ impl ValuePanel {
             .on_click(cx.listener(|panel, _, window, cx| panel.save_as(window, cx)));
         // @NOTE: not offered at all for a type that could run something.
         let open = self.open_as(cx).map(|_| {
-            let open = Button::new("value-open")
+            let open = crate::focus::button("value-open", cx)
                 .icon(IconName::ExternalLink)
                 .tooltip(crate::i18n::text("value.open"))
                 .xsmall()
@@ -346,7 +346,7 @@ impl ValuePanel {
             return Some(strip.child(SharedString::from(line)).into_any_element());
         }
         let size = format_bytes(shown.part.total_bytes);
-        let button = Button::new("value-load-all")
+        let button = crate::focus::button("value-load-all", cx)
             .label(SharedString::from(tr!("value.load_all", size = size)))
             .xsmall()
             .outline()
@@ -380,14 +380,14 @@ impl ValuePanel {
             }
         };
         let show = folder.map(|path| {
-            let show = Button::new("value-show-folder")
+            let show = crate::focus::button("value-show-folder", cx)
                 .label(crate::i18n::text("value.show_in_folder"))
                 .xsmall()
                 .ghost()
                 .on_click(cx.listener(move |panel, _, _, cx| panel.show_in_folder(&path, cx)));
             toolbar::tagged("value-show-folder", show)
         });
-        let dismiss = Button::new("value-dismiss")
+        let dismiss = crate::focus::button("value-dismiss", cx)
             .icon(IconName::Close)
             .tooltip(crate::i18n::text("common.dismiss"))
             .xsmall()

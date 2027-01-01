@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{browse_panel::BrowsePanel, workspace::Workspace};
 
-const USER_ID: usize = 1;
+pub(super) const USER_ID: usize = 1;
 
 fn public(name: &str) -> TableName {
     TableName {
@@ -36,7 +36,7 @@ fn foreign(columns: &[&str], target: &str, target_columns: &[&str]) -> KeyDetail
 }
 
 /// `public.orders` in a tab, its first 450 rows and its keys in.
-fn open_orders(
+pub(super) fn open_orders(
     core: FakeCore,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Sent, BrowseId, &mut VisualTestContext) {
@@ -55,7 +55,12 @@ fn current(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> BrowseI
     })
 }
 
-fn select_cell(panel: &Entity<BrowsePanel>, row: usize, column: usize, cx: &mut VisualTestContext) {
+pub(super) fn select_cell(
+    panel: &Entity<BrowsePanel>,
+    row: usize,
+    column: usize,
+    cx: &mut VisualTestContext,
+) {
     panel.update_in(cx, |panel, window, cx| {
         panel.focus(window, cx);
         let table = panel.table().expect("a grid").clone();
@@ -85,7 +90,7 @@ fn filters(sent: &Sent) -> Vec<Vec<(String, Value)>> {
         .collect()
 }
 
-fn on_screen(selector: &str, cx: &mut VisualTestContext) -> bool {
+pub(super) fn on_screen(selector: &str, cx: &mut VisualTestContext) -> bool {
     cx.debug_bounds(Box::leak(selector.to_string().into_boxed_str()))
         .is_some()
 }

@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
@@ -351,7 +351,7 @@ impl Row {
         let kind = (!self.null).then_some(self.kind);
         let (null, secret) = (self.null, self.secret);
         let one = self.list.then_some(self.one);
-        let button = Button::new(("parameter-kind", index))
+        let button = crate::focus::button(("parameter-kind", index), cx)
             .label(self.word(cx))
             .dropdown_caret(true)
             .ghost()
@@ -418,7 +418,7 @@ fn choice(
     change: Change,
     cx: &mut Context<ParametersDialog>,
 ) -> gpui::Div {
-    let button = Button::new((selector, index))
+    let button = crate::focus::button((selector, index), cx)
         .label(label)
         .outline()
         .small()

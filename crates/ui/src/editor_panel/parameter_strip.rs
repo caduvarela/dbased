@@ -4,11 +4,7 @@
 use gpui::{
     Context, Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, div, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-};
+use gpui_component::{ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex};
 
 use super::{EditorPanel, EditorPanelEvent, RunMode};
 use crate::state::{ShownValue, StripEntry};
@@ -67,7 +63,7 @@ fn entry_button(
 ) -> Div {
     let label = SharedString::from(entry_text(&entry.name, &entry.shown));
     let name = entry.name;
-    let button = Button::new(("parameter-strip", index))
+    let button = crate::focus::button(("parameter-strip", index), cx)
         .label(label)
         .ghost()
         .xsmall()

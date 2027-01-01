@@ -160,7 +160,7 @@ impl Render for RoutinePanel {
         let actions = details.actions(&self.details, cx);
         let room = toolbar_actions::room(self.toolbar_width, 0.0, &actions);
         let buttons = match room {
-            Room::Menu => toolbar_actions::menu(actions),
+            Room::Menu => toolbar_actions::menu(actions, cx),
             _ => toolbar_actions::buttons(&actions, room, cx),
         };
         let bar = toolbar_actions::bar(cx.entity(), cx, |panel, width, cx| {

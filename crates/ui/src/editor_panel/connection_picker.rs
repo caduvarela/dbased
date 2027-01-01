@@ -9,7 +9,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, Sizable as _, ThemeStyled as _,
-    button::Button,
     command::{Command, CommandGroup, CommandItem, CommandState},
     v_flex,
 };
@@ -89,7 +88,7 @@ impl EditorPanel {
             |tab| state.tab_connection_name(tab),
         );
         let blocked = state.connection_switch_block(self.tab);
-        let button = Button::new(("connection-picker", self.tab.0))
+        let button = crate::focus::button(("connection-picker", self.tab.0), cx)
             .small()
             .outline()
             .dropdown_caret(true)

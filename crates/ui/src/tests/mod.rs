@@ -21,6 +21,7 @@ mod environments;
 mod error_underline;
 mod export;
 mod export_formats;
+mod focus;
 mod folders;
 mod foreign_keys;
 mod format;

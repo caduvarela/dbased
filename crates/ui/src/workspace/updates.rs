@@ -249,7 +249,7 @@ impl Workspace {
             return None;
         }
         let answer = |id: &'static str, label: &'static str, allowed: bool| {
-            let button = Button::new(id)
+            let button = crate::focus::button(id, cx)
                 .label(label)
                 .xsmall()
                 .outline()
@@ -294,7 +294,7 @@ impl Workspace {
             Stage::Downloaded(_) => tr!("update.ready", version = version),
             Stage::Installing { .. } => tr!("update.installing", version = version),
         };
-        let button = Button::new("update-text")
+        let button = crate::focus::button("update-text", cx)
             .label(text)
             .xsmall()
             .ghost()
@@ -372,7 +372,7 @@ impl Workspace {
             CheckAnswer::Failed(reason) => (tr!("update.check_failed", reason = reason), true),
         };
         let again = failed.then(|| {
-            let button = action_button("update-check-again", "update.try_again")
+            let button = action_button("update-check-again", "update.try_again", cx)
                 .outline()
                 .on_click(cx.listener(|workspace, _, _, cx| {
                     workspace.check_for_update(true, cx);
@@ -430,7 +430,7 @@ impl Workspace {
         match updates.stage.clone() {
             Stage::Offered => self.render_offer(cx),
             Stage::Downloading { bytes, total, .. } => {
-                let cancel = action_button("update-cancel", "common.cancel")
+                let cancel = action_button("update-cancel", "common.cancel", cx)
                     .outline()
                     .on_click(cx.listener(|workspace, _, _, cx| {
                         workspace.update_intent(cx, |state| state.cancel_download());
@@ -457,7 +457,7 @@ impl Workspace {
         let page = available.page.clone();
         let download = available.bytes.map(|bytes| {
             let size = format_bytes(bytes);
-            let button = Button::new("update-download")
+            let button = crate::focus::button("update-download", cx)
                 .label(tr!("update.download", size = size))
                 .small()
                 .primary()
@@ -472,13 +472,13 @@ impl Workspace {
                 .text_color(cx.theme().muted_foreground)
                 .child(crate::i18n::text("update.by_page"))
         });
-        let open = action_button("update-page", "update.open_page")
+        let open = action_button("update-page", "update.open_page", cx)
             .on_click(move |_, _, cx| cx.open_url(&page));
         let open = match download.is_none() {
             true => open.primary(),
             false => open.outline(),
         };
-        let skip = action_button("update-skip", "update.skip")
+        let skip = action_button("update-skip", "update.skip", cx)
             .ghost()
             .on_click(cx.listener(|workspace, _, window, cx| {
                 workspace.skip_update(window, cx);
@@ -500,7 +500,7 @@ impl Workspace {
     ) -> Div {
         match next {
             UpdateStep::Restart => {
-                let restart = action_button("update-restart", "update.restart")
+                let restart = action_button("update-restart", "update.restart", cx)
                     .primary()
                     .on_click(cx.listener(|workspace, _, window, cx| {
                         workspace.ask_to_install(window, cx);
@@ -513,7 +513,7 @@ impl Workspace {
             }
             UpdateStep::ShowInFolder => {
                 let path = file.display().to_string();
-                let show = action_button("update-show", "update.show_in_folder")
+                let show = action_button("update-show", "update.show_in_folder", cx)
                     .primary()
                     .on_click(move |_, _, cx| cx.reveal_path(&file));
                 v_flex()
@@ -537,12 +537,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Div {
         let shown = SharedString::from(command.clone());
-        let copy = action_button("update-copy", "update.copy")
+        let copy = action_button("update-copy", "update.copy", cx)
             .primary()
             .on_click(move |_, _, cx: &mut App| {
                 cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
             });
-        let open = action_button("update-open", "update.open_file")
+        let open = action_button("update-open", "update.open_file", cx)
             .outline()
             .on_click(move |_, _, cx| cx.open_with_system(&file));
         v_flex()
@@ -567,7 +567,7 @@ impl Workspace {
     }
 
     fn later_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let later = action_button("update-later", "update.later")
+        let later = action_button("update-later", "update.later", cx)
             .ghost()
             .on_click(cx.listener(|workspace, _, window, cx| {
                 workspace.put_update_off(window, cx);
@@ -576,7 +576,7 @@ impl Workspace {
     }
 
     fn close_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let close = action_button("update-close", "common.close")
+        let close = action_button("update-close", "common.close", cx)
             .ghost()
             .on_click(cx.listener(|workspace, _, window, cx| {
                 workspace.close_update_panel(true, window, cx);
@@ -585,8 +585,10 @@ impl Workspace {
     }
 }
 
-fn action_button(id: &'static str, label: &'static str) -> Button {
-    Button::new(id).label(crate::i18n::text(label)).small()
+fn action_button(id: &'static str, label: &'static str, cx: &App) -> Button {
+    crate::focus::button(id, cx)
+        .label(crate::i18n::text(label))
+        .small()
 }
 
 fn buttons() -> Div {

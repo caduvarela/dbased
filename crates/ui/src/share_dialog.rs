@@ -88,19 +88,19 @@ fn close_button<T: 'static>(
     window: &Window,
     cx: &mut Context<T>,
 ) -> gpui::AnyElement {
-    let button = Button::new("share-close")
+    let button = crate::focus::button("share-close", cx)
         .label(label)
         .outline()
         .small()
         .track_focus(focus)
         .on_click(|_, window, cx| window.close_dialog(cx));
-    let button = modal::show_focus(button, focus, window, cx);
+    let button = crate::focus::marked(button, focus, window, cx);
     toolbar::tagged("share-close", button).into_any_element()
 }
 
-fn primary_button(id: &'static str, label: &'static str, disabled: bool) -> Button {
+fn primary_button(id: &'static str, label: &'static str, disabled: bool, cx: &App) -> Button {
     use gpui_component::Disableable as _;
-    Button::new(id)
+    crate::focus::button(id, cx)
         .label(label)
         .primary()
         .small()

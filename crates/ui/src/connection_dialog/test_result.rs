@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, Window, div,
 };
-use gpui_component::{ActiveTheme as _, Sizable as _, button::Button, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 
 use super::ConnectionDialog;
 use crate::{
@@ -95,7 +95,7 @@ impl ConnectionDialog {
             div()
                 .debug_selector(|| "choose-certificate".to_string())
                 .child(
-                    Button::new("choose-certificate")
+                    crate::focus::button("choose-certificate", cx)
                         .label(crate::i18n::text("tls.choose_file"))
                         .outline()
                         .small()
@@ -106,7 +106,7 @@ impl ConnectionDialog {
         });
         let offer = retry.map(|retry| {
             div().debug_selector(|| "retry-offer".to_string()).child(
-                Button::new("retry-offer")
+                crate::focus::button("retry-offer", cx)
                     .label(retry_alert::action_label(retry))
                     .outline()
                     .small()

@@ -14,9 +14,7 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, Sizable as _, WindowExt as _,
-    button::Button,
-    h_flex,
+    ActiveTheme as _, Icon, Sizable as _, WindowExt as _, h_flex,
     input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp},
     list::{List, ListState},
     menu::PopupMenuItem,
@@ -337,7 +335,7 @@ impl HistoryDialog {
         let history = &self.state.read(cx).history;
         let filter = filter_name(history.connection());
         let off = !history.keeping();
-        let button = Button::new("history-filter")
+        let button = crate::focus::button("history-filter", cx)
             .small()
             .outline()
             .dropdown_caret(true)
@@ -412,7 +410,7 @@ impl HistoryDialog {
             HistoryContent::Empty => (tr!("history.empty"), None),
             HistoryContent::NoMatch => (tr!("history.no_match"), None),
             HistoryContent::Off => {
-                let button = Button::new("history-open-settings")
+                let button = crate::focus::button("history-open-settings", cx)
                     .label(crate::i18n::text("history.open_settings"))
                     .small()
                     .outline()
@@ -424,7 +422,7 @@ impl HistoryDialog {
             }
             HistoryContent::Failed(error) => {
                 let reason = crate::i18n::error_message(error);
-                let button = Button::new("history-retry")
+                let button = crate::focus::button("history-retry", cx)
                     .label(crate::i18n::text("history.retry"))
                     .small()
                     .outline()

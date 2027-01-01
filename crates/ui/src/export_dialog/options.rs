@@ -64,7 +64,7 @@ impl ExportDialog {
     pub(super) fn render_format(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut row = h_flex().gap_1();
         for kind in ExportKind::ALL {
-            let button = Button::new(("format", kind as usize))
+            let button = crate::focus::button(("format", kind as usize), cx)
                 .label(kind.label())
                 .small()
                 .on_click(cx.listener(move |dialog, _, window, cx| {
@@ -86,7 +86,7 @@ impl ExportDialog {
             .child(div().flex_1().child(Input::new(&self.path)))
             .child(
                 div().debug_selector(|| "browse-export".to_string()).child(
-                    Button::new("browse-export")
+                    crate::focus::button("browse-export", cx)
                         .label(crate::i18n::text("export.browse"))
                         .small()
                         .outline()
@@ -132,7 +132,7 @@ impl ExportDialog {
     fn render_delimiters(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut row = h_flex().gap_1();
         for (index, delimiter) in Delimiter::ALL.into_iter().enumerate() {
-            let button = Button::new(("delimiter", index))
+            let button = crate::focus::button(("delimiter", index), cx)
                 .label(delimiter.label())
                 .small()
                 .on_click(cx.listener(move |dialog, _, _, cx| {

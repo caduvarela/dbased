@@ -13,11 +13,7 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
-};
+use gpui_component::{ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex};
 
 use super::{Workspace, tab_cycle};
 use crate::{
@@ -304,7 +300,7 @@ impl BackgroundList {
         let time_selector = format!("background-time:{}", line.time);
         let mut buttons = h_flex().flex_shrink_0().gap_1();
         if let Some(tooltip) = line.cancel {
-            let cancel = Button::new(("background-cancel", id))
+            let cancel = crate::focus::button(("background-cancel", id), cx)
                 .label(crate::i18n::text("common.cancel"))
                 .tooltip(tooltip)
                 .xsmall()
@@ -316,7 +312,7 @@ impl BackgroundList {
             buttons = buttons.child(toolbar::tagged("background-cancel", cancel));
         }
         if line.can_give_up {
-            let give_up = Button::new(("background-give-up", id))
+            let give_up = crate::focus::button(("background-give-up", id), cx)
                 .label(crate::i18n::text("cancel_wait.give_up"))
                 .xsmall()
                 .outline()
@@ -327,7 +323,7 @@ impl BackgroundList {
             buttons = buttons.child(toolbar::tagged("background-give-up", give_up));
         }
         if let Some(folder) = line.folder {
-            let open = Button::new(("background-folder", id))
+            let open = crate::focus::button(("background-folder", id), cx)
                 .label(crate::i18n::text("background.open_folder"))
                 .xsmall()
                 .ghost()
@@ -391,7 +387,7 @@ impl BackgroundList {
 
     fn render_header(&self, finished: bool, cx: &Context<Self>) -> Div {
         let clear = finished.then(|| {
-            let button = Button::new("background-clear")
+            let button = crate::focus::button("background-clear", cx)
                 .label(crate::i18n::text("background.clear"))
                 .xsmall()
                 .ghost()
@@ -638,7 +634,7 @@ impl Workspace {
         let summary = state.background.summary(now, delay)?;
         let text = summary.text();
         let selector = format!("background-text:{text}");
-        let button = Button::new("background-text")
+        let button = crate::focus::button("background-text", cx)
             .label(SharedString::from(text))
             .tooltip(crate::i18n::text("background.title"))
             .xsmall()

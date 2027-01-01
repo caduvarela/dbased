@@ -10,8 +10,7 @@ use gpui::{
     Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, button::ButtonVariants as _,
     h_flex, v_flex,
 };
 
@@ -116,7 +115,7 @@ pub fn open(
             }
         };
         let cancel_workspace = workspace.clone();
-        let cancel = Button::new("leave-cancel")
+        let cancel = crate::focus::button("leave-cancel", cx)
             .label(crate::i18n::text("common.cancel"))
             .outline()
             .small()
@@ -129,15 +128,15 @@ pub fn open(
                     }
                 });
             });
-        let cancel = modal::show_focus(cancel, &cancel_focus, window, cx);
-        let rollback = Button::new("leave-rollback")
+        let cancel = crate::focus::marked(cancel, &cancel_focus, window, cx);
+        let rollback = crate::focus::button("leave-rollback", cx)
             .label(crate::i18n::text("transaction.rollback"))
             .danger()
             .small()
             .disabled(waiting)
             .on_click(choose(TransactionEnd::Rollback));
         let commit = commit_offered.then(|| {
-            let button = Button::new("leave-commit")
+            let button = crate::focus::button("leave-commit", cx)
                 .label(crate::i18n::text("transaction.commit"))
                 .primary()
                 .small()

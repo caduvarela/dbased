@@ -3,13 +3,12 @@
 use std::cell::Cell;
 
 use gpui::{
-    ClipboardItem, Context, Div, Entity, FocusHandle, InteractiveElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, ClipboardItem, Context, Div, Entity, FocusHandle, InteractiveElement as _,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    ActiveTheme as _, Sizable as _, WindowExt as _, button::ButtonVariants as _, h_flex, v_flex,
 };
 
 use super::BrowsePanel;
@@ -71,7 +70,7 @@ impl BrowsePanel {
                 )
                 .child(
                     h_flex().child(
-                        Button::new("preview-copy")
+                        crate::focus::button("preview-copy", cx)
                             .label(crate::i18n::text("common.copy"))
                             .small()
                             .outline()
@@ -88,7 +87,7 @@ impl BrowsePanel {
                     on_close.update(cx, |panel, cx| panel.preview_closed(cx));
                 })
                 .child(content)
-                .footer(footer(applying, &close_focus, confirms))
+                .footer(footer(applying, &close_focus, confirms, cx))
         });
     }
 
@@ -102,9 +101,9 @@ impl BrowsePanel {
     }
 }
 
-fn footer(panel: Entity<BrowsePanel>, close_focus: &FocusHandle, confirms: bool) -> Div {
+fn footer(panel: Entity<BrowsePanel>, close_focus: &FocusHandle, confirms: bool, cx: &App) -> Div {
     let closing = panel.clone();
-    let close = Button::new("preview-close")
+    let close = crate::focus::button("preview-close", cx)
         .label(crate::i18n::text("common.close"))
         .outline()
         .small()
@@ -113,7 +112,7 @@ fn footer(panel: Entity<BrowsePanel>, close_focus: &FocusHandle, confirms: bool)
             window.close_dialog(cx);
             closing.update(cx, |panel, cx| panel.preview_closed(cx));
         });
-    let apply = Button::new("preview-apply")
+    let apply = crate::focus::button("preview-apply", cx)
         .label(crate::i18n::text("common.apply"))
         .small()
         .on_click(move |_, window, cx| {

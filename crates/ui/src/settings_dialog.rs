@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonGroup, ButtonVariants as _},
+    button::{ButtonGroup, ButtonVariants as _},
     h_flex,
     switch::Switch,
     v_flex,
@@ -53,7 +53,7 @@ pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     modal::open(window, cx, move |shell, window, cx| {
         modal::focus_on_open(&first_build, &body_focus, window, cx);
         let on_limits = dialog.read(cx).limits.is_some();
-        let title = title(&dialog, on_limits);
+        let title = title(&dialog, on_limits, cx);
         let width = if on_limits { LIMITS_WIDTH } else { WIDTH };
         let closing = dialog.clone();
         shell
@@ -68,12 +68,12 @@ pub fn open(workspace: Entity<Workspace>, window: &mut Window, cx: &mut App) {
     });
 }
 
-fn title(dialog: &Entity<SettingsDialog>, on_limits: bool) -> Div {
+fn title(dialog: &Entity<SettingsDialog>, on_limits: bool, cx: &App) -> Div {
     if !on_limits {
         return div().child(crate::i18n::text("settings.title"));
     }
     let dialog = dialog.clone();
-    let back = Button::new("limits-back")
+    let back = crate::focus::button("limits-back", cx)
         .icon(IconName::ChevronLeft)
         .ghost()
         .small()
@@ -120,7 +120,7 @@ impl SettingsDialog {
         let folder = workspace.query_folder(cx);
         let chosen = workspace.state().read(cx).query_folder.is_some();
         let folder = folder.map(|folder| folder.display().to_string());
-        let choose = Button::new("settings-query-folder")
+        let choose = crate::focus::button("settings-query-folder", cx)
             .label(crate::i18n::text("settings.choose_folder"))
             .outline()
             .small()
@@ -129,7 +129,7 @@ impl SettingsDialog {
                     .workspace
                     .update(cx, |workspace, cx| workspace.choose_query_folder(cx));
             }));
-        let reset = Button::new("settings-query-folder-default")
+        let reset = crate::focus::button("settings-query-folder-default", cx)
             .label(crate::i18n::text("settings.default_folder"))
             .ghost()
             .small()
@@ -150,7 +150,10 @@ impl SettingsDialog {
             .child(section(crate::i18n::text("settings.queries"), cx))
             .child(row(
                 crate::i18n::text("settings.ask_query_name"),
-                toolbar::tagged("settings-ask-query-name", ask),
+                toolbar::tagged(
+                    "settings-ask-query-name",
+                    crate::focus::switch("settings-ask-query-name", ask),
+                ),
             ))
             .child(row(
                 crate::i18n::text("settings.query_folder"),
@@ -165,7 +168,7 @@ impl SettingsDialog {
     }
 
     fn limits_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let open = Button::new("settings-limits")
+        let open = crate::focus::button("settings-limits", cx)
             .label(crate::i18n::text("limits.open"))
             .outline()
             .small()
@@ -196,7 +199,7 @@ impl SettingsDialog {
     ) -> impl IntoElement + use<T> {
         let values: Vec<T> = choices.iter().map(|(value, _)| *value).collect();
         let buttons = choices.iter().enumerate().map(|(index, (value, label))| {
-            Button::new(index)
+            crate::focus::button(index, cx)
                 .label(SharedString::from(*label))
                 .selected(*value == current)
         });
@@ -218,7 +221,7 @@ impl SettingsDialog {
         let step = |id: &'static str, icon: IconName, next: u16| {
             toolbar::tagged(
                 id,
-                Button::new(id)
+                crate::focus::button(id, cx)
                     .icon(icon)
                     .outline()
                     .small()
@@ -264,7 +267,10 @@ impl SettingsDialog {
             .child(section(crate::i18n::text("settings.session"), cx))
             .child(row(
                 crate::i18n::text("settings.restore_session"),
-                toolbar::tagged("settings-restore-session", switch),
+                toolbar::tagged(
+                    "settings-restore-session",
+                    crate::focus::switch("settings-restore-session", switch),
+                ),
             ))
     }
 }
@@ -294,7 +300,10 @@ impl SettingsDialog {
             .child(row(crate::i18n::text("settings.tab_size"), tab_size))
             .child(row(
                 crate::i18n::text("settings.adapt_indentation"),
-                toolbar::tagged("settings-adapt-indentation", adapt),
+                toolbar::tagged(
+                    "settings-adapt-indentation",
+                    crate::focus::switch("settings-adapt-indentation", adapt),
+                ),
             ))
             .child(self.format_rows(settings, cx))
     }
@@ -311,7 +320,7 @@ impl SettingsDialog {
                 });
                 cx.notify();
             }));
-        let check = Button::new("settings-check-now")
+        let check = crate::focus::button("settings-check-now", cx)
             .label(crate::i18n::text("update.check_now"))
             .outline()
             .small()
@@ -336,7 +345,10 @@ impl SettingsDialog {
             .child(section(crate::i18n::text("update.section"), cx))
             .child(row(
                 crate::i18n::text("update.check_daily"),
-                toolbar::tagged("settings-check-updates", switch),
+                toolbar::tagged(
+                    "settings-check-updates",
+                    crate::focus::switch("settings-check-updates", switch),
+                ),
             ))
             .child(
                 h_flex()
@@ -361,7 +373,7 @@ impl SettingsDialog {
                     workspace.ask_to_set_history_keeping(enabled, window, cx);
                 });
             }));
-        let clear = Button::new("settings-clear-history")
+        let clear = crate::focus::button("settings-clear-history", cx)
             .label(crate::i18n::text("history.clear"))
             .outline()
             .small()
@@ -382,7 +394,10 @@ impl SettingsDialog {
             .child(section(crate::i18n::text("settings.history"), cx))
             .child(row(
                 crate::i18n::text("settings.keep_history"),
-                toolbar::tagged("settings-keep-history", switch),
+                toolbar::tagged(
+                    "settings-keep-history",
+                    crate::focus::switch("settings-keep-history", switch),
+                ),
             ))
             .child(
                 h_flex()

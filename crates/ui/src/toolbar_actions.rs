@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, ElementExt as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
@@ -140,10 +140,10 @@ pub fn bar<P: 'static>(
         })
 }
 
-fn button(action: &ToolbarAction, room: Room) -> Div {
+fn button(action: &ToolbarAction, room: Room, cx: &App) -> Div {
     let run = action.run.clone();
     let label = action.label.clone().filter(|_| room == Room::Labels);
-    let button = Button::new(action.selector)
+    let button = crate::focus::button(action.selector, cx)
         .icon(action.icon)
         .small()
         .map(|button| match (action.primary, &label) {
@@ -164,15 +164,15 @@ pub fn buttons(actions: &[ToolbarAction], room: Room, cx: &App) -> Div {
         if action.divided {
             row = row.child(toolbar::divider(cx));
         }
-        row = row.child(button(action, room));
+        row = row.child(button(action, room, cx));
     }
     row
 }
 
 /// The one button that holds them all.
-pub fn menu(actions: Vec<ToolbarAction>) -> Div {
+pub fn menu(actions: Vec<ToolbarAction>, cx: &App) -> Div {
     let actions = Rc::new(actions);
-    let button = Button::new("toolbar-more")
+    let button = crate::focus::button("toolbar-more", cx)
         .icon(IconName::Ellipsis)
         .small()
         .ghost()

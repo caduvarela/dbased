@@ -39,14 +39,14 @@ fn start<'a>(
 }
 
 /// The same with the checks allowed, so a version has been found.
-fn found(
+pub(super) fn found(
     core: FakeCore,
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Sent, &mut VisualTestContext) {
     start(core, "[general]\ncheck_updates = true\n", cx)
 }
 
-fn installed_as(install: InstallKind) -> FakeCore {
+pub(super) fn installed_as(install: InstallKind) -> FakeCore {
     let mut core = FakeCore::new();
     core.set_install_kind(install);
     core

@@ -9,7 +9,6 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme as _,
-    button::Button,
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
@@ -261,7 +260,7 @@ impl ConnectionDialog {
         let browse = div()
             .debug_selector(|| "browse-key-file".to_string())
             .child(
-                Button::new("browse-key-file")
+                crate::focus::button("browse-key-file", cx)
                     .label(crate::i18n::text("form.browse"))
                     .outline()
                     .on_click(

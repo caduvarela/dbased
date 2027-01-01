@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
@@ -45,7 +45,7 @@ impl Workspace {
             Indentation::Spaces(count) => tr!("indentation.spaces", count = count),
             Indentation::Tabs => tr!("indentation.tabs", count = view.width),
         };
-        let button = Button::new("status-indentation")
+        let button = crate::focus::button("status-indentation", cx)
             .label(SharedString::from(label))
             .ghost()
             .xsmall()
