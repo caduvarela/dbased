@@ -12,6 +12,7 @@ mod dialect;
 mod errors;
 mod interrupt;
 mod metadata;
+mod objects;
 mod session;
 mod shadow;
 mod sql;
@@ -22,7 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::{DetailObject, DetailSection, Details, ObjectNames};
+use dbased_commands::{DetailObject, DetailSection, Details, MetadataNode, ObjectNames};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection as _, SqliteConnection};
 use tokio_util::sync::CancellationToken;
@@ -33,8 +34,8 @@ use super::session_support::SessionSettings;
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::driver::CancelPatience;
 use crate::{
-    Column, CoreError, Driver, DriverFactory, Routine, RowSink, Schema, Session, SessionId,
-    SessionLimits, TableRef, ViewRef,
+    Column, CoreError, Driver, DriverFactory, ObjectList, Routine, RowSink, Schema, Session,
+    SessionId, SessionLimits, TableRef, ViewRef,
 };
 
 pub use self::config::SqliteConfig;
@@ -141,6 +142,14 @@ impl Driver for SqliteDriver {
 
     async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
         metadata::object_names(&self.pool, limit).await
+    }
+
+    async fn list_objects(
+        &self,
+        node: &MetadataNode,
+        limit: usize,
+    ) -> Result<ObjectList, CoreError> {
+        objects::list(&self.pool, node, limit).await
     }
 
     async fn details(

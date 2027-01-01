@@ -239,7 +239,7 @@ fn the_explorer_loads_schemas_then_tables_lazily() {
         .iter()
         .map(|node| node.label.as_str())
         .collect();
-    assert_eq!(schemas, vec!["public", "sales"]);
+    assert_eq!(schemas, vec!["public", "sales", "Roles"]);
     assert!(nodes[0].children[0].children[0].label == "Loading...");
 
     let schema = nodes[0].children[0].key.clone().expect("schema key");
@@ -259,7 +259,15 @@ fn the_explorer_loads_schemas_then_tables_lazily() {
         .collect();
     assert_eq!(
         tables,
-        vec!["orders", "users", "active_users", "Functions", "Procedures"]
+        vec![
+            "orders",
+            "users",
+            "active_users",
+            "Functions",
+            "Procedures",
+            "Triggers",
+            "Sequences"
+        ]
     );
 
     let procedures = nodes[0].children[0].children[4]

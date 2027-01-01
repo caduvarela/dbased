@@ -2,7 +2,7 @@
 
 use dbased_commands::TableName;
 
-use crate::state::{DetailView, Routine};
+use crate::state::{DetailView, Routine, SourceObject};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetailShot {
@@ -75,12 +75,12 @@ impl DetailShot {
     }
 }
 
-pub(super) fn routine() -> Routine {
-    Routine {
+pub(super) fn routine() -> SourceObject {
+    SourceObject::Routine(Routine {
         schema: "public".to_string(),
         name: "order_total".to_string(),
         arguments: "order_id bigint".to_string(),
         result: Some("numeric".to_string()),
         procedure: false,
-    }
+    })
 }

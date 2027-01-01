@@ -213,6 +213,7 @@ fn refresh_metadata_reloads_the_expanded_nodes(cx: &mut TestAppContext) {
             "Local Postgres",
             "public",
             "sales",
+            "Roles",
             "Local MySQL",
             "Local SQLite"
         ]

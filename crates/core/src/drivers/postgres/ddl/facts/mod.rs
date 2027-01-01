@@ -7,6 +7,7 @@ pub(super) mod access;
 pub(super) mod objects;
 pub(super) mod relation;
 pub(super) mod routine;
+pub(super) mod standalone;
 
 #[derive(Debug, Default, Clone)]
 pub(super) struct Table {
@@ -233,4 +234,57 @@ pub(super) struct Routine {
     pub definition: String,
     pub comment: Option<String>,
     pub access: Access,
+}
+
+/// A sequence asked for on its own.
+#[derive(Debug, Clone)]
+pub(super) struct StandaloneSequence {
+    pub sequence: Sequence,
+    pub owner: Option<Owner>,
+    pub last_value: LastValue,
+    pub access: Vec<Access>,
+}
+
+/// The column a sequence belongs to.
+#[derive(Debug, Clone)]
+pub(super) struct Owner {
+    pub identity: bool,
+    pub table: String,
+    pub column: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum LastValue {
+    Value(i64),
+    Unused,
+    /// This user may not read it.
+    Hidden,
+}
+
+#[derive(Debug, Default, Clone)]
+pub(super) struct Role {
+    pub name: String,
+    pub superuser: bool,
+    pub inherit: bool,
+    pub create_role: bool,
+    pub create_database: bool,
+    pub login: bool,
+    pub replication: bool,
+    pub bypass_row_security: bool,
+    /// Negative: none.
+    pub connection_limit: i32,
+    pub valid_until: Option<String>,
+    pub comment: Option<String>,
+    /// How many settings are kept with it, whose values are never read.
+    pub settings: u64,
+    pub memberships: Vec<Membership>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Membership {
+    pub role: String,
+    pub admin: bool,
+    /// Only since Postgres 16.
+    pub inherit: Option<bool>,
+    pub set: Option<bool>,
 }

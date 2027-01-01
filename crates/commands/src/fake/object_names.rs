@@ -59,6 +59,14 @@ impl FakeCore {
                     name: format!("table_{index}"),
                 }));
             }
+            MetadataNode::Triggers { schema } if schema == GENERATED_SCHEMA => {
+                items.extend((0..self.generated_tables).map(|index| MetadataItem {
+                    kind: MetadataItemKind::Trigger {
+                        table: format!("table_{index}"),
+                    },
+                    name: format!("touch_{index}"),
+                }));
+            }
             MetadataNode::Table { schema, name }
                 if schema == GENERATED_SCHEMA && self.is_generated(name) =>
             {

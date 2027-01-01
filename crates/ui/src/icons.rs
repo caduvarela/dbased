@@ -17,6 +17,7 @@ gpui_kit_assets::icon_assets!(
         KeyRound,
         Hash,
         Calendar,
+        CalendarClock,
         Braces,
         Command,
         FileCode,
@@ -28,6 +29,7 @@ gpui_kit_assets::icon_assets!(
         ExternalLink,
         FastForward,
         FilePlus,
+        ListOrdered,
         ListPlus,
         ListRestart,
         ListX,
@@ -45,6 +47,9 @@ gpui_kit_assets::icon_assets!(
         Table,
         Trash,
         Unplug,
+        User,
+        Users,
+        Zap,
     ]
 );
 
@@ -103,6 +108,13 @@ mod tests {
             IconName::Play,
             IconName::Save,
             IconName::PencilOff,
+            IconName::Zap,
+            IconName::ListOrdered,
+            IconName::CalendarClock,
+            IconName::User,
+            IconName::Users,
+            IconName::SquareFunction,
+            IconName::SquareTerminal,
         ] {
             assert!(AppAssets.load(&icon.path()).unwrap().is_some());
         }

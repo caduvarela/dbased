@@ -10876,6 +10876,40 @@ never a silent empty list. A role with a password: neither the password nor its 
 test). The DDL of a trigger, sequence and event recreates it in an empty schema. Opening a schema sends no query for
 a closed group.
 
+**Measured** *(2026-12, step T1; Postgres 17, MySQL 8.4, debug build on a loaded machine; median of five reads of
+10,000 items)*. All far below 300 ms, so the design stands.
+
+| List | Time |
+|---|---|
+| Postgres triggers (on 1,000 tables), sequences, roles | 77 ms, 83 ms, 72 ms |
+| MySQL triggers, events, users and roles | 132 ms, 104 ms, 89 ms |
+| SQLite triggers | 96 ms |
+
+**How T1 came out.**
+
+- MySQL lists triggers of the tables a user has a right on. So "hidden" is said whenever `TRIGGER` is not granted on
+  the whole database, also when the list is not empty; events and `EVENT` likewise. This reads `SHOW GRANTS` next to
+  the list's query.
+- Users and roles come from `mysql.user` (name, host and the lock that marks a role, no other column) when the grants
+  allow it, else from `USER_ATTRIBUTES`, where every account counts as one that can log in. "Only your own user is
+  visible" is said when the latter answers one account. With `CREATE USER` alone it answers all accounts but those
+  with `SYSTEM_USER`, which nothing says.
+- Left out as the server's own: Postgres roles `pg_*` and MySQL `mysql.sys`, `mysql.session`, `mysql.infoschema`.
+- Clones of a trigger on partitions are left out; the trigger of the partitioned table stands for them.
+- A sequence's text ends with its last value as a comment. An identity's sequence is noted as such, without
+  `OWNED BY`. A MySQL event made in another time zone than the server's says so in a comment.
+- A trigger, event or account a MySQL user may not see answers "source hidden", not an error.
+
+**How T2 came out.**
+
+- Under a schema the order is Functions, Procedures, Triggers, Sequences, Events; Roles follow the schemas. SQLite
+  draws Triggers only: the Functions and Procedures folders it used to show could never hold anything.
+- The limits of a list are quiet rows after its items, and stand in for "(empty)".
+- A row of a group, and of a function or procedure, has a menu: Show DDL, Copy name and Refresh. The DDL is copied
+  from its tab.
+- A refresh drops the lists of the closed Triggers, Sequences, Events and Roles groups and reads the open ones again.
+- There is no filter box in the tree, so nothing searches a group; the global search does not list these objects.
+
 ### 33.3 Taking connections along
 
 **Decision.** One TOML file, `dbased-connections.toml`, that a person can read and compare. It is not a copy of

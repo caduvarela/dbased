@@ -11,7 +11,7 @@ use crate::{
     },
     browse_panel::{BrowsePanel, DetailsEvent, DetailsPane},
     registry::ActionId,
-    state::{DetailView, Routine},
+    state::{DetailView, SourceObject},
 };
 
 impl Workspace {
@@ -148,7 +148,7 @@ impl Workspace {
     pub fn open_routine(
         &mut self,
         connection: ConnectionId,
-        routine: Routine,
+        routine: SourceObject,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -168,13 +168,13 @@ impl Workspace {
         }
     }
 
-    /// Opens the routine selected in the explorer; false when the row is something else.
+    /// Opens the DDL of the routine or other object selected in the explorer; false when the row is something else.
     pub(super) fn open_selected_routine(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let selected = self.explorer.read(cx).selected_routine(cx);
+        let selected = self.explorer.read(cx).selected_source(cx);
         let Some((connection, routine)) = selected else {
             return false;
         };

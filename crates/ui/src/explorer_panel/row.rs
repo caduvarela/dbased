@@ -1,6 +1,6 @@
 //! How one row of the tree is drawn, in the tree and in the pinned path (docs/PROJECT.md 32.4).
 
-use dbased_commands::{ConnectionState, DatabaseKind, Environment};
+use dbased_commands::{ConnectionId, ConnectionState, DatabaseKind, Environment};
 use gpui::{
     AnyElement, App, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
     Rems, Role, SharedString, StatefulInteractiveElement as _, Styled as _, div,
@@ -14,7 +14,7 @@ use crate::{
     environment,
     icons::with_hint,
     look,
-    state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, kind_label},
+    state::{ExplorerNode, NodeActivity, NodeKey, NodeKind, SourceObject, kind_label},
 };
 
 use super::{dragging::RowDrop, pinned::SCROLLBAR_ROOM};
@@ -29,6 +29,8 @@ const INDENT: f32 = 16.0;
 #[derive(Clone)]
 pub(super) struct RowInfo {
     pub key: Option<NodeKey>,
+    /// What the row opens the DDL of, and on which connection.
+    pub source: Option<(ConnectionId, SourceObject)>,
     pub icon: Option<IconName>,
     tint: Tint,
     /// What the icon stands for, shown on hover.
@@ -41,6 +43,8 @@ pub(super) struct RowInfo {
     /// Only on a connection's own row.
     pub connection: Option<ConnectionState>,
     muted: bool,
+    /// The label is a sentence, shown whole on hover.
+    whole_on_hover: bool,
     pub activity: NodeActivity,
     pub drop: RowDrop,
 }
@@ -49,6 +53,7 @@ impl Default for RowInfo {
     fn default() -> Self {
         Self {
             key: None,
+            source: None,
             icon: None,
             tint: Tint::Plain,
             hint: SharedString::default(),
@@ -58,6 +63,7 @@ impl Default for RowInfo {
             environment: None,
             connection: None,
             muted: true,
+            whole_on_hover: false,
             activity: NodeActivity::Idle,
             drop: RowDrop::Nothing,
         }
@@ -139,6 +145,24 @@ pub(super) fn row_line(row: Row, style: RowStyle, cx: &App) -> Div {
     };
     let is_connection = matches!(info.drop, RowDrop::Connection(_));
     let marked = info.environment.is_some();
+    let sentence = info.whole_on_hover.then(|| label.clone());
+    let name = div()
+        .debug_selector(move || format!("{place}-name-{index}"))
+        .truncate()
+        .text_color(label_color)
+        // @NOTE: a connection's detail gives way before its name; its environment
+        // never does.
+        .map(|name| match is_connection && !marked {
+            true => name.flex_shrink_0().max_w(px(CONNECTION_NAME_WIDTH)),
+            false => name.min_w_0(),
+        })
+        .child(label);
+    let name = match sentence {
+        Some(sentence) => with_hint(("limit", index), sentence, name)
+            .min_w_0()
+            .into_any_element(),
+        None => name.into_any_element(),
+    };
     let mut line = h_flex()
         .w_full()
         .min_w_0()
@@ -146,19 +170,7 @@ pub(super) fn row_line(row: Row, style: RowStyle, cx: &App) -> Div {
         .items_center()
         .child(chevron)
         .children(icon)
-        .child(
-            div()
-                .debug_selector(move || format!("{place}-name-{index}"))
-                .truncate()
-                .text_color(label_color)
-                // @NOTE: a connection's detail gives way before its name; its environment
-                // never does.
-                .map(|name| match is_connection && !marked {
-                    true => name.flex_shrink_0().max_w(px(CONNECTION_NAME_WIDTH)),
-                    false => name.min_w_0(),
-                })
-                .child(label),
-        );
+        .child(name);
     if let Some(detail) = &info.detail {
         let mut shown = div()
             .debug_selector(move || format!("{place}-detail-{index}"))
@@ -311,11 +323,12 @@ pub(super) fn row_info(node: &ExplorerNode) -> RowInfo {
         NodeKind::Schema => Some(IconName::Layers),
         NodeKind::Table => Some(IconName::Table),
         NodeKind::View => Some(IconName::Eye),
-        NodeKind::RoutineGroup => Some(IconName::Folder),
+        NodeKind::Group => Some(IconName::Folder),
+        NodeKind::Object { source, can_log_in } => Some(object_icon(source, *can_log_in)),
         NodeKind::Function(_) => Some(IconName::SquareFunction),
         NodeKind::Procedure(_) => Some(IconName::SquareTerminal),
         NodeKind::Column { .. } => Some(IconName::Columns3),
-        NodeKind::Placeholder => None,
+        NodeKind::Placeholder | NodeKind::Limit => None,
     };
     let mut info = RowInfo {
         key: node.key.clone(),
@@ -323,7 +336,8 @@ pub(super) fn row_info(node: &ExplorerNode) -> RowInfo {
         tint: Tint::of(&node.kind),
         hint: node.description().unwrap_or_default().into(),
         detail: node.detail.clone(),
-        muted: node.kind == NodeKind::Placeholder,
+        muted: matches!(node.kind, NodeKind::Placeholder | NodeKind::Limit),
+        whole_on_hover: node.kind == NodeKind::Limit,
         activity: node.activity,
         ..RowInfo::default()
     };
@@ -340,6 +354,18 @@ pub(super) fn row_info(node: &ExplorerNode) -> RowInfo {
         info.unencrypted = unencrypted;
     }
     info
+}
+
+fn object_icon(source: &SourceObject, can_log_in: bool) -> IconName {
+    match source {
+        SourceObject::Trigger { .. } => IconName::Zap,
+        SourceObject::Sequence { .. } => IconName::ListOrdered,
+        SourceObject::Event { .. } => IconName::CalendarClock,
+        SourceObject::Role { .. } if can_log_in => IconName::User,
+        SourceObject::Role { .. } => IconName::Users,
+        SourceObject::Routine(routine) if routine.procedure => IconName::SquareTerminal,
+        SourceObject::Routine(_) => IconName::SquareFunction,
+    }
 }
 
 /// The driver, plus the file name when the connection is a file.

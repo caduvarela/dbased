@@ -68,6 +68,7 @@ mod tls;
 mod totals;
 mod transaction;
 mod tree;
+mod tree_groups;
 mod updates;
 mod value_drawing;
 mod value_viewer;

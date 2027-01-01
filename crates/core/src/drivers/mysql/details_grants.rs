@@ -1,20 +1,37 @@
-//! Whether `SHOW GRANTS` lets a user see the triggers of a table (docs/PROJECT.md 19.7).
+//! What `SHOW GRANTS` lets a user see (docs/PROJECT.md 19.7 and 33.2).
 
 use crate::TableRef;
 
 /// Anything not understood counts as no right: a wrong warning is harmless, a wrong
 /// "no triggers" is not.
 pub(super) fn allow_triggers(grants: &[String], table: &TableRef) -> bool {
+    allow(grants, "TRIGGER", &table.schema, Some(&table.name))
+}
+
+/// Whether `privilege` is given on the whole of `schema`, so that a list of its objects is
+/// complete.
+pub(super) fn allow_in_schema(grants: &[String], privilege: &str, schema: &str) -> bool {
+    allow(grants, privilege, schema, None)
+}
+
+pub(super) fn allow_on_table(grants: &[String], privilege: &str, table: &TableRef) -> bool {
+    allow(grants, privilege, &table.schema, Some(&table.name))
+}
+
+fn allow(grants: &[String], privilege: &str, schema: &str, table: Option<&str>) -> bool {
     let lines: Vec<GrantLine> = grants.iter().filter_map(|line| parse(line)).collect();
     let revoked = lines
         .iter()
-        .any(|line| line.revoke && line.schema.as_deref() == Some(table.schema.as_str()));
-    !revoked && lines.iter().any(|line| !line.revoke && line.gives(table))
+        .any(|line| line.revoke && line.schema.as_deref() == Some(schema));
+    !revoked
+        && lines
+            .iter()
+            .any(|line| !line.revoke && line.gives(privilege, schema, table))
 }
 
 struct GrantLine {
     revoke: bool,
-    trigger: bool,
+    privileges: Vec<String>,
     /// `None`: `*`.
     schema: Option<String>,
     /// `None`: `*`.
@@ -22,15 +39,16 @@ struct GrantLine {
 }
 
 impl GrantLine {
-    fn gives(&self, table: &TableRef) -> bool {
-        if !self.trigger {
+    fn gives(&self, privilege: &str, schema: &str, table: Option<&str>) -> bool {
+        let named = |given: &String| given == privilege || given == "ALL PRIVILEGES";
+        if !self.privileges.iter().any(named) {
             return false;
         }
         match (&self.schema, &self.table) {
             (None, None) => true,
             // @NOTE: a schema grant is a pattern; only one that names this schema counts.
-            (Some(schema), None) => unescape_pattern(schema) == table.schema,
-            (Some(schema), Some(name)) => *schema == table.schema && *name == table.name,
+            (Some(pattern), None) => unescape_pattern(pattern) == schema,
+            (Some(given), Some(name)) => given == schema && Some(name.as_str()) == table,
             (None, Some(_)) => false,
         }
     }
@@ -57,7 +75,7 @@ fn parse(line: &str) -> Option<GrantLine> {
     };
     let mut depth = 0;
     let mut privilege = String::new();
-    let mut trigger = false;
+    let mut privileges = Vec::new();
     loop {
         match pieces.next()? {
             Piece::Symbol('(') => depth += 1,
@@ -70,28 +88,21 @@ fn parse(line: &str) -> Option<GrantLine> {
                 }
                 privilege.push_str(&word);
             }
-            Piece::Symbol(',') => {
-                trigger |= gives_trigger(&privilege);
-                privilege.clear();
-            }
+            Piece::Symbol(',') => privileges.push(std::mem::take(&mut privilege)),
             _ => {}
         }
     }
-    trigger |= gives_trigger(&privilege);
+    privileges.push(privilege);
     let schema = object_part(pieces.next()?)?;
     if pieces.next()? != Piece::Symbol('.') {
         return None;
     }
     Some(GrantLine {
         revoke,
-        trigger,
+        privileges,
         schema,
         table: object_part(pieces.next()?)?,
     })
-}
-
-fn gives_trigger(privilege: &str) -> bool {
-    matches!(privilege, "TRIGGER" | "ALL PRIVILEGES")
 }
 
 fn object_part(piece: Piece) -> Option<Option<String>> {
@@ -178,6 +189,17 @@ mod tests {
             "myxdb"
         ));
         assert!(!allows(&["GRANT TRIGGER ON `my%`.* TO `u`@`%`"], "my_db"));
+    }
+
+    #[test]
+    fn a_grant_on_one_table_does_not_cover_the_schema() {
+        let grants = ["GRANT TRIGGER ON `a`.`orders` TO `u`@`%`".to_owned()];
+        assert!(!allow_in_schema(&grants, "TRIGGER", "a"));
+
+        let grants = ["GRANT SELECT, EVENT ON `a`.* TO `u`@`%`".to_owned()];
+        assert!(allow_in_schema(&grants, "EVENT", "a"));
+        assert!(!allow_in_schema(&grants, "EVENT", "b"));
+        assert!(!allow_in_schema(&grants, "TRIGGER", "a"));
     }
 
     #[test]

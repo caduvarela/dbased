@@ -32,7 +32,7 @@ impl ExplorerPanel {
                 self.send(cx, |state| state.open_node(&key));
             }
             Some(NodeKey::Table { .. }) => open_selected(window, cx),
-            _ if self.routines.contains_key(&id) => open_selected(window, cx),
+            _ if self.sources.contains_key(&id) => open_selected(window, cx),
             _ if expandable => self.set_row_open(&id, !expanded, cx),
             _ => {}
         }

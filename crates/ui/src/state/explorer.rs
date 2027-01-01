@@ -2,16 +2,17 @@ use std::collections::{HashMap, HashSet};
 
 use dbased_commands::{
     Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseKind, Endpoint, ErrorInfo,
-    FolderId, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, RequestId,
+    FolderId, ListLimit, MetadataItem, MetadataItemKind, MetadataNode, PasswordSource, RequestId,
 };
 
 use super::connection_form::may_be_unencrypted;
 use super::{
     connections::{ConnectionsModel, kind_label, state_label},
-    details::Routine,
+    details::{Routine, SourceObject},
     ids::IdAllocator,
 };
 
+mod groups;
 mod reveal;
 
 pub use reveal::{RevealEnd, RevealTarget};
@@ -157,15 +158,23 @@ pub enum NodeKind {
     Schema,
     Table,
     View,
-    /// The "Functions" or "Procedures" folder of a schema.
-    RoutineGroup,
+    /// A folder of objects of one kind: "Functions", "Triggers", "Roles".
+    Group,
     Function(Routine),
     Procedure(Routine),
+    /// A trigger, sequence, event or role.
+    Object {
+        source: SourceObject,
+        /// Only a role that cannot log in is false.
+        can_log_in: bool,
+    },
     Column {
         nullable: bool,
     },
     /// A row that is not data: "Loading...", "(empty)" or an error message.
     Placeholder,
+    /// What a list could not tell: a whole sentence, which the row may not have room for.
+    Limit,
 }
 
 /// One node of the tree as the view draws it; the view never needs to know the model.
@@ -185,6 +194,17 @@ pub struct ExplorerNode {
 }
 
 impl ExplorerNode {
+    /// What the row opens a DDL tab of; `None` for the rows that have none.
+    pub fn source(&self) -> Option<SourceObject> {
+        match &self.kind {
+            NodeKind::Function(routine) | NodeKind::Procedure(routine) => {
+                Some(SourceObject::Routine(routine.clone()))
+            }
+            NodeKind::Object { source, .. } => Some(source.clone()),
+            _ => None,
+        }
+    }
+
     /// What the row's icon stands for; `None` for a row that has no icon.
     pub fn description(&self) -> Option<String> {
         let description = match &self.kind {
@@ -199,7 +219,8 @@ impl ExplorerNode {
             NodeKind::Schema => tr!("node.schema"),
             NodeKind::Table => tr!("node.table"),
             NodeKind::View => tr!("node.view"),
-            NodeKind::RoutineGroup => tr!("node.folder", name = self.label.to_lowercase()),
+            NodeKind::Group => tr!("node.folder", name = self.label.to_lowercase()),
+            NodeKind::Object { source, can_log_in } => groups::object_kind(source, *can_log_in),
             NodeKind::Function(_) => tr!("node.function"),
             NodeKind::Procedure(_) => tr!("node.procedure"),
             NodeKind::Column { nullable } => {
@@ -218,7 +239,7 @@ impl ExplorerNode {
                     nullability = nullability
                 )
             }
-            NodeKind::Placeholder => return None,
+            NodeKind::Placeholder | NodeKind::Limit => return None,
         };
         match &self.through {
             Some(server) => Some(tr!(
@@ -246,6 +267,8 @@ enum LoadState {
 #[derive(Debug, Clone)]
 struct Loaded {
     items: Vec<MetadataItem>,
+    /// What the list could not tell.
+    limits: Vec<ListLimit>,
     freshness: Freshness,
 }
 
@@ -505,16 +528,7 @@ impl ExplorerModel {
                 _ => None,
             })
             .collect();
-        if let NodeKey::Schema { schema, .. } = key {
-            keys.push(NodeKey::Functions {
-                connection,
-                schema: schema.clone(),
-            });
-            keys.push(NodeKey::Procedures {
-                connection,
-                schema: schema.clone(),
-            });
-        }
+        keys.extend(groups::keys_under(key));
         keys
     }
 
@@ -562,7 +576,15 @@ impl ExplorerModel {
             if key.connection() != connection {
                 continue;
             }
+            // @NOTE: a closed group may hold thousands of rows that nobody is looking at.
+            let closed_group = groups::is_object_group(key) && !self.expanded.contains(key);
             match load {
+                LoadState::Loaded(loaded) if closed_group => {
+                    if let Freshness::Refreshing(request) = loaded.freshness {
+                        self.superseded.insert(request);
+                    }
+                    dropped.push(key.clone());
+                }
                 LoadState::Loaded(loaded) => {
                     if let Freshness::Refreshing(request) = loaded.freshness {
                         self.superseded.insert(request);
@@ -591,6 +613,7 @@ impl ExplorerModel {
         connection: ConnectionId,
         node: &MetadataNode,
         items: Vec<MetadataItem>,
+        limits: Vec<ListLimit>,
     ) -> bool {
         if self.superseded.remove(&request) {
             return false;
@@ -611,6 +634,7 @@ impl ExplorerModel {
             key,
             LoadState::Loaded(Loaded {
                 items,
+                limits,
                 freshness: Freshness::Fresh,
             }),
         );
@@ -636,7 +660,10 @@ impl ExplorerModel {
                 NodeKey::Schema { schema, .. }
                 | NodeKey::Table { schema, .. }
                 | NodeKey::Functions { schema, .. }
-                | NodeKey::Procedures { schema, .. },
+                | NodeKey::Procedures { schema, .. }
+                | NodeKey::Triggers { schema, .. }
+                | NodeKey::Sequences { schema, .. }
+                | NodeKey::Events { schema, .. },
             ) => !has_schema(schema),
             (
                 NodeKey::Schema {
@@ -782,6 +809,7 @@ impl ExplorerModel {
     fn connection_node(&self, connection: &ConnectionSummary) -> ExplorerNode {
         let key = NodeKey::Connection(connection.id);
         let mut node = self.expandable(
+            connection.settings.kind(),
             key,
             connection.settings.name.clone(),
             NodeKind::Connection {
@@ -796,9 +824,15 @@ impl ExplorerModel {
         node
     }
 
-    fn expandable(&self, key: NodeKey, label: String, kind: NodeKind) -> ExplorerNode {
+    fn expandable(
+        &self,
+        database: DatabaseKind,
+        key: NodeKey,
+        label: String,
+        kind: NodeKind,
+    ) -> ExplorerNode {
         let expanded = self.is_expanded(&key);
-        let children = self.children_of(&key);
+        let children = self.children_of(database, &key);
         let activity = self.activity_of(&key);
         ExplorerNode {
             id: key.tree_id(),
@@ -824,7 +858,7 @@ impl ExplorerModel {
         }
     }
 
-    fn children_of(&self, key: &NodeKey) -> Vec<ExplorerNode> {
+    fn children_of(&self, database: DatabaseKind, key: &NodeKey) -> Vec<ExplorerNode> {
         let placeholder = |text: &str| vec![placeholder_node(&key.tree_id(), text)];
         match self.loads.get(key) {
             None | Some(LoadState::Connecting | LoadState::Loading(_)) => {
@@ -837,9 +871,10 @@ impl ExplorerModel {
                 let mut children: Vec<ExplorerNode> = loaded
                     .items
                     .iter()
-                    .map(|item| self.child_node(key, item))
+                    .map(|item| self.child_node(database, key, item))
                     .collect();
-                children.extend(self.routine_groups(key));
+                children.extend(self.groups(database, key));
+                children.extend(groups::limit_rows(key, &loaded.limits));
                 if children.is_empty() {
                     return placeholder(crate::i18n::text("explorer.nothing"));
                 }
@@ -848,32 +883,16 @@ impl ExplorerModel {
         }
     }
 
-    /// Every schema offers these folders; their content is only asked for when one is expanded.
-    fn routine_groups(&self, parent: &NodeKey) -> Vec<ExplorerNode> {
-        let NodeKey::Schema { connection, schema } = parent else {
-            return Vec::new();
-        };
-        let functions = NodeKey::Functions {
-            connection: *connection,
-            schema: schema.clone(),
-        };
-        let procedures = NodeKey::Procedures {
-            connection: *connection,
-            schema: schema.clone(),
-        };
-        [
-            (functions, crate::i18n::text("explorer.functions")),
-            (procedures, crate::i18n::text("explorer.procedures")),
-        ]
-        .into_iter()
-        .map(|(key, label)| self.expandable(key, label.to_string(), NodeKind::RoutineGroup))
-        .collect()
-    }
-
-    fn child_node(&self, parent: &NodeKey, item: &MetadataItem) -> ExplorerNode {
+    fn child_node(
+        &self,
+        database: DatabaseKind,
+        parent: &NodeKey,
+        item: &MetadataItem,
+    ) -> ExplorerNode {
         let connection = parent.connection();
         match &item.kind {
             MetadataItemKind::Schema => self.expandable(
+                database,
                 NodeKey::Schema {
                     connection,
                     schema: item.name.clone(),
@@ -892,6 +911,7 @@ impl ExplorerModel {
                     _ => String::new(),
                 };
                 self.expandable(
+                    database,
                     NodeKey::Table {
                         connection,
                         schema,
@@ -914,22 +934,10 @@ impl ExplorerModel {
             MetadataItemKind::Procedure { arguments } => {
                 routine_node(parent, &item.name, arguments, None, true)
             }
-            // @TODO: icons, details and tabs come with step T2 (docs/PROJECT.md 33.8); nothing asks
-            // for these lists before it.
             MetadataItemKind::Trigger { .. }
             | MetadataItemKind::Sequence { .. }
             | MetadataItemKind::Event
-            | MetadataItemKind::Role { .. } => ExplorerNode {
-                id: format!("{}/{}", parent.tree_id(), item.name),
-                key: None,
-                label: item.name.clone(),
-                detail: None,
-                through: None,
-                kind: NodeKind::Placeholder,
-                expanded: false,
-                activity: NodeActivity::Idle,
-                children: Vec::new(),
-            },
+            | MetadataItemKind::Role { .. } => groups::object_node(parent, item),
             MetadataItemKind::Column {
                 type_name,
                 nullable,
@@ -968,6 +976,10 @@ pub fn folder_tree_id(folder: FolderId) -> String {
     format!("folder/{}", folder.0)
 }
 
+fn routine_tree_id(parent: &NodeKey, name: &str, arguments: &str) -> String {
+    format!("{}/routine/{name}({arguments})", parent.tree_id())
+}
+
 /// The label carries the arguments, so overloads read (and are identified) as distinct rows.
 fn routine_node(
     parent: &NodeKey,
@@ -994,7 +1006,7 @@ fn routine_node(
         NodeKind::Function(routine)
     };
     ExplorerNode {
-        id: format!("{}/routine/{signature}", parent.tree_id()),
+        id: routine_tree_id(parent, name, arguments),
         key: None,
         label: signature,
         detail: return_type,

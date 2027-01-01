@@ -43,13 +43,10 @@ pub(super) async fn details(
             arguments,
             procedure,
         } => return ddl::routine(pool, schema, name, arguments, *procedure).await,
-        // @TODO: step T1 (docs/PROJECT.md 33.8).
         DetailObject::Trigger { .. }
         | DetailObject::Sequence { .. }
         | DetailObject::Event { .. }
-        | DetailObject::Role { .. } => {
-            return Ok(Details::Unavailable(DetailUnavailable::NotApplicable));
-        }
+        | DetailObject::Role { .. } => return standalone(pool, object, section).await,
     };
     let relation = find_relation(pool, table).await?;
     let not_applicable = Details::Unavailable(DetailUnavailable::NotApplicable);
@@ -67,6 +64,24 @@ pub(super) async fn details(
         DetailSection::Triggers if relation.kind == 'm' => Ok(not_applicable),
         DetailSection::Triggers => details_triggers::load(pool, &relation).await,
         DetailSection::Ddl => ddl::relation(pool, table).await,
+    }
+}
+
+/// A trigger, sequence or role has only its DDL; Postgres has no events.
+async fn standalone(
+    pool: &PgPool,
+    object: &DetailObject,
+    section: DetailSection,
+) -> Result<Details, CoreError> {
+    match (object, section) {
+        (DetailObject::Trigger { table, name }, DetailSection::Ddl) => {
+            ddl::trigger(pool, table, name).await
+        }
+        (DetailObject::Sequence { schema, name }, DetailSection::Ddl) => {
+            ddl::sequence(pool, schema, name).await
+        }
+        (DetailObject::Role { name, .. }, DetailSection::Ddl) => ddl::role(pool, name).await,
+        _ => Ok(Details::Unavailable(DetailUnavailable::NotApplicable)),
     }
 }
 

@@ -3,6 +3,7 @@
 mod build;
 mod facts;
 mod gaps;
+mod standalone;
 
 use dbased_commands::{Ddl, DdlGap, DdlNote, DdlOrigin, DetailUnavailable, Details, TableName};
 use sqlx::postgres::PgPool;
@@ -13,6 +14,8 @@ use super::details::{LOCK_TIMEOUT, Relation, column, find_relation, letter, miss
 use super::errors::map_sqlx_error;
 use super::quote_identifier;
 use crate::CoreError;
+
+pub(super) use standalone::{role, sequence, trigger};
 
 // @NOTE: one snapshot for all the queries.
 const BEGIN: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";

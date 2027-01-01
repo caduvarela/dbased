@@ -58,9 +58,9 @@ use std::path::PathBuf;
 use dbased_commands::ExecuteTarget;
 use dbased_commands::{
     ColumnMeta, Command, ConnectionId, ConnectionState, ConnectionSummary, DatabaseError,
-    DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecutionStatus, Limits, MetadataItem,
-    MetadataNode, RequestId, ResultId, ResultOutcome, ResultStatus, SavedNode, ServerEndpoint,
-    SessionState, StatementSpan, TabId, TlsMode,
+    DatabaseKind, Endpoint, ErrorInfo, ErrorKind, Event, ExecutionStatus, Limits, ListLimit,
+    MetadataItem, MetadataNode, RequestId, ResultId, ResultOutcome, ResultStatus, SavedNode,
+    ServerEndpoint, SessionState, StatementSpan, TabId, TlsMode,
 };
 use dbased_sql::Dialect;
 
@@ -686,13 +686,12 @@ impl UiState {
                 connection,
                 node,
                 items,
-                // @TODO: said by the tree in step T2 (docs/PROJECT.md 33.8).
-                limits: _,
+                limits,
             } => {
                 if self.system_tables_loaded(request, connection, &items) {
                     return Vec::new();
                 }
-                return self.children_loaded(request, connection, &node, items);
+                return self.children_loaded(request, connection, &node, items, limits);
             }
             Event::ColumnOriginsLoaded { request, origins } => {
                 self.origins_loaded(request, origins);
@@ -889,10 +888,11 @@ impl UiState {
         connection: ConnectionId,
         node: &MetadataNode,
         items: Vec<MetadataItem>,
+        limits: Vec<ListLimit>,
     ) -> Vec<Command> {
         if !self
             .explorer
-            .apply_children(request, connection, node, items)
+            .apply_children(request, connection, node, items, limits)
         {
             return Vec::new();
         }

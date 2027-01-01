@@ -100,6 +100,7 @@ fn expanding_a_connection_loads_its_schemas_lazily(cx: &mut TestAppContext) {
             "Local Postgres",
             "public",
             "sales",
+            "Roles",
             "Local MySQL",
             "Local SQLite"
         ]

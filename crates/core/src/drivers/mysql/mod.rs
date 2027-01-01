@@ -10,12 +10,15 @@ mod details_columns;
 mod details_ddl;
 mod details_grants;
 mod details_keys;
+mod details_objects;
+mod details_passwords;
 mod details_text;
 mod details_triggers;
 mod dialect;
 mod errors;
 mod filter;
 mod metadata;
+mod objects;
 mod session;
 mod source;
 mod sql;
@@ -28,7 +31,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dbased_commands::{BrowseReadOnly, DetailObject, DetailSection, Details, ObjectNames};
+use dbased_commands::{
+    BrowseReadOnly, DetailObject, DetailSection, Details, MetadataNode, ObjectNames,
+};
 use futures_util::future::BoxFuture;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
 use sqlx::{Connection, MySqlConnection};
@@ -44,8 +49,8 @@ use super::session_support::{SessionSettings, close_connection, within};
 use crate::browse::{ApplyReport, BrowsePage, EditDialect, EditPlan, PageCursor, TableShape};
 use crate::driver::CancelPatience;
 use crate::{
-    CancelHandle, Column, CoreError, Driver, DriverFactory, Routine, RowSink, Schema, Session,
-    SessionId, SessionLimits, TableRef, ViewRef,
+    CancelHandle, Column, CoreError, Driver, DriverFactory, ObjectList, Routine, RowSink, Schema,
+    Session, SessionId, SessionLimits, TableRef, ViewRef,
 };
 
 pub use self::config::MysqlConfig;
@@ -216,6 +221,14 @@ impl Driver for MysqlDriver {
 
     async fn object_names(&self, limit: usize) -> Result<ObjectNames, CoreError> {
         metadata::object_names(&self.pool, limit).await
+    }
+
+    async fn list_objects(
+        &self,
+        node: &MetadataNode,
+        limit: usize,
+    ) -> Result<ObjectList, CoreError> {
+        objects::list(&self.pool, node, limit).await
     }
 
     async fn details(

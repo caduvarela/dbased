@@ -171,7 +171,7 @@ fn expanding_a_sqlite_connection_opens_main(cx: &mut TestAppContext) {
         labels
             .iter()
             .skip(main + 1)
-            .any(|label| label == "Functions"),
+            .any(|label| label == "Triggers"),
         "main shows its content: {labels:?}"
     );
 }

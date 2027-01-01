@@ -2,6 +2,7 @@
 
 mod access;
 mod objects;
+mod standalone;
 mod table;
 mod text;
 mod view;
@@ -12,6 +13,7 @@ mod tests;
 use dbased_commands::DdlGap;
 
 use super::facts::Routine;
+pub(super) use standalone::{role, sequence as sequence_alone, trigger};
 pub(super) use table::table;
 pub(super) use view::view;
 

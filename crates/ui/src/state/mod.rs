@@ -54,7 +54,9 @@ pub use connection_form::{
 };
 pub use connections::{kind_label, state_label};
 pub use copy::{CopyModel, CopyStatus, copy_line, copy_problem, copy_selection, selection_text};
-pub use details::{DetailView, Routine, table_is_locked};
+#[cfg(any(test, feature = "scenarios"))]
+pub use details::Routine;
+pub use details::{DetailView, SourceObject, table_is_locked};
 pub use explorer::{ExplorerNode, NodeActivity, NodeKey, NodeKind, RevealTarget};
 pub use export::{
     Delimiter, ExportForm, ExportJob, ExportKind, ExportPhase, ResultOrigin, with_extension,

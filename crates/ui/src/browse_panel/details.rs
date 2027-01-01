@@ -27,7 +27,7 @@ use crate::{
     popup::Popup,
     registry::ActionId,
     smooth_scroll::SmoothScroll,
-    state::{DetailView, UiState},
+    state::{DetailView, SourceObject, UiState},
 };
 use ddl::DdlView;
 
@@ -168,10 +168,10 @@ impl DetailsPane {
         if *content != aggregate {
             return Vec::new();
         }
-        let Some(routine) = self.state.read(cx).browses.routine(self.id) else {
+        let open = self.state.read(cx).browses.routine(self.id);
+        let Some(SourceObject::Routine(routine)) = open.map(|open| &open.routine) else {
             return Vec::new();
         };
-        let routine = &routine.routine;
         let result = routine.result.clone();
         let result = result.unwrap_or_else(|| crate::i18n::text("detail.not_reported").to_string());
         vec![

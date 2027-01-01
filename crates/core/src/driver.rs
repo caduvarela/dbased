@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use dbased_commands::{
-    ColumnMeta, DetailObject, DetailSection, Details, LimitKey, Limits, ObjectNames, Value,
+    ColumnMeta, DetailObject, DetailSection, Details, LimitKey, Limits, ListLimit, MetadataItem,
+    MetadataItemKind, MetadataNode, ObjectNames, Value,
 };
 use futures_util::future::BoxFuture;
 use tokio::sync::{RwLock, mpsc};
@@ -58,6 +59,40 @@ pub struct Column {
     pub name: String,
     pub data_type: String,
     pub nullable: bool,
+}
+
+/// The items of one group of the tree (docs/PROJECT.md 33.2) and what it cannot show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObjectList {
+    pub items: Vec<MetadataItem>,
+    pub limits: Vec<ListLimit>,
+}
+
+impl ObjectList {
+    /// Cuts what was read past `limit`, which says that there is more, and sorts the rest.
+    pub(crate) fn new(
+        mut items: Vec<MetadataItem>,
+        limit: usize,
+        mut limits: Vec<ListLimit>,
+    ) -> Self {
+        if items.len() > limit {
+            items.truncate(limit);
+            let shown = u64::try_from(limit).unwrap_or(u64::MAX);
+            limits.push(ListLimit::Cut { shown });
+        }
+        items.sort_by_cached_key(sort_key);
+        Self { items, limits }
+    }
+}
+
+// @NOTE: triggers and accounts can share a name, which their table or host tells apart.
+fn sort_key(item: &MetadataItem) -> (String, Option<String>) {
+    let second = match &item.kind {
+        MetadataItemKind::Trigger { table } => Some(table.clone()),
+        MetadataItemKind::Role { host, .. } => host.clone(),
+        _ => None,
+    };
+    (item.name.clone(), second)
 }
 
 /// What a tab's session holds that changes what a statement means there (docs/PROJECT.md 3.3).
@@ -382,6 +417,16 @@ pub trait Driver: Send + Sync {
     /// and every such schema (docs/PROJECT.md 14.6). Runs on the pool, one query at a time.
     async fn object_names(&self, _limit: usize) -> Result<ObjectNames, CoreError> {
         Err(CoreError::NotImplemented("object_names"))
+    }
+
+    /// The triggers, sequences, events or roles under `node` with one query, reading at most
+    /// one more than `limit`. Empty for a group this database cannot have.
+    async fn list_objects(
+        &self,
+        _node: &MetadataNode,
+        _limit: usize,
+    ) -> Result<ObjectList, CoreError> {
+        Err(CoreError::NotImplemented("this list of objects"))
     }
 
     /// One view of a table, view or routine (docs/PROJECT.md Part 19). Read-only, on the pool.

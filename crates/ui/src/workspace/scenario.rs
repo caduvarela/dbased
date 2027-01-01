@@ -55,6 +55,7 @@ use super::scenario_details::{self, DetailShot};
 use super::scenario_dialogs::{self, DialogShot};
 use super::scenario_export::ExportShot;
 use super::scenario_grid::{GridShot, GridStep};
+use super::scenario_groups::GroupShot;
 use super::scenario_keys::{KeyShot, KeyStep};
 use super::scenario_parameters::{self, ParameterShot};
 use super::scenario_portions::{PortionShot, PortionStep};
@@ -127,6 +128,8 @@ pub enum Scenario {
     TreeColumns,
     /// The tree scrolled under its pinned path, with every kind of environment mark.
     TreePinned(Density),
+    /// The groups of objects in the tree, and the DDL tab of one.
+    TreeGroups(GroupShot),
     IconTooltip,
     KeyTooltip,
     ThemeMenu,
@@ -382,6 +385,10 @@ impl Scenario {
         "share-import-replace",
         "share-import-done",
         "share-import-error",
+        "tree-groups",
+        "tree-groups-mysql",
+        "tree-groups-ddl",
+        "tree-groups-menu",
     ];
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -426,6 +433,10 @@ impl Scenario {
             "tree-columns" => Self::TreeColumns,
             "tree-pinned" => Self::TreePinned(Density::Compact),
             "tree-pinned-comfortable" => Self::TreePinned(Density::Comfortable),
+            "tree-groups" => Self::TreeGroups(GroupShot::Postgres),
+            "tree-groups-mysql" => Self::TreeGroups(GroupShot::MySql),
+            "tree-groups-ddl" => Self::TreeGroups(GroupShot::Ddl),
+            "tree-groups-menu" => Self::TreeGroups(GroupShot::Menu),
             "icon-tooltip" => Self::IconTooltip,
             "key-tooltip" => Self::KeyTooltip,
             "theme-menu" => Self::ThemeMenu,
@@ -772,6 +783,7 @@ impl Scenario {
             ],
             Self::TreeColumns => tree_columns(),
             Self::TreePinned(density) => super::scenario_tree::steps(density),
+            Self::TreeGroups(shot) => super::scenario_groups::steps(shot),
             Self::IconTooltip => {
                 let mut steps = tree_columns();
                 steps.push(Hover(FIRST_COLUMN_ICON));

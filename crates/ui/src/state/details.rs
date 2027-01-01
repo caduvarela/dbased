@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use dbased_commands::{
-    BrowseId, ConnectionId, DetailObject, DetailSection, Details, ErrorInfo, RequestId,
+    BrowseId, ConnectionId, DetailObject, DetailSection, Details, ErrorInfo, RequestId, TableName,
 };
 
 /// The six views of a browse tab, in the order they are always shown.
@@ -168,12 +168,83 @@ impl Routine {
     }
 }
 
-/// A center tab that shows only the DDL of a routine.
+/// What a tab that is only DDL shows: a routine, or an object of a group of the tree
+/// (docs/PROJECT.md 33.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceObject {
+    Routine(Routine),
+    Trigger {
+        table: TableName,
+        name: String,
+    },
+    Sequence {
+        schema: String,
+        name: String,
+    },
+    Event {
+        schema: String,
+        name: String,
+    },
+    Role {
+        name: String,
+        /// Only MySQL accounts have one.
+        host: Option<String>,
+    },
+}
+
+impl SourceObject {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Routine(routine) => &routine.name,
+            Self::Trigger { name, .. }
+            | Self::Sequence { name, .. }
+            | Self::Event { name, .. }
+            | Self::Role { name, .. } => name,
+        }
+    }
+
+    /// Empty for a role, which is in no schema.
+    pub fn schema(&self) -> &str {
+        match self {
+            Self::Routine(routine) => &routine.schema,
+            Self::Trigger { table, .. } => &table.schema,
+            Self::Sequence { schema, .. } | Self::Event { schema, .. } => schema,
+            Self::Role { .. } => "",
+        }
+    }
+
+    pub fn title(&self) -> String {
+        match self {
+            Self::Routine(routine) => routine.title(),
+            Self::Trigger { table, name } => format!("{}.{name} · {}", table.schema, table.name),
+            Self::Sequence { schema, name } | Self::Event { schema, name } => {
+                format!("{schema}.{name}")
+            }
+            Self::Role {
+                name,
+                host: Some(host),
+            } => format!("{name}@{host}"),
+            Self::Role { name, host: None } => name.clone(),
+        }
+    }
+
+    pub fn object(&self) -> DetailObject {
+        match self.clone() {
+            Self::Routine(routine) => routine.object(),
+            Self::Trigger { table, name } => DetailObject::Trigger { table, name },
+            Self::Sequence { schema, name } => DetailObject::Sequence { schema, name },
+            Self::Event { schema, name } => DetailObject::Event { schema, name },
+            Self::Role { name, host } => DetailObject::Role { name, host },
+        }
+    }
+}
+
+/// A center tab that shows only the DDL of one object.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoutineModel {
     pub id: BrowseId,
     pub connection: ConnectionId,
-    pub routine: Routine,
+    pub routine: SourceObject,
     pub details: DetailViews,
 }
 

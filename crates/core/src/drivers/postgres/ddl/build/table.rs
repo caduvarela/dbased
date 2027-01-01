@@ -44,7 +44,7 @@ pub(in super::super) fn table(table: &Table) -> Vec<String> {
     statements
 }
 
-fn sequence(sequence: &Sequence) -> String {
+pub(super) fn sequence(sequence: &Sequence) -> String {
     let unlogged = if sequence.unlogged { "UNLOGGED " } else { "" };
     format!(
         "CREATE {unlogged}SEQUENCE {}\n    AS {} {};",

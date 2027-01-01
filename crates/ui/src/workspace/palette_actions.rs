@@ -467,8 +467,8 @@ impl Workspace {
             | ActionId::ViewTriggers
             | ActionId::ViewDdl => self.active_browse(cx).is_some(),
             ActionId::ShowStructure => {
-                let routine = self.explorer.read(cx).selected_routine(cx);
-                routine.is_some() || self.is_available(ActionId::OpenTable, cx)
+                let source = self.explorer.read(cx).selected_source(cx);
+                source.is_some() || self.is_available(ActionId::OpenTable, cx)
             }
             ActionId::CopyDefinition => self
                 .active_details(cx)
