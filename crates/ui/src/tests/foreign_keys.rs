@@ -442,7 +442,7 @@ mod pointer {
             let extent = grid.delegate(cx).extent(cx);
             grid.selection(cx).row_ranges(extent)
         });
-        assert_eq!(rows, [1..4]);
+        assert_eq!(rows, std::iter::once(1..4).collect::<Vec<_>>());
     }
 
     #[gpui::test]
