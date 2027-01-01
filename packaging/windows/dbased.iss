@@ -47,6 +47,8 @@ Filename: "{app}\dbased.exe"; Description: "{cm:LaunchProgram,DBased}"; Flags: n
 Filename: "{app}\dbased.exe"; Flags: nowait; Check: IsUpdate
 
 [UninstallDelete]
+; The uninstaller removes only what was installed: connections and settings in %APPDATA%\dbased,
+; the text of the tabs in %LOCALAPPDATA%\dbased and passwords in the Credential Manager stay.
 ; The version an update replaced, kept to go back with.
 Type: filesandordirs; Name: "{app}\previous"
 
@@ -125,6 +127,3 @@ begin
   if ReopenOnFailure and (not Installed) then
     Exec(InstalledExe, '', '', SW_SHOWNORMAL, ewNoWait, Code);
 end;
-
-; The uninstaller removes only what was installed: connections and settings in %APPDATA%\dbased,
-; the text of the tabs in %LOCALAPPDATA%\dbased and passwords in the Credential Manager stay.
