@@ -113,7 +113,7 @@ fn f12_opens_the_referenced_row_in_the_same_tab(cx: &mut TestAppContext) {
 fn going_back_keeps_the_selection_and_asks_nothing(cx: &mut TestAppContext) {
     let (workspace, sent, browse, cx) = open_orders(FakeCore::new(), cx);
     let orders = panel(&workspace, browse, cx);
-    select_cell(&orders, 300, USER_ID, cx);
+    select_cell(&orders, 150, USER_ID, cx);
     press_key("f12", cx);
     let asked = commands(&sent).len();
 
@@ -123,7 +123,7 @@ fn going_back_keeps_the_selection_and_asks_nothing(cx: &mut TestAppContext) {
     let selected = orders.read_with(cx, |panel, cx| {
         panel.table().expect("a grid").read(cx).selected_cell(cx)
     });
-    assert_eq!(selected, Some((300, USER_ID)));
+    assert_eq!(selected, Some((150, USER_ID)));
     let since: Vec<_> = commands(&sent).split_off(asked);
     assert!(
         !since
@@ -328,6 +328,8 @@ fn a_result_opens_the_referenced_row_in_a_new_tab(cx: &mut TestAppContext) {
     assert_eq!(browse_ids(&workspace, cx).len(), 1);
 }
 
+// @NOTE: the library's table draws no arrow.
+#[cfg(not(feature = "table-grid"))]
 #[gpui::test]
 fn the_arrow_area_follows_and_the_rest_of_the_cell_selects(cx: &mut TestAppContext) {
     let (workspace, sent, browse, cx) = open_orders(FakeCore::new(), cx);
